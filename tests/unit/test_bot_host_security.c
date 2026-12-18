@@ -872,6 +872,25 @@ int run_bot_host_release_brain_pick(void) {
     return 0;
 }
 
+/* Official brains only, on a server that sends its code: a host offers
+ * slots for a named brain only when that brain is in place; before any
+ * bot named a brain (a lobby with no bot yet) it offers when any brain of
+ * the server's list is in place. */
+int run_bot_host_install_only_offer(void) {
+    const bool none[3] = { false, false, false };
+    const bool second[3] = { false, true, false };
+    UT_ASSERT(botHostInstallOnlyOffersSlots(1, second, 3));
+    UT_ASSERT(!botHostInstallOnlyOffersSlots(0, second, 3));
+    UT_ASSERT(!botHostInstallOnlyOffersSlots(3, second, 3));
+    UT_ASSERT_MSG(botHostInstallOnlyOffersSlots(-1, second, 3),
+                  "no brain named yet and one brain in place: no slots "
+                  "offered");
+    UT_ASSERT(!botHostInstallOnlyOffersSlots(-1, none, 3));
+    UT_ASSERT(!botHostInstallOnlyOffersSlots(-1, second, 0));
+    UT_ASSERT(!botHostInstallOnlyOffersSlots(-1, NULL, 3));
+    return 0;
+}
+
 /* Release mode placement: a host that said it runs its installed brain
  * takes a bot whose brain is not in place there, the same as a host whose
  * install matches, when that brain is the server's default one. With no

@@ -31,6 +31,7 @@
 #include "bothost_child.h"
 #include "../bothost/bothost_optout.h" /* BOT_HOST_MAX_AUTO */
 #include "game_limits.h"                /* MAX_TANKS */
+#include "control_event.h"              /* BOT_HOST_BRAIN_NAME_LEN */
 #include "machine_id.h"
 
 /* ---- Arguments ------------------------------------------------------- */
@@ -224,6 +225,69 @@ bool botHostChildParseStatus(const char *line, BotHostChildStatus *out) {
     out->sameServer = v[5] != 0;
     out->consentAsking = v[6] != 0;
     return true;
+}
+
+bool botHostChildParseFrameLine(const char *line, int *us) {
+    long v;
+    const char *c;
+    if (line == NULL) return false;
+    if (strncmp(line, "frame", 5) != 0) return false;
+    c = line + 5;
+    if (!takeNumber(&c, "", 0, BOT_HOST_CHILD_FRAME_US_MAX, &v)) return false;
+    while (*c == ' ' || *c == '\r' || *c == '\n') c++;
+    if (*c != '\0') return false;
+    if (us != NULL) *us = (int)v;
+    return true;
+}
+
+/* A brain name a line may carry: shorter than BOT_HOST_BRAIN_NAME_LEN,
+ * printable ASCII only. */
+static bool brainLineNameOk(const char *name, size_t len) {
+    size_t i;
+    if (len >= BOT_HOST_BRAIN_NAME_LEN) return false;
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c < 0x20 || c > 0x7e) return false;
+    }
+    return true;
+}
+
+bool botHostChildFormatBrainLine(const char *name, char *out,
+                                 size_t outSize) {
+    if (name == NULL || out == NULL) return false;
+    if (!brainLineNameOk(name, strlen(name))) return false;
+    if ((size_t)snprintf(out, outSize, "brain %s", name) >= outSize) {
+        return false;
+    }
+    return true;
+}
+
+bool botHostChildParseBrainLine(const char *line, char *name,
+                                size_t nameSize) {
+    const char *c;
+    size_t len;
+    if (line == NULL || name == NULL || nameSize == 0) return false;
+    if (strncmp(line, "brain ", 6) != 0) return false;
+    c = line + 6;
+    len = strlen(c);
+    while (len > 0 && (c[len - 1] == '\r' || c[len - 1] == '\n')) len--;
+    if (!brainLineNameOk(c, len) || len >= nameSize) return false;
+    memcpy(name, c, len);
+    name[len] = '\0';
+    return true;
+}
+
+bool botHostChildFrameSendDue(bool sentAny, int sentUs, uint32_t sentMs,
+                              int us, uint32_t nowMs) {
+    int step, diff;
+    if (!sentAny) return true;
+    if (nowMs - sentMs < BOT_HOST_CHILD_FRAME_GAP_MS) return false;
+    step = sentUs / 10;
+    if (step < BOT_HOST_CHILD_FRAME_MIN_STEP_US) {
+        step = BOT_HOST_CHILD_FRAME_MIN_STEP_US;
+    }
+    diff = us > sentUs ? us - sentUs : sentUs - us;
+    return diff >= step;
 }
 
 void botHostChildFormatHello(int protocol, bool officialOnly, bool fullMap,
@@ -945,9 +1009,6 @@ BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
         w = "-allow-unsafe-brains: the child runs its brains only in the "
             "Lua sandbox";
         where = BOT_HOST_DS_INPROC;
-    } else if (in->restartLimit) {
-        w = "the child ended by itself too many times";
-        where = BOT_HOST_DS_INPROC;
     } else if (in->tried) {
         switch (in->start) {
         case BOT_HOST_CHILD_STARTED:
@@ -970,4 +1031,41 @@ BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
 
 bool botHostChildStatusLate(uint32_t lastMs, uint32_t nowMs) {
     return (uint32_t)(nowMs - lastMs) >= BOT_HOST_CHILD_STATUS_WAIT_MS;
+}
+
+bool botHostDsChildUnlinkedStep(BotHostDsUnlinked *u, bool linked,
+                                uint32_t nowMs) {
+    if (u == NULL) return false;
+    if (linked) {
+        u->unlinked = false;
+        return false;
+    }
+    if (!u->unlinked) {
+        u->unlinked = true;
+        u->sinceMs = nowMs;
+        return false;
+    }
+    return (uint32_t)(nowMs - u->sinceMs) >= BOT_HOST_DS_CHILD_UNLINKED_MS;
+}
+
+void botHostChildStallInit(BotHostChildStall *s) {
+    if (s == NULL) return;
+    memset(s, 0, sizeof(*s));
+}
+
+bool botHostChildStallStep(BotHostChildStall *s, uint32_t progress,
+                           uint32_t passMs) {
+    if (s == NULL) return false;
+    if (!s->have || progress != s->progress) {
+        s->have = true;
+        s->progress = progress;
+        s->stillMs = 0;
+        return false;
+    }
+    if (passMs > BOT_HOST_CHILD_STALL_PASS_MS) {
+        passMs = BOT_HOST_CHILD_STALL_PASS_MS;
+    }
+    s->stillMs += passMs;
+    if (s->stillMs > BOT_HOST_CHILD_STALL_MS) s->stillMs = BOT_HOST_CHILD_STALL_MS;
+    return s->stillMs >= BOT_HOST_CHILD_STALL_MS;
 }

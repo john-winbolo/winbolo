@@ -179,6 +179,68 @@ is the server's, not the player's. Only `Run As Child Process` = `No` and
 `Child File Sandbox` = `No` (or the two `WinBoloHeadless` options) run
 brains with no operating system sandbox.
 
+## When the server's own child ends
+
+The dedicated server's child (`WinBoloDS`) is started again 2 s after it
+ends by itself: a crash, a memory limit, a hang, or a bot loop that stopped
+(see below). The server also drops the child when it sends nothing for 5 s;
+a child that still runs joins again by itself, and one that has not done so
+30 s later is ended by the server, which counts as a crash. In each case:
+
+- The child's bots keep their seats, names and scores, but get no brain in
+  the server's process. The server brakes their tanks: they do not drive,
+  fire, lay mines or build. Not at a round start either. The server's
+  `info` command shows them as "held".
+- Each such bot goes at once to the restarted child, or to another Bot
+  Host that may run it and has room for it, even while it carries a pillbox
+  or its builder is out. Another Bot Host has room as for any other bot: a
+  bot fewer than its live limit (dynamic slots), and not closed by its free
+  CPU check. The restarted child takes its own bots back up to the slots it
+  offers.
+- Until the child is linked again and holds the brain files (or, when it is
+  lost for the game, until the next game), no bot moves to the server's
+  process. A bot that leaves any other Bot Host meanwhile (its player left,
+  the server moved it, its connection ended, the brain files changed) waits
+  with no brain in the same way, and a bot on a Bot Host that a scenario
+  takes off the field keeps no brain for its next fielding. A host over its
+  slots keeps its bot until the child or another host has room.
+- A bot that has waited 60 s for a Bot Host leaves the game, as a client
+  that is gone does, and the server prints one line. Only the time in a
+  running game counts: not the lobby, the countdown, a pause of the game
+  or a pause of the AI players.
+- If the child ends by itself more than 3 times in one game, or cannot start
+  or join again after a crash, the bots still held leave the game at once.
+  Bots already on another Bot Host keep playing. The child is started again
+  at the next game, or when the server goes back to the lobby.
+- The bots that left by either rule come back once, at the same time: when
+  the server goes back to the lobby, or, with `-nolobby -maprotate`, when
+  the next map starts. Each has its name, brain, team, mode, difficulty and
+  the rest of its settings, in its old slot if that is free, else in another
+  free slot. It has the init table it was added with (`-bot-init`), not
+  orders a scenario gave it for the game it left. With no free slot, or
+  when another player or bot has its name now, it stays out, and the server
+  prints one line. It never takes a player's slot. A bot that a player, the
+  operator or a scenario removed does not come back. A scenario's own bot
+  seat does not leave: it goes back to an empty seat the scenario fills
+  again. A server that goes back to the lobby empty, after its last player
+  left, drops every bot and these with them.
+
+A child that cannot start at all (see
+[SERVER_OPTIONS.md](SERVER_OPTIONS.md#bot-hosts)) still leaves the bots in
+the server's process, as does `-bots-in-process`. When the server gives its
+child up later (it ended for a reason that is not a crash, such as a
+refusal or a sandbox failure), the bots still waiting get their brains in
+the server's process too. One limit stays: the server loads a bot's
+brain once in its own process when the bot is created, before a host first
+takes it. That includes a bot that comes back by the rules above and a
+scenario seat that is fielded again.
+
+The child also watches its own bot loop. Its status lines to the server come
+from another thread than the bots', so a brain that never returns from a
+think did not stop them. When the bot loop makes no progress for 20 s of the
+child's own running time, the child writes one line to its log and ends with
+exit code 7, which counts as a crash. A player's child does the same.
+
 ## The operating system sandbox and limits
 
 | System | Limits | File sandbox |
@@ -299,7 +361,11 @@ are in `src/bolo/internal/bot_host_guard.h`.
   brains installed with the game in its Bot Host. The host takes no brain
   file from a server. With `-bothost-code custom` on the server it runs a
   bot only when the server's brain is the same, file for file (checked with
-  SHA-256), as the brain in its own install. With `official` it may also
+  SHA-256), as the brain in its own install; while no bot names a brain yet
+  (a lobby with no bot), it offers slots when any of the server's brains is
+  the same as its install. When the bots' brain changes later (the first bot
+  is added, or another brain is picked), the server tells the player's host,
+  which works out its slots again without a restart. With `official` it may also
   run its own installed brain for a bot of the server's default brain (see
   `-bothost-code` below). The game passes the
   rule to its child (`--official-only`). The `WinBoloBotHost` program run
@@ -509,7 +575,10 @@ its part of the game bot limit. The default is the number above (the
 recommended value). A higher value is taken; the lobby shows a warning.
 Players who may change the other settings may change it, in the lobby and
 while a game runs. A lower value is refused when it is below the bots the
-server runs less the room the Bot Hosts have for them. During a game a
+server runs less the room the Bot Hosts have for them. The bots of the
+server's own child Bot Host count as the server's here, and so do the
+bots waiting for a Bot Host while that child is away; the child's room
+does not count as room. During a game a
 lower value moves only bots that may move, and none with `-bothost-nomove`.
 
 `tests/ds_bot_capacity_test.py` tests these steps; see
@@ -756,8 +825,10 @@ Bot Host child runs on the server's own slots.
     For each lobby, each game and each host join, the server sends a new
     16-byte salt. Each host answers SHA-256(id || salt). The id never leaves
     the computer. A host answers each salt once only (it keeps the last 64
-    in `machine_salts`, beside the id). No answer in 5 s counts as another
-    computer.
+    in `machine_salts`, beside the id), and at most one a second. Two salts
+    go out at least 1.5 s apart: one asked for sooner (a second host joins
+    at once) waits, and a host that joined meanwhile gets no bot until it
+    has answered. No answer in 5 s counts as another computer.
 - A player's own host on the server's computer gets 0 slots. A listed host
   there keeps its slots. Of hosts on one other computer, the first-joined
   host that offers slots keeps them, and the others get 0. When it leaves,

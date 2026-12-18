@@ -1001,6 +1001,18 @@ static bool copyIfSame(const char *src, const BrainSyncFile *f, bool useSha,
     return done;
 }
 
+/* brainSyncSetProgressFn: called once for each file the plans and the
+ * commit look at. */
+static void (*s_progressFn)(void);
+
+void brainSyncSetProgressFn(void (*fn)(void)) {
+    s_progressFn = fn;
+}
+
+static void progressNote(void) {
+    if (s_progressFn != NULL) s_progressFn();
+}
+
 /* Look through the other version folders of a brain for a copy of rel with
  * this size and hash (and sha when useSha), and copy it in to target. */
 static bool copyFromSiblingAs(const char *root, const BrainSyncBrain *br,
@@ -1032,6 +1044,7 @@ static bool copyFromSiblingAs(const char *root, const BrainSyncBrain *br,
                                  dn->names[i], f->path) >= sizeof(cand)) {
             continue;
         }
+        progressNote();
         done = copyIfSame(cand, f, useSha, target);
     }
     free(dn);
@@ -1057,6 +1070,7 @@ bool brainSyncPlanCache(const BrainSyncManifest *m, const char *root,
         for (i = 0; i < br->fileCount; i++) {
             const BrainSyncFile *f = &br->files[i];
             char target[1400];
+            progressNote();
             if (!brainSyncCacheFile(target, sizeof(target), root, br->name,
                                     br->version, f->path)) {
                 free(plan->need);
@@ -1495,6 +1509,7 @@ bool brainSyncPlanPacked(const BrainSyncManifest *m, const char *root,
         char stage[1100];
         int need0 = plan->needCount, staged = 0;
 
+        progressNote();
         /* Run in place only outside debug mode: a debug brain may write
          * files into its own folder, and the install is never written. */
         if (installRoot != NULL && m->haveSha && !m->debugMode &&
@@ -1512,6 +1527,7 @@ bool brainSyncPlanPacked(const BrainSyncManifest *m, const char *root,
         for (i = 0; i < br->fileCount; i++) {
             const BrainSyncFile *f = &br->files[i];
             char target[1400], staging[1400], inst[1400];
+            progressNote();
             if (!brainSyncCacheFile(target, sizeof(target), root, br->name,
                                     br->version, f->path) ||
                 (size_t)SDL_snprintf(staging, sizeof(staging), "%s/%s", stage,
@@ -1575,6 +1591,7 @@ bool brainSyncCommitStage(const char *root, const BrainSyncBrain *br,
                 continue;
             }
             if (!SDL_GetPathInfo(from, &pi)) continue;
+            progressNote();
             /* Another transfer of this version put the same file in place
              * first: it stays. A brain may run from it, and on Windows a
              * file that is open cannot be replaced. */
@@ -1600,6 +1617,7 @@ bool brainSyncCommitStage(const char *root, const BrainSyncBrain *br,
      * may have removed it, or a file of the version folder. */
     for (i = 0; i < br->fileCount; i++) {
         char to[1400];
+        progressNote();
         if ((size_t)SDL_snprintf(to, sizeof(to), "%s/%s", ver,
                                  br->files[i].path) >= sizeof(to) ||
             !brainSyncFileIs(to, &br->files[i], useSha)) {

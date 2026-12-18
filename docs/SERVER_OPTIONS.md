@@ -398,8 +398,11 @@ When the child cannot start (no `WinBoloBotHost` beside the server, no
 Landlock on Linux, a failed start, a child that does not match the server,
 the server refused it, or it did not join within 30 s), the server runs its
 bots in its own process for the rest of its run, and prints why. When the
-child ends by itself, the server starts it again after 2 s; after 3 such
-restarts in one game it stops trying and runs the bots in its own process.
+child ends by itself, the server starts it again after 2 s, and its bots
+wait with no brain; after 3 such restarts in one game, or 60 s of waiting
+in a running game, those bots leave the game, and the child and those bots
+come back at the next game. See
+[BOT_HOSTS.md](BOT_HOSTS.md#when-the-servers-own-child-ends).
 
 Every Bot Host must be built from the same version as the server: the Bot
 Host packets and control messages change between versions.
@@ -524,7 +527,7 @@ to the lobby without resuming; a player's pause ends with the game, and a
 
 | Console command | `-cmd-stdin` op | What it does |
 |---|---|---|
-| `pausebots` / `resumebots` | `pause_bots` / `resume_bots` | Stops or restarts every bot. The bots' tanks brake to a stop; human players and the game go on. |
+| `pausebots` / `resumebots` | `pause_bots` / `resume_bots` | Stops or restarts every bot. The bots' tanks brake to a stop; human players and the game go on. This includes bots whose brains run on a Bot Host: no brain thinks there either, and their chat and team messages are dropped until the resume. |
 | `pausegame` / `resumegame` | `pause_game` / `resume_game` | Stops or restarts the whole game for everyone. Nothing moves, and the game clock and `-ticklimit` stand still. Players stay connected and can chat. |
 | `pausestatus` (or `botstatus`) | `pause_status` | Shows what is paused, why, and for how many seconds. |
 

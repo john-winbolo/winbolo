@@ -1069,8 +1069,9 @@ option(WINBOLO_BOTHOST_ALLOW_FULL_MAP
 option(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
     "Hide the lobby line and newswire message of the client's own Bot Host" OFF)
 # The whole Bot Hosts list in the lobby: every host's row, its slot box and
-# this computer's "runs bots" line. ON hides it; the opt-out box stays, and
-# System Info still shows each bot's host.
+# this computer's "runs bots" line. ON hides it; the Max bots setting in
+# Settings stays (0 runs no Bot Host on this computer), and System Info
+# still shows each bot's host.
 option(WINBOLO_HIDE_LOBBY_BOT_HOSTS
     "Hide the Bot Hosts list in the lobby (System Info keeps it)" OFF)
 
@@ -5088,6 +5089,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # sandbox, the relay and the machine id lines, and the game side's
     # list of stopped children (bothost_child_client.c).
     tests/unit/test_bothost_child.c
+    tests/unit/test_bot_lost_readd.c
     src/bothost_child/bothost_child.c src/bothost_child/bothost_child_client.c
     src/bothost_child/bothost_child_win.c src/bothost_child/bothost_child_posix.c
     src/bothost_child/bothost_child_relay.c
@@ -6732,6 +6734,17 @@ set(_unit_test_names
     bot_host_team_msg_fanout
     bot_host_ping_gap
     bot_host_remote_seat_stays_bot
+    bot_host_child_lost_holds_seats
+    bot_host_child_given_up_runs_in_process
+    bot_host_held_seat_brakes
+    bot_host_held_seat_brain_change
+    bot_host_child_away_spread_no_server
+    bot_host_child_away_move_holds
+    bot_host_child_away_drop_holds
+    bot_host_child_away_scenario_park
+    bot_host_child_back_fallback_builds
+    bot_host_held_seat_live_limit
+    bot_host_wait_host_time_limit
     bot_host_server_stop_takes_bots_back
     bot_host_hosted_game_takes_player_hosts
     bot_host_hosted_game_sends_player_ticket
@@ -6739,6 +6752,15 @@ set(_unit_test_names
     bot_host_fit_info_kept_while_nothing_changes
     bot_host_fit_info_none_without_host
     bot_host_fit_info_built_again_on_each_change
+    bot_host_bind_refused_when_subscribers_full
+    bot_host_floor_counts_child_with_server
+    bot_host_floor_counts_waiting_bots
+    bot_host_held_bind_refused_leaves
+    bot_host_salt_rounds_spaced
+    bot_host_seat_quit_then_host_quit
+    bot_host_ticket_again_on_brain_change
+    bot_host_paused_bot_commands_dropped
+    bot_host_lockstep_not_armed_in_game_pause
     bot_host_info_host_name
     bot_host_target_ms
     bot_host_embed_budget
@@ -6764,6 +6786,7 @@ set(_unit_test_names
     brain_pack_old_peer
     brain_pack_session
     brain_pack_two_transfers
+    brain_pack_progress_notes
     bot_host_official_no_files
     bot_host_token_allow_list
     bot_host_unculled_not_player
@@ -6785,6 +6808,15 @@ set(_unit_test_names
     bothost_child_relay
     bothost_child_relay_stop_with_frames_queued
     bothost_child_silent_child_is_ended
+    bothost_child_stall_rule
+    bothost_ds_child_unlinked_rule
+    bot_lost_readd_lobby
+    bot_lost_readd_seat_taken
+    bot_lost_readd_rotation
+    bot_lost_readd_name_taken
+    bot_lost_readd_scenario_init
+    bot_host_child_lost_scenario_seat
+    bot_host_child_lost_readd_stays
     bothost_child_machine_id
     bothost_child_no_unsafe
     bothost_child_copy_tree
@@ -6898,6 +6930,7 @@ set(_unit_test_names
     bot_host_rec_eta
     bot_host_brain_note_codec
     bot_host_release_brain_pick
+    bot_host_install_only_offer
     bot_host_release_placement
     bot_host_release_default_brain_only
     bot_timing_codec
@@ -7104,6 +7137,8 @@ set(_unit_test_names
     brain_limit_jit_state_restored
     bothost_child_status_limits
     bothost_child_hello_limits
+    bothost_child_frame_line
+    bothost_child_brain_line
     bothost_child_relay_rate
     bothost_child_ipv4_only
     bothost_child_two_relays_frames

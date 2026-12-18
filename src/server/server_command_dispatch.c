@@ -470,14 +470,15 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
                 return CMD_REJECT_INVALID;
             }
             /* The slot floor: no value below the bots the server runs
-               less the room the Bot Hosts have for them. A raise is never
-               refused. */
+               (its own child Bot Host's included) less the room the other
+               Bot Hosts have for them. A raise is never refused. */
             if (botHostSlotFloorRefuses((int)p->value[0],
                                         serverSimGetServerBotSlotsFloor(sim),
                                         serverSimGetHostBotCapacity(sim))) {
                 fprintf(stderr, "Server bot slots: %d by player %d refused "
-                        "(the server runs %d bots and the Bot Hosts have "
-                        "room for %d of them, so the lowest is %d)\n",
+                        "(the server and its own Bot Host run %d bots and "
+                        "the other Bot Hosts have room for %d of them, so "
+                        "the lowest is %d)\n",
                         (int)p->value[0], (int)senderSlot + 1,
                         sim->serverBotSlotsBots,
                         sim->serverBotSlotsBots -

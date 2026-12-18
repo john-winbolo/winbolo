@@ -23,6 +23,9 @@
  *      version at once each stage into their own folder; neither removes
  *      the other's files, and a stage that is not whole does not commit;
  *      a stage folder that cannot be removed does not fail a commit.
+ *   8. brain_pack_progress_notes: the plans and the commit call the
+ *      progress function for each file they read, so a Bot Host child
+ *      that reads a large brain is not taken for a stuck one.
  */
 
 #include <stdint.h>
@@ -774,6 +777,58 @@ int run_brain_pack_two_transfers(void) {
         UT_ASSERT(!bp_exists(stageB));
     }
 #endif
+    brainSyncFree(&m);
+    return 0;
+}
+
+/* ================================================================
+ * 8. Progress notes while brain files are read
+ * ================================================================ */
+
+static int s_bpNotes;
+
+static void bp_note(void) {
+    s_bpNotes++;
+}
+
+/* A Bot Host child ends itself when its thread makes no progress for a
+ * while; reading and hashing a large brain must count as progress. The
+ * plans and the commit call the progress function at least once for each
+ * file of the brain, and not at all once it is NULL again. */
+int run_brain_pack_progress_notes(void) {
+    BrainSyncManifest m;
+    BrainSyncPlan p;
+    const BrainSyncBrain *br;
+    char srv[1024], cache[1024];
+    int i, bad, n;
+
+    UT_ASSERT(utScratchPath(srv, sizeof(srv), "server/TestBrain"));
+    UT_ASSERT(bp_fill_brain(srv, "print('progress')\n"));
+    UT_ASSERT(bp_collect(srv, &m));
+    br = &m.brains[0];
+    UT_ASSERT(utScratchPath(cache, sizeof(cache), "cache"));
+    brainSyncSetProgressFn(bp_note);
+
+    s_bpNotes = 0;
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, NULL, 0, 0, &p));
+    free(p.need);
+    UT_ASSERT_MSG(s_bpNotes >= br->fileCount, "packed plan: %d notes",
+                  s_bpNotes);
+    for (i = 0; i < br->fileCount; i++) UT_ASSERT(bp_stage(srv, cache, br, 0, i));
+    s_bpNotes = 0;
+    UT_ASSERT(brainSyncCommitStage(cache, br, 0, true, &bad));
+    UT_ASSERT_MSG(s_bpNotes >= br->fileCount, "commit: %d notes", s_bpNotes);
+    s_bpNotes = 0;
+    UT_ASSERT(brainSyncPlanCache(&m, cache, &p));
+    free(p.need);
+    UT_ASSERT_MSG(s_bpNotes >= br->fileCount, "cache plan: %d notes",
+                  s_bpNotes);
+
+    brainSyncSetProgressFn(NULL);
+    n = s_bpNotes;
+    UT_ASSERT(brainSyncPlanPacked(&m, cache, NULL, 0, 0, &p));
+    free(p.need);
+    UT_ASSERT(s_bpNotes == n);
     brainSyncFree(&m);
     return 0;
 }
