@@ -57,6 +57,13 @@ built from the same version as the server.
 `--server` and `--port` are gone: the program stops with a message that
 names `--servers`.
 
+A host announces its free slots to the servers (and to the bot pool) as
+`--slots-max` less the bots it runs for all servers, and gives `--slots-max`
+as its slots. A server invites no host that announces 0 free, so a host
+whose `--slots` one server fills is still invited by another while it has
+room up to `--slots-max`. With fixed slots (`--keel`) that is `--slots`
+less its bots.
+
 ### The child mode
 
 `WinBoloBotHost` started with `--embed-child`, or with one of the
@@ -663,7 +670,9 @@ option's value and default is in
   `-bothost-lag-ref-ms 0` turns it off with the other lag rules.
 - `-bothost-spread-even` brings back the even spread (below). The rule of
   no quick way back still holds.
-- The decision records and the console give the reason: "over its slots",
+- The decision records and the console give the reason: "the server is
+  over its slots" or "the Bot Host it leaves is over its slots" (the place
+  the bot leaves, not the one it goes to),
   "overrun rate", "low free CPU", "low free CPU, batch" (a bot of a free CPU
   batch, and the cut that follows it), "lower lag" or "the spread" (the
   even spread). The console gives the severity (rate / P) and the wait for
@@ -717,8 +726,16 @@ default is in [SERVER_OPTIONS.md](SERVER_OPTIONS.md#bot-hosts); below, P is
 `-bothost-free-history-secs`.
 
 - Once a second each host is probed: its bots' new overruns and new thinks.
-  The host's rate is the sum of its overruns over the sum of its thinks in
-  the last W seconds. The rate is known only when the host had bots in each
+  A Bot Host counts a think as an overrun when it takes more than 1.5 times
+  the per-bot target. A bot's bind (its connection joining and loading the
+  map), a brain build and a bot's first think slow the whole host for a
+  moment, for the bots of every server on it, so a Bot Host counts no
+  overrun from the start of such a setup until 2 s after the last one. A
+  server is then not charged a bad reading for another server's setup on a
+  host they share. Steady load is no setup: a player's computer whose game
+  stalls its bots still has overruns and bad readings, and gets no more
+  bots. The host's rate is the sum of its overruns over the sum of its
+  thinks in the last W seconds. The rate is known only when the host had bots in each
   second of a full window. A host with no bots has no rate.
 - When a host's rate is over P%, one bot may move to a better host. For a
   bot with m overrun moves in this game, a normal move needs all of these:
@@ -736,9 +753,11 @@ default is in [SERVER_OPTIONS.md](SERVER_OPTIONS.md#bot-hosts); below, P is
   stop an overrun move.
 - A move adds 1 to m. A forced fall-back (a Bot Host left or failed) does
   not.
-- After a move the source host's limit becomes its bot count minus 1. A bot
-  that carries a pillbox or has its builder out does not move. The probes
-  start again after each move.
+- After a move the source host's limit becomes its bot count minus 1, never
+  more than the limit it had: a place that runs more bots than its limit
+  (the server with `-botcapacity 0` running bots no host has room for) keeps
+  its limit. A bot that carries a pillbox or has its builder out does not
+  move. The probes start again after each move.
 - The wait between two moves off one host scales with how far its rate is
   over P: the severity is rate / P, and the wait is T / severity, never
   below S and never above T. With T = 30, S = 5 and P = 0.5: 0.5% waits

@@ -1024,3 +1024,98 @@ int run_machine_cpu_proc_stat_steal(void) {
     UT_ASSERT(!machineCpuParseProcStat(NULL, &i0, &t0));
     return 0;
 }
+
+/* One second of a Bot Host running one bot of this server at 99% free CPU
+ * (its bot CPU under 1%): 50 thinks against a 5 ms target, each slow
+ * think (20 ms) counted by the host's rule (botHostThinkOverran) with the
+ * setup window at that tick, then given to the server's state as one
+ * second (botHostOverrunProbe).
+ * slowFrom and slowTo are the ms of the second whose thinks are slow. */
+static void setupSecond(BotHostOverrunState *st, const BotHostOverrunCfg *cfg,
+                        const BotHostSetupWatch *w, uint32_t secMs,
+                        uint32_t slowFrom, uint32_t slowTo) {
+    BotHostOverrunProbe in;
+    uint32_t t, overruns = 0;
+    for (t = 0; t < 1000; t += 20) {
+        uint32_t now = secMs + t;
+        double ms = (now >= slowFrom && now < slowTo) ? 20.0 : 1.0;
+        if (botHostThinkOverran(ms, 5.0, botHostSetupNear(w, now))) {
+            overruns++;
+        }
+    }
+    memset(&in, 0, sizeof(in));
+    in.thinks = 50;
+    in.overruns = overruns;
+    in.bots = 1;
+    in.slots = 16;
+    in.freePct = 99;
+    in.botCpu = 0xFEu;   /* BOT_HOST_CPU_UNDER_ONE: 0.5% for one bot */
+    in.running = true;
+    (void)botHostOverrunProbe(st, cfg, &in, NULL);
+}
+
+/* A Bot Host runs one bot of this server; another server on the same host
+ * binds bots and builds their brains at second 60, and for 0.4 s every
+ * think on the host is slow. Those thinks are near a setup, so they are
+ * not overruns: no bad reading, and at second 90 the host may take this
+ * server's next bot (predicted free 98.5% with nothing to beat). The same
+ * slow thinks with no setup (a player's computer whose game stalls its
+ * bots) are overruns: a bad reading at 99% free, and the host takes no
+ * new bot. A slow think after the quiet time counts again. */
+int run_bot_host_overrun_setup_not_charged(void) {
+    BotHostOverrunState st;
+    BotHostOverrunCfg cfg;
+    BotHostOverrunReport rep;
+    BotHostSetupWatch w;
+    uint32_t s;
+
+    /* The host's rule on its own. */
+    memset(&w, 0, sizeof(w));
+    UT_ASSERT(!botHostSetupNear(&w, 1000));
+    UT_ASSERT(botHostThinkOverran(7.6, 5.0, false));
+    UT_ASSERT(!botHostThinkOverran(7.5, 5.0, false));
+    UT_ASSERT(!botHostThinkOverran(20.0, 5.0, true));
+    botHostSetupNote(&w, 1000);
+    UT_ASSERT(botHostSetupNear(&w, 1000));
+    UT_ASSERT(botHostSetupNear(&w, 1000 + BOT_HOST_SETUP_QUIET_MS - 1));
+    UT_ASSERT(!botHostSetupNear(&w, 1000 + BOT_HOST_SETUP_QUIET_MS));
+    /* Across the ms counter's wrap. */
+    botHostSetupNote(&w, 0xFFFFFF00u);
+    UT_ASSERT(botHostSetupNear(&w, 0x100u));
+    UT_ASSERT(!botHostSetupNear(&w, 0xFFFFFF00u + BOT_HOST_SETUP_QUIET_MS));
+
+    /* The other server's setup at second 60. */
+    botHostOverrunCfgDefaults(&cfg);
+    botHostOverrunReset(&st);
+    memset(&w, 0, sizeof(w));
+    for (s = 0; s < 90; s++) {
+        if (s == 60) botHostSetupNote(&w, 60000);
+        setupSecond(&st, &cfg, &w, s * 1000, 60000, 60400);
+    }
+    UT_ASSERT_MSG(botHostOverrunMayTake(&st, &cfg, 1, 99, &rep),
+                  "refused: %s (highest bad %d)", rep.why, rep.highestBad);
+    UT_ASSERT(rep.highestBad < 0);
+
+    /* The same slow thinks with no setup: a bad reading, no new bot. */
+    botHostOverrunReset(&st);
+    memset(&w, 0, sizeof(w));
+    for (s = 0; s < 90; s++) {
+        setupSecond(&st, &cfg, &w, s * 1000, 60000, 60400);
+    }
+    UT_ASSERT(!botHostOverrunMayTake(&st, &cfg, 1, 99, &rep));
+    UT_ASSERT(rep.highestBad == 99);
+    UT_ASSERT_MSG(strcmp(rep.why,
+                         "no clean reading with that little free CPU") == 0,
+                  "%s", rep.why);
+
+    /* Slow thinks 3 s after the setup: past the quiet time, they count. */
+    botHostOverrunReset(&st);
+    memset(&w, 0, sizeof(w));
+    for (s = 0; s < 90; s++) {
+        if (s == 60) botHostSetupNote(&w, 60000);
+        setupSecond(&st, &cfg, &w, s * 1000, 63000, 63400);
+    }
+    UT_ASSERT(!botHostOverrunMayTake(&st, &cfg, 1, 99, &rep));
+    UT_ASSERT(rep.highestBad == 99);
+    return 0;
+}
