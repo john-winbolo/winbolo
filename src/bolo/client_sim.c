@@ -4694,6 +4694,14 @@ bool clientSimGetGunsightPos(ClientSim *cs, BYTE *mapX, BYTE *mapY,
   return true;
 }
 
+bool clientSimGetShotEnd(ClientSim *cs, BYTE *mapX, BYTE *mapY,
+                         BYTE *pixelX, BYTE *pixelY) {
+  if (!cs || MY_TANK(cs) == NULL) return false;
+  if (!clientSimIsMyTankAlive(cs)) return false;
+  tankGetGunsight(&cs->sim, &MY_TANK(cs), mapX, mapY, pixelX, pixelY);
+  return true;
+}
+
 /* --- The map overview's render snapshot --- */
 
 struct OverviewSnapshot {

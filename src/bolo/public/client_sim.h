@@ -2084,6 +2084,14 @@ bool         clientSimGetGunsightTile(ClientSim *cs, BYTE *mapX, BYTE *mapY);
 bool         clientSimGetGunsightPos(ClientSim *cs, BYTE *mapX, BYTE *mapY,
                                      BYTE *pixelX, BYTE *pixelY);
 
+/* Where the local tank's shell would land, as clientSimGetGunsightPos reports
+   it but whether or not the player has the sight hidden: the far end of the
+   line of fire, for a caller that keeps its marks off that line. False, with
+   nothing written, when there is no tank or it is dead and waiting to
+   respawn. */
+bool         clientSimGetShotEnd(ClientSim *cs, BYTE *mapX, BYTE *mapY,
+                                 BYTE *pixelX, BYTE *pixelY);
+
 /* False when the local player has no tank, or has one that is dead and
    waiting to respawn. The overview uses this to stop a dead tank's position
    revealing map or dragging the camera. */

@@ -42,6 +42,7 @@
 /* SDL3 before bolo headers — see note above */
 #include <SDL3/SDL.h>
 
+#include <algorithm> /* std::sort — the 3D view's line of fire hull */
 #include <cctype>   /* toupper — country-code normalization */
 #include <cmath>    /* lroundf, fabsf — the scenario panel's resize drag */
 #include <cstdlib>  /* bsearch — country-name lookup */
@@ -3671,6 +3672,117 @@ static void view3dBar(ImDrawList *dl, float x, float y, float w, float h,
 #define VIEW3D_STOCK_ROW_GAP    1.0f
 #define VIEW3D_STOCK_ICON_GAP   4.0f
 
+/* The line of fire the stock marks keep off, in map squares: a band this far
+ * either side of the line from the player's tank to where its shell lands,
+ * running on this far past that point, and from the ground up to this
+ * height, so that whatever the player is shooting at stays in sight. */
+#define VIEW3D_FIRE_HALF_WIDTH  0.5f
+#define VIEW3D_FIRE_PAST_END    0.5f
+#define VIEW3D_FIRE_HEIGHT      1.0f
+#define VIEW3D_FIRE_CORNERS     8
+
+/* The 2D cross product of (b - a) and (c - a). */
+static float view3dCross(const ImVec2 &a, const ImVec2 &b, const ImVec2 &c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+/* The convex hull of the n points in p, written back over p in order round
+ * it; returns how many points it has. n is at most VIEW3D_FIRE_CORNERS. */
+static int view3dHull(ImVec2 *p, int n) {
+    ImVec2 hull[2 * VIEW3D_FIRE_CORNERS];
+    int k = 0;
+    if (n < 3) return n;
+    std::sort(p, p + n, [](const ImVec2 &a, const ImVec2 &b) {
+        return a.x < b.x || (a.x == b.x && a.y < b.y);
+    });
+    for (int i = 0; i < n; i++) {
+        while (k >= 2 && view3dCross(hull[k - 2], hull[k - 1], p[i]) <= 0.0f) k--;
+        hull[k++] = p[i];
+    }
+    for (int i = n - 2, lower = k + 1; i >= 0; i--) {
+        while (k >= lower && view3dCross(hull[k - 2], hull[k - 1], p[i]) <= 0.0f) k--;
+        hull[k++] = p[i];
+    }
+    k--; /* the last point is the first again */
+    for (int i = 0; i < k; i++) p[i] = hull[i];
+    return k;
+}
+
+/* Whether the box (left, top, right, bottom) and the convex polygon of n
+ * points in hull overlap: no line that one of their edges lies along parts
+ * them. */
+static bool view3dBoxMeetsHull(const float box[4], const ImVec2 *hull, int n) {
+    if (n < 3) return false;
+    float minX = hull[0].x, maxX = hull[0].x, minY = hull[0].y, maxY = hull[0].y;
+    for (int i = 1; i < n; i++) {
+        minX = SDL_min(minX, hull[i].x);
+        maxX = SDL_max(maxX, hull[i].x);
+        minY = SDL_min(minY, hull[i].y);
+        maxY = SDL_max(maxY, hull[i].y);
+    }
+    if (maxX <= box[0] || minX >= box[2] || maxY <= box[1] || minY >= box[3]) {
+        return false;
+    }
+    const ImVec2 corner[4] = { ImVec2(box[0], box[1]), ImVec2(box[2], box[1]),
+                               ImVec2(box[2], box[3]), ImVec2(box[0], box[3]) };
+    for (int i = 0; i < n; i++) {
+        const ImVec2 &a = hull[i];
+        const ImVec2 &b = hull[(i + 1) % n];
+        /* The hull's points come round it the same way, so the box lies wholly
+           outside this edge when every corner of it is on the other side from
+           the rest of the hull. */
+        const ImVec2 &inside = hull[(i + 2) % n];
+        float side = view3dCross(a, b, inside);
+        bool apart = true;
+        for (int c = 0; c < 4 && apart; c++) {
+            if (view3dCross(a, b, corner[c]) * side > 0.0f) apart = false;
+        }
+        if (apart) return false;
+    }
+    return true;
+}
+
+/* The line of fire in the picture: the band from the player's tank at
+ * (tankX, tankY) towards (tankX + dx, tankY + dy) where its shell lands,
+ * VIEW3D_FIRE_HALF_WIDTH either side, VIEW3D_FIRE_PAST_END past the end and
+ * VIEW3D_FIRE_HEIGHT high, as the hull of its corners on the screen. False
+ * when the shell lands on the tank's own spot or a corner is behind the
+ * camera. */
+static bool view3dFireBand(const Scene3dView *view, float tankX, float tankY,
+                           float dx, float dy, ImVec2 hull[VIEW3D_FIRE_CORNERS],
+                           int *count) {
+    float len = SDL_sqrtf(dx * dx + dy * dy);
+    if (len < 0.01f) return false;
+    float ux = dx / len, uy = dy / len;
+    float ex = tankX + ux * (len + VIEW3D_FIRE_PAST_END);
+    float ey = tankY + uy * (len + VIEW3D_FIRE_PAST_END);
+    float px = -uy * VIEW3D_FIRE_HALF_WIDTH, py = ux * VIEW3D_FIRE_HALF_WIDTH;
+    const float at[4][2] = { { tankX + px, tankY + py }, { tankX - px, tankY - py },
+                             { ex + px, ey + py },       { ex - px, ey - py } };
+    int n = 0;
+    for (int i = 0; i < 4; i++) {
+        for (int h = 0; h < 2; h++) {
+            float sx = 0.0f, sy = 0.0f;
+            if (!view3dProject(view, at[i][0], at[i][1],
+                               h == 0 ? 0.0f : VIEW3D_FIRE_HEIGHT, &sx, &sy)) {
+                return false;
+            }
+            hull[n++] = ImVec2(sx, sy);
+        }
+    }
+    *count = view3dHull(hull, n);
+    return *count >= 3;
+}
+
+/* Whether the playfield is showing the game, as clientRender decides it:
+ * otherwise it is the download screen or the black "Returning to lobby"
+ * screen, which the marks over the scene must leave alone. */
+static bool view3dPlayfieldIsGame(ClientSim *cs) {
+    if (cs == nullptr) return true;
+    netStatus ns = clientSimGetNetStatus(cs);
+    return ns == netRunning || ns == netFailed;
+}
+
 /* The marks over the 3D scene: the armour bar over the player's own tank,
  * a bar over each pillbox in sight, the marker over the builder and the
  * stock bars over a base. Each has a setting. A client is told the armour of
@@ -3685,6 +3797,8 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
     bool  stockShown = false;
     float stockX = 0.0f, stockY = 0.0f;
     BYTE  stock[3] = { 0, 0, 0 }, stockFull[3] = { 0, 0, 0 };
+    bool  haveShot = false;
+    float shotDX = 0.0f, shotDY = 0.0f;
     s_view3dStockShown = false;
     if (cs == nullptr || view == nullptr) return;
     if (!gameFrontView3dHudArmour && !gameFrontView3dHudPillArmour &&
@@ -3709,6 +3823,17 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
             stockX = (float)x + 0.5f;
             stockY = (float)y + 0.5f;
             stockShown = true;
+        }
+        /* Where the tank's shell would land from where it is, as the
+           gunsight marks it, whether or not the sight is shown: the stock
+           marks are kept off the line to there. */
+        float tankX = 0.0f, tankY = 0.0f;
+        BYTE  sightX = 0, sightY = 0, sightPx = 0, sightPy = 0;
+        if (stockShown && clientSimGetMyTankMapPosF(cs, &tankX, &tankY) &&
+            clientSimGetShotEnd(cs, &sightX, &sightY, &sightPx, &sightPy)) {
+            shotDX = (float)sightX + ((float)sightPx + 8.5f) / 16.0f - tankX;
+            shotDY = (float)sightY + ((float)sightPy + 8.5f) / 16.0f - tankY;
+            haveShot = true;
         }
     }
     clientMutexRelease();
@@ -3776,6 +3901,9 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
            is tall there, never narrower than its armour bar. */
         bool  haveKeep = false;
         float keep[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        bool   haveFire = false;
+        ImVec2 fire[VIEW3D_FIRE_CORNERS];
+        int    fireCount = 0;
         for (int i = 0; i < tankCount; i++) {
             const Scene3dViewTank *t = &tanks[i];
             if (t->relation != SCENE3D_VIEW_TANK_SELF || !t->inView) continue;
@@ -3792,37 +3920,58 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
             keep[2] = t->x + half;
             keep[3] = t->y + 1.6f * tall;
             haveKeep = true;
+            if (haveShot) {
+                haveFire = view3dFireBand(view, t->mapX, t->mapY, shotDX,
+                                          shotDY, fire, &fireCount);
+            }
             break;
         }
         /* The places tried, first to last, as left and top: over the base's
            number; to the right of the base, then to its left, then under it;
-           and last over the player's own tank, which is the only one tried
-           when the tank is on the base. The first that lies in the picture,
-           clear of the HUD panels and, but for the last, clear of the tank
-           is taken. The labels are kept off the marks, and a label moved
-           aside goes back to its own place only with 8 pixels clear round
-           it, so the marks stand 10 pixels off the number's text. */
-        float places[5][2] = {
+           and last over the player's own tank, then under it. With the tank
+           on the base, the place over the base's number is left out. The
+           first that lies in the picture, clear of the HUD panels, clear of
+           the line of fire and, but for the last two, clear of the tank is
+           taken, the two beside the base moved outwards until they are clear,
+           which with the tank on the base puts them beside the tank; with none
+           clear there are no marks, and the status panel still has the
+           stock. The labels are kept off the marks, and a label moved aside
+           goes back to its own place only with 8 pixels clear round it, so
+           the marks stand 10 pixels off the number's text. */
+        enum { STOCK_PLACES = 6, STOCK_TANK_PLACES = 2 };
+        float places[STOCK_PLACES][2] = {
             { nx - bw * 0.5f, ny - halfLine - 10.0f - bh },
             { gx + reach * 0.6f + 6.0f, gy - bh * 0.5f },
             { gx - reach * 0.6f - 6.0f - bw, gy - bh * 0.5f },
             { gx - bw * 0.5f, gy + reach * 0.6f + 6.0f },
             { (keep[0] + keep[2]) * 0.5f - bw * 0.5f, keep[1] - 2.0f - bh },
+            { (keep[0] + keep[2]) * 0.5f - bw * 0.5f, keep[3] + 2.0f },
         };
-        int placeCount = haveKeep ? 5 : 1;
+        int placeCount = haveKeep ? STOCK_PLACES : 1;
+        int firstTankPlace = STOCK_PLACES - STOCK_TANK_PLACES;
         bool onBase = haveKeep && gx >= keep[0] && gx <= keep[2] &&
                       gy >= keep[1] && gy <= keep[3];
         bool placed = false;
         float box[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-        for (int n = onBase ? placeCount - 1 : 0; n < placeCount && !placed; n++) {
+        for (int n = onBase ? 1 : 0; n < placeCount && !placed; n++) {
+            /* The places beside the base move on outwards, a few pixels at a
+               time, while the tank or the line of fire is in the way, so that
+               driving at a base keeps the marks by it. */
+            float slide = n == 1 ? 4.0f : n == 2 ? -4.0f : 0.0f;
             box[0] = SDL_floorf(places[n][0]);
             box[1] = SDL_floorf(places[n][1]);
-            box[2] = box[0] + bw;
-            box[3] = box[1] + bh;
-            bool onTank = haveKeep && n < placeCount - 1 && box[0] < keep[2] &&
-                          keep[0] < box[2] && box[1] < keep[3] && keep[1] < box[3];
-            placed = !onTank && box[0] >= 0.0f && box[1] >= 0.0f &&
-                     box[2] <= rw && box[3] <= rh && !view3dMeetsPanel(box);
+            for (;;) {
+                box[2] = box[0] + bw;
+                box[3] = box[1] + bh;
+                bool onTank = haveKeep && n < firstTankPlace && box[0] < keep[2] &&
+                              keep[0] < box[2] && box[1] < keep[3] && keep[1] < box[3];
+                bool inFire = haveFire && view3dBoxMeetsHull(box, fire, fireCount);
+                bool inPicture = box[0] >= 0.0f && box[1] >= 0.0f &&
+                                 box[2] <= rw && box[3] <= rh;
+                placed = !onTank && !inFire && inPicture && !view3dMeetsPanel(box);
+                if (placed || slide == 0.0f || !inPicture || !(onTank || inFire)) break;
+                box[0] += slide;
+            }
         }
         if (placed) {
             SDL_memcpy(s_view3dStockBox, box, sizeof(s_view3dStockBox));
@@ -4014,6 +4163,7 @@ extern "C" void sdl3ImguiView3dMarksDraw(void *drawList, ClientSim *cs,
                                          int panelCount) {
     ImDrawList *dl = (ImDrawList *)drawList;
     if (dl == nullptr || view == nullptr) return;
+    if (!view3dPlayfieldIsGame(cs)) return;
     SDL_zeroa(s_view3dPanel);
     for (int i = 0; panels != nullptr && i < panelCount && i < VIEW3D_PANELS; i++) {
         SDL_memcpy(s_view3dPanel[i], panels[i], sizeof(s_view3dPanel[i]));
@@ -5328,8 +5478,9 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
        which clientSimIsMyTankAlive reads as not alive. */
     bool waiting = cs != nullptr && !clientSimIsMyTankAlive(cs);
     /* The start delay's countdown blacks the picture out, as the classic
-       view's: nothing marks the scene under it. */
-    const bool blackedOut = sdl3DrawScene3dBlackedOut();
+       view's: nothing marks the scene under it. So does the "Returning to
+       lobby" screen at a game's end, and the download screen before one. */
+    const bool blackedOut = sdl3DrawScene3dBlackedOut() || !view3dPlayfieldIsGame(cs);
     /* The 3D picture as the ping pie's map, recorded for the event hook that
        runs before ImGui, as the full screen map records its own. A chord
        opens a pie where a click would pick a square: on the scene, off the
@@ -5490,6 +5641,8 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     }
     if (!blackedOut) {
         view3dHud(cs, dl, view, rx, ry, rw, rh);
+    } else {
+        s_view3dStockShown = false;
     }
     view3dHint(dl, rx, ry, rw, rh, clear);
     view3dCameraNotice(dl, &keys, noteX, noteY);
