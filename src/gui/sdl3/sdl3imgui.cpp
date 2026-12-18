@@ -4951,7 +4951,7 @@ static bool view3dWheelZooms(const keyItems *keys) {
    is pointing at. The keys are read every frame, so a press made while a
    text box had the keyboard is not kept. How many rungs nearer the camera
    is asked to go, further for a negative count. */
-static int view3dZoomInput(ClientSim *cs, const keyItems *keys, bool onMap,
+static int view3dZoomInput(ClientSim *cs, const keyItems *keys, bool wheelOn,
                            bool keysFree) {
     ImGuiIO &io = ImGui::GetIO();
     int zoomSteps = 0;
@@ -4963,7 +4963,7 @@ static int view3dZoomInput(ClientSim *cs, const keyItems *keys, bool onMap,
     if (wheel == 0.0f && (SDL_GetModState() & SDL_KMOD_SHIFT) != 0) {
         wheel = io.MouseWheelH;
     }
-    if (onMap && wheel != 0.0f && !pingOverlayIsMenuOpen()) {
+    if (wheelOn && wheel != 0.0f && !pingOverlayIsMenuOpen()) {
         int steps = (wheel > 0.0f) ? 1 : -1;
         if (view3dWheelZooms(keys)) {
             zoomSteps += steps;
@@ -5323,10 +5323,10 @@ static void view3dPanInput(ClientSim *cs, Scene3dView *view,
     s_view3dCam.panAhead  += wx * sy - wz * cy;
 }
 
-static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
-                        float rh, float insetLeft, float insetTop,
-                        float insetSize, const float clear[4], float noteX,
-                        float noteY) {
+static void view3dInput(ClientSim *cs, bool onMap, bool wheelOn, float rx,
+                        float ry, float rw, float rh, float insetLeft,
+                        float insetTop, float insetSize, const float clear[4],
+                        float noteX, float noteY) {
     ImGuiIO &io = ImGui::GetIO();
     Scene3dView *view = sdl3DrawScene3dView();
     Uint64 now = SDL_GetTicks();
@@ -5341,7 +5341,8 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         pingOverlaySetScene3dSurface(rx, ry, rw, rh, false, view, clear);
         view3dLatchForget();
         sdl3DrawSetScene3dHoverSquare(-1, -1);
-        (void)onMap; (void)insetLeft; (void)insetTop; (void)insetSize;
+        (void)onMap; (void)wheelOn; (void)insetLeft; (void)insetTop;
+        (void)insetSize;
         (void)noteX; (void)noteY; (void)now;
         return;
     }
@@ -5354,6 +5355,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         if (view3dInsetInput(rx, ry, insetLeft, insetTop, insetSize, rw,
                              rh)) {
             onMap = false;
+            wheelOn = false;
         }
         s_view3dInsetPx = (int)insetSize;
     }
@@ -5368,7 +5370,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     float slide = 0.0f, zoom = 1.0f;
     view3dSlideZoomHands(&slide, &zoom);
     const float slideWas = slide, zoomWas = zoom;
-    int zoomSteps = view3dZoomInput(cs, &keys, onMap, keysFree);
+    int zoomSteps = view3dZoomInput(cs, &keys, wheelOn, keysFree);
     bool slideUp = false, slideDown = false;
     view3dSlidePresses(&keys, keysFree, &slideUp, &slideDown);
     /* Kept to the classic view's squares the camera is the window's: the
@@ -8251,8 +8253,12 @@ static void renderOverviewInWindow(ClientSim *cs) {
                just past the build strip, level with its top. */
             float noteX = haveHud ? rx + hud.buildX + hud.buildW + 8.0f : rx;
             float noteY = haveHud ? ry + hud.buildY : ry;
-            view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, insetLeft,
-                        insetTop, insetSize, clear, noteX, noteY);
+            /* The HUD panels keep the pointer's clicks from the scene but
+               not the wheel: nothing on them scrolls or zooms, so over them
+               the wheel still moves the gunsight or the camera. Only the
+               corner map takes it for itself. */
+            view3dInput(cs, hovered && !overHud, hovered, rx, ry, rw, rh,
+                        insetLeft, insetTop, insetSize, clear, noteX, noteY);
             ImGui::End();
             return;
         }
