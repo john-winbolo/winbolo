@@ -995,6 +995,7 @@ int run_bot_host_child_lost_holds_seats(void);
 int run_bot_host_child_given_up_runs_in_process(void);
 int run_bot_host_held_seat_brakes(void);
 int run_bot_host_held_seat_brain_change(void);
+int run_bot_host_held_seat_live_limit(void);
 int run_bot_host_server_stop_takes_bots_back(void);
 int run_bot_host_hosted_game_takes_player_hosts(void);
 int run_bot_host_hosted_game_sends_player_ticket(void);

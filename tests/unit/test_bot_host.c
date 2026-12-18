@@ -1561,3 +1561,68 @@ int run_bot_host_held_seat_brain_change(void) {
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }
+
+/* Recovery offers a waiting bot to a Bot Host only as the spread would: not
+ * past the host's live limit (here 2 of the 8 slots it offers), and not
+ * while its free CPU check keeps it closed. Once it is open with room, the
+ * waiting bot goes. */
+int run_bot_host_held_seat_live_limit(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    BotHostConn *hc;
+    int i;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    bh_child_host(1, 8, false);
+    hc = &udpServer.botHosts[1];
+    hc->limHave = true;
+    hc->limStart = 2;
+    hc->limReserve = BOT_HOST_LIMIT_NONE;
+    for (i = 3; i <= 4; i++) {
+        (void)botManagerSetRemote(f.sim, (BYTE)i);
+        udpServer.botSeats[i].state = BOT_SEAT_REMOTE;
+        udpServer.botSeats[i].host = 1;
+    }
+    bh_child_steps(f.sim, 3);
+    if (udpServer.botSeats[1].state != BOT_SEAT_LOCAL ||
+        udpServer.botSeats[2].state != BOT_SEAT_LOCAL) {
+        fail = "a waiting bot was offered to a Bot Host at its live limit";
+    }
+    /* Spare slots, but its free CPU check keeps it closed: a fresh free
+     * CPU reading and no reading with its bot yet. */
+    if (fail == NULL) {
+        hc->limHave = false;
+        hc->slots = 4;
+        f.sim->botMgr.bots[4].remote = false;
+        udpServer.botSeats[4].state = BOT_SEAT_LOCAL;
+        udpServer.botSeats[4].host = -1;
+        udpServer.botSeats[4].noReturn = true;
+        for (i = 0; i < 3; i++) {
+            hc->cpuFree = 50;
+            hc->cpuFreeTick = udpServer.tickCount + 1;
+            bh_child_steps(f.sim, 1);
+        }
+        if (udpServer.botSeats[1].state != BOT_SEAT_LOCAL ||
+            udpServer.botSeats[2].state != BOT_SEAT_LOCAL) {
+            fail = "a waiting bot was offered to a Bot Host its free CPU "
+                   "check keeps closed";
+        }
+    }
+    /* Open with room: a waiting bot goes. */
+    if (fail == NULL) {
+        hc->cpuFree = 0xFF;
+        bh_child_steps(f.sim, 3);
+        if (udpServer.botSeats[1].state != BOT_SEAT_PENDING ||
+            udpServer.botSeats[1].host != 1) {
+            fail = "a waiting bot was not offered to an open Bot Host with "
+                   "room";
+        }
+    }
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}

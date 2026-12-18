@@ -6379,8 +6379,12 @@ static void botHostOverStep(ServerSim *sim, const BotHostPlaceHost *raw,
  * Host with a free slot that may run it: the server's own child first,
  * then the others in order. True when one was offered. Such a seat has no
  * brain on the server, so it is not part of the spread, which weighs
- * where brains run best. */
-static bool botHostPlaceHeld(ServerSim *sim) {
+ * where brains run best. hosts: the table the spread uses. A host other
+ * than the child needs its row open (it holds the brain files, and its
+ * free CPU check lets it take a bot) and a bot fewer than its live limit,
+ * as for any other placement; the child takes its bots back up to the
+ * slots it offers, without waiting for its limit to go up. */
+static bool botHostPlaceHeld(ServerSim *sim, const BotHostPlaceHost *hosts) {
     int s, pass, h;
     for (s = 0; s < MAX_TANKS; s++) {
         if (!botManagerIsWaitingHost(sim, (BYTE)s)) continue;
@@ -6391,7 +6395,12 @@ static bool botHostPlaceHeld(ServerSim *sim) {
                 if (!hc->connected) continue;
                 if ((pass == 0) != hc->localChild) continue;
                 if (!botHostTakesBots(sim, h)) continue;
-                if (botHostUsedSlots(h) >= botHostEffSlots(h)) continue;
+                if (hc->localChild) {
+                    if (botHostUsedSlots(h) >= botHostEffSlots(h)) continue;
+                } else if (!hosts[h + 1].open ||
+                           hosts[h + 1].bots >= hosts[h + 1].slots) {
+                    continue;
+                }
                 if (!botSeatHostMayRun(sim, s, h)) continue;
                 if (botSeatOffer(sim, s, h, "it waits for a Bot Host")) {
                     return true;
@@ -6620,7 +6629,7 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
     }
     /* Seats held after the server's child was lost go before any spread
      * move, paused or not, -bothost-nomove or not: they have no brain. */
-    if (botHostPlaceHeld(sim)) {
+    if (botHostPlaceHeld(sim, hosts)) {
         botHostPlace.lastMoveTick = udpServer.tickCount;
         return;
     }
