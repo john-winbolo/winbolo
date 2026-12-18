@@ -250,6 +250,47 @@ do
   check("  reached, calm: here_safe", m3 == mx and y3 == my and why3 == "here_safe", why3)
 end
 
+print("h. DEFEND_STAY_ASHORE: afloat, our boat square is no stay spot (allbot1218 seeded_repair)")
+check("HELM DEFEND_STAY_ASHORE = true", C.DEFEND_STAY_ASHORE == true)
+check("mast DEFEND_STAY_ASHORE = false", C.PRESETS.mast.DEFEND_STAY_ASHORE == false)
+check("keel DEFEND_STAY_ASHORE = false", C.PRESETS.keel.DEFEND_STAY_ASHORE == false)
+do
+  local seen = {}
+  for _, n in ipairs(require("pool_render").C_NAMES) do seen[n] = true end
+  check("C_NAMES has DEFEND_STAY_ASHORE", seen.DEFEND_STAY_ASHORE)
+end
+do
+  -- seeded_repair_A: tank in its boat on the deep-sea spawn (128,126), our
+  -- pill (127,126) one square west, no enemy pill. Sea at (128,126) only.
+  local old_tt = U.ttype
+  U.ttype = function(mx, my)
+    if mx == 128 and my == 126 then return C.T_DEEPSEA end
+    return old_tt(mx, my)
+  end
+  local w = { pills = { [0] = { owner = "friendly", mx = 127, my = 126, health = 14 } } }
+  local inf = info(128, 126)
+  inf.inboat = true
+  local goal = { kind = "defend_pill", target_id = 0 }
+  local mx, my, why = G.defend_stay_spot({}, w, inf, goal, w.pills[0], 100)
+  check("afloat: spot is not our boat square", mx ~= nil and not (mx == 128 and my == 126),
+        tostring(mx) .. "," .. tostring(my))
+  check("  why here_afloat", why == "here_afloat", why)
+  check("  spot is land", mx and U.ttype(mx, my) == C.T_GRASS)
+  check("  spot is next to us", mx and U.edist(mx, my, 128, 126) <= 1.5)
+  -- Ashore on that square: here_safe again.
+  local inf2 = info(mx or 0, my or 0)
+  local goal2 = { kind = "defend_pill", target_id = 0 }
+  local m2, y2, why2 = G.defend_stay_spot({}, w, inf2, goal2, w.pills[0], 101)
+  check("  ashore: here_safe on that square", m2 == mx and y2 == my and why2 == "here_safe", why2)
+  -- Knob off: the old rule, our boat square.
+  C.DEFEND_STAY_ASHORE = false
+  local goal3 = { kind = "defend_pill", target_id = 0 }
+  local m3, y3, why3 = G.defend_stay_spot({}, w, inf, goal3, w.pills[0], 102)
+  check("knob off: our boat square, here_safe", m3 == 128 and y3 == 126 and why3 == "here_safe", why3)
+  C.DEFEND_STAY_ASHORE = true
+  U.ttype = old_tt
+end
+
 print("f. a dead or carried enemy pill does not count")
 do
   local goal = { kind = "defend_pill", target_id = 13 }

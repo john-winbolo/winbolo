@@ -8131,6 +8131,17 @@ M.DEFEND_STAY_SPOT = true
 -- stationary, so no stuck count, STUCK_BLOCK, blacklist, goal clear or
 -- escape.  Off the spot, the stuck check is unchanged.  KEEL / MAST: false.
 M.STUCK_IGNORE_DEFEND_STAY = true
+-- DEFEND_STAY_ASHORE (2026-12-18, HELM; allbot1218 seeded_repair_A/A2/B/B2).
+-- With DEFEND_STAY_SPOT the stay spot was our own square whenever it was
+-- out of enemy pill range (here_safe), even in a boat on deep sea. The
+-- builder cannot leave a boat, so the defender never repaired or built for
+-- the pill; every start square is deep sea, so a bot that spawned within
+-- DEFEND_ARRIVE_RADIUS of its own pill sat in its boat all game (before
+-- STUCK_IGNORE_DEFEND_STAY the stuck check pushed it ashore by chance).
+-- On: while afloat, our own square is never the stay spot; the nearest
+-- standable (land) square in the radius is (log why=here_afloat).
+-- goals.lua M.defend_stay_spot.  KEEL / MAST: false.
+M.DEFEND_STAY_ASHORE = true
 -- DEFEND_DEAD_PILL (Andrew, 2026-12-14, HELM; hvm9 g18: our pill #14 died
 -- at t=10105 four tiles from bot1, enemy p3 picked it up at t=11002 with no
 -- answer). defend_pill may target our own team's DEAD pill (health 0, on the
@@ -13047,6 +13058,8 @@ M.PRESETS = {
     DEFEND_STAY_SPOT               = false,
     --   2026-12-14: a defend tank on its stay spot is not stuck. KEEL: off.
     STUCK_IGNORE_DEFEND_STAY       = false,
+    --   2026-12-18: a defend stay spot is never our boat square. KEEL: off.
+    DEFEND_STAY_ASHORE             = false,
     --   2026-11-18: alarm defend heats D or a neighbour pill. KEEL: no heat.
     --   (DEFEND_HEAT_NEAR_ENEMY_* need no entry: unread with this off.)
     DEFEND_ALARM_HEAT             = false,
@@ -14859,6 +14872,7 @@ M.PRESETS.mast = {
   DEFEND_ALARM_THREAT_TILES         = 0,      -- 2026-12-10: 2.2.1 had no threat hold on an arrived alarm
   DEFEND_STAY_SPOT                  = false,  -- 2026-12-10: 2.2.1 drove to the pill square
   STUCK_IGNORE_DEFEND_STAY          = false,  -- 2026-12-14: 2.2.1 counted a defend hold as stuck
+  DEFEND_STAY_ASHORE                = false,  -- unused: DEFEND_STAY_SPOT off
   DEFEND_STAY_ROAM_RADIUS           = 12,     -- unused: DEFEND_STAY_SPOT off
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles

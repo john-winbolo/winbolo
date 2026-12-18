@@ -11140,8 +11140,17 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
     goal._stay = nil
   end
 
+  -- C.DEFEND_STAY_ASHORE (2026-12-18, HELM): our own square is no stay spot
+  -- while we sit in a boat. The builder cannot leave a boat
+  -- (builder_pool.lua "afloat"), so a defender parked afloat can never
+  -- repair or build for the pill it defends. Every start square is deep
+  -- sea, so a bot that spawns within R of its own pill parked there for
+  -- good (seeded_repair_A/A2/B/B2, allbot1218: here_safe on the spawn
+  -- square all game). Afloat, the pick below takes the nearest standable
+  -- (land) square instead. KEEL / MAST: false.
   local here_red, here_id = false, nil
-  if from ~= "out" then
+  local afloat = C.DEFEND_STAY_ASHORE and info.inboat and true or false
+  if from ~= "out" and not afloat then
     here_red, here_id = M.tc_in_pill_range(world, tmx, tmy)
     if not here_red then
       goal._stay, goal._stay_none = nil, nil
@@ -11171,7 +11180,9 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
     if a.my ~= b.my then return a.my < b.my end
     return a.mx < b.mx
   end)
-  local why = (from ~= "out") and string.format("here_in_range(#%s)", tostring(here_id))
+  local why = (from ~= "out")
+              and (afloat and "here_afloat"
+                   or string.format("here_in_range(#%s)", tostring(here_id)))
               or "outside_radius"
   local c = pick(cands, why, R)
   if c then return c.mx, c.my, why, from end
