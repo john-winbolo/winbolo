@@ -335,14 +335,16 @@ static bool hostWithheld(void) {
            (SDL_GetAtomicInt(&embedMaxPlus1) == 1 || hostStopped());
 }
 
-/* One line on stderr, and in the log file for the Bot Host inside a
- * client, which has no console of its own. */
-#define HOST_EVENT(...)                                                    \
-    do {                                                                   \
-        fprintf(stderr, __VA_ARGS__);                                      \
-        fputc('\n', stderr);                                               \
-        if (HOST_EMBED) WB_LOG_INFO(WB_LOG_CAT_NET, __VA_ARGS__);          \
-    } while (0)
+/* One line on stderr and in the log file (wb_log_console). The Bot Host
+ * inside a client has no console of its own, so for it the file is where
+ * the line is read. Connection, pool and seat lines are NET; brain files
+ * and brain loading are LUA. */
+#define HOST_EVENT(...)  WB_CONSOLE_INFO(WB_LOG_CAT_NET, __VA_ARGS__)
+#define HOST_WARN(...)   WB_CONSOLE_WARN(WB_LOG_CAT_NET, __VA_ARGS__)
+#define HOST_ERROR(...)  WB_CONSOLE_ERROR(WB_LOG_CAT_NET, __VA_ARGS__)
+#define BRAIN_EVENT(...) WB_CONSOLE_INFO(WB_LOG_CAT_LUA, __VA_ARGS__)
+#define BRAIN_WARN(...)  WB_CONSOLE_WARN(WB_LOG_CAT_LUA, __VA_ARGS__)
+#define BRAIN_ERROR(...) WB_CONSOLE_ERROR(WB_LOG_CAT_LUA, __VA_ARGS__)
 
 #ifndef WINBOLO_BOTHOST_EMBED
 static void signalHandler(int sig) {
@@ -351,8 +353,8 @@ static void signalHandler(int sig) {
 }
 
 static void hostMessageHandler(const char *message, const char *title) {
-    fprintf(stderr, "[bothost] [%s] %s\n", title ? title : "WinBolo",
-            message ? message : "");
+    HOST_WARN("[bothost] [%s] %s", title ? title : "WinBolo",
+              message ? message : "");
 }
 #endif
 
@@ -846,8 +848,8 @@ static bool svResolve(HostServer *sv) {
                           &sv->addr) != 0) {
         if (!sv->resolveLogged) {
             sv->resolveLogged = true;
-            fprintf(stderr, "[bothost] cannot resolve server \"%s\"; "
-                            "trying again later\n", sv->host);
+            HOST_WARN("[bothost] cannot resolve server \"%s\"; "
+                      "trying again later", sv->host);
         }
         sv->resolved = false;
         return false;
@@ -929,7 +931,7 @@ static void ctlStartJoin(HostServer *sv) {
     if (!sv->resolved && !svResolve(sv)) return;
     sv->sock = createUdpSocket(false, &sv->sockFamily);
     if (sv->sock == INVALID_SOCKET) {
-        fprintf(stderr, "[bothost] cannot open a UDP socket\n");
+        HOST_WARN("[bothost] cannot open a UDP socket");
         return;
     }
     sv->state = CTL_JOINING;
@@ -1026,8 +1028,8 @@ static void ctlSendEvent(HostServer *sv, const ControlEvent *evt) {
     msg[0] = (uint8_t)evt->type;
     packU16(msg + 1, (uint16_t)bodyLen);
     if (!channelSend(&sv->mux, CHANNEL_CONTROL, msg, (uint16_t)(3 + bodyLen))) {
-        fprintf(stderr, "[bothost] control channel to %s full; a message is "
-                        "lost\n", sv->label);
+        HOST_WARN("[bothost] control channel to %s full; a message is "
+                  "lost", sv->label);
     }
 }
 
@@ -1203,9 +1205,9 @@ static void syncRetryFile(HostServer *sv, uint32_t id) {
     if (hs->retries >= BOT_HOST_SYNC_MAX_RETRIES) {
         if (hs->retries == BOT_HOST_SYNC_MAX_RETRIES) {
             hs->retries++;   /* the files still on the way are ignored */
-            fprintf(stderr, "[bothost] too many bad brain files from %s; "
-                            "this host waits for its next brain file list\n",
-                    sv->label);
+            BRAIN_WARN("[bothost] too many bad brain files from %s; "
+                       "this host waits for its next brain file list",
+                       sv->label);
         }
         return;
     }
@@ -1268,8 +1270,8 @@ static BrainSession embedSession = { "", -1 };
 static void syncSessionEnd(void) {
     if (!HOST_EMBED || embedSession.dir[0] == '\0') return;
     if (!brainSessionEnd(optCacheDir, &embedSession)) {
-        fprintf(stderr, "[bothost] the brain session folder could not be "
-                        "removed; the next start tries again\n");
+        BRAIN_WARN("[bothost] the brain session folder could not be "
+                   "removed; the next start tries again");
     }
 }
 
@@ -1437,29 +1439,29 @@ static void syncFinishIfDone(HostServer *sv) {
         if (!brainSyncCommitStage(hs->root, &hs->man.brains[b],
                                   serverIndex(sv), hs->man.haveSha, &bad)) {
             if (bad >= 0) {
-                fprintf(stderr, "[bothost] brain file \"%s/%s\" is missing or "
-                                "wrong after the move into place%s\n",
-                        hs->man.brains[b].name,
-                        hs->man.brains[b].files[bad].path,
-                        hs->retries < BOT_HOST_SYNC_MAX_RETRIES
-                            ? "; it is asked for again" : "");
+                BRAIN_WARN("[bothost] brain file \"%s/%s\" is missing or "
+                           "wrong after the move into place%s",
+                           hs->man.brains[b].name,
+                           hs->man.brains[b].files[bad].path,
+                           hs->retries < BOT_HOST_SYNC_MAX_RETRIES
+                               ? "; it is asked for again" : "");
                 hs->staged[b] = false;
                 if (syncAskAgain(sv, b, bad)) {
                     syncSendProgress(sv);
                     return;
                 }
-                fprintf(stderr, "[bothost] the files of brain \"%s\" are not "
-                                "all in place after %d files were asked for "
-                                "again; this host waits for its next brain "
-                                "file list (sent again when it connects "
-                                "again)\n", hs->man.brains[b].name,
-                        BOT_HOST_SYNC_MAX_RETRIES);
+                BRAIN_WARN("[bothost] the files of brain \"%s\" are not "
+                           "all in place after %d files were asked for "
+                           "again; this host waits for its next brain "
+                           "file list (sent again when it connects "
+                           "again)", hs->man.brains[b].name,
+                           BOT_HOST_SYNC_MAX_RETRIES);
                 return;
             }
-            fprintf(stderr, "[bothost] the files of brain \"%s\" could not be "
-                            "moved into place; this host waits for its next "
-                            "brain file list (sent again when it connects "
-                            "again)\n", hs->man.brains[b].name);
+            BRAIN_WARN("[bothost] the files of brain \"%s\" could not be "
+                       "moved into place; this host waits for its next "
+                       "brain file list (sent again when it connects "
+                       "again)", hs->man.brains[b].name);
             return;
         }
         hs->staged[b] = false;
@@ -1467,19 +1469,20 @@ static void syncFinishIfDone(HostServer *sv) {
     hs->ready = true;
     cacheListDirty = true;
     if (hs->packMode) {
-        fprintf(stderr, "[bothost] brain files from %s ready (generation %u): "
-                        "%u bytes of files, %u bytes on the wire, %d from "
-                        "the install, %d from the cache, %d received, in %u "
-                        "ms\n",
-                sv->label, (unsigned)hs->gen, (unsigned)hs->done,
-                (unsigned)hs->packWire, hs->fromInstall, hs->fromCache,
-                hs->needCount, (unsigned)(nowMs() - hs->syncStartMs));
+        BRAIN_EVENT("[bothost] brain files from %s ready (generation %u): "
+                    "%u bytes of files, %u bytes on the wire, %d from "
+                    "the install, %d from the cache, %d received, in %u "
+                    "ms",
+                    sv->label, (unsigned)hs->gen, (unsigned)hs->done,
+                    (unsigned)hs->packWire, hs->fromInstall, hs->fromCache,
+                    hs->needCount, (unsigned)(nowMs() - hs->syncStartMs));
     } else {
-        fprintf(stderr, "[bothost] brain files from %s ready (generation %u): "
-                        "%u bytes downloaded (%u bytes on the wire) in %u "
-                        "ms\n",
-                sv->label, (unsigned)hs->gen, (unsigned)hs->done,
-                (unsigned)hs->packWire, (unsigned)(nowMs() - hs->syncStartMs));
+        BRAIN_EVENT("[bothost] brain files from %s ready (generation %u): "
+                    "%u bytes downloaded (%u bytes on the wire) in %u "
+                    "ms",
+                    sv->label, (unsigned)hs->gen, (unsigned)hs->done,
+                    (unsigned)hs->packWire,
+                    (unsigned)(nowMs() - hs->syncStartMs));
     }
     syncCapacityIfOwed(sv);
     syncSendProgress(sv);
@@ -1532,8 +1535,8 @@ static void syncProcessManifest(HostServer *sv, BrainSyncManifest m,
     memset(hs->staged, 0, sizeof(hs->staged));
     memset(&plan, 0, sizeof(plan));
     if (!syncRootFor(hs->root, sizeof(hs->root))) {
-        fprintf(stderr, "[bothost] cannot make a brain session folder under "
-                        "\"%s\"\n", optCacheDir);
+        BRAIN_WARN("[bothost] cannot make a brain session folder under "
+                   "\"%s\"", optCacheDir);
         return;
     }
     if (hs->packMode) {
@@ -1543,14 +1546,14 @@ static void syncProcessManifest(HostServer *sv, BrainSyncManifest m,
                                                             : NULL,
                                  serverIndex(sv), syncLiveStageTags(sv),
                                  &plan)) {
-            fprintf(stderr, "[bothost] cannot check the brain cache at "
-                            "\"%s\"\n", hs->root);
+            BRAIN_WARN("[bothost] cannot check the brain cache at "
+                       "\"%s\"", hs->root);
             free(plan.need);
             return;
         }
     } else if (!brainSyncPlanCache(&hs->man, hs->root, &plan)) {
-        fprintf(stderr, "[bothost] cannot check the brain cache at \"%s\"\n",
-                hs->root);
+        BRAIN_WARN("[bothost] cannot check the brain cache at \"%s\"",
+                   hs->root);
         free(plan.need);
         return;
     }
@@ -1560,13 +1563,13 @@ static void syncProcessManifest(HostServer *sv, BrainSyncManifest m,
     /* No file of this list is written yet (syncOnChunk and syncPackFile
      * mark each one they write). */
     memset(hs->packGot, 0, sizeof(hs->packGot));
-    fprintf(stderr, "[bothost] brain file list from %s, generation %u (%s): "
-                    "%d brains; %d files held, %d copied from another "
-                    "version, %d from the install, %d to download (%u "
-                    "bytes)\n",
-            sv->label, (unsigned)gen, hs->packMode ? "packed" : "one by one",
-            hs->man.brainCount, plan.haveCount, plan.copyCount,
-            plan.installCount, plan.needCount, (unsigned)plan.needBytes);
+    BRAIN_EVENT("[bothost] brain file list from %s, generation %u (%s): "
+                "%d brains; %d files held, %d copied from another "
+                "version, %d from the install, %d to download (%u "
+                "bytes)",
+                sv->label, (unsigned)gen,
+                hs->packMode ? "packed" : "one by one", hs->man.brainCount, plan.haveCount, plan.copyCount,
+                plan.installCount, plan.needCount, (unsigned)plan.needBytes);
     if (hs->packMode) {
         hs->fromInstall = plan.installCount;
         hs->fromCache = plan.haveCount + plan.copyCount;
@@ -1616,8 +1619,8 @@ static void syncProcessManifest(HostServer *sv, BrainSyncManifest m,
     for (b = 0; b < hs->man.brainCount; b++) {
         char hex[17];
         brainSyncVersionHex(hs->man.brains[b].version, hex);
-        fprintf(stderr, "[bothost]   brain \"%s\" version %s\n",
-                hs->man.brains[b].name, hex);
+        BRAIN_EVENT("[bothost]   brain \"%s\" version %s",
+                    hs->man.brains[b].name, hex);
     }
     if (plan.copyCount > 0) cacheListDirty = true;
     syncSendProgress(sv);
@@ -1824,9 +1827,9 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
         /* Without this line "not the same as this install" below reads as
          * a changed file, when no folder was looked at. */
         const char *base = SDL_GetBasePath();
-        fprintf(stderr, "[bothost] no Brains folder found from \"%s\": this "
-                        "host has no install to run brains from\n",
-                base != NULL ? base : "(no base path)");
+        BRAIN_WARN("[bothost] no Brains folder found from \"%s\": this "
+                   "host has no install to run brains from",
+                   base != NULL ? base : "(no base path)");
     }
     for (b = 0; b < hs->man.brainCount; b++) {
         const BrainSyncBrain *br = &hs->man.brains[b];
@@ -1850,9 +1853,10 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
         evt.u.botHostPackReq.fromInstall =
             hs->inPlace[b] ? (uint16_t)br->fileCount : 0;
         ctlSendEvent(sv, &evt);
-        fprintf(stderr, "[bothost]   brain \"%s\": %s\n", br->name,
-                hs->inPlace[b] ? "the same as this install; it runs from there"
-                               : "not the same as this install");
+        BRAIN_EVENT("[bothost]   brain \"%s\": %s", br->name,
+                    hs->inPlace[b]
+                        ? "the same as this install; it runs from there"
+                        : "not the same as this install");
     }
     HOST_EVENT("[bothost] Bot Host \"%s\": official brains only; %d of the "
                "%d brains of %s (generation %u) are the same as this install; "
@@ -1945,8 +1949,8 @@ static void syncOnManifest(HostServer *sv, const uint8_t *buf, uint32_t len,
         hs->manTakenMs = nowMs();
     }
     if (!brainSyncManifestDecode(buf, len, &m)) {
-        fprintf(stderr, "[bothost] the brain file list from %s is damaged; "
-                        "ignored\n", sv->label);
+        BRAIN_WARN("[bothost] the brain file list from %s is damaged; "
+                   "ignored", sv->label);
         return;
     }
     if (HOST_EMBED && buf != hs->lastBuf) {
@@ -2134,8 +2138,8 @@ static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
     n = brainSyncChunkUnpack(buf, h->totalSize, hs->fileBuf + off,
                              f->size - off);
     if (n < 0 || (n == 0 && f->size != 0)) {
-        fprintf(stderr, "[bothost] a piece of \"%s/%s\" is damaged\n",
-                br->name, f->path);
+        BRAIN_WARN("[bothost] a piece of \"%s/%s\" is damaged",
+                   br->name, f->path);
         syncRetryFile(sv, id);
         return;
     }
@@ -2155,8 +2159,8 @@ static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
             (size_t)SDL_snprintf(path, sizeof(path), "%s/%s", stage, f->path)
                 >= sizeof(path) ||
             !brainSyncWriteFile(path, hs->fileBuf, f->size)) {
-            fprintf(stderr, "[bothost] brain file \"%s/%s\" failed its check "
-                            "or could not be written\n", br->name, f->path);
+            BRAIN_WARN("[bothost] brain file \"%s/%s\" failed its check "
+                       "or could not be written", br->name, f->path);
             syncRetryFile(sv, id);
             return;
         }
@@ -2165,8 +2169,8 @@ static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
         !brainSyncCacheFile(path, sizeof(path), hs->root, br->name,
                             br->version, f->path) ||
         !brainSyncWriteFile(path, hs->fileBuf, f->size)) {
-        fprintf(stderr, "[bothost] brain file \"%s/%s\" failed its check or "
-                        "could not be written\n", br->name, f->path);
+        BRAIN_WARN("[bothost] brain file \"%s/%s\" failed its check or "
+                   "could not be written", br->name, f->path);
         syncRetryFile(sv, id);
         return;
     }
@@ -2196,9 +2200,9 @@ static bool syncPackFile(void *ctx, int file, const uint8_t *data,
     if (file < 0 || file >= br->fileCount) return false;
     f = &br->files[file];
     if (!brainSyncDataIs(f, data, size)) {
-        fprintf(stderr, "[bothost] brain file \"%s/%s\" from %s failed its "
-                        "check; it is asked for again\n", br->name, f->path,
-                pc->sv->label);
+        BRAIN_WARN("[bothost] brain file \"%s/%s\" from %s failed its "
+                   "check; it is asked for again", br->name, f->path,
+                   pc->sv->label);
         return false;
     }
     if (!brainSyncStageDir(stage, sizeof(stage), hs->root, br->name,
@@ -2206,8 +2210,8 @@ static bool syncPackFile(void *ctx, int file, const uint8_t *data,
         (size_t)SDL_snprintf(path, sizeof(path), "%s/%s", stage, f->path)
             >= sizeof(path) ||
         !brainSyncWriteFile(path, data, size)) {
-        fprintf(stderr, "[bothost] brain file \"%s/%s\" could not be "
-                        "written\n", br->name, f->path);
+        BRAIN_WARN("[bothost] brain file \"%s/%s\" could not be "
+                   "written", br->name, f->path);
         return false;
     }
     brainPackBitSet(hs->packGot[pc->brain], file);
@@ -2243,9 +2247,9 @@ static void syncPackFallback(HostServer *sv) {
     hs->gotCount = got;
     hs->nextReq = got;
     if (got < hs->needCount) {
-        fprintf(stderr, "[bothost] %d brain files from %s did not come in the "
-                        "packed stream; they are asked for one at a time\n",
-                hs->needCount - got, sv->label);
+        BRAIN_WARN("[bothost] %d brain files from %s did not come in the "
+                   "packed stream; they are asked for one at a time",
+                   hs->needCount - got, sv->label);
         syncRequestMore(sv);
     }
 }
@@ -2286,9 +2290,9 @@ static void syncOnPack(HostServer *sv, const BulkStreamHeader *h,
     }
     if (st != BRAIN_PACK_MORE) {
         if (st == BRAIN_PACK_BAD) {
-            fprintf(stderr, "[bothost] the packed files of brain \"%s\" from "
-                            "%s are damaged\n", hs->man.brains[bi].name,
-                    sv->label);
+            BRAIN_WARN("[bothost] the packed files of brain \"%s\" from "
+                       "%s are damaged", hs->man.brains[bi].name,
+                       sv->label);
         }
         brainPackReaderFree(hs->readers[bi]);
         hs->readers[bi] = NULL;
@@ -2358,14 +2362,21 @@ static void syncDrainBulk(HostServer *sv) {
 /* ------------------------------------------------------------------ */
 
 static void seatPrintCount(void) {
+    /* Built whole, so the log file gets one line. */
+    char line[1024];
+    size_t len;
     int i;
-    fprintf(stderr, "Bot Host \"%s\": %d/%d slots used", optName, poolUsed(),
-            hostCeiling());
+    SDL_snprintf(line, sizeof(line), "Bot Host \"%s\": %d/%d slots used",
+                 optName, poolUsed(), hostCeiling());
     for (i = 0; i < serverCount; i++) {
         int n = poolUsedFor(i);
-        if (n > 0) fprintf(stderr, ", %d for %s", n, servers[i].label);
+        len = strlen(line);
+        if (n > 0 && len < sizeof(line)) {
+            SDL_snprintf(line + len, sizeof(line) - len, ", %d for %s", n,
+                         servers[i].label);
+        }
     }
-    fprintf(stderr, "\n");
+    HOST_EVENT("%s", line);
 }
 
 static HostSeat *seatForCs(ClientSim *cs) {
@@ -2550,9 +2561,9 @@ static void seatBuildBrain(HostSeat *hs) {
                    runName);
         own = true;
     } else if (br == NULL || !syncBrainInitPath(sync, br, path, sizeof(path))) {
-        fprintf(stderr, "[bothost] bot %d: the brain \"%s\" of %s is not in "
-                        "the cache; it goes back to the server\n",
-                (int)hs->seat, hs->brainName, servers[hs->srv].label);
+        BRAIN_WARN("[bothost] bot %d: the brain \"%s\" of %s is not in "
+                   "the cache; it goes back to the server",
+                   (int)hs->seat, hs->brainName, servers[hs->srv].label);
         hs->buildFailed = true;
         return;
     }
@@ -2604,8 +2615,8 @@ static void seatBuildBrain(HostSeat *hs) {
      * meet. The create below takes them on this thread. */
     luaBrainsSetNextStartEngineTick((unsigned int)hs->startTick);
     luaBrainsSetNextInitArg(hs->initArg);
-    fprintf(stderr, "Bot %d: brain init arg '%s'\n", (int)hs->seat,
-            hs->initArg);
+    BRAIN_EVENT("Bot %d: brain init arg '%s'", (int)hs->seat,
+                hs->initArg);
     if (!(HOST_EMBED
               /* A player's computer: never --allow-unsafe-brains. A debug
                * brain on any host only when its owner lets it record. */
@@ -2619,9 +2630,9 @@ static void seatBuildBrain(HostSeat *hs) {
                     (aiType)hs->ai, sync->man.debugMode && recordAllowed,
                     (int)hs->seat, &hs->bot.initTable, false,
                     BOT_HOST_BRAIN_CHUNK_BUDGET_MS, hostBuildStopFlag()))) {
-        fprintf(stderr, "[bothost] bot %d: brain \"%s\" failed to load; it "
-                        "goes back to the server\n", (int)hs->seat,
-                runName);
+        BRAIN_ERROR("[bothost] bot %d: brain \"%s\" failed to load; it "
+                    "goes back to the server", (int)hs->seat,
+                    runName);
         memset(&hs->bot.brain, 0, sizeof(hs->bot.brain));
         hs->buildFailed = true;
         return;
@@ -2656,8 +2667,8 @@ static void onAssign(HostServer *sv, const ControlEvent *evt) {
     }
     if (newPlacement && syncOffersNone(&sv->sync)) {
         /* This host may run none of the server's bots now. */
-        fprintf(stderr, "[bothost] bot %d of %s turned down: this host "
-                        "offers no slot now\n", (int)s, sv->label);
+        HOST_WARN("[bothost] bot %d of %s turned down: this host "
+                  "offers no slot now", (int)s, sv->label);
         if (hs != NULL) seatClear(hs, "this host offers no slot now");
         ctlSendSlots(sv, s, evt->u.botHostAssign.gen);
         return;
@@ -2668,9 +2679,9 @@ static void onAssign(HostServer *sv, const ControlEvent *evt) {
         if (hs == NULL) {
             /* Every slot is taken (another server was first): the seat
              * stays in-process on its server. */
-            fprintf(stderr, "[bothost] bot %d of %s turned down: all %d "
-                            "slots are taken\n", (int)s, sv->label,
-                    capFor(srv));
+            HOST_WARN("[bothost] bot %d of %s turned down: all %d "
+                      "slots are taken", (int)s, sv->label,
+                      capFor(srv));
             ctlSendSlots(sv, s, evt->u.botHostAssign.gen);
             return;
         }
@@ -2700,22 +2711,22 @@ static void onAssign(HostServer *sv, const ControlEvent *evt) {
     scnTableClear(&hs->tableIn);
 
     if (newPlacement) {
-        fprintf(stderr, "[bothost] bot %d \"%s\" of %s assigned (brain "
-                        "\"%s\")\n", (int)s, hs->name, sv->label,
-                hs->brainName);
+        HOST_EVENT("[bothost] bot %d \"%s\" of %s assigned (brain "
+                   "\"%s\")", (int)s, hs->name, sv->label,
+                   hs->brainName);
         if (!seatOpenConnection(hs)) {
-            fprintf(stderr, "[bothost] bot %d: cannot open its connection\n",
-                    (int)s);
+            HOST_ERROR("[bothost] bot %d: cannot open its connection",
+                       (int)s);
             memset(hs, 0, sizeof(*hs));
             seatPrintCount();
         }
     } else if (evt->u.botHostAssign.reload) {
-        fprintf(stderr, "[bothost] bot %d \"%s\": new brain owed (brain "
-                        "\"%s\")\n", (int)s, hs->name, hs->brainName);
+        HOST_EVENT("[bothost] bot %d \"%s\": new brain owed (brain "
+                   "\"%s\")", (int)s, hs->name, hs->brainName);
     } else {
-        fprintf(stderr, "[bothost] bot %d \"%s\": settings kept for the next "
-                        "brain (team %u, init arg '%s')\n", (int)s, hs->name,
-                (unsigned)hs->team, hs->initArg);
+        HOST_EVENT("[bothost] bot %d \"%s\": settings kept for the next "
+                   "brain (team %u, init arg '%s')", (int)s, hs->name,
+                   (unsigned)hs->team, hs->initArg);
     }
 }
 
@@ -2757,9 +2768,9 @@ static void onInitTable(HostServer *sv, const ControlEvent *evt) {
         return;
     }
     hs->bot.initTable = hs->tableIn;
-    fprintf(stderr, "[bothost] bot %d \"%s\": init table with %d entries%s\n",
-            (int)s, hs->name, evt->u.botTableEntry.count,
-            hs->awaitTable ? " (for the next brain)" : "");
+    BRAIN_EVENT("[bothost] bot %d \"%s\": init table with %d entries%s",
+                (int)s, hs->name, evt->u.botTableEntry.count,
+                hs->awaitTable ? " (for the next brain)" : "");
     if (hs->awaitTable) {
         /* The table that goes with an assign: the next brain reads it. */
         hs->awaitTable = false;
@@ -2783,8 +2794,8 @@ static void onHint(HostServer *sv, const ControlEvent *evt) {
     char err[256];
     if (hs == NULL) return;
     if (!tableTake(&hs->hintIn, evt)) return;
-    fprintf(stderr, "[bothost] bot %d \"%s\": hint with %d entries\n", (int)s,
-            hs->name, evt->u.botTableEntry.count);
+    BRAIN_EVENT("[bothost] bot %d \"%s\": hint with %d entries", (int)s,
+                hs->name, evt->u.botTableEntry.count);
     if (!hs->bot.brain.running || hs->bot.brain.L == NULL) return;
     err[0] = '\0';
     if (brainCoreCallScenarioHint(hs->bot.brain.L, &hs->hintIn, err,
@@ -2814,15 +2825,15 @@ static void onMachineSalt(HostServer *sv, const ControlEvent *evt) {
         !botHostMaxRunsHost(SDL_GetAtomicInt(&embedMaxPlus1) - 1)) {
         /* Max bots 0: the host stops on the client's next frame
          * (bothost_embed_service.c); until then it gives no hash. */
-        fprintf(stderr, "[bothost] %s: Max slots 0; no same-computer "
-                        "answer\n", sv->label);
+        HOST_EVENT("[bothost] %s: Max slots 0; no same-computer "
+                   "answer", sv->label);
         return;
     }
     if (!botHostSaltLimitTake(&sv->saltLimit, nowMs())) {
         /* Too many, or too soon after the last: a server gets few hashes
          * of this computer (bot_host_guard.h). */
-        fprintf(stderr, "[bothost] %s: a same-computer salt over the limit "
-                        "for this connection; no answer\n", sv->label);
+        HOST_WARN("[bothost] %s: a same-computer salt over the limit "
+                  "for this connection; no answer", sv->label);
         return;
     }
     memset(&a, 0, sizeof(a));
@@ -2831,9 +2842,9 @@ static void onMachineSalt(HostServer *sv, const ControlEvent *evt) {
            sizeof(a.u.botHostMachineAnswer.salt));
     if (!machineIdAnswerSalt(evt->u.botHostMachineSalt.salt,
                              a.u.botHostMachineAnswer.hash)) {
-        fprintf(stderr, "[bothost] %s: a same-computer salt this program "
-                        "answered before (or no machine id); no answer\n",
-                sv->label);
+        HOST_WARN("[bothost] %s: a same-computer salt this program "
+                  "answered before (or no machine id); no answer",
+                  sv->label);
         return;
     }
     ctlSendEvent(sv, &a);
@@ -2919,7 +2930,7 @@ static void svGoIdle(HostServer *sv) {
 /* The control connection dropped: the server's seats go back to it, which
  * runs them in-process; the host announces again. */
 static void ctlDrop(HostServer *sv, const char *why) {
-    fprintf(stderr, "[bothost] connection to %s ended (%s)\n", sv->label, why);
+    HOST_EVENT("[bothost] connection to %s ended (%s)", sv->label, why);
     clearSeats(serverIndex(sv), "connection to the server ended");
     syncReset(&sv->sync);
     syncSessionEnd();
@@ -3004,10 +3015,10 @@ static void ctlReceive(HostServer *sv) {
                 if (id == STR_REJECT_INCORRECT_PASSWORD && svUsesProof(sv)) {
                     /* A pool server: it may have another key, or have left
                      * the pool. Not for good: tried again after a wait. */
-                    fprintf(stderr, "[bothost] %s refused this host's pool "
-                                    "proof (or takes no Bot Host); it is "
-                                    "tried again in %u minutes\n", sv->label,
-                            (unsigned)(BOT_POOL_REFUSED_WAIT_MS / 60000u));
+                    HOST_WARN("[bothost] %s refused this host's pool "
+                              "proof (or takes no Bot Host); it is "
+                              "tried again in %u minutes", sv->label,
+                              (unsigned)(BOT_POOL_REFUSED_WAIT_MS / 60000u));
                     botPoolSetRefuse(&hostSet, serverIndex(sv),
                                      SDL_GetTicks());
                     sv->poolWait = true;
@@ -3019,9 +3030,9 @@ static void ctlReceive(HostServer *sv) {
                 }
 #endif
                 if (id == STR_REJECT_INCORRECT_PASSWORD) {
-                    fprintf(stderr, "[bothost] %s refused the key (or takes "
-                                    "no Bot Host); it is not tried again\n",
-                            sv->label);
+                    HOST_WARN("[bothost] %s refused the key (or takes "
+                              "no Bot Host); it is not tried again",
+                              sv->label);
                     sv->refused = true;
                     embedRefused = true;
                     ctlCloseSocket(sv);
@@ -3030,8 +3041,8 @@ static void ctlReceive(HostServer *sv) {
                     svPlaceIdle(sv);
                     return;
                 }
-                fprintf(stderr, "[bothost] %s refused the join (reason %u)\n",
-                        sv->label, (unsigned)id);
+                HOST_WARN("[bothost] %s refused the join (reason %u)",
+                          sv->label, (unsigned)id);
                 svGoIdle(sv);
                 return;
             }
@@ -3090,8 +3101,8 @@ static void ctlService(HostServer *sv) {
             break;
         case CTL_JOINING:
             if (t - sv->joinStartMs >= BOT_HOST_JOIN_GIVE_UP_MS) {
-                fprintf(stderr, "[bothost] %s did not answer the join\n",
-                        sv->label);
+                HOST_WARN("[bothost] %s did not answer the join",
+                          sv->label);
                 svGoIdle(sv);
                 break;
             }
@@ -3302,8 +3313,8 @@ static void svInit(HostServer *sv, const char *host, uint16_t port,
  * the place clears it before use. */
 static void hostPoolFreePlace(int i) {
     HostServer *sv = &servers[i];
-    fprintf(stderr, "[bothost] %s left the bot pool; its place is free\n",
-            sv->label);
+    HOST_EVENT("[bothost] %s left the bot pool; its place is free",
+               sv->label);
     clearSeats(i, "the server left the bot pool");
     syncReset(&sv->sync);
     bulkSenderReset(&sv->recBulk);
@@ -3324,9 +3335,9 @@ static void hostPoolApplyList(void) {
         const BotPoolSetEntry *e = &hostSet.e[i];
         if (chg.freed[i]) hostPoolFreePlace(i);
         if (chg.leaving[i]) {
-            fprintf(stderr, "[bothost] %s left the bot pool; this host "
-                            "stays until that server ends the connection\n",
-                    sv->label);
+            HOST_EVENT("[bothost] %s left the bot pool; this host "
+                       "stays until that server ends the connection",
+                       sv->label);
         }
         if (chg.added[i]) {
             char host[32];
@@ -3338,9 +3349,10 @@ static void hostPoolApplyList(void) {
             memcpy(&v4, e->addr, 4);
             boloAddrFromV4(v4, e->port, &sv->addr);
             sv->resolved = true;
-            fprintf(stderr, "[bothost] bot pool server %s added%s\n",
-                    sv->label,
-                    (e->flags & BOT_POOL_ENTRY_WANTS) ? " (wants hosts)" : "");
+            HOST_EVENT("[bothost] bot pool server %s added%s",
+                       sv->label,
+                       (e->flags & BOT_POOL_ENTRY_WANTS) ? " (wants hosts)"
+                                                         : "");
         }
         if (chg.announce[i] && !sv->vacant) {
             /* New in the list, restarted, or it wants hosts now: the
@@ -3356,9 +3368,9 @@ static void hostPoolApplyList(void) {
         }
     }
     if (chg.noRoom > 0) {
-        fprintf(stderr, "[bothost] the bot pool has %d more server%s than "
-                        "this host has places for (%d); not served\n",
-                chg.noRoom, chg.noRoom == 1 ? "" : "s", BOT_HOST_MAX_SERVERS);
+        HOST_WARN("[bothost] the bot pool has %d more server%s than "
+                  "this host has places for (%d); not served",
+                  chg.noRoom, chg.noRoom == 1 ? "" : "s", BOT_HOST_MAX_SERVERS);
     }
 }
 
@@ -3376,25 +3388,26 @@ static void hostPoolOnPacket(const uint8_t *buf, int len,
     ev = botPoolClientOnPacket(&hostPool, buf, (size_t)len, SDL_GetTicks());
     if (ev & BOT_POOL_EV_REGISTERED) {
         hostPoolErrorLogged = 0;
-        fprintf(stderr, "[bothost] registered with the bot pool at %s:%u; it "
-                        "sees this host at %u.%u.%u.%u:%u\n", optPoolHost,
-                (unsigned)optPoolPort, (unsigned)hostPool.seenAddr[0],
-                (unsigned)hostPool.seenAddr[1], (unsigned)hostPool.seenAddr[2],
-                (unsigned)hostPool.seenAddr[3], (unsigned)hostPool.seenPort);
+        HOST_EVENT("[bothost] registered with the bot pool at %s:%u; it "
+                   "sees this host at %u.%u.%u.%u:%u", optPoolHost,
+                   (unsigned)optPoolPort, (unsigned)hostPool.seenAddr[0],
+                   (unsigned)hostPool.seenAddr[1],
+                   (unsigned)hostPool.seenAddr[2],
+                   (unsigned)hostPool.seenAddr[3], (unsigned)hostPool.seenPort);
     }
     if (ev & BOT_POOL_EV_SERVERS) {
-        fprintf(stderr, "[bothost] the bot pool lists %u server%s (list "
-                        "version %u)\n", (unsigned)hostPool.list.count,
-                hostPool.list.count == 1 ? "" : "s",
-                (unsigned)hostPool.list.version);
+        HOST_EVENT("[bothost] the bot pool lists %u server%s (list "
+                   "version %u)", (unsigned)hostPool.list.count,
+                   hostPool.list.count == 1 ? "" : "s",
+                   (unsigned)hostPool.list.version);
         hostPoolApplyList();
     }
     if ((ev & BOT_POOL_EV_ERROR) && hostPoolErrorLogged != hostPool.lastError) {
         hostPoolErrorLogged = hostPool.lastError;
-        fprintf(stderr, "[bothost] the tracker at %s:%u answers with error "
-                        "%u: %s\n", optPoolHost, (unsigned)optPoolPort,
-                (unsigned)hostPool.lastError,
-                botPoolErrorText(hostPool.lastError));
+        HOST_WARN("[bothost] the tracker at %s:%u answers with error "
+                  "%u: %s", optPoolHost, (unsigned)optPoolPort,
+                  (unsigned)hostPool.lastError,
+                  botPoolErrorText(hostPool.lastError));
     }
 }
 
@@ -3491,18 +3504,18 @@ static void hostPoolStart(void) {
                                                   BOT_POOL_MAX_HOST_BRAINS);
     hostPoolResolver = botPoolResolverStart(optPoolHost, optPoolPort);
     if (hostPoolResolver == NULL) {
-        fprintf(stderr, "[bothost] cannot start the lookup of %s; this host "
-                        "does not register with the bot pool\n", optPoolHost);
+        HOST_WARN("[bothost] cannot start the lookup of %s; this host "
+                  "does not register with the bot pool", optPoolHost);
         return;
     }
-    fprintf(stderr, "[bothost] bot pool at %s:%u (key id %u%s%s); brains for "
-                    "its servers: %s\n", optPoolHost, (unsigned)optPoolPort,
-            (unsigned)optPoolKeyId, optPoolRegion[0] != '\0' ? ", region " : "",
-            optPoolRegion,
-            optPoolOfficial ? "only this host's own install (--pool-code "
-                              "official)"
-                            : "what each server's -bothost-code allows "
-                              "(--pool-code custom)");
+    HOST_EVENT("[bothost] bot pool at %s:%u (key id %u%s%s); brains for "
+               "its servers: %s", optPoolHost, (unsigned)optPoolPort,
+               (unsigned)optPoolKeyId,
+               optPoolRegion[0] != '\0' ? ", region " : "", optPoolRegion,
+               optPoolOfficial ? "only this host's own install (--pool-code "
+                                 "official)"
+                               : "what each server's -bothost-code allows "
+                                 "(--pool-code custom)");
 }
 
 /* Each loop, before anything is received: the places owed back, the
@@ -3524,8 +3537,8 @@ static void hostPoolService(void) {
         if (sv->poolWait && !botPoolSetRefused(&hostSet, i, now)) {
             sv->poolWait = false;
             if (!sv->vacant && sv->state == CTL_IDLE) {
-                fprintf(stderr, "[bothost] %s: the wait after its refusal is "
-                                "over; announcing again\n", sv->label);
+                HOST_EVENT("[bothost] %s: the wait after its refusal is "
+                           "over; announcing again", sv->label);
                 sv->announceDue = true;
                 sv->announceAtMs = t;
             }
@@ -3535,17 +3548,17 @@ static void hostPoolService(void) {
     if (botPoolResolverGet(hostPoolResolver, &a, &failed) &&
         (!hostPoolHaveAddr || !boloAddrEqual(&a, &hostPoolAddr))) {
         if (hostPoolHaveAddr) {
-            fprintf(stderr, "[bothost] %s has another address now; "
-                            "registering there\n", optPoolHost);
+            HOST_EVENT("[bothost] %s has another address now; "
+                       "registering there", optPoolHost);
             botPoolClientTrackerMoved(&hostPool, now);
         }
         hostPoolAddr = a;
         hostPoolHaveAddr = true;
     }
     if (failed && !hostPoolFailLogged) {
-        fprintf(stderr, "[bothost] cannot resolve %s to an IPv4 address%s\n",
-                optPoolHost, hostPoolHaveAddr ? "; the last address is kept"
-                                              : "; trying again");
+        HOST_WARN("[bothost] cannot resolve %s to an IPv4 address%s",
+                  optPoolHost, hostPoolHaveAddr ? "; the last address is kept"
+                                                : "; trying again");
     }
     hostPoolFailLogged = failed;
     if (!hostPoolHaveAddr) return;
@@ -3575,8 +3588,8 @@ static void hostPoolService(void) {
     }
     silent = botPoolClientSilent(&hostPool);
     if (silent != 0) {
-        fprintf(stderr, "[bothost] the tracker at %s:%u %s\n", optPoolHost,
-                (unsigned)optPoolPort, botPoolSilentText(silent));
+        HOST_WARN("[bothost] the tracker at %s:%u %s", optPoolHost,
+                  (unsigned)optPoolPort, botPoolSilentText(silent));
     }
 }
 
@@ -3588,7 +3601,7 @@ static void hostPoolStop(void) {
     n = botPoolClientBye(&hostPool, pkt, sizeof(pkt));
     if (n > 0 && hostPoolHaveAddr && listenSock != INVALID_SOCKET) {
         udpSendTo(listenSock, listenFamily, pkt, n, &hostPoolAddr);
-        fprintf(stderr, "[bothost] left the bot pool\n");
+        HOST_EVENT("[bothost] left the bot pool");
     }
     botPoolResolverStop(hostPoolResolver);
     hostPoolResolver = NULL;
@@ -3635,30 +3648,30 @@ static void listenReceive(void) {
                     SDL_strlcpy(fromText, "?", sizeof(fromText));
                 }
                 if (loggedCount < 32) logged[loggedCount++] = from;
-                fprintf(stderr, "[bothost] %s from %s ignored: not on the "
-                                "--servers list%s (logged once)\n",
-                        type == PACKET_BOT_HOST_QUERY ? "query" : "invite",
-                        fromText,
-                        hostPoolOn ? " or the bot pool's" : "");
+                HOST_WARN("[bothost] %s from %s ignored: not on the "
+                          "--servers list%s (logged once)",
+                          type == PACKET_BOT_HOST_QUERY ? "query" : "invite",
+                          fromText,
+                          hostPoolOn ? " or the bot pool's" : "");
             }
             continue;
         }
         if (svSkipped(sv)) continue;
         if (type == PACKET_BOT_HOST_QUERY) {
-            fprintf(stderr, "[bothost] %s asks for free slots: %d free\n",
-                    sv->label, poolFree());
+            HOST_EVENT("[bothost] %s asks for free slots: %d free",
+                       sv->label, poolFree());
             announceSend(sv, &from);
             if (sv->state == CTL_IDLE) sv->lastAnnouncedFree = poolFree();
             continue;
         }
         if (sv->state != CTL_IDLE) continue;
         if (poolFree() == 0) {
-            fprintf(stderr, "[bothost] %s invites this host, but no slot is "
-                            "free\n", sv->label);
+            HOST_EVENT("[bothost] %s invites this host, but no slot is "
+                       "free", sv->label);
             continue;
         }
-        fprintf(stderr, "[bothost] %s invites this host; connecting\n",
-                sv->label);
+        HOST_EVENT("[bothost] %s invites this host; connecting",
+                   sv->label);
         ctlStartJoin(sv);
     }
 }
@@ -3997,9 +4010,9 @@ static void hostTick(uint32_t startLate) {
         if (j->needRemove) {
             /* The in-process crash rule: the seat goes back to the server,
              * whose bot pool then kicks the bot as it would its own. */
-            fprintf(stderr, "[bothost] bot %d: brain crashed %u ticks in a "
-                            "row\n", (int)hs->seat,
-                    (unsigned)hs->bot.consecutiveCrashes);
+            BRAIN_ERROR("[bothost] bot %d: brain crashed %u ticks in a "
+                        "row", (int)hs->seat,
+                        (unsigned)hs->bot.consecutiveCrashes);
             seatClear(hs, "brain crashed");
             continue;
         }
@@ -4103,15 +4116,15 @@ static void hostTick(uint32_t startLate) {
         if (startLate > ts->startLateMax) ts->startLateMax = startLate;
         if (ts->ticks >= BOT_HOST_TICK_STATS_TICKS) {
             double n = (double)ts->ticks;
-            fprintf(stderr, "[bothost] ticks %u: %u over %d ms, longest "
-                            "%.1f ms, avg %.1f ms (before the brains %.2f, "
-                            "brains %.1f max %.1f, after %.2f max %.1f), "
-                            "target avg %.1f ms, latest start %u ms\n",
-                    (unsigned)ts->ticks, (unsigned)ts->over,
-                    BOT_HOST_TICK_MS, ts->maxTotal, ts->sumTotal / n,
-                    ts->sumBefore / n, ts->sumBrain / n, ts->maxBrain,
-                    ts->sumAfter / n, ts->maxAfter, ts->sumTarget / n,
-                    (unsigned)ts->startLateMax);
+            HOST_EVENT("[bothost] ticks %u: %u over %d ms, longest "
+                       "%.1f ms, avg %.1f ms (before the brains %.2f, "
+                       "brains %.1f max %.1f, after %.2f max %.1f), "
+                       "target avg %.1f ms, latest start %u ms",
+                       (unsigned)ts->ticks, (unsigned)ts->over,
+                       BOT_HOST_TICK_MS, ts->maxTotal, ts->sumTotal / n,
+                       ts->sumBefore / n, ts->sumBrain / n, ts->maxBrain,
+                       ts->sumAfter / n, ts->maxAfter, ts->sumTarget / n,
+                       (unsigned)ts->startLateMax);
             memset(ts, 0, sizeof(*ts));
         }
     }
@@ -4473,7 +4486,7 @@ int main(int argc, char *argv[]) {
 #endif
 
     if (!SDL_Init(0)) {
-        fprintf(stderr, "Error: SDL_Init failed: %s\n", SDL_GetError());
+        HOST_ERROR("Error: SDL_Init failed: %s", SDL_GetError());
         return 1;
     }
     wb_log_init("WinBolo", "WinBoloBotHost", "winbolo-bothost.log");
@@ -4482,24 +4495,24 @@ int main(int argc, char *argv[]) {
     botHostCpuMeterInit(&hostCpuMeter);
     machineCpuFreeInit(&hostFreeMeter);
     if (!serverSimBotPoolInit(optThreads)) {
-        fprintf(stderr, "Error: cannot start %d brain threads\n", optThreads);
+        BRAIN_ERROR("Error: cannot start %d brain threads", optThreads);
         return 1;
     }
     prefsInit("WinBolo.json");
     if (!clientMutexCreate()) {
-        fprintf(stderr, "Error: failed to create client mutex\n");
+        HOST_ERROR("Error: failed to create client mutex");
         return 1;
     }
     guiMessageSetHandler(hostMessageHandler);
     langSetup();
     if (bolo_net_init() != 0) {
-        fprintf(stderr, "Error: network start failed\n");
+        HOST_ERROR("Error: network start failed");
         return 1;
     }
     if (!openListenSocket()) {
-        fprintf(stderr, "Error: cannot listen on UDP port %u (another "
-                        "program may use it; see --listen)\n",
-                (unsigned)optListenPort);
+        HOST_ERROR("Error: cannot listen on UDP port %u (another "
+                   "program may use it; see --listen)",
+                   (unsigned)optListenPort);
         return 1;
     }
 
@@ -4529,21 +4542,21 @@ int main(int argc, char *argv[]) {
         (void)svResolve(sv);
     }
 
-    fprintf(stderr, "[bothost] WinBoloBotHost \"%s\": %d slots for %d "
-                    "server%s%s, listening on UDP port %u; with dynamic slots "
-                    "up to %d, trying to keep %d%% CPU free\n",
-            optName, optSlots, optServers.count,
-            optServers.count == 1 ? "" : "s",
-            hostPoolOn ? " and the servers of the bot pool" : "",
-            (unsigned)optListenPort, optSlotsMax, optCpuReserve);
+    HOST_EVENT("[bothost] WinBoloBotHost \"%s\": %d slots for %d "
+               "server%s%s, listening on UDP port %u; with dynamic slots "
+               "up to %d, trying to keep %d%% CPU free",
+               optName, optSlots, optServers.count,
+               optServers.count == 1 ? "" : "s",
+               hostPoolOn ? " and the servers of the bot pool" : "",
+               (unsigned)optListenPort, optSlotsMax, optCpuReserve);
     for (i = 0; i < optServers.count; i++) {
-        fprintf(stderr, "[bothost]   server %s\n", servers[i].label);
+        HOST_EVENT("[bothost]   server %s", servers[i].label);
     }
     if (hostPoolOn) hostPoolStart();
-    fprintf(stderr, "[bothost] brain cache: %s\n", optCacheDir);
+    BRAIN_EVENT("[bothost] brain cache: %s", optCacheDir);
     if (!recordAllowed) {
-        fprintf(stderr, "[bothost] brain recordings: off (--record lets a "
-                        "-brain-debug server record the bots it has here)\n");
+        HOST_EVENT("[bothost] brain recordings: off (--record lets a "
+                   "-brain-debug server record the bots it has here)");
     } else {
         /* Brain recordings for -brain-debug servers. print2 starts off and
          * is turned on per block (its log goes into the block's folder);
@@ -4556,8 +4569,8 @@ int main(int argc, char *argv[]) {
         luaBrainsSetDebugParts(0, 1, 1, 0);
         hostRecInit(optCacheDir, optName, optRecordMinFreeGb, &io);
         luaBrainsSetExtraWriteRoot(recRoot);
-        fprintf(stderr, "[bothost] brain recordings: %s (only while %.0f GB "
-                        "are free)\n", recRoot, optRecordMinFreeGb);
+        HOST_EVENT("[bothost] brain recordings: %s (only while %.0f GB "
+                   "are free)", recRoot, optRecordMinFreeGb);
     }
 
     nextTick = nowMs();
@@ -4575,7 +4588,7 @@ int main(int argc, char *argv[]) {
         /* In a pool the host stays up with no usable server, and with no
          * server at all: the tracker may send one at any time. */
         if (!anyUsable && !hostPoolOn) {
-            fprintf(stderr, "[bothost] every server refused this host\n");
+            HOST_ERROR("[bothost] every server refused this host");
             break;
         }
         t = nowMs();
@@ -4591,7 +4604,7 @@ int main(int argc, char *argv[]) {
         SDL_Delay(1);
     }
 
-    fprintf(stderr, "[bothost] stopping\n");
+    HOST_EVENT("[bothost] stopping");
     clearSeats(-1, "the host stops");
     hostRecShutdown();
     for (i = 0; i < serverCount; i++) {

@@ -15,6 +15,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -28,6 +29,17 @@ static char                 g_log_path[1024];
 static SDL_LogOutputFunction g_default_sink = NULL;
 static void                *g_default_sink_userdata = NULL;
 static bool                 g_installed = false;
+/* Covers g_log_file and every write to it. file_sink runs under SDL's own
+   log lock, but wb_log_console does not, so the file needs a lock of its
+   own. Created by the first wb_log_init and never destroyed: a thread that
+   calls wb_log_console while the main thread runs wb_log_shutdown at exit
+   must not find a destroyed mutex. NULL before the first init, when there
+   is no file and nothing to lock. */
+static SDL_Mutex           *g_log_mutex = NULL;
+/* Nonzero after wb_log_set_console(false). Zero (console on) by default. */
+static SDL_AtomicInt        g_console_off;
+/* Test-only: when set, wb_log_init writes its file in this directory. */
+static char                 g_test_dir[1024];
 
 /* ------------------------------------------------------------------ */
 /* String <-> enum helpers                                             */
@@ -167,41 +179,55 @@ static void rotate_existing(const char *path) {
 /* ------------------------------------------------------------------ */
 /* Output sink                                                         */
 /* ------------------------------------------------------------------ */
-/* SDL guarantees this is called serialized — its own internal mutex is
-   held — so we don't need our own lock. */
+/* Write one line to the log file, if one is open. Both file_sink and
+   wb_log_console come here, so the two paths share one format and one
+   lock. */
+static void write_file_line(int category,
+                            SDL_LogPriority priority,
+                            const char *message) {
+    if (!g_log_mutex) return;  /* never initialised: no file */
+    SDL_LockMutex(g_log_mutex);
+    if (g_log_file) {
+        /* Wall-clock timestamp + monotonic ms for ordering. */
+        char ts[32];
+        time_t now = time(NULL);
+        struct tm tmv;
+#ifdef _WIN32
+        localtime_s(&tmv, &now);
+#else
+        localtime_r(&now, &tmv);
+#endif
+        strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", &tmv);
+        Uint64 ms = SDL_GetTicks();
+
+        fprintf(g_log_file,
+                "[%s.%03u] [tid %010llu] [%-8s] [%s] %s\n",
+                ts,
+                (unsigned)(ms % 1000u),
+                (unsigned long long)SDL_GetCurrentThreadID(),
+                wb_log_category_name(category),
+                prio_name(priority),
+                message ? message : "");
+        fflush(g_log_file);
+    }
+    SDL_UnlockMutex(g_log_mutex);
+}
+
+/* SDL calls this with its own log lock held, so calls through SDL_Log*
+   arrive one at a time. write_file_line still takes g_log_mutex, because
+   wb_log_console writes to the same file without SDL's lock. */
 static void file_sink(void *userdata,
                       int category,
                       SDL_LogPriority priority,
                       const char *message) {
+    (void)userdata;
     /* Chain to the default sink first so console/stderr/OutputDebugString
        behave exactly as before this module was installed. */
     if (g_default_sink) {
         g_default_sink(g_default_sink_userdata, category, priority, message);
     }
 
-    if (!g_log_file) return;
-
-    /* Wall-clock timestamp + monotonic ms for ordering. */
-    char ts[32];
-    time_t now = time(NULL);
-    struct tm tmv;
-#ifdef _WIN32
-    localtime_s(&tmv, &now);
-#else
-    localtime_r(&now, &tmv);
-#endif
-    strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", &tmv);
-    Uint64 ms = SDL_GetTicks();
-
-    fprintf(g_log_file,
-            "[%s.%03u] [tid %010llu] [%-8s] [%s] %s\n",
-            ts,
-            (unsigned)(ms % 1000u),
-            (unsigned long long)SDL_GetCurrentThreadID(),
-            wb_log_category_name(category),
-            prio_name(priority),
-            message ? message : "");
-    fflush(g_log_file);
+    write_file_line(category, priority, message);
 }
 
 /* ------------------------------------------------------------------ */
@@ -219,12 +245,18 @@ bool wb_log_init(const char *prefOrgName,
     const char *logSpec = SDL_getenv("WINBOLO_LOG");
     const bool enabled = (logSpec && *logSpec);
 
+    if (!g_log_mutex) {
+        g_log_mutex = SDL_CreateMutex();
+    }
+
     g_log_path[0] = '\0';
     if (enabled && logFileBaseName && *logFileBaseName) {
         /* Resolve directory: prefer SDL_GetPrefPath when both org+app given;
            otherwise fall back to base path; otherwise current working dir. */
         char *dir = NULL;  /* must be SDL_free()d if non-null */
-        if (prefOrgName && prefAppName) {
+        if (g_test_dir[0]) {
+            dir = SDL_strdup(g_test_dir);
+        } else if (prefOrgName && prefAppName) {
             dir = SDL_GetPrefPath(prefOrgName, prefAppName);
         }
         if (!dir) {
@@ -242,8 +274,11 @@ bool wb_log_init(const char *prefOrgName,
             SDL_snprintf(g_log_path, sizeof g_log_path, "%s", logFileBaseName);
         }
         rotate_existing(g_log_path);
-        g_log_file = fopen(g_log_path, "wb");
-        if (!g_log_file) {
+        FILE *f = fopen(g_log_path, "wb");
+        if (g_log_mutex) SDL_LockMutex(g_log_mutex);
+        g_log_file = f;
+        if (g_log_mutex) SDL_UnlockMutex(g_log_mutex);
+        if (!f) {
             /* Couldn't open — clear path so wb_log_path() returns NULL. */
             g_log_path[0] = '\0';
         }
@@ -286,15 +321,78 @@ void wb_log_shutdown(void) {
     /* Restore previous sink before closing the file so any late SDL
        internal logs during teardown still go somewhere sensible. */
     SDL_SetLogOutputFunction(g_default_sink, g_default_sink_userdata);
+    if (g_log_mutex) SDL_LockMutex(g_log_mutex);
     if (g_log_file) {
         fflush(g_log_file);
         fclose(g_log_file);
         g_log_file = NULL;
     }
+    if (g_log_mutex) SDL_UnlockMutex(g_log_mutex);
     g_log_path[0] = '\0';
     g_installed = false;
 }
 
 const char *wb_log_path(void) {
     return (g_installed && g_log_path[0]) ? g_log_path : NULL;
+}
+
+void wb_log_console(int category, SDL_LogPriority priority,
+                    const char *fmt, ...) {
+    char stackBuf[512];
+    char *heapBuf = NULL;
+    const char *msg = stackBuf;
+    va_list ap;
+
+    if (!fmt) return;
+
+    va_start(ap, fmt);
+    int n = SDL_vsnprintf(stackBuf, sizeof stackBuf, fmt, ap);
+    va_end(ap);
+    if (n < 0) {
+        msg = fmt;  /* formatting failed: print the format text as it is */
+    } else if ((size_t)n >= sizeof stackBuf) {
+        va_start(ap, fmt);
+        if (SDL_vasprintf(&heapBuf, fmt, ap) >= 0 && heapBuf) {
+            msg = heapBuf;
+        }
+        /* Otherwise the cut-short stackBuf is printed. */
+        va_end(ap);
+    }
+
+    /* stderr: the operator's line, exactly the text given. One fprintf
+       call, so lines from two threads do not mix within a line. */
+    if (priority >= SDL_LOG_PRIORITY_ERROR ||
+        SDL_GetAtomicInt(&g_console_off) == 0) {
+        fprintf(stderr, "%s\n", msg);
+        fflush(stderr);
+    }
+
+    /* The file: only when the category's runtime priority lets this
+       priority through, as SDL_LogMessage would decide it. */
+    if (priority >= SDL_GetLogPriority(category)) {
+        write_file_line(category, priority, msg);
+    }
+
+    if (heapBuf) SDL_free(heapBuf);
+}
+
+void wb_log_set_console(bool on) {
+    SDL_SetAtomicInt(&g_console_off, on ? 0 : 1);
+}
+
+bool wb_log_console_enabled(void) {
+    return SDL_GetAtomicInt(&g_console_off) == 0;
+}
+
+void wb_log_test_set_dir(const char *dir) {
+    if (dir && *dir) {
+        /* wb_log_init joins directory and file name with no separator, as
+           SDL_GetPrefPath ends in one; add it here when the caller did not. */
+        size_t len = strlen(dir);
+        const bool hasSep = dir[len - 1] == '/' || dir[len - 1] == '\\';
+        SDL_snprintf(g_test_dir, sizeof g_test_dir, "%s%s",
+                     dir, hasSep ? "" : "/");
+    } else {
+        g_test_dir[0] = '\0';
+    }
 }
