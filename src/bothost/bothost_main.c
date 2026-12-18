@@ -1,7 +1,8 @@
 /*
  * WinBoloBotHost - runs WinBoloDS servers' bot brains on another machine.
  *
- * The host is given a list of servers (--servers) and listens on a UDP port
+ * The host is given its servers by a list (--servers), by the tracker of a
+ * bot pool (--pool, bot_host_pool.h), or by both, and listens on a UDP port
  * of its own (--listen). It tells each server it is open to take bots (a
  * PACKET_BOT_HOST_ANNOUNCE) at start, every BOT_HOST_ANNOUNCE_MS while it
  * has free slots, and each time its free slots change. A server that wants
@@ -33,7 +34,10 @@
  * Usage:
  *   WinBoloBotHost --servers ADDR[:PORT],... [--listen PORT] [--key KEY]
  *                  [--slots N] [--slots-max N] [--cpu-reserve PCT]
- *                  [--threads N] [--name NAME] [--cachedir DIR]
+ *                  [--threads N] [--name NAME] [--cachedir DIR] [--record]
+ *   WinBoloBotHost --pool HOST[:PORT] --pool-key KEY|@FILE
+ *                  [--pool-key-id N] [--region TEXT]
+ *                  [--pool-code official|custom] [the options above]
  *
  * Dynamic slots: a server that knows them sends the CTRL_BOT_HOST_LIMITS
  * hello. The host then offers it its ceiling (--slots-max) and tells it
@@ -89,6 +93,8 @@
 #include "brain_sync.h"
 #include "brain_pack.h"
 #include "bot_host_link.h"
+#include "bot_host_pool.h"      /* the bot pool: the tracker, the join proof */
+#include "bot_pool_resolver.h"
 #include "machine_cpu_free.h"
 #include "client_sim_internal.h"
 #include "transport_control_codec.h"
@@ -127,6 +133,12 @@
 #define BOT_HOST_STATS_TICKS       50      /* CMD_BOT_STATS about once a second */
 #define BOT_HOST_CONNECT_MS        30000   /* a bot connection must join in this */
 #define BOT_HOST_MAX_SERVERS       BOT_HOST_LINK_MAX_ADDRS
+/* hostSet (bot_host_pool.h) is indexed by the same place numbers as
+ * servers[], and an UPDATE to the tracker has a row for each place. */
+BOLO_STATIC_ASSERT(BOT_POOL_MAX_SERVERS == BOT_HOST_MAX_SERVERS,
+                   bot_pool_server_places_drift);
+BOLO_STATIC_ASSERT(BOT_POOL_MAX_ROWS >= BOT_HOST_MAX_SERVERS,
+                   bot_pool_update_rows_drift);
 
 static uint16_t optListenPort  = BOT_HOST_DEFAULT_LISTEN_PORT;
 static int      optSlots       = 4;
@@ -151,6 +163,28 @@ static char     optStatsName[JOIN_BOT_HOST_NAME_LEN];
 /* The brain cache: the servers' brain files, one folder per version. */
 static char     optCacheDir[512];
 static BotHostAddrList optServers;
+/* The bot pool (bot_host_pool.h): --pool turns it on. The Bot Host program
+ * only; the host inside a client and the --embed-child mode are never in a
+ * pool. */
+#ifdef WINBOLO_BOTHOST_EMBED
+#define hostPoolOn false
+#else
+static bool       hostPoolOn;
+static char       optPoolHost[256];
+static uint16_t   optPoolPort = BOT_POOL_DEFAULT_PORT;
+static BotPoolKey optPoolKey;
+static uint8_t    optPoolKeyId = 1;
+static char       optPoolRegion[BOT_POOL_REGION_LEN + 1];
+/* The host's places for servers: which are --servers entries, which come
+ * from the tracker's list, and the wait after a pool server refused. Place
+ * i of it is servers[i]. */
+static BotPoolServerSet hostSet;
+#endif
+/* --pool-code official (the default): for a server that comes only from
+ * the pool this host runs the brains of its own install and takes no brain
+ * file. custom: what the server's -bothost-code allows. A --servers entry
+ * is not changed by it. */
+static bool       optPoolOfficial = true;
 
 static volatile sig_atomic_t hostQuit = 0;
 
@@ -189,7 +223,9 @@ static SDL_AtomicInt embedReservePct;
  * brain on a -bothost-code official server (botHostReleaseBrainPick), and
  * offers 0 slots on a custom one.
  * The Bot Host program is never built with it: its operator chose to run
- * it, and a server's -bothost-code tells it what it may take. */
+ * it, and a server's -bothost-code tells it what it may take. For a server
+ * that comes only from the bot pool, --pool-code decides too
+ * (svOfficialOnly). */
 #if HOST_EMBED && defined(WINBOLO_BOTHOST_OFFICIAL_ONLY)
 #define HOST_OFFICIAL_ONLY_BUILD 1
 #else
@@ -232,10 +268,11 @@ static bool embedOfficialOnlyRun;
 #ifdef WINBOLO_BOTHOST_EMBED
 static SDL_AtomicInt embedConsent;
 #endif
-/* The player started WinBolo with -bothost-record: the host inside the
- * client may record its bots' brains for a -brain-debug server. Off by
- * default. Set before the host starts (botHostEmbedSetRecord). */
-static bool embedRecord;
+/* The owner of this computer lets the host record its bots' brains for a
+ * -brain-debug server: --record for the Bot Host program, -bothost-record
+ * for the host inside a client. Off by default. Set before the host starts
+ * (parseArgs, botHostEmbedSetRecord). */
+static bool recordAllowed;
 /* --ds-child (botHostInprocSetDsChild): the dedicated server's own child.
  * --lockstep (botHostInprocSetLockstep): a think for each new snapshot.
  * Both set before the host starts; false in WinBoloBotHost itself. */
@@ -445,7 +482,7 @@ typedef struct {
     int               fromInstall;
     int               fromCache;
     /* installOnly: this manifest's brains run only from the install
-     * (the server's -bothost-code official, or HOST_OFFICIAL_ONLY); no file
+     * (the server's -bothost-code official, or svOfficialOnly); no file
      * is asked for. refused: the manifest cannot be run that way (a v1 or
      * debug-mode list): no bot runs here. */
     bool              installOnly;
@@ -491,8 +528,23 @@ typedef struct {
     int        sockFamily;  /* the family createUdpSocket opened sock with */
     bool       resolved;
     bool       resolveLogged;
-    /* The server refused the key: it is not tried again. */
+    /* The server refused the key: it is not tried again. An empty place
+     * (vacant) has it set too, so nothing is sent for it. */
     bool       refused;
+    /* With --pool the host has BOT_HOST_MAX_SERVERS places; this one holds
+     * no server now. */
+    bool       vacant;
+    /* A --servers entry (else a server of the bot pool's list). */
+    bool       fromList;
+    /* A pool server refused the join: not tried until the wait is over
+     * (BOT_POOL_REFUSED_WAIT_MS), the server is restarted, or it leaves
+     * the list and comes back. */
+    bool       poolWait;
+    /* The last join sent carried the pool's proof, not --key. */
+    bool       sentProof;
+    /* The server left the pool's list and its connection is over: the
+     * place is emptied at the top of the next loop. */
+    bool       freeOwed;
 
     /* The control connection. */
     SOCKET     sock;
@@ -573,6 +625,72 @@ static int        listenFamily = AF_INET;
 
 static int serverIndex(const HostServer *sv) {
     return (int)(sv - servers);
+}
+
+/* The join to sv carries the pool's proof and not --key: every server in
+ * the pool's list takes it, a --servers entry that is in the list too. So
+ * neither --key nor the pool key itself ever goes to a pool-only server. */
+static bool svUsesProof(const HostServer *sv) {
+#ifdef WINBOLO_BOTHOST_EMBED
+    (void)sv;
+    return false;
+#else
+    if (!hostPoolOn || sv->vacant) return false;
+    if (!sv->fromList) return true;
+    return hostSet.e[serverIndex(sv)].inPool;
+#endif
+}
+
+/* This host runs only the brains of its own install for sv, and takes no
+ * brain file from it. */
+static bool svOfficialOnly(const HostServer *sv) {
+    if (HOST_OFFICIAL_ONLY) return true;
+    return hostPoolOn && optPoolOfficial && !sv->fromList && !sv->vacant;
+}
+
+/* Another place holds the same server and comes first: a lower place, or
+ * one that is joining or connected now. A --servers name that resolved
+ * late can give the address of a server the pool's list already put in a
+ * place of its own. */
+static bool svShadowed(const HostServer *sv) {
+    int i, me = serverIndex(sv);
+    if (!hostPoolOn || !sv->resolved) return false;
+    for (i = 0; i < serverCount; i++) {
+        const HostServer *o = &servers[i];
+        if (i == me || o->vacant || !o->resolved ||
+            !boloAddrEqual(&o->addr, &sv->addr)) {
+            continue;
+        }
+        if (o->state != CTL_IDLE) return true;
+        if (i < me && !o->refused) return true;
+    }
+    return false;
+}
+
+/* No announce, join or invite for sv now. */
+static bool svSkipped(const HostServer *sv) {
+    return sv->refused || sv->vacant || sv->poolWait || sv->freeOwed ||
+           svShadowed(sv);
+}
+
+/* sv is joining or connected, or no longer is: the pool's set of servers
+ * keeps the place of a server that left the list only while it is. */
+static void svPlaceBusy(HostServer *sv) {
+#ifndef WINBOLO_BOTHOST_EMBED
+    if (hostPoolOn) botPoolSetBusy(&hostSet, serverIndex(sv));
+#else
+    (void)sv;
+#endif
+}
+
+static void svPlaceIdle(HostServer *sv) {
+#ifndef WINBOLO_BOTHOST_EMBED
+    if (hostPoolOn && botPoolSetIdle(&hostSet, serverIndex(sv))) {
+        sv->freeOwed = true;
+    }
+#else
+    (void)sv;
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -699,6 +817,7 @@ static void ctlCloseSocket(HostServer *sv) {
 }
 
 static bool svResolve(HostServer *sv) {
+    if (sv->vacant) return false;
     if (bolo_resolve_addr(sv->host, sv->port, BOLO_RESOLVE_PREFER,
                           &sv->addr) != 0) {
         if (!sv->resolveLogged) {
@@ -710,6 +829,15 @@ static bool svResolve(HostServer *sv) {
         return false;
     }
     sv->resolved = true;
+#ifndef WINBOLO_BOTHOST_EMBED
+    if (hostPoolOn && sv->fromList) {
+        /* So the pool's list finds this place for the same server. */
+        BotPoolSetEntry *e = &hostSet.e[serverIndex(sv)];
+        if (boloAddrV4Bytes(&sv->addr, e->addr)) {
+            e->port = boloAddrPort(&sv->addr);
+        }
+    }
+#endif
     return true;
 }
 
@@ -719,6 +847,8 @@ static void ctlSendJoin(HostServer *sv) {
                 JOIN_BOT_HOST_KEY_LEN + 1 + JOIN_BOT_HOST_NAME_LEN + 2 +
                 JOIN_BOT_HOST_PLAYER_LEN];
     int pos = PACKET_HEADER_SIZE;
+    uint8_t *keyField;
+    bool proof = svUsesProof(sv);
 
     memset(buf, 0, sizeof(buf));
     packHeader(buf, PACKET_JOIN_REQUEST, sv->outSeq++);
@@ -737,13 +867,24 @@ static void ctlSendJoin(HostServer *sv) {
         memcpy(buf + pos, sv->cookie, JOIN_COOKIE_LEN);
     }
     pos += JOIN_COOKIE_LEN;
-    memcpy(buf + pos, optKey, strlen(optKey));
+    keyField = buf + pos;
+    sv->sentProof = proof;
+    if (!proof) memcpy(keyField, optKey, strlen(optKey));
     pos += JOIN_BOT_HOST_KEY_LEN;
     buf[pos++] = (uint8_t)poolSlotsFor(serverIndex(sv));
     SDL_strlcpy((char *)buf + pos, optName, JOIN_BOT_HOST_NAME_LEN);
     pos += JOIN_BOT_HOST_NAME_LEN;
     packU16(buf + pos, optListenPort);
     pos += 2;
+#ifndef WINBOLO_BOTHOST_EMBED
+    if (proof && sv->haveCookie) {
+        /* The pool's proof, made again for each join sent: it covers the
+         * cookie and the slots, name and port just written. With no cookie
+         * yet the field stays zero; the server answers with one. */
+        botPoolJoinProof(&optPoolKey, sv->cookie,
+                         keyField + JOIN_BOT_HOST_KEY_LEN, keyField);
+    }
+#endif
     if (HOST_EMBED) {
         /* The player's own host: its ticket stands in for the key. The
          * server's own child sends the server's secret the same way. */
@@ -768,6 +909,7 @@ static void ctlStartJoin(HostServer *sv) {
         return;
     }
     sv->state = CTL_JOINING;
+    svPlaceBusy(sv);
     sv->haveCookie = false;
     sv->outSeq = 1;
     sv->lastRecvMs = nowMs();
@@ -975,9 +1117,9 @@ static int              cacheBrainCount;
 static bool             cacheListDirty = true;
 
 /* The CTRL_BOT_HOST_SYNC_CAPS bits this host sends. */
-static uint8_t hostSyncCaps(void) {
+static uint8_t hostSyncCaps(const HostServer *sv) {
     uint8_t caps = BRAIN_PACK_CAP_PACKED;
-    if (HOST_OFFICIAL_ONLY) caps |= BRAIN_PACK_CAP_OFFICIAL_ONLY;
+    if (svOfficialOnly(sv)) caps |= BRAIN_PACK_CAP_OFFICIAL_ONLY;
     if (HOST_ALLOW_FULL_MAP) caps |= BRAIN_PACK_CAP_FULL_MAP;
     return caps;
 }
@@ -1542,7 +1684,7 @@ static bool syncInstallInitPath(const HostSync *hs, const char *name,
 }
 
 /* A manifest of the official brains only (the server's -bothost-code
- * official, or HOST_OFFICIAL_ONLY): no file is asked for. Each brain runs
+ * official, or svOfficialOnly): no file is asked for. Each brain runs
  * from the install when the install holds it file for file (SHA-256); in
  * release mode the install's own brain may run in its place, else it does
  * not run. A v1 list (no SHA-256) or a debug-mode one (a debug brain
@@ -1716,7 +1858,7 @@ static void syncOnManifest(HostServer *sv, const uint8_t *buf, uint32_t len,
     }
     hs->pending = false;
     hs->pendWhy = 0;
-    if (HOST_OFFICIAL_ONLY || m.noCode) {
+    if (svOfficialOnly(sv) || m.noCode) {
         syncInstallOnlyManifest(sv, m, gen);
         return;
     }
@@ -1794,7 +1936,7 @@ static void syncServicePending(HostServer *sv) {
         memset(&caps, 0, sizeof(caps));
         caps.type = CTRL_BOT_HOST_SYNC_CAPS;
         caps.u.botHostSyncCaps.caps =
-            (uint8_t)(hostSyncCaps() | BRAIN_PACK_CAP_RESET);
+            (uint8_t)(hostSyncCaps(sv) | BRAIN_PACK_CAP_RESET);
         ctlSendEvent(sv, &caps);
         syncSendProgress(sv);
     }
@@ -1828,13 +1970,13 @@ static bool syncParseChunkPath(const char *p, uint32_t *bi, uint32_t *fi,
 
 /* True when the host may take brain file data of kind
  * (BOT_HOST_SYNC_DATA_*) for generation gen from sv: never on a host that
- * runs only its install's brains (HOST_OFFICIAL_ONLY, or an install-only
- * or refused manifest). Checked before a piece is taken in and again
- * before it is written. */
+ * runs only its install's brains (HOST_OFFICIAL_ONLY, a pool server with
+ * --pool-code official, or an install-only or refused manifest). Checked
+ * before a piece is taken in and again before it is written. */
 static bool syncTakesData(const HostServer *sv, int kind, uint32_t gen) {
     const HostSync *hs = &sv->sync;
     BotHostSyncTake t;
-    t.officialOnly = HOST_OFFICIAL_ONLY != 0;
+    t.officialOnly = svOfficialOnly(sv);
     t.installOnly = hs->installOnly;
     t.refused = hs->refused;
     t.haveManifest = hs->haveManifest;
@@ -2361,17 +2503,17 @@ static void seatBuildBrain(HostSeat *hs) {
     fprintf(stderr, "Bot %d: brain init arg '%s'\n", (int)hs->seat,
             hs->initArg);
     if (!(HOST_EMBED
-              /* A player's computer: never --allow-unsafe-brains, and a
-               * debug brain only with -bothost-record. */
+              /* A player's computer: never --allow-unsafe-brains. A debug
+               * brain on any host only when its owner lets it record. */
               ? luaBrainInstanceCreateLimited(
                     &hs->bot.brain, path, runName, hs->cs,
-                    (aiType)hs->ai, sync->man.debugMode && embedRecord,
+                    (aiType)hs->ai, sync->man.debugMode && recordAllowed,
                     (int)hs->seat, &hs->bot.initTable, true,
                     BOT_HOST_BRAIN_CHUNK_BUDGET_MS, hostBuildStopFlag())
               : luaBrainInstanceCreateLimited(
                     &hs->bot.brain, path, runName, hs->cs,
-                    (aiType)hs->ai, sync->man.debugMode, (int)hs->seat,
-                    &hs->bot.initTable, false,
+                    (aiType)hs->ai, sync->man.debugMode && recordAllowed,
+                    (int)hs->seat, &hs->bot.initTable, false,
                     BOT_HOST_BRAIN_CHUNK_BUDGET_MS, hostBuildStopFlag()))) {
         fprintf(stderr, "[bothost] bot %d: brain \"%s\" failed to load; it "
                         "goes back to the server\n", (int)hs->seat,
@@ -2666,6 +2808,7 @@ static void svGoIdle(HostServer *sv) {
     sv->announceDue = true;
     sv->announceAtMs = nowMs() + BOT_HOST_REANNOUNCE_WAIT_MS;
     sv->lastAnnouncedFree = poolFree();
+    svPlaceIdle(sv);
 }
 
 /* The control connection dropped: the server's seats go back to it, which
@@ -2728,7 +2871,7 @@ static void ctlReceive(HostServer *sv) {
                             ControlEvent caps;
                             memset(&caps, 0, sizeof(caps));
                             caps.type = CTRL_BOT_HOST_SYNC_CAPS;
-                            caps.u.botHostSyncCaps.caps = hostSyncCaps();
+                            caps.u.botHostSyncCaps.caps = hostSyncCaps(sv);
                             ctlSendEvent(sv, &caps);
                         }
                     }
@@ -2744,6 +2887,32 @@ static void ctlReceive(HostServer *sv) {
                     id = unpackU16(buf + PACKET_HEADER_SIZE);
                 }
                 if (sv->state != CTL_JOINING) break;
+#ifndef WINBOLO_BOTHOST_EMBED
+                if (id == STR_REJECT_INCORRECT_PASSWORD && svUsesProof(sv) &&
+                    !sv->sentProof) {
+                    /* A --servers entry that came into the pool's list
+                     * after this join went out with --key: the next join
+                     * carries the proof. */
+                    svGoIdle(sv);
+                    return;
+                }
+                if (id == STR_REJECT_INCORRECT_PASSWORD && svUsesProof(sv)) {
+                    /* A pool server: it may have another key, or have left
+                     * the pool. Not for good: tried again after a wait. */
+                    fprintf(stderr, "[bothost] %s refused this host's pool "
+                                    "proof (or takes no Bot Host); it is "
+                                    "tried again in %u minutes\n", sv->label,
+                            (unsigned)(BOT_POOL_REFUSED_WAIT_MS / 60000u));
+                    botPoolSetRefuse(&hostSet, serverIndex(sv),
+                                     SDL_GetTicks());
+                    sv->poolWait = true;
+                    ctlCloseSocket(sv);
+                    sv->state = CTL_IDLE;
+                    sv->announceDue = false;
+                    svPlaceIdle(sv);
+                    return;
+                }
+#endif
                 if (id == STR_REJECT_INCORRECT_PASSWORD) {
                     fprintf(stderr, "[bothost] %s refused the key (or takes "
                                     "no Bot Host); it is not tried again\n",
@@ -2753,6 +2922,7 @@ static void ctlReceive(HostServer *sv) {
                     ctlCloseSocket(sv);
                     sv->state = CTL_IDLE;
                     sv->announceDue = false;
+                    svPlaceIdle(sv);
                     return;
                 }
                 fprintf(stderr, "[bothost] %s refused the join (reason %u)\n",
@@ -2807,7 +2977,7 @@ static void ctlService(HostServer *sv) {
     uint32_t t = nowMs();
     switch (sv->state) {
         case CTL_IDLE:
-            if (HOST_EMBED && !sv->refused && sv->announceDue &&
+            if (HOST_EMBED && !svSkipped(sv) && sv->announceDue &&
                 (int32_t)(t - sv->announceAtMs) >= 0) {
                 sv->announceDue = false;
                 ctlStartJoin(sv);
@@ -2890,7 +3060,7 @@ static void ctlService(HostServer *sv) {
 /* Announce, query and invite                                          */
 /* ------------------------------------------------------------------ */
 
-/* Only the stand-alone host has a listen port and a --servers list. The
+/* Only the stand-alone host has a listen port, a --servers list and a pool. The
  * Bot Host inside a client announces nothing: it joins its one server with
  * the player's ticket. */
 #ifndef WINBOLO_BOTHOST_EMBED
@@ -2930,7 +3100,7 @@ static void announceService(void) {
     for (i = 0; i < serverCount; i++) {
         HostServer *sv = &servers[i];
         bool due;
-        if (sv->refused || sv->state != CTL_IDLE) continue;
+        if (svSkipped(sv) || sv->state != CTL_IDLE) continue;
         due = (sv->announceDue && (int32_t)(t - sv->announceAtMs) >= 0) ||
               freeNow != sv->lastAnnouncedFree;
         if (!due) continue;
@@ -2946,14 +3116,378 @@ static void announceService(void) {
     }
 }
 
+/* The place that holds the server at a. Two places can hold the same one
+ * for a time (svShadowed): one that is not skipped comes first. */
 static HostServer *serverForAddr(const BoloAddr *a) {
+    HostServer *found = NULL;
     int i;
     for (i = 0; i < serverCount; i++) {
-        if (servers[i].resolved && boloAddrEqual(&servers[i].addr, a)) {
-            return &servers[i];
+        if (!servers[i].resolved || !boloAddrEqual(&servers[i].addr, a)) {
+            continue;
+        }
+        if (!svSkipped(&servers[i])) return &servers[i];
+        if (found == NULL) found = &servers[i];
+    }
+    return found;
+}
+
+/* ---- The bot pool ---------------------------------------------------- */
+
+/* The registration with the pool's tracker, sent from the listen socket. */
+static BotPoolClient    hostPool;
+static BotPoolResolver *hostPoolResolver;
+static bool             hostPoolHaveAddr;
+static BoloAddr         hostPoolAddr;
+static bool             hostPoolFailLogged;
+static uint8_t          hostPoolInstanceId[BOT_POOL_ID_LEN];
+static uint8_t          hostPoolErrorLogged;
+/* The brains of the install folder, read once: the install is not written
+ * while the program runs. */
+static BotHostLinkBrain hostPoolInstall[BOT_POOL_MAX_HOST_BRAINS];
+static int              hostPoolInstallCount;
+/* When the REGISTER body and the UPDATE body were last built, and the
+ * values of the UPDATE that change all the time (the free CPU, each
+ * server's ping), which are read only as often as an UPDATE goes out
+ * anyway: an UPDATE is sent at once for every change in its body. */
+#define HOST_POOL_DETAILS_MS 10000u
+#define HOST_POOL_UPDATE_MS  250u
+#define HOST_POOL_SLOW_MS    15000u
+static uint32_t hostPoolDetailsAt, hostPoolUpdateAt, hostPoolSlowAt;
+static bool     hostPoolBuiltAny;
+static uint8_t  hostPoolCpuShown = BOT_POOL_CPU_UNKNOWN;
+static uint16_t hostPoolPingShown[BOT_HOST_MAX_SERVERS];
+
+static void hostPoolRandom(void *ctx, uint8_t *out, size_t n) {
+    (void)ctx;
+    machineRandomBytes(out, n);
+}
+
+/* An empty place. */
+static void svInitVacant(HostServer *sv) {
+    memset(sv, 0, sizeof(*sv));
+    sv->sock = INVALID_SOCKET;
+    sv->state = CTL_IDLE;
+    sv->vacant = true;
+    sv->refused = true;
+    sv->lastAnnouncedFree = -1;
+    sv->lastSlotsSent = -1;
+    bulkReceiverInit(&sv->sync.bulk);
+}
+
+/* A place for the server host:port, announcing at once. */
+static void svInit(HostServer *sv, const char *host, uint16_t port,
+                   bool fromList) {
+    svInitVacant(sv);
+    sv->vacant = false;
+    sv->refused = false;
+    sv->fromList = fromList;
+    SDL_strlcpy(sv->host, host, sizeof(sv->host));
+    sv->port = port;
+    SDL_snprintf(sv->label, sizeof(sv->label), "%s:%u", sv->host,
+                 (unsigned)sv->port);
+    sv->announceDue = true;
+    sv->announceAtMs = nowMs();
+}
+
+/* Empty place i for another server. Everything the host keeps by place
+ * number starts again: the seats (none is left: the connection is over),
+ * the brain sync, the recording upload and the recorder's row, the socket.
+ * The wide send ring of the place (s_wideSend) stays: the next join of
+ * the place clears it before use. */
+static void hostPoolFreePlace(int i) {
+    HostServer *sv = &servers[i];
+    fprintf(stderr, "[bothost] %s left the bot pool; its place is free\n",
+            sv->label);
+    clearSeats(i, "the server left the bot pool");
+    syncReset(&sv->sync);
+    bulkSenderReset(&sv->recBulk);
+    hostRecServerDown(i);
+    ctlCloseSocket(sv);
+    svInitVacant(sv);
+    hostPoolPingShown[i] = BOT_POOL_PING_UNKNOWN;
+}
+
+/* The tracker sent a new list of servers. */
+static void hostPoolApplyList(void) {
+    BotPoolSetChange chg;
+    int i;
+
+    botPoolSetApplyList(&hostSet, &hostPool.list, &chg);
+    for (i = 0; i < BOT_HOST_MAX_SERVERS; i++) {
+        HostServer *sv = &servers[i];
+        const BotPoolSetEntry *e = &hostSet.e[i];
+        if (chg.freed[i]) hostPoolFreePlace(i);
+        if (chg.leaving[i]) {
+            fprintf(stderr, "[bothost] %s left the bot pool; this host "
+                            "stays until that server ends the connection\n",
+                    sv->label);
+        }
+        if (chg.added[i]) {
+            char host[32];
+            struct in_addr v4;
+            SDL_snprintf(host, sizeof(host), "%u.%u.%u.%u",
+                         (unsigned)e->addr[0], (unsigned)e->addr[1],
+                         (unsigned)e->addr[2], (unsigned)e->addr[3]);
+            svInit(sv, host, e->port, false);
+            memcpy(&v4, e->addr, 4);
+            boloAddrFromV4(v4, e->port, &sv->addr);
+            sv->resolved = true;
+            fprintf(stderr, "[bothost] bot pool server %s added%s\n",
+                    sv->label,
+                    (e->flags & BOT_POOL_ENTRY_WANTS) ? " (wants hosts)" : "");
+        }
+        if (chg.announce[i] && !sv->vacant) {
+            /* New in the list, restarted, or it wants hosts now: the
+             * announce goes at once. The set ends the wait after a refused
+             * proof for the first two. A --servers entry that refused
+             * --key is tried again too: it gets the proof now. */
+            sv->poolWait = botPoolSetRefused(&hostSet, i, SDL_GetTicks());
+            sv->refused = false;
+            if (sv->state == CTL_IDLE) {
+                sv->announceDue = true;
+                sv->announceAtMs = nowMs();
+            }
         }
     }
-    return NULL;
+    if (chg.noRoom > 0) {
+        fprintf(stderr, "[bothost] the bot pool has %d more server%s than "
+                        "this host has places for (%d); not served\n",
+                chg.noRoom, chg.noRoom == 1 ? "" : "s", BOT_HOST_MAX_SERVERS);
+    }
+}
+
+static void hostPoolOnPacket(const uint8_t *buf, int len,
+                             const BoloAddr *from) {
+    uint8_t a[4], b[4];
+    unsigned ev;
+
+    if (!hostPoolOn || !hostPoolHaveAddr || len <= 0) return;
+    if (!boloAddrV4Bytes(from, a) || !boloAddrV4Bytes(&hostPoolAddr, b) ||
+        memcmp(a, b, 4) != 0 ||
+        boloAddrPort(from) != boloAddrPort(&hostPoolAddr)) {
+        return;
+    }
+    ev = botPoolClientOnPacket(&hostPool, buf, (size_t)len, SDL_GetTicks());
+    if (ev & BOT_POOL_EV_REGISTERED) {
+        hostPoolErrorLogged = 0;
+        fprintf(stderr, "[bothost] registered with the bot pool at %s:%u; it "
+                        "sees this host at %u.%u.%u.%u:%u\n", optPoolHost,
+                (unsigned)optPoolPort, (unsigned)hostPool.seenAddr[0],
+                (unsigned)hostPool.seenAddr[1], (unsigned)hostPool.seenAddr[2],
+                (unsigned)hostPool.seenAddr[3], (unsigned)hostPool.seenPort);
+    }
+    if (ev & BOT_POOL_EV_SERVERS) {
+        fprintf(stderr, "[bothost] the bot pool lists %u server%s (list "
+                        "version %u)\n", (unsigned)hostPool.list.count,
+                hostPool.list.count == 1 ? "" : "s",
+                (unsigned)hostPool.list.version);
+        hostPoolApplyList();
+    }
+    if ((ev & BOT_POOL_EV_ERROR) && hostPoolErrorLogged != hostPool.lastError) {
+        hostPoolErrorLogged = hostPool.lastError;
+        fprintf(stderr, "[bothost] the tracker at %s:%u answers with error "
+                        "%u: %s\n", optPoolHost, (unsigned)optPoolPort,
+                (unsigned)hostPool.lastError,
+                botPoolErrorText(hostPool.lastError));
+    }
+}
+
+/* The REGISTER body: what this host is, the brains of its install first
+ * and then those of its cache. */
+static void hostPoolSetDetails(void) {
+    BotPoolHostDetails d;
+    BotHostLinkBrain cache[BOT_POOL_MAX_HOST_BRAINS];
+    uint8_t body[BOT_POOL_MAX_BODY];
+    int i, n, cacheCount;
+
+    memset(&d, 0, sizeof(d));
+    memcpy(d.instanceId, hostPoolInstanceId, BOT_POOL_ID_LEN);
+    d.build[0] = BOLO_VERSION_MAJOR;
+    d.build[1] = BOLO_VERSION_MINOR;
+    d.build[2] = BOLO_VERSION_REVISION;
+    d.linkProto = BOT_HOST_LINK_PROTO;
+    d.listenPort = optListenPort;
+    d.slots = (uint8_t)optSlots;
+    d.slotsMax = (uint8_t)optSlotsMax;
+    d.cpuReserve = (uint8_t)optCpuReserve;
+    d.flags = optPoolOfficial ? BOT_POOL_HOST_OFFICIAL
+                              : BOT_POOL_HOST_TAKES_FILES;
+    if (HOST_ALLOW_FULL_MAP) d.flags |= BOT_POOL_HOST_FULL_MAP;
+    botPoolCleanText(optPoolRegion, d.region, BOT_POOL_REGION_LEN);
+    botPoolCleanText(optName, d.name, BOT_POOL_NAME_LEN);
+    for (i = 0; i < hostPoolInstallCount &&
+                d.brainCount < BOT_POOL_MAX_HOST_BRAINS; i++) {
+        BotPoolBrain *b = &d.brains[d.brainCount++];
+        SDL_strlcpy(b->name, hostPoolInstall[i].name, sizeof(b->name));
+        b->version = hostPoolInstall[i].version;
+        b->flags = BOT_POOL_BRAIN_INSTALL;
+    }
+    cacheCount = botHostLinkListCache(optCacheDir, cache,
+                                      BOT_POOL_MAX_HOST_BRAINS);
+    for (i = 0; i < cacheCount && d.brainCount < BOT_POOL_MAX_HOST_BRAINS;
+         i++) {
+        BotPoolBrain *b = &d.brains[d.brainCount++];
+        SDL_strlcpy(b->name, cache[i].name, sizeof(b->name));
+        b->version = cache[i].version;
+        b->flags = 0;
+    }
+    n = botPoolHostDetailsEncode(&d, body, sizeof(body));
+    if (n > 0) botPoolClientSetDetails(&hostPool, body, (size_t)n);
+}
+
+/* The UPDATE body: the slots, and a row for each server this host knows
+ * that has an IPv4 address. */
+static void hostPoolSetUpdate(void) {
+    BotPoolHostUpdate u;
+    uint8_t body[BOT_POOL_MAX_BODY];
+    int i, n;
+
+    memset(&u, 0, sizeof(u));
+    u.freeSlots = (uint8_t)poolFree();
+    u.slotsInUse = (uint8_t)poolUsed();
+    u.freeCpu = hostPoolCpuShown;
+    u.listVersion = hostPool.listVersion;
+    for (i = 0; i < serverCount && u.rowCount < BOT_POOL_MAX_ROWS; i++) {
+        const HostServer *sv = &servers[i];
+        BotPoolHostRow *row;
+        if (sv->vacant || !sv->resolved) continue;
+        row = &u.rows[u.rowCount];
+        if (!boloAddrV4Bytes(&sv->addr, row->addr)) continue;
+        row->family = BOT_POOL_FAMILY_V4;
+        row->port = boloAddrPort(&sv->addr);
+        row->state = sv->state == CTL_CONNECTED ? BOT_POOL_ROW_CONNECTED
+                   : (sv->state == CTL_JOINING ||
+                      (sv->announceDue && !svSkipped(sv)))
+                         ? BOT_POOL_ROW_ANNOUNCING
+                         : BOT_POOL_ROW_KNOWN;
+        n = poolUsedFor(i);
+        row->seats = (uint8_t)(n > 255 ? 255 : n);
+        row->pingMs = sv->state == CTL_CONNECTED ? hostPoolPingShown[i]
+                                                 : BOT_POOL_PING_UNKNOWN;
+        u.rowCount++;
+    }
+    n = botPoolHostUpdateEncode(&u, body, sizeof(body));
+    if (n > 0) botPoolClientSetUpdate(&hostPool, body, (size_t)n);
+}
+
+static void hostPoolStart(void) {
+    char root[600];
+    int i;
+
+    machineRandomBytes(hostPoolInstanceId, sizeof(hostPoolInstanceId));
+    botPoolClientInit(&hostPool, BOT_POOL_ROLE_HOST, optPoolKeyId,
+                      &optPoolKey, hostPoolRandom, NULL);
+    for (i = 0; i < BOT_HOST_MAX_SERVERS; i++) {
+        hostPoolPingShown[i] = BOT_POOL_PING_UNKNOWN;
+    }
+    syncInstallRoot(root, sizeof(root));
+    hostPoolInstallCount = botHostLinkListInstall(root, hostPoolInstall,
+                                                  BOT_POOL_MAX_HOST_BRAINS);
+    hostPoolResolver = botPoolResolverStart(optPoolHost, optPoolPort);
+    if (hostPoolResolver == NULL) {
+        fprintf(stderr, "[bothost] cannot start the lookup of %s; this host "
+                        "does not register with the bot pool\n", optPoolHost);
+        return;
+    }
+    fprintf(stderr, "[bothost] bot pool at %s:%u (key id %u%s%s); brains for "
+                    "its servers: %s\n", optPoolHost, (unsigned)optPoolPort,
+            (unsigned)optPoolKeyId, optPoolRegion[0] != '\0' ? ", region " : "",
+            optPoolRegion,
+            optPoolOfficial ? "only this host's own install (--pool-code "
+                              "official)"
+                            : "what each server's -bothost-code allows "
+                              "(--pool-code custom)");
+}
+
+/* Each loop, before anything is received: the places owed back, the
+ * tracker's address, the waits after a refusal, and the packets owed to
+ * the tracker. */
+static void hostPoolService(void) {
+    uint8_t pkt[BOT_POOL_MAX_PACKET];
+    uint32_t t = nowMs();
+    uint64_t now = SDL_GetTicks();
+    BoloAddr a;
+    bool failed = false;
+    int i, n, guard = 0;
+    uint8_t silent;
+
+    if (!hostPoolOn) return;
+    for (i = 0; i < BOT_HOST_MAX_SERVERS; i++) {
+        HostServer *sv = &servers[i];
+        if (sv->freeOwed) hostPoolFreePlace(i);
+        if (sv->poolWait && !botPoolSetRefused(&hostSet, i, now)) {
+            sv->poolWait = false;
+            if (!sv->vacant && sv->state == CTL_IDLE) {
+                fprintf(stderr, "[bothost] %s: the wait after its refusal is "
+                                "over; announcing again\n", sv->label);
+                sv->announceDue = true;
+                sv->announceAtMs = t;
+            }
+        }
+    }
+    if (hostPoolResolver == NULL) return;
+    if (botPoolResolverGet(hostPoolResolver, &a, &failed) &&
+        (!hostPoolHaveAddr || !boloAddrEqual(&a, &hostPoolAddr))) {
+        if (hostPoolHaveAddr) {
+            fprintf(stderr, "[bothost] %s has another address now; "
+                            "registering there\n", optPoolHost);
+            botPoolClientTrackerMoved(&hostPool, now);
+        }
+        hostPoolAddr = a;
+        hostPoolHaveAddr = true;
+    }
+    if (failed && !hostPoolFailLogged) {
+        fprintf(stderr, "[bothost] cannot resolve %s to an IPv4 address%s\n",
+                optPoolHost, hostPoolHaveAddr ? "; the last address is kept"
+                                              : "; trying again");
+    }
+    hostPoolFailLogged = failed;
+    if (!hostPoolHaveAddr) return;
+
+    if (!hostPoolBuiltAny || t - hostPoolSlowAt >= HOST_POOL_SLOW_MS) {
+        hostPoolSlowAt = t;
+        hostPoolCpuShown = hostFreeValue == (uint8_t)MACHINE_CPU_FREE_UNKNOWN
+                               ? (uint8_t)BOT_POOL_CPU_UNKNOWN : hostFreeValue;
+        for (i = 0; i < serverCount; i++) {
+            hostPoolPingShown[i] = servers[i].state == CTL_CONNECTED
+                                       ? servers[i].rttMs
+                                       : (uint16_t)BOT_POOL_PING_UNKNOWN;
+        }
+    }
+    if (!hostPoolBuiltAny || t - hostPoolDetailsAt >= HOST_POOL_DETAILS_MS) {
+        hostPoolDetailsAt = t;
+        hostPoolSetDetails();
+    }
+    if (!hostPoolBuiltAny || t - hostPoolUpdateAt >= HOST_POOL_UPDATE_MS) {
+        hostPoolUpdateAt = t;
+        hostPoolSetUpdate();
+    }
+    hostPoolBuiltAny = true;
+    while (guard++ < 4 &&
+           (n = botPoolClientTick(&hostPool, now, pkt, sizeof(pkt))) > 0) {
+        udpSendTo(listenSock, listenFamily, pkt, n, &hostPoolAddr);
+    }
+    silent = botPoolClientSilent(&hostPool);
+    if (silent != 0) {
+        fprintf(stderr, "[bothost] the tracker at %s:%u %s\n", optPoolHost,
+                (unsigned)optPoolPort, botPoolSilentText(silent));
+    }
+}
+
+/* BYE on a normal exit. */
+static void hostPoolStop(void) {
+    uint8_t pkt[BOT_POOL_MAX_PACKET];
+    int n;
+    if (!hostPoolOn) return;
+    n = botPoolClientBye(&hostPool, pkt, sizeof(pkt));
+    if (n > 0 && hostPoolHaveAddr && listenSock != INVALID_SOCKET) {
+        udpSendTo(listenSock, listenFamily, pkt, n, &hostPoolAddr);
+        fprintf(stderr, "[bothost] left the bot pool\n");
+    }
+    botPoolResolverStop(hostPoolResolver);
+    hostPoolResolver = NULL;
+    SDL_memset(&optPoolKey, 0, sizeof(optPoolKey));
+    SDL_memset(&hostPool, 0, sizeof(hostPool));
 }
 
 /* QUERY and INVITE on the listen port. */
@@ -2968,6 +3502,11 @@ static void listenReceive(void) {
     while ((len = udpRecvFrom(listenSock, buf, sizeof(buf), &from)) > 0) {
         uint8_t type = getPacketType(buf, len);
         HostServer *sv;
+        if (type >= PACKET_BOT_POOL_HELLO && type <= PACKET_BOT_POOL_ERROR) {
+            /* The bot pool's tracker; from any other address dropped. */
+            hostPoolOnPacket(buf, len, &from);
+            continue;
+        }
         if (type != PACKET_BOT_HOST_QUERY && type != PACKET_BOT_HOST_INVITE) {
             continue;
         }
@@ -2991,13 +3530,14 @@ static void listenReceive(void) {
                 }
                 if (loggedCount < 32) logged[loggedCount++] = from;
                 fprintf(stderr, "[bothost] %s from %s ignored: not on the "
-                                "--servers list (logged once)\n",
+                                "--servers list%s (logged once)\n",
                         type == PACKET_BOT_HOST_QUERY ? "query" : "invite",
-                        fromText);
+                        fromText,
+                        hostPoolOn ? " or the bot pool's" : "");
             }
             continue;
         }
-        if (sv->refused) continue;
+        if (svSkipped(sv)) continue;
         if (type == PACKET_BOT_HOST_QUERY) {
             fprintf(stderr, "[bothost] %s asks for free slots: %d free\n",
                     sv->label, poolFree());
@@ -3447,12 +3987,28 @@ static void hostTick(uint32_t startLate) {
 static void printUsage(const char *prog) {
     fprintf(stderr,
             "Usage: %s --servers ADDR[:PORT],... [options]\n"
+            "       %s --pool HOST[:PORT] --pool-key KEY|@FILE [options]\n"
             "Runs WinBoloDS servers' bots on this machine.\n"
             "  --servers LIST  the servers this host offers its slots to\n"
-            "                  (required): ADDR[:PORT] entries split by commas,\n"
-            "                  or @FILE, or a file name (one entry per line,\n"
-            "                  # comments). PORT is the server's game port\n"
-            "                  (default %d).\n"
+            "                  (required without --pool): ADDR[:PORT] entries\n"
+            "                  split by commas, or @FILE, or a file name (one\n"
+            "                  entry per line, # comments). PORT is the\n"
+            "                  server's game port (default %d).\n"
+            "  --pool HOST[:PORT]  join the bot pool of the tracker at this\n"
+            "                  address (default port %d): the host learns the\n"
+            "                  pool's servers from it, as well as --servers\n"
+            "  --pool-key KEY|@FILE  the pool's key, %d to %d characters with\n"
+            "                  no space, or a file that holds it\n"
+            "  --pool-key-id N which of the tracker's pool keys this is, 1 to\n"
+            "                  255 (default 1)\n"
+            "  --region TEXT   this host's region for the pool, up to %d\n"
+            "                  characters\n"
+            "  --pool-code official|custom  the brains run for the pool's\n"
+            "                  servers. official (default): only the brains of\n"
+            "                  this host's own install; no brain file is taken\n"
+            "                  from a server. custom: what each server's\n"
+            "                  -bothost-code allows. --servers entries are not\n"
+            "                  changed by it\n"
             "  --listen PORT   UDP port for the servers' queries and invites\n"
             "                  (default %d). List it in the server's -bothosts.\n"
             "  --slots N       bots this host runs at most, for all servers\n"
@@ -3475,15 +4031,18 @@ static void printUsage(const char *prog) {
             "                  (default: Bot Host)\n"
             "  --cachedir DIR  where the servers' brain files are kept\n"
             "                  (default: bothost_cache next to this program)\n"
-            "  --record-min-free-gb N  record the bots of a -brain-debug\n"
-            "                  server only while the cache's disk has N GB\n"
-            "                  free (default 50)\n"
+            "  --record        let a -brain-debug server record the bots this\n"
+            "                  host runs for it (default: nothing is recorded)\n"
+            "  --record-min-free-gb N  with --record: only while the cache's\n"
+            "                  disk has N GB free (default 50)\n"
             "  --budget-legacy on|off  on: the old think budget (the\n"
             "                  recorder's work and the server's 6 ms sim\n"
             "                  reserve come off each bot's budget). Default\n"
             "                  off\n",
-            prog, BOT_HOST_DEFAULT_SERVER_PORT, BOT_HOST_DEFAULT_LISTEN_PORT,
-            BOT_HOST_MAX_SLOTS, BOT_HOST_RAISE_RESERVE_PCT_DEFAULT);
+            prog, prog, BOT_HOST_DEFAULT_SERVER_PORT, BOT_POOL_DEFAULT_PORT,
+            BOT_POOL_KEY_MIN, BOT_POOL_KEY_MAX, BOT_POOL_REGION_LEN,
+            BOT_HOST_DEFAULT_LISTEN_PORT, BOT_HOST_MAX_SLOTS,
+            BOT_HOST_RAISE_RESERVE_PCT_DEFAULT);
 }
 
 static double optRecordMinFreeGb = 50.0;
@@ -3517,6 +4076,8 @@ static bool parseArgs(int argc, char **argv) {
     long n;
     bool haveServers = false, keel = false, haveReserve = false;
     bool haveSlotsMax = false;
+    bool havePool = false, havePoolKey = false;
+    const char *poolOnly = NULL;   /* a pool option that needs --pool */
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         const char *v = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -3526,6 +4087,10 @@ static bool parseArgs(int argc, char **argv) {
         }
         if (strcmp(a, "--keel") == 0) {
             keel = true;
+            continue;
+        }
+        if (strcmp(a, "--record") == 0) {
+            recordAllowed = true;
             continue;
         }
         if (v == NULL) {
@@ -3583,6 +4148,48 @@ static bool parseArgs(int argc, char **argv) {
                 return false;
             }
             SDL_strlcpy(optKey, v, sizeof(optKey));
+        } else if (strcmp(a, "--pool") == 0) {
+            if (!botPoolParseHostPort(v, BOT_POOL_DEFAULT_PORT, optPoolHost,
+                                      sizeof(optPoolHost), &optPoolPort)) {
+                fprintf(stderr, "--pool takes HOST[:PORT], not %s\n", v);
+                return false;
+            }
+            havePool = true;
+        } else if (strcmp(a, "--pool-key") == 0) {
+            /* The key is never printed, not in an error either. */
+            char err[160];
+            if (!botPoolKeyLoad(v, &optPoolKey, err, sizeof(err))) {
+                fprintf(stderr, "--pool-key: %s\n", err);
+                return false;
+            }
+            havePoolKey = true;
+            poolOnly = a;
+        } else if (strcmp(a, "--pool-key-id") == 0) {
+            if (!botPoolParseKeyId(v, &optPoolKeyId)) {
+                fprintf(stderr, "--pool-key-id takes a whole number from 1 "
+                                "to 255, not %s\n", v);
+                return false;
+            }
+            poolOnly = a;
+        } else if (strcmp(a, "--region") == 0) {
+            if (!botPoolRegionOk(v)) {
+                fprintf(stderr, "--region takes up to %d characters with no "
+                                "space, not %s\n", BOT_POOL_REGION_LEN, v);
+                return false;
+            }
+            SDL_strlcpy(optPoolRegion, v, sizeof(optPoolRegion));
+            poolOnly = a;
+        } else if (strcmp(a, "--pool-code") == 0) {
+            if (strcmp(v, "official") == 0) {
+                optPoolOfficial = true;
+            } else if (strcmp(v, "custom") == 0) {
+                optPoolOfficial = false;
+            } else {
+                fprintf(stderr, "--pool-code takes official or custom, not "
+                                "%s\n", v);
+                return false;
+            }
+            poolOnly = a;
         } else if (strcmp(a, "--name") == 0) {
             SDL_strlcpy(optName, v, sizeof(optName));
         } else if (strcmp(a, "--cachedir") == 0) {
@@ -3610,8 +4217,17 @@ static bool parseArgs(int argc, char **argv) {
         }
         i++;
     }
-    if (!haveServers) {
-        fprintf(stderr, "--servers is required\n");
+    if (havePool && !havePoolKey) {
+        fprintf(stderr, "--pool needs --pool-key KEY|@FILE\n");
+        return false;
+    }
+    if (!havePool && poolOnly != NULL) {
+        fprintf(stderr, "%s needs --pool HOST[:PORT]\n", poolOnly);
+        return false;
+    }
+    hostPoolOn = havePool;
+    if (!haveServers && !havePool) {
+        fprintf(stderr, "--servers or --pool is required\n");
         printUsage(argv[0]);
         return false;
     }
@@ -3740,34 +4356,46 @@ int main(int argc, char *argv[]) {
 
     memset(seats, 0, sizeof(seats));
     memset(servers, 0, sizeof(servers));
-    serverCount = optServers.count;
+    botPoolSetInit(&hostSet);
+    /* With a pool every place exists from the start, most of them empty:
+     * the --servers entries take theirs first, and the servers of the
+     * pool's list fill the rest as they come. */
+    serverCount = hostPoolOn ? BOT_HOST_MAX_SERVERS : optServers.count;
     for (i = 0; i < serverCount; i++) {
         HostServer *sv = &servers[i];
-        SDL_strlcpy(sv->host, optServers.e[i].host, sizeof(sv->host));
-        sv->port = optServers.e[i].port != 0 ? optServers.e[i].port
-                                             : BOT_HOST_DEFAULT_SERVER_PORT;
-        SDL_snprintf(sv->label, sizeof(sv->label), "%s:%u", sv->host,
-                     (unsigned)sv->port);
-        sv->sock = INVALID_SOCKET;
-        sv->state = CTL_IDLE;
-        sv->announceDue = true;
-        sv->announceAtMs = nowMs();
-        sv->lastAnnouncedFree = -1;
-        sv->lastSlotsSent = -1;
-        bulkReceiverInit(&sv->sync.bulk);
+        if (i >= optServers.count) {
+            svInitVacant(sv);
+            continue;
+        }
+        svInit(sv, optServers.e[i].host,
+               optServers.e[i].port != 0 ? optServers.e[i].port
+                                         : BOT_HOST_DEFAULT_SERVER_PORT,
+               true);
+        if (hostPoolOn) {
+            /* Its place in the pool's set; svResolve gives it the address
+             * the pool's list is matched by. */
+            static const uint8_t none[4] = { 0, 0, 0, 0 };
+            (void)botPoolSetAddListed(&hostSet, none, 0);
+        }
         (void)svResolve(sv);
     }
 
     fprintf(stderr, "[bothost] WinBoloBotHost \"%s\": %d slots for %d "
-                    "server%s, listening on UDP port %u; with dynamic slots "
+                    "server%s%s, listening on UDP port %u; with dynamic slots "
                     "up to %d, trying to keep %d%% CPU free\n",
-            optName, optSlots, serverCount, serverCount == 1 ? "" : "s",
+            optName, optSlots, optServers.count,
+            optServers.count == 1 ? "" : "s",
+            hostPoolOn ? " and the servers of the bot pool" : "",
             (unsigned)optListenPort, optSlotsMax, optCpuReserve);
-    for (i = 0; i < serverCount; i++) {
+    for (i = 0; i < optServers.count; i++) {
         fprintf(stderr, "[bothost]   server %s\n", servers[i].label);
     }
+    if (hostPoolOn) hostPoolStart();
     fprintf(stderr, "[bothost] brain cache: %s\n", optCacheDir);
-    {
+    if (!recordAllowed) {
+        fprintf(stderr, "[bothost] brain recordings: off (--record lets a "
+                        "-brain-debug server record the bots it has here)\n");
+    } else {
         /* Brain recordings for -brain-debug servers. print2 starts off and
          * is turned on per block (its log goes into the block's folder);
          * the jsonl log is not recorded here. */
@@ -3786,6 +4414,7 @@ int main(int argc, char *argv[]) {
     while (!hostQuit) {
         uint32_t t;
         bool anyUsable = false;
+        hostPoolService();
         listenReceive();
         for (i = 0; i < serverCount; i++) {
             ctlReceive(&servers[i]);
@@ -3793,7 +4422,9 @@ int main(int argc, char *argv[]) {
             if (!servers[i].refused) anyUsable = true;
         }
         hostRecPumpUploads();
-        if (!anyUsable) {
+        /* In a pool the host stays up with no usable server, and with no
+         * server at all: the tracker may send one at any time. */
+        if (!anyUsable && !hostPoolOn) {
             fprintf(stderr, "[bothost] every server refused this host\n");
             break;
         }
@@ -3819,6 +4450,7 @@ int main(int argc, char *argv[]) {
         ctlCloseSocket(&servers[i]);
         syncReset(&servers[i].sync);
     }
+    hostPoolStop();
     if (listenSock != INVALID_SOCKET) closesocket(listenSock);
 
     clientMutexDestroy();
@@ -3845,7 +4477,7 @@ static SDL_AtomicInt embedUsedNow;
 static SDL_AtomicInt embedRefusedNow;
 static bool          embedSendQuit;
 static double        embedRecordMinFreeGb = 50.0;
-/* embedRecord as it was when this host started: it set the recording up. */
+/* recordAllowed as it was when this host started: it set the recording up. */
 static bool          embedRecordOn;
 static int           embedSavedParts[4];
 
@@ -4119,7 +4751,7 @@ bool botHostInprocStart(const BotHostEmbedConfig *cfg) {
         char recRoot[600];
         luaBrainsGetDebugParts(&embedSavedParts[0], &embedSavedParts[1],
                                &embedSavedParts[2], &embedSavedParts[3]);
-        embedRecordOn = embedRecord;
+        embedRecordOn = recordAllowed;
         if (embedRecordOn) {
             /* Only with -bothost-record: a player's computer records
              * nothing by default. */
@@ -4254,7 +4886,7 @@ void botHostInprocConsentAnswer(bool yes) {
 }
 
 void botHostInprocSetRecord(bool on) {
-    embedRecord = on;
+    recordAllowed = on;
 }
 
 void botHostInprocSetOfficialOnly(bool on) {

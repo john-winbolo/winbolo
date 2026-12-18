@@ -81,8 +81,9 @@ typedef struct {
  * (JOIN_BOT_HOST_NAME_LEN bytes) and the host's listen port (2 bytes,
  * big-endian; left out by an older host) follow the cookie. Accepted only
  * when the server runs with -bothostkey or -bothosts, the key matches (with
- * a key) and the host is on the list (with a list). The connection holds no
- * tank seat and is not shown to players. */
+ * a key) and the host is on the list (with a list), or when the server is in
+ * a bot pool and the key field holds the pool's proof (botPoolJoinProof).
+ * The connection holds no tank seat and is not shown to players. */
 #define JOIN_FLAG_BOT_HOST          0x10
 
 #define JOIN_BOT_SLOT_TOKEN_LEN     16
@@ -943,6 +944,17 @@ uint32_t transportUdpServerGetTickCount(void);
  * whose brains run on a host. PrintBotHosts writes one line per connected
  * host to stdout for the info and status commands. */
 bool transportUdpServerSetBotHostKey(struct ServerSim *sim, const char *key);
+/* -botpool: this server is in the bot pool (bot_host_pool.h) under key. It
+ * registers with the tracker at host:port (port 0: the default) from the
+ * game port socket, and takes the Bot Hosts that prove the key. A NULL or
+ * empty host sets the key with no tracker (the unit tests). key NULL turns
+ * the pool off. Only WinBoloDS calls it: a game hosted from a client is
+ * never in a pool. False for a bad key, region or host. */
+struct BotPoolKey;
+bool transportUdpServerSetBotPool(struct ServerSim *sim, const char *host,
+                                  uint16_t port,
+                                  const struct BotPoolKey *key,
+                                  uint8_t keyId, const char *region);
 /* -bothosts: the Bot Hosts this server may use, "ip[:port],..." or a file of
  * them (see botHostAddrListLoad). The port is the host's listen port
  * (BOT_HOST_DEFAULT_LISTEN_PORT when left out). Turns Bot Host connections

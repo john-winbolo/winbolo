@@ -1086,17 +1086,31 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               Taken only from a host on the
                                               server's -bothosts list (any
                                               host when the server has a key
-                                              and no list). */
+                                              and no list, or is in a bot
+                                              pool). */
 #define PACKET_BOT_HOST_QUERY          244  /* server -> Bot Host listen port
                                               { proto 1 }
                                               "do you have free slots?" The
                                               host answers with an ANNOUNCE
                                               when the server is on its
-                                              --servers list. */
+                                              --servers list or its bot
+                                              pool's. */
 #define PACKET_BOT_HOST_INVITE         245  /* server -> Bot Host listen port
                                               { proto 1 }
                                               "connect now": the host opens
                                               its control connection. */
+/* The bot pool (bot_host_pool.h): a Bot Host or a server and the tracker.
+ * None belongs to a connection, and none is built with packHeader: byte 3
+ * is the pool protocol version, and no sequence follows it. */
+#define PACKET_BOT_POOL_HELLO          246  /* client -> tracker */
+#define PACKET_BOT_POOL_CHALLENGE      247  /* tracker -> client */
+#define PACKET_BOT_POOL_REGISTER       248  /* client -> tracker */
+#define PACKET_BOT_POOL_REGISTERED     249  /* tracker -> client */
+#define PACKET_BOT_POOL_UPDATE         250  /* client -> tracker */
+#define PACKET_BOT_POOL_UPDATE_ACK     251  /* tracker -> client */
+#define PACKET_BOT_POOL_SERVERS        252  /* tracker -> Bot Host */
+#define PACKET_BOT_POOL_BYE            253  /* client -> tracker */
+#define PACKET_BOT_POOL_ERROR          254  /* tracker -> client */
 #define PACKET_JOIN_SIGN_IN            240  /* server -> joiner
                                               { serverKey[WBN_JOIN_KEY_WIRE_LEN] }
                                               answer to a rejoin JOIN into

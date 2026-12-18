@@ -736,8 +736,8 @@ bolo_grant_internal_source_access(main
     ${PROJ_ROOT}/src/bolo/transport_udp_client.c
     ${PROJ_ROOT}/src/gui/sdl3/bg_game.c)
 # The embedded map editor's three sim-co-owner files take the same per-file
-# grant the desktop and iOS targets give them (docs/ARCHITECTURE.md,
-# "Privileged exceptions"); the rest of the target keeps the gui profile.
+# grant the desktop and iOS targets give them (docs/architecture/include-rules.md,
+# "Per-file T2 grants"); the rest of the target keeps the gui profile.
 bolo_grant_internal_source_access(main
     ${PROJ_ROOT}/src/mapeditor/mapeditor.c
     ${PROJ_ROOT}/src/mapeditor/mapeditor_export.c

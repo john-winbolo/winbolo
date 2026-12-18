@@ -1,0 +1,10 @@
+# POOL_UPDATE (250) from the server, seq 1: running, wants hosts, one brain; MAC with the server session key
+# pool key "winbolo-pool-test-key-0001" (key id 1)
+# tracker challenge secret 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f, time 1764115200 (step 58803840)
+# server 198.51.100.20:27500, client nonce 2122232425262728, tracker nonce 2eef9606b8316c23432cca2a6a1f097a
+# server session id 5152535455565758, session key 2b0006bf6fdcb83f8f78ff1f5838965c7f6a5edfa046dd29c97a747d8cb15ef2
+# 63 bytes
+57 42 fa 01 51 52 53 54 55 56 57 58 00 00 00 01
+00 1d 02 03 04 01 02 01 00 02 01 01 0a 47 6f 61
+6c 48 75 6e 74 65 72 00 01 00 02 00 03 00 04 cd
+cb 1f 1d 70 51 91 7f 4e fa b8 56 dc 81 57 9b

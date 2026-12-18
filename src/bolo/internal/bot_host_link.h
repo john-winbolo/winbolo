@@ -124,6 +124,11 @@ bool botHostLinkParseVersion(const char *hex, uint64_t *out);
 /* The brain versions in a Bot Host cache (<root>/<brain>/<version>/), up to
  * max of them. Returns how many were found. */
 int  botHostLinkListCache(const char *root, BotHostLinkBrain *out, int max);
+/* The brains of an install folder (<root>/<brain>/ with an init.lua at the
+ * top or in opt/), in name order, up to max of them, each with the version
+ * its files give. Every file is read, so a caller asks once. Returns how
+ * many were found. */
+int  botHostLinkListInstall(const char *root, BotHostLinkBrain *out, int max);
 
 /* ---- Where a server places its bots ---------------------------------
  *

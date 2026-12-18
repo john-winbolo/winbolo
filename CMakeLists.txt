@@ -4320,10 +4320,10 @@ target_link_libraries(MapEditor PRIVATE
 # The source lives under src/mapeditor/ rather than tools/ because it needs
 # bolo's T2 map-data headers (bolo_map.h, starts.h, bases.h, pillbox.h) and
 # the editor's map-render math — exactly the scope of the mapeditor
-# privileged exception in docs/ARCHITECTURE.md. tools/ is a public-only
-# directory (T1+T3+T4); putting it there would have been a new, undocumented
-# T2 exception. MAPEDITOR_SOURCES is an explicit list, not a glob, so this
-# file's main() cannot leak into the MapEditor binary.
+# privileged exception in docs/architecture/include-rules.md. tools/ is a
+# public-only directory (T1+T3+T4); putting it there would have been a new,
+# undocumented T2 exception. MAPEDITOR_SOURCES is an explicit list, not a
+# glob, so this file's main() cannot leak into the MapEditor binary.
 # ---------------------------------------------------------------------------
 # test_stubs.c supplies the frontend / winbolonet / natPortMap link-time
 # defaults, the same way it does for WinBoloUnitTests; transport_udp_client.c
@@ -4757,7 +4757,7 @@ set_tests_properties(baseline.wave_swap_udp PROPERTIES TIMEOUT 150)
 #
 # Uses the `unittests` privileged include profile defined in
 # cmake/bolo_lib.cmake; scope and expiry documented in
-# docs/ARCHITECTURE.md.
+# docs/architecture/include-rules.md.
 # ---------------------------------------------------------------------------
 set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_main.c
@@ -5321,6 +5321,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Bot Host link: the announce codec, the address lists and the allow
     # list a server and a Bot Host use to find each other.
     tests/unit/test_bot_host_link.c
+    # The bot pool: HMAC-SHA256, the packet fixtures the tracker shares, the
+    # join proof, the registration client, the host's set of servers, and a
+    # live server's joins and announces.
+    tests/unit/test_bot_host_pool.c
+    tests/unit/test_bot_host_pool_join.c
     # The Hosting tab's Bot Hosts: the list check, the brain code word, the
     # plan a hosted game applies and the [HOSTING] keys.
     tests/unit/test_bothost_hosting.c
@@ -5770,7 +5775,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # ring_band.c. Both take a ping's age and nothing else.
     tests/unit/test_ping_marker_anim.c
     # ringAnimAt, for the test above. A leaf under the "Linked GUI sources"
-    # rule in docs/ARCHITECTURE.md: plain SDL, no ImGui, and it opens no
+    # rule in docs/architecture/testing.md: plain SDL, no ImGui, and it opens no
     # window, renderer or device of its own.
     src/gui/sdl3/ring_band.c
     # The log_GameSettings blob: the dedicated log's writer and the log
@@ -5794,7 +5799,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # dialog and ending the application under the player.
     tests/unit/test_dialog_quit.c
     # dialogQuitClassify and the handler registration, for the test above. A
-    # leaf under the "Linked GUI sources" rule in docs/ARCHITECTURE.md:
+    # leaf under the "Linked GUI sources" rule in docs/architecture/testing.md:
     # plain SDL, no ImGui, and it opens no window, renderer or device.
     src/gui/sdl3/dialogs/dialog_quit.cpp
     # Bot difficulty plumbing: the "difficulty=<word>" BRAIN_INIT_ARG token
@@ -5974,7 +5979,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # window, renderer or device of their own. The overview's drawing half
     # (overview_view.cpp) stays out. They keep the gui profile's
     # public-only access rather than borrowing this target's T2;
-    # ARCHITECTURE.md's "Linked GUI sources" carries the rule a file has to
+    # docs/architecture/testing.md carries the rule a file has to
     # meet to be added here, and when the exception lapses.
     #
     # sprite_positions.c qualifies on the same footing as the other three:
@@ -6194,6 +6199,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The hit areas the viewer draws round each tank and each builder: the
     # engine's own rules (lv_hitbox.h and hit_rules.h, header only).
     tests/unit/test_lv_hitbox.c
+    # The frames the viewer notes a shell's hit on a square or a pillbox's
+    # death on, read from a recording's map changes and health records.
+    tests/unit/test_lv_hitbox_stamps.c
     # The hit rules the engine and the log viewer share (hit_rules.h).
     tests/unit/test_hit_rules.c
     # A click on a tank on the viewer's map: which tank a point is on and
@@ -6569,6 +6577,7 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     # differential test at the committed fixture directory.
     WB_WIRE_CORPUS_CAPTURE=1
     WB_WIRE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/wire"
+    WB_BOT_POOL_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/bot_pool"
     # Root for every scratch file a test writes, under the BUILD dir rather
     # than the source tree or /tmp: two worktrees then cannot pick the same
     # path. scratch_dir.c adds a pid and the test name beneath it and sweeps
@@ -7289,6 +7298,18 @@ set(_unit_test_names
     bot_host_link_announce_codec
     bot_host_link_addr_list
     bot_host_link_allow
+    bot_pool_hmac_rfc4231
+    bot_pool_fixtures
+    bot_pool_join_proof
+    bot_pool_damaged_input
+    bot_pool_key_and_options
+    bot_pool_client_register
+    bot_pool_client_session
+    bot_pool_server_set
+    bot_pool_announce_limit
+    bot_pool_join_paths
+    bot_pool_announce_invite
+    bot_pool_host_places
     bothost_hosting_settings
     bothost_hosting_prefs
     bot_host_slots_codec
@@ -9986,6 +10007,8 @@ set(_unit_test_names
     lv_hitbox_lgm_fit
     lv_hitbox_lgm_pick
     lv_hitbox_outline
+    lv_hitbox_square_hit_by_version
+    lv_hitbox_square_hit_stamps
     lv_hitbox_zone_from_version
     hit_rules_builder_matches_engine
     hit_rules_tank_matches_engine
@@ -11115,6 +11138,38 @@ add_test(NAME include_rules.scenario_api_hidden_from_gui
 set_tests_properties(include_rules.scenario_api_hidden_from_gui PROPERTIES
                      TIMEOUT 120
                      WILL_FAIL TRUE)
+
+# ---- Include-rule check: sim internals are invisible outside the sim ------
+# For src/bolo/internal/. One file that includes tank.h by bare name is
+# built under each profile that must not resolve it: gui, the desktop,
+# mobile and web game clients; runtime_only, the dedicated server, the
+# headless runner, the log viewer and the Bot Host; and scenario_host, the
+# scenario runtime. The test passes only when the compiler reports that
+# tank.h was not found, so a build that fails for another reason does not
+# count. If a profile is widened to admit internal/, its test goes red.
+foreach(_profile gui runtime_only scenario_host)
+    add_library(internal_hidden_from_${_profile} STATIC EXCLUDE_FROM_ALL
+        tests/include_rules/internal_header.c)
+    bolo_apply_include_rules(internal_hidden_from_${_profile} ${_profile})
+    add_test(NAME include_rules.internal_hidden_from_${_profile}
+             COMMAND ${CMAKE_COMMAND} --build .
+                     --target internal_hidden_from_${_profile}
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(include_rules.internal_hidden_from_${_profile}
+                         PROPERTIES TIMEOUT 120
+                         PASS_REGULAR_EXPRESSION
+                         "tank\\.h('|:) (file not found|No such file)")
+endforeach()
+
+# ---- Include-rule check: no internal header included by path --------------
+# An include directory cannot stop "../bolo/internal/tank.h" written out by
+# hand, so a script reads the sources for it. See the script for the list
+# of includes that break the rule today.
+add_test(NAME include_rules.no_internal_include_by_path
+         COMMAND ${CMAKE_COMMAND} -DSOURCE_ROOT=${CMAKE_SOURCE_DIR}
+                 -P ${CMAKE_SOURCE_DIR}/cmake/check_internal_include_paths.cmake)
+set_tests_properties(include_rules.no_internal_include_by_path PROPERTIES
+                     TIMEOUT 120)
 
 if(WB_NETDEBUG)
     foreach(_name netdebug_commanded_vs_executed netdebug_overshoot_under_loss netdebug_mine_once_under_loss netdebug_error_offset_clamped)

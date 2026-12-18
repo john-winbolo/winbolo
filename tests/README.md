@@ -124,6 +124,11 @@ dedicated server places its bots are described in
 - `tests/ds_bot_capacity_test.py [build_dir]` runs WinBoloDS three times
   with a scratch `WINBOLO_CPU_SPEED_FILE`: with `-botcapacity 3`, with a
   fresh store (the test runs and stores), and with the stored result.
+- `python3 tests/bot_pool_test.py --tracker-bin PATH --build DIR` runs a
+  tracker, servers and Bot Hosts of one bot pool on this computer, and stops
+  and starts each kind. `PATH` is the tracker program, built from
+  https://github.com/john-winbolo/tracker with `go build ./cmd/tracker` in
+  its `go-tracker` folder. Without it the test is skipped.
 - Bot Hosts on one computer: run a DS and two headless clients (each has
   its own Bot Host) on one computer, with one `WINBOLO_MACHINE_ID_DIR` for
   all. The console shows both player hosts in the server group and the
@@ -146,7 +151,8 @@ dedicated server places its bots are described in
   - overruns: `bot_host_overrun_*`;
   - no bot moves during a game: `bot_host_nomove_*`;
   - Bot Hosts on one computer and slot limits: `bot_host_machine_*`,
-    `machine_id_*`, `bot_host_game_bot_limit`, `bot_host_slots_*`.
+    `machine_id_*`, `bot_host_game_bot_limit`, `bot_host_slots_*`;
+  - the bot pool: `bot_pool_*`.
 
 ### The Bot Host child's test modes
 

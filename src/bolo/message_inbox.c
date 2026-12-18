@@ -29,11 +29,9 @@
  *  and a THIRD copy of the push that feeds it, each with a comment
  *  asking the next reader to keep them in step by hand.
  *
- *  That is the bug class docs/ARCHITECTURE.md exists to prevent:
- *  "features that work on one client (e.g. the desktop GUI) and silently
- *  break on another (server, headless, gym, brain test, Android, WASM)
- *  because the broken client did not run the same code path"
- *  (docs/ARCHITECTURE.md, "Patterns to avoid"). A hand-copied ring is
+ *  That is the bug class "The one rule" in docs/ARCHITECTURE.md
+ *  prevents: a feature that works in one binary and silently fails in
+ *  another, because the two do not run the same code. A hand-copied ring is
  *  that divergence waiting to happen — and it had already happened once,
  *  when the server's stubs were no-ops and every hosted bot's inbox
  *  silently stayed empty.
