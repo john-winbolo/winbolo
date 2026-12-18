@@ -6759,6 +6759,14 @@ M.TANK_COMBAT_STUCK_FIRE_HOLD  = true  -- keel false (2026-10-15: engage beside 
 -- on that pill and heat it past the ATTACK_TANK_HEAT_* rules (heat_pill_B,
 -- B2, F). false = the old way (stuck-fire through anything). MAST false.
 M.TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = true
+-- NAV_PISS_ENEMY_IN_PILL_RANGE (2026-12-18, bot bug fix). The drive-by shot
+-- that "pisses" our own pill so it fires faster (steering.lua, "Friendly
+-- pills") also needs an enemy tank within PILL_FIRE_RANGE of THAT PILL, not
+-- only near our tank: each shot costs the pill 1 armour, and for an enemy
+-- the pill cannot reach it buys nothing. defend_alarm_B (allbot1217): the
+-- enemy 8 from us and 12 from the pill, 3 shots, pill 15 -> 12.
+-- false = the old rule. KEEL / MAST: false.
+M.NAV_PISS_ENEMY_IN_PILL_RANGE = true
 
 -- Heading-stability fire gate (see steering.lua tank_combat_steer): only trust
 -- the lead once the target's heading has held steady, so we don't fire during a
@@ -14167,6 +14175,8 @@ M.PRESETS = {
     STUCK_COLLAPSE_L_STEP         = false,
     -- 2026-12-15: the next replan may leave a base we just shot down.
     BASE_KILL_FORCE_CAPTURE       = false,
+    -- 2026-12-18: the drive-by piss shot needed an enemy near us only.
+    NAV_PISS_ENEMY_IN_PILL_RANGE  = false,
   },
   -- nolgm_off: RUDDER as it stood BEFORE the loaded, builder-less work
   -- (2026-09-08) -- every knob that work added, at its pre-change value, and
@@ -14954,6 +14964,7 @@ M.PRESETS.mast = {
   CAPTURE_FREE_PILL_CLUSTER_TICKS   = false,  -- 2026-12-16: 2.2.1 has no free-pill check
   CAPTURE_FREE_NO_BUILDER_TRIPS     = false,  -- 2026-12-16: 2.2.1 sends trips on capture
   TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = false,  -- 2026-12-17: 2.2.1 stuck-fired through our own pill
+  NAV_PISS_ENEMY_IN_PILL_RANGE      = false,  -- 2026-12-18: 2.2.1 pissed our pill for an enemy near us only
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

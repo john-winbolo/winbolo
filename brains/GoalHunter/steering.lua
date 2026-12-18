@@ -325,6 +325,22 @@ function M.stuck_fire_spares_own_pill()
   return (C.TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL and M._spc_own_pill) and true or false
 end
 
+-- C.NAV_PISS_ENEMY_IN_PILL_RANGE (2026-12-18, bot bug fix): the drive-by
+-- "piss" shot on our own pill (below, "Friendly pills") is for an enemy the
+-- pill can fire at. True when some enemy tank in perc.enemy_tanks stands
+-- within PILL_FIRE_RANGE of the pill's square. With the knob off, always
+-- true (the old rule: an enemy near OUR tank was enough).
+-- defend_alarm_B (allbot1217): the enemy tank stood 8 from us but 12 from
+-- our pill; three shells took the pill from 15 to 12 for no shot at him.
+function M.piss_enemy_in_pill_range(perc, pmx, pmy)
+  if not C.NAV_PISS_ENEMY_IN_PILL_RANGE then return true end
+  local r = C.PILL_FIRE_RANGE or 8
+  for _, et in ipairs((perc and perc.enemy_tanks) or {}) do
+    if et.mx and U.rdist(et.mx, et.my, pmx, pmy) <= r then return true end
+  end
+  return false
+end
+
 -- Crossfire-aware engage point for attack_base. Trace the approach path to the
 -- base-adjacent rush tile, then return the CLOSEST-to-base path tile that (a) can
 -- still land a shell on the base (clear LOS + in shell reach) and (b) at most
@@ -7229,7 +7245,7 @@ local function steer_core(state, world, info, goal)
           -- our own pill toward death. 12 leaves a safe buffer below full.
           if p.owner == "friendly" and p.health > 12 then
             local pd = U.rdist(tmx, tmy, p.mx, p.my)
-            if pd <= 6 then
+            if pd <= 6 and M.piss_enemy_in_pill_range(perc, p.mx, p.my) then
               local aim = U.aim_at(info.tankx, info.tanky, U.m2w(p.mx), U.m2w(p.my))
               if math.abs(U.adiff(U.gun_angle(info), aim)) < 6 then
                 taps = bit.bor(taps, KEY_SHOOT)
