@@ -21,6 +21,7 @@ function get_terrain(mx, my)
 end
 
 local K = require("kill_lgm")
+local U = require("util")
 
 local pass, fail = 0, 0
 local function check(name, cond, got)
@@ -921,8 +922,8 @@ end
 
 -- 43. BLAST_DEAD_PILL_OPEN: a dead pill's tile is open ground for the
 --     builder blast test (lgm.c lgmBlastCatches).  A shell that flies over the
---     dead pill (he has not arrived when it ends) kills him only within 128 wu
---     of where it ends, K.shell_travel(sl) along the line to the pill centre (128*sl
+--     dead pill (he has not arrived when it ends) kills him only inside the blast shape
+--     (U.lgm_open_blast_catches: 144 wu circle by default, 128 under KEEL) of where it ends, K.shell_travel(sl) along the line to the pill centre (128*sl
 --     with LGM_SHELL_MODEL_RULES off), on the tile
 --     or off it.  Sweep: man walking east toward the centre from 120..400 wu
 --     west of it, shooter south or south-west at 2..4 tiles.  Every verdict must match the
@@ -950,7 +951,10 @@ do
         local mx, my = K.sim_forward_to_dest(lgm.wx + 0.0, lgm.wy + 0.0, pcx, pcy,
                                              dt.s_x, pmx, pmy)
         local ddx, ddy = mx - bx, my - by
-        local want = (ddx * ddx + ddy * ddy <= 128 * 128) and "fire" or "early"
+        -- The bot's blast shape (U.lgm_open_blast_catches): since the
+        -- 2026-11-25 merge from main the start value is LGM_BLAST_SHAPE 2,
+        -- the 144 wu circle (2.2.2 classic), not the 128 wu half-square one.
+        local want = U.lgm_open_blast_catches(ddx, ddy) and "fire" or "early"
         if dt.verdict ~= want then mism = mism + 1 end
         local on_tile = math.floor(mx / 256) == pmx and math.floor(my / 256) == pmy
         if want == "fire" and not on_tile then off_fire = off_fire + 1 end
@@ -992,7 +996,7 @@ do
   check("a hit on a live pill (the killing shot too) keeps the same-tile rule",
         live_n > 0 and live_bad == 0,
         string.format("n=%d bad=%d", live_n, live_bad))
-  check("dead pill open ground: every verdict follows the 128 wu rule",
+  check("dead pill open ground: every verdict follows the blast-shape rule",
         n > 0 and mism == 0, string.format("n=%d mismatches=%d", n, mism))
   check("dead pill open ground: a man just off the tile is shot",
         off_fire > 0, off_fire)
