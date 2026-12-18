@@ -41,6 +41,7 @@
 #include "transport_udp.h"   /* transportUdpServerSetBotHostCode */
 #include "transport_udp_server_internal.h" /* serverBotHostsShutdown */
 #include "brain_pack.h"      /* BRAIN_PACK_CAP_FULL_MAP */
+#include "bot_host_lockstep.h" /* BOT_HOST_PENDING_TICKS, BOT_HOST_PENDING_MS */
 #include "server_bothost_hosting.h" /* serverBotHostSettingsApply */
 #include "server_sim_lifecycle.h" /* serverSimSetBotBrainPath */
 #include "loopback_harness.h"
@@ -1203,6 +1204,783 @@ done:
     udpServer.brainManifest.brainCount = 0;
     bh_place_teardown();
     bh_fixture_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* ================================================================
+ * The server's own Bot Host child is lost while the server wants it
+ * (a crash, a stall, a link timeout): its bots keep their seats with no
+ * brain and are never built in the server's process. They go at once to
+ * another Bot Host with a free slot, or to the child when it is back,
+ * however often they came back before. When the child is lost for the
+ * game, the bots still held leave it; one on another host stays.
+ * ================================================================ */
+
+/* Bots 1 and 2 think on the server's child (Bot Host 0); bots 3 and 4 run
+ * in-process. Every bot names GoalHunter, which the brain list holds. */
+static void bh_child_setup(BhFixture *f) {
+    BotHostConn *hc = &udpServer.botHosts[0];
+    BrainSyncManifest *man = &udpServer.brainManifest;
+    BYTE b;
+    bh_place_setup(f, 4);
+    hc->playerHost = false;
+    hc->localChild = true;
+    hc->connId = 77;
+    udpServer.dsChildWanted = true;
+    man->brainCount = 1;
+    SDL_strlcpy(man->brains[0].name, "GoalHunter", sizeof(man->brains[0].name));
+    serverSimSetBotBrainPath(f->sim, "brains/GoalHunter/init.lua");
+    for (b = 1; b <= 4; b++) {
+        SDL_strlcpy(f->sim->botMgr.bots[b].brainPath,
+                    "brains/GoalHunter/init.lua",
+                    sizeof(f->sim->botMgr.bots[b].brainPath));
+        memset(&udpServer.clients[b], 0, sizeof(udpServer.clients[b]));
+        udpServer.clients[b].controlSub = SUBSCRIBER_HANDLE_INVALID;
+    }
+    for (b = 1; b <= 2; b++) {
+        (void)botManagerSetRemote(f->sim, b);
+        udpServer.botSeats[b].state = BOT_SEAT_REMOTE;
+        udpServer.botSeats[b].host = 0;
+    }
+}
+
+static void bh_child_teardown(BhFixture *f) {
+    udpServer.dsChildWanted = false;
+    udpServer.brainManifest.brainCount = 0;
+    bh_place_teardown();
+    bh_fixture_teardown(f);
+}
+
+/* Connects Bot Host h with this many slots: the server's child or not. */
+static void bh_child_host(int h, uint8_t slots, bool child) {
+    BotHostConn *hc = &udpServer.botHosts[h];
+    memset(hc, 0, sizeof(*hc));
+    hc->connected = true;
+    hc->localChild = child;
+    hc->slots = slots;
+    hc->slotOvr.override = -1;
+    hc->syncReady = true;
+    hc->syncGen = 1;
+    hc->caps = BRAIN_PACK_CAP_FULL_MAP;
+    hc->connId = 100u + (uint64_t)h;
+    hc->lastReceivedTick = udpServer.tickCount;
+    SDL_snprintf(hc->name, sizeof(hc->name), "host%d", h);
+    channelMuxInit(&hc->channelMux);
+    serverBotHostMachineKnownForTest(h);
+}
+
+static void bh_child_steps(ServerSim *sim, int n) {
+    int i;
+    for (i = 0; i < n; i++) {
+        udpServer.tickCount++;
+        serverBotHostPlaceStepForTest(sim, (int)serverStateRunning);
+    }
+}
+
+int run_bot_host_child_lost_holds_seats(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+
+    /* The child ends by itself: it is dropped, and the server still wants
+     * it (a restart follows). */
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    for (b = 1; b <= 2 && fail == NULL; b++) {
+        const BotContext *bot = &f.sim->botMgr.bots[b];
+        if (bot->remote) {
+            fail = "a bot of the lost child still counts as remote";
+        } else if (!botManagerIsWaitingHost(f.sim, b) || !bot->held) {
+            fail = "a bot of the lost child was not held for a Bot Host";
+        } else if (bot->brain.L != NULL) {
+            fail = "a bot of the lost child got a brain in the server";
+        } else if (udpServer.botSeats[b].state != BOT_SEAT_LOCAL) {
+            fail = "a bot of the lost child still has a seat on it";
+        }
+    }
+    if (fail == NULL && serverBotHostServerBots(f.sim) != 2) {
+        fail = "the held bots count as bots the server's process runs";
+    }
+    /* A round start builds no brain for them either. */
+    if (fail == NULL) {
+        f.sim->botMgr.bots[3].brainPath[0] = '\0';
+        f.sim->botMgr.bots[4].brainPath[0] = '\0';
+        botManagerOnGameStart(f.sim);
+        if (!botManagerIsWaitingHost(f.sim, 1) ||
+            f.sim->botMgr.bots[1].brain.L != NULL) {
+            fail = "a round start built a held bot's brain in the server";
+        }
+    }
+
+    /* Another Bot Host with one free slot takes one of them at once, in a
+     * running game, although each came back from a host. */
+    if (fail == NULL) {
+        udpServer.botSeats[1].noReturn = true;
+        udpServer.botSeats[2].noReturn = true;
+        bh_child_host(1, 1, false);
+        bh_child_steps(f.sim, 3);
+        if (udpServer.botSeats[1].state != BOT_SEAT_PENDING ||
+            udpServer.botSeats[1].host != 1) {
+            fail = "a held bot was not offered to a Bot Host with a slot";
+        } else if (udpServer.botSeats[2].state != BOT_SEAT_LOCAL) {
+            fail = "a held bot was offered to a full Bot Host";
+        }
+    }
+    /* The restarted child takes the other. */
+    if (fail == NULL) {
+        bh_child_host(0, 4, true);
+        bh_child_steps(f.sim, 3);
+        if (udpServer.botSeats[2].state != BOT_SEAT_PENDING ||
+            udpServer.botSeats[2].host != 0) {
+            fail = "a held bot was not offered to the restarted child";
+        }
+    }
+    /* The child is lost for the game (past its restarts): the bot that
+     * waited for it leaves the game; the one on the other host stays. */
+    if (fail == NULL) {
+        transportUdpServerDsChildLost(f.sim, "test: too many restarts");
+        if (botManagerIsBot(f.sim, 2)) {
+            fail = "a held bot stayed in the game after the child was lost "
+                   "for it";
+        } else if (!botManagerIsBot(f.sim, 1) ||
+                   udpServer.botSeats[1].state != BOT_SEAT_PENDING) {
+            fail = "a bot on another Bot Host left with the lost child";
+        }
+        if (!botManagerIsBot(f.sim, 2)) f.cs[2] = NULL; /* torn down */
+        if (fail == NULL && (botManagerLostCount(f.sim) != 1 ||
+                             botManagerLostGet(f.sim, 0)->slot != 2)) {
+            fail = "the bot that left was not kept to come back";
+        }
+    }
+    /* A waiting seat whose offer to the other host ends (refused, or never
+     * connected) while the child is lost leaves the game too. */
+    if (fail == NULL) {
+        f.sim->botMgr.bots[1].held = true;
+        f.sim->botMgr.bots[1].waitHost = true;
+        udpServer.botSeats[1].state = BOT_SEAT_LOCAL;
+        udpServer.botSeats[1].host = -1;
+        serverServiceBotHosts(f.sim);
+        if (botManagerIsBot(f.sim, 1)) {
+            fail = "a held bot stayed while the child is lost for the game";
+        } else {
+            f.cs[1] = NULL;
+        }
+        /* Again: the list holds each seat once. */
+        serverServiceBotHosts(f.sim);
+        if (fail == NULL && botManagerLostCount(f.sim) != 2) {
+            fail = "the list of bots that left does not hold each once";
+        }
+    }
+    /* The child's next start clears the lost state. */
+    if (fail == NULL) {
+        uint8_t secret[BOT_HOST_TICKET_LEN];
+        (void)transportUdpServerDsChildBegin(f.sim, secret);
+    }
+
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* The bots that left come back as ordinary new seats. While the child is
+ * still lost for the game they are not removed again: only a seat that
+ * waits for the child leaves. */
+int run_bot_host_child_lost_readd_stays(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    BYTE b;
+    int i;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    transportUdpServerDsChildLost(f.sim, "test: too many restarts");
+    for (b = 1; b <= 2; b++) {
+        if (!f.sim->botMgr.bots[b].active) f.cs[b] = NULL; /* torn down */
+    }
+    if (botManagerIsBot(f.sim, 1) || botManagerIsBot(f.sim, 2) ||
+        botManagerLostCount(f.sim) != 2) {
+        fail = "setup: the two held bots did not leave the game";
+    }
+    if (fail == NULL) {
+        ut_brain_stub_arm(true);
+        serverSimReAddLostBots(f.sim);
+        for (i = 0; i < 3; i++) serverServiceBotHosts(f.sim);
+        for (b = 1; b <= 2 && fail == NULL; b++) {
+            if (!botManagerIsBot(f.sim, b)) {
+                fail = "a bot that came back was removed again before the "
+                       "child was back";
+            } else if (botManagerIsWaitingHost(f.sim, b)) {
+                fail = "a bot that came back waits for the lost child";
+            }
+        }
+        for (b = 1; b <= 2; b++) {
+            if (botManagerIsBot(f.sim, b)) botManagerRemoveBot(f.sim, b);
+        }
+        ut_brain_stub_arm(false);
+    }
+    botManagerLostClear(f.sim);
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A seat the scenario owns is not one of the bots that leave and come back:
+ * when the child is lost for the game it goes back to being held, as the
+ * scenario takes its bots out, so the scenario's own seating at the next
+ * game does not find a second copy of it. */
+int run_bot_host_child_lost_scenario_seat(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    f.sim->lobbyPlayers[2].keepSeat = true;
+    f.sim->lobbyPlayers[2].fielded = true;
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    transportUdpServerDsChildLost(f.sim, "test: too many restarts");
+    if (botManagerLostCount(f.sim) != 1 ||
+        botManagerLostGet(f.sim, 0)->slot != 1) {
+        fail = "the lost list does not hold just the bot that is not the "
+               "scenario's";
+    } else if (!f.sim->playerConnected[2] || f.sim->lobbyPlayers[2].fielded) {
+        fail = "the scenario's seat was not kept as a held seat";
+    } else if (botManagerIsWaitingHost(f.sim, 2)) {
+        fail = "the scenario's seat still waits for a Bot Host";
+    }
+    /* Torn down: bot 1 left, and the seat's runner went with the bot. */
+    if (!botManagerIsBot(f.sim, 1)) f.cs[1] = NULL;
+    if (!f.sim->botMgr.bots[2].active) f.cs[2] = NULL;
+    botManagerLostClear(f.sim);
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A child the server no longer wants (it cannot start at all) gives its
+ * bots back to the server's process, as before: they are not held. A
+ * seat still held when the server gives the child up gets its brain in
+ * the server's process. */
+int run_bot_host_child_given_up_runs_in_process(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    /* Bot 2 is held from an earlier loss. */
+    udpServer.botSeats[2].state = BOT_SEAT_LOCAL;
+    udpServer.botSeats[2].host = -1;
+    (void)botManagerHoldRemote(f.sim, 2);
+
+    udpServer.dsChildWanted = false;
+    transportUdpServerDsChildEnd(f.sim, "test: not wanted");
+    if (botManagerIsWaitingHost(f.sim, 1) || botManagerIsRemote(f.sim, 1)) {
+        fail = "a bot of a child that is not wanted was held";
+    }
+    udpServer.dsChildWanted = true;
+    transportUdpServerDsChildGiveUp(f.sim);
+    if (fail == NULL && botManagerIsWaitingHost(f.sim, 2)) {
+        fail = "a held bot still waited after the child was given up";
+    }
+    if (fail == NULL && !botManagerIsBot(f.sim, 2)) {
+        fail = "a held bot left the game when the child was given up";
+    }
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A held bot seat has no brain anywhere: when its input runs dry the server
+ * brakes its tank in place of repeating its last keys. */
+int run_bot_host_held_seat_brakes(void) {
+    BhFixture f;
+    int i;
+    uint8_t held;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    f.sim->botMgr.bots[3].held = true;
+    f.sim->botMgr.bots[3].waitHost = true;
+    /* An input stream that has run (a host sent its inputs). */
+    f.sim->lastProcessedInput[3] = serverSimGetTick(f.sim) + 1u;
+    f.sim->lastInputButtons[3] = INPUT_BTN_ACCEL | INPUT_BTN_LEFT;
+    for (i = 0; i < 2 * STALL_ADVANCE_DRY_TICKS + 4; i++) {
+        serverSimTick(f.sim);
+    }
+    held = f.sim->lastInputButtons[3];
+    f.sim->botMgr.bots[3].held = false;
+    f.sim->botMgr.bots[3].waitHost = false;
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(held == INPUT_BTN_DECEL,
+                  "a held bot's tank kept keys 0x%02x (want the brake 0x%02x)",
+                  (unsigned)held, (unsigned)INPUT_BTN_DECEL);
+    return 0;
+}
+
+/* A lobby brain change on a seat that waits for a Bot Host builds no brain
+ * in the server's process: the seat keeps the new path, and the host that
+ * takes it builds that brain. */
+int run_bot_host_held_seat_brain_change(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    ut_brain_stub_arm(true);
+    ut_brain_stub_lua(true);
+    SDL_strlcpy(f.sim->botMgr.bots[1].brainPath, "brains/Other/init.lua",
+                sizeof(f.sim->botMgr.bots[1].brainPath));
+    if (!botManagerIsWaitingHost(f.sim, 1)) {
+        fail = "setup: the bot does not wait for a Bot Host";
+    } else if (!botManagerSetBrainIdx(f.sim, 1, 0xFF)) {
+        fail = "the brain change of a waiting seat was refused";
+    } else if (f.sim->botMgr.bots[1].brain.L != NULL) {
+        fail = "a brain change built a waiting seat's brain in the server";
+    } else if (strcmp(f.sim->botMgr.bots[1].brainPath,
+                      "brains/GoalHunter/init.lua") != 0) {
+        fail = "the waiting seat did not keep the new brain's path";
+    } else if (!botManagerIsWaitingHost(f.sim, 1)) {
+        fail = "the brain change ended the seat's wait for a Bot Host";
+    }
+    ut_brain_stub_arm(false);
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* ================================================================
+ * While the server's own child is away (dropped and not back, or lost for
+ * the game) no bot gets its brain in the server's process, by any way off
+ * a host: the spread does not move a bot to the server, and a bot that
+ * leaves another Bot Host waits for a host with no brain. The local
+ * builds are counted from the start of each case (ut_brain_stub_creates),
+ * so a build that is undone at once still counts.
+ * ================================================================ */
+
+/* The server's child (Bot Host 0) is wanted and dropped, holding no bot:
+ * lost for the game when lost is true. Bots 3 and 4 think on Bot Host 1,
+ * which has one slot. Bots 1 and 2 run in-process and stay there. */
+static void bh_away_setup(BhFixture *f, bool lost) {
+    BrainSyncManifest *man = &udpServer.brainManifest;
+    BotHostConn *hc = &udpServer.botHosts[0];
+    BYTE b;
+    bh_place_setup(f, 4);
+    hc->playerHost = false;
+    hc->localChild = true;
+    hc->connId = 77;
+    udpServer.dsChildWanted = true;
+    man->brainCount = 1;
+    SDL_strlcpy(man->brains[0].name, "GoalHunter", sizeof(man->brains[0].name));
+    serverSimSetBotBrainPath(f->sim, "brains/GoalHunter/init.lua");
+    for (b = 1; b <= 4; b++) {
+        SDL_strlcpy(f->sim->botMgr.bots[b].brainPath,
+                    "brains/GoalHunter/init.lua",
+                    sizeof(f->sim->botMgr.bots[b].brainPath));
+        memset(&udpServer.clients[b], 0, sizeof(udpServer.clients[b]));
+        udpServer.clients[b].controlSub = SUBSCRIBER_HANDLE_INVALID;
+        /* A build counts to the bot's own slot (ut_brain_stub_creates). */
+        f->sim->botMgr.bots[b].playerNum = b;
+        /* Bots 1 and 2 are no part of these cases. */
+        if (b <= 2) udpServer.botSeats[b].noReturn = true;
+    }
+    if (lost) {
+        transportUdpServerDsChildLost(f->sim, "test: too many restarts");
+    } else {
+        transportUdpServerDsChildEnd(f->sim, "test: the child crashed");
+    }
+    bh_child_host(1, 1, false);
+    for (b = 3; b <= 4; b++) {
+        (void)botManagerSetRemote(f->sim, b);
+        udpServer.botSeats[b].state = BOT_SEAT_REMOTE;
+        udpServer.botSeats[b].host = 1;
+    }
+    ut_brain_stub_arm(true);
+}
+
+static void bh_away_teardown(BhFixture *f) {
+    BYTE b;
+    for (b = 1; b <= 4; b++) {
+        if (f->sim->botMgr.bots[b].cs == NULL) f->cs[b] = NULL;
+    }
+    ut_brain_stub_arm(false);
+    bh_child_teardown(f);
+}
+
+/* Bot b got no brain in the server's process since the case began. */
+static bool bh_no_local_build(BYTE b) {
+    return ut_brain_stub_creates(b) == 0;
+}
+
+/* The spread: Bot Host 1 is over its one slot and no other host has room.
+ * With the child away the server is no target, in a running game past the
+ * move wait and in the lobby, while the child is dropped and while it is
+ * lost for the game: Bot Host 1 keeps both bots. */
+int run_bot_host_child_away_spread_no_server(void) {
+    const char *fail = NULL;
+    int lost, lobby, i;
+    BYTE b;
+    for (lost = 0; lost < 2 && fail == NULL; lost++) {
+        for (lobby = 0; lobby < 2 && fail == NULL; lobby++) {
+            BhFixture f;
+            if (bh_fixture_setup(&f) != 0) {
+                bh_fixture_teardown(&f);
+                return 1;
+            }
+            bh_away_setup(&f, lost != 0);
+            for (i = 0; i < 400; i++) {
+                udpServer.tickCount++;
+                serverBotHostPlaceStepForTest(
+                    f.sim, lobby ? (int)serverStateLobby
+                                 : (int)serverStateRunning);
+            }
+            for (b = 3; b <= 4 && fail == NULL; b++) {
+                if (!bh_no_local_build(b)) {
+                    fail = lobby ? "the lobby's spread built a bot's brain in "
+                                   "the server while its child was away"
+                                 : "the spread built a bot's brain in the "
+                                   "server while its child was away";
+                } else if (udpServer.botSeats[b].state == BOT_SEAT_LOCAL ||
+                           udpServer.botSeats[b].host != 1) {
+                    /* Not even to wait there: the full host keeps it. */
+                    fail = "the spread moved a bot to the server while its "
+                           "child was away";
+                }
+            }
+            bh_away_teardown(&f);
+        }
+    }
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A move from Bot Host 1 (over its slot) to Bot Host 2 while the child is
+ * away: the bot waits with no brain until Bot Host 2 sends its first input,
+ * and still waits with no brain when that offer times out. */
+int run_bot_host_child_away_move_holds(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    int i, m = -1;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_away_setup(&f, false);
+    bh_child_host(2, 4, false);
+    for (b = 3; b <= 4; b++) {
+        udpServer.clients[b].connected = true;
+        udpServer.clients[b].botSlot = true;
+    }
+    for (i = 0; i < 400 && m < 0; i++) {
+        udpServer.tickCount++;
+        serverBotHostPlaceStepForTest(f.sim, (int)serverStateRunning);
+        for (b = 3; b <= 4; b++) {
+            if (udpServer.botSeats[b].state == BOT_SEAT_PENDING &&
+                udpServer.botSeats[b].host == 2) {
+                m = b;
+            }
+        }
+    }
+    if (m < 0) {
+        fail = "setup: no bot moved from the full Bot Host to the other";
+    } else if (!bh_no_local_build((BYTE)m)) {
+        fail = "a move between two Bot Hosts built the brain in the server "
+               "while its child was away";
+    } else if (!botManagerIsWaitingHost(f.sim, (BYTE)m) ||
+               !botManagerIsHeld(f.sim, (BYTE)m)) {
+        fail = "a bot on its way between two Bot Hosts does not wait with "
+               "its tank braking";
+    }
+    /* The offer times out. */
+    if (fail == NULL) {
+        BotHostSeat *seat = &udpServer.botSeats[m];
+        seat->sinceTick = udpServer.tickCount - 10u * BOT_HOST_PENDING_TICKS;
+        seat->sinceMs = SDL_GetTicks() - 10u * BOT_HOST_PENDING_MS;
+        for (i = 0; i < MAX_BOT_HOSTS; i++) {
+            udpServer.botHosts[i].lastReceivedTick = udpServer.tickCount;
+        }
+        udpServer.botHostEnabled = false;   /* no new offer in this pass */
+        serverServiceBotHosts(f.sim);
+        udpServer.botHostEnabled = true;
+        if (seat->state != BOT_SEAT_LOCAL) {
+            fail = "setup: the offer did not time out";
+        } else if (!bh_no_local_build((BYTE)m)) {
+            fail = "a timed-out offer built the brain in the server while "
+                   "its child was away";
+        } else if (!botManagerIsWaitingHost(f.sim, (BYTE)m)) {
+            fail = "a bot whose offer timed out does not wait for a Bot Host";
+        }
+    }
+    /* Offered again, and Bot Host 2 takes it this time. */
+    if (fail == NULL) {
+        for (i = 0; i < 5; i++) {
+            udpServer.tickCount++;
+            serverBotHostPlaceStepForTest(f.sim, (int)serverStateRunning);
+        }
+        if (udpServer.botSeats[m].state != BOT_SEAT_PENDING) {
+            fail = "a waiting bot was not offered again";
+        } else {
+            udpServer.botSeats[m].state = BOT_SEAT_BOUND;
+            if (!serverBotSlotOnInput(f.sim, m) ||
+                !botManagerIsRemote(f.sim, (BYTE)m)) {
+                fail = "the bot did not think on the new Bot Host";
+            } else if (!bh_no_local_build((BYTE)m)) {
+                fail = "a bot built a brain in the server on its way to a "
+                       "Bot Host";
+            }
+        }
+    }
+    bh_away_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* Bot Host 1 leaves (it times out) while bot 3 thinks there, and bot 4's
+ * own connection to Bot Host 2 ends. While the child is away each waits
+ * with no brain; while it is lost for the game each leaves the game. */
+int run_bot_host_child_away_drop_holds(void) {
+    const char *fail = NULL;
+    int lost, i;
+    BYTE b;
+    for (lost = 0; lost < 2 && fail == NULL; lost++) {
+        BhFixture f;
+        if (bh_fixture_setup(&f) != 0) {
+            bh_fixture_teardown(&f);
+            return 1;
+        }
+        bh_away_setup(&f, lost != 0);
+        bh_child_host(2, 4, false);
+        udpServer.botSeats[4].host = 2;
+        for (b = 3; b <= 4; b++) {
+            udpServer.clients[b].connected = true;
+            udpServer.clients[b].botSlot = true;
+        }
+        udpServer.botHosts[1].lastReceivedTick = 0;
+        udpServer.tickCount += 1000;
+        udpServer.botHosts[2].lastReceivedTick = udpServer.tickCount;
+        udpServer.clients[4].connected = false;
+        udpServer.botHostEnabled = false;   /* no new offer */
+        for (i = 0; i < 2; i++) serverServiceBotHosts(f.sim);
+        udpServer.botHostEnabled = true;
+        for (b = 3; b <= 4 && fail == NULL; b++) {
+            if (!bh_no_local_build(b)) {
+                fail = b == 3 ? "a bot whose Bot Host left got its brain in "
+                                "the server while its child was away"
+                              : "a bot whose connection ended got its brain "
+                                "in the server while its child was away";
+            } else if (lost && botManagerIsBot(f.sim, b)) {
+                fail = "a bot that left its Bot Host stayed in the game while "
+                       "the child is lost for it";
+            } else if (!lost && !botManagerIsWaitingHost(f.sim, b)) {
+                fail = "a bot that left its Bot Host does not wait for one "
+                       "while the child is away";
+            }
+        }
+        if (lost) botManagerLostClear(f.sim);
+        bh_away_teardown(&f);
+    }
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A scenario takes a bot on Bot Host 1 off the field while the child is
+ * away: no brain is built in the server for its park. */
+int run_bot_host_child_away_scenario_park(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_away_setup(&f, false);
+    serverBotHostHooksForTest(f.sim);
+    botManagerRemoveBotKeepSeat(f.sim, 3);
+    if (!bh_no_local_build(3)) {
+        fail = "a scenario's park built the brain of a bot on a Bot Host in "
+               "the server while its child was away";
+    } else if (botManagerIsRemote(f.sim, 3)) {
+        fail = "the parked seat still counts as on a Bot Host";
+    }
+    bh_away_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* Not wider than that: with the child linked and holding the brain files,
+ * and with no child at all (-bots-in-process), a bot whose connection
+ * ends gets its brain in the server's process as before. */
+int run_bot_host_child_back_fallback_builds(void) {
+    const char *fail = NULL;
+    int pass;
+    for (pass = 0; pass < 2 && fail == NULL; pass++) {
+        BhFixture f;
+        if (bh_fixture_setup(&f) != 0) {
+            bh_fixture_teardown(&f);
+            return 1;
+        }
+        bh_away_setup(&f, false);
+        if (pass == 0) {
+            bh_child_host(0, 4, true);   /* the child is back */
+        } else {
+            udpServer.dsChildWanted = false;   /* no child is wanted */
+        }
+        udpServer.clients[3].connected = false;
+        udpServer.clients[4].connected = true;
+        udpServer.clients[4].botSlot = true;
+        udpServer.botHostEnabled = false;
+        serverServiceBotHosts(f.sim);
+        udpServer.botHostEnabled = true;
+        if (ut_brain_stub_creates(3) != 1 ||
+            botManagerIsWaitingHost(f.sim, 3)) {
+            fail = pass == 0 ? "with the child back, a bot whose connection "
+                               "ended did not get its brain in the server"
+                             : "with no child, a bot whose connection ended "
+                               "did not get its brain in the server";
+        }
+        bh_away_teardown(&f);
+    }
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* Recovery offers a waiting bot to a Bot Host only as the spread would: not
+ * past the host's live limit (here 2 of the 8 slots it offers), and not
+ * while its free CPU check keeps it closed. Once it is open with room, the
+ * waiting bot goes. */
+int run_bot_host_held_seat_live_limit(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    BotHostConn *hc;
+    int i;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    bh_child_host(1, 8, false);
+    hc = &udpServer.botHosts[1];
+    hc->limHave = true;
+    hc->limStart = 2;
+    hc->limReserve = BOT_HOST_LIMIT_NONE;
+    for (i = 3; i <= 4; i++) {
+        (void)botManagerSetRemote(f.sim, (BYTE)i);
+        udpServer.botSeats[i].state = BOT_SEAT_REMOTE;
+        udpServer.botSeats[i].host = 1;
+    }
+    bh_child_steps(f.sim, 3);
+    if (udpServer.botSeats[1].state != BOT_SEAT_LOCAL ||
+        udpServer.botSeats[2].state != BOT_SEAT_LOCAL) {
+        fail = "a waiting bot was offered to a Bot Host at its live limit";
+    }
+    /* Spare slots, but its free CPU check keeps it closed: a fresh free
+     * CPU reading and no reading with its bot yet. */
+    if (fail == NULL) {
+        hc->limHave = false;
+        hc->slots = 4;
+        f.sim->botMgr.bots[4].remote = false;
+        udpServer.botSeats[4].state = BOT_SEAT_LOCAL;
+        udpServer.botSeats[4].host = -1;
+        udpServer.botSeats[4].noReturn = true;
+        for (i = 0; i < 3; i++) {
+            hc->cpuFree = 50;
+            hc->cpuFreeTick = udpServer.tickCount + 1;
+            bh_child_steps(f.sim, 1);
+        }
+        if (udpServer.botSeats[1].state != BOT_SEAT_LOCAL ||
+            udpServer.botSeats[2].state != BOT_SEAT_LOCAL) {
+            fail = "a waiting bot was offered to a Bot Host its free CPU "
+                   "check keeps closed";
+        }
+    }
+    /* Open with room: a waiting bot goes. */
+    if (fail == NULL) {
+        hc->cpuFree = 0xFF;
+        bh_child_steps(f.sim, 3);
+        if (udpServer.botSeats[1].state != BOT_SEAT_PENDING ||
+            udpServer.botSeats[1].host != 1) {
+            fail = "a waiting bot was not offered to an open Bot Host with "
+                   "room";
+        }
+    }
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A bot that waits BOT_WAIT_HOST_MAX_MS for a Bot Host in a running game
+ * leaves it, to come back at the next game. A game pause and a pause of
+ * the AI players do not count. */
+int run_bot_host_wait_host_time_limit(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    uint32_t i;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    /* Bots 3 and 4 think elsewhere: this test ticks no brain. The fixture
+     * made its bots active by hand, so the count the tick looks at is set
+     * here. */
+    f.sim->botMgr.bots[3].remote = true;
+    f.sim->botMgr.bots[4].remote = true;
+    f.sim->botMgr.numBots = 4;
+    for (i = 0; i + 1 < BOT_WAIT_HOST_MAX_FRAMES; i++) {
+        (void)serverSimLocalTick(f.sim, i, NULL, NULL);
+    }
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, true,
+                                  SIM_PAUSE_WHO_NONE);
+    for (i = 0; i < 10; i++) (void)serverSimLocalTick(f.sim, i, NULL, NULL);
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, false,
+                                  SIM_PAUSE_WHO_NONE);
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_BOTS, true,
+                                  SIM_PAUSE_WHO_NONE);
+    for (i = 0; i < 10; i++) (void)serverSimLocalTick(f.sim, i, NULL, NULL);
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_BOTS, false,
+                                  SIM_PAUSE_WHO_NONE);
+    serverServiceBotHosts(f.sim);
+    if (!botManagerIsWaitingHost(f.sim, 1) ||
+        !botManagerIsWaitingHost(f.sim, 2)) {
+        fail = "a bot left before it had waited the whole time in a running "
+               "game";
+    }
+    if (fail == NULL) {
+        (void)serverSimLocalTick(f.sim, i, NULL, NULL);
+        serverServiceBotHosts(f.sim);
+        if (botManagerIsBot(f.sim, 1) || botManagerIsBot(f.sim, 2)) {
+            fail = "a bot that waited the whole time for a Bot Host stayed "
+                   "in the game";
+        } else if (botManagerLostCount(f.sim) != 2) {
+            fail = "the bots that waited too long were not kept to come "
+                   "back at the next game";
+        }
+    }
+    for (b = 1; b <= 2; b++) {
+        if (!f.sim->botMgr.bots[b].active) f.cs[b] = NULL; /* torn down */
+    }
+    f.sim->botMgr.bots[3].remote = false;
+    f.sim->botMgr.bots[4].remote = false;
+    f.sim->botMgr.numBots = 0;
+    botManagerLostClear(f.sim);
+    bh_child_teardown(&f);
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }

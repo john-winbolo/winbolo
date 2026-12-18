@@ -1009,7 +1009,12 @@ static void simRunHalfStep(ServerSim *sim) {
              * mid-rebuffer) so the stall-advance gate sees the true dry
              * run, not just the jitter-buffer's stall count. */
             sim->inputDryTicks[count]++;
-            tankButton stallTb = translateInputToTankButton(sim->lastInputButtons[count]);
+            /* A held bot seat has no brain anywhere (bot_manager.h): its
+             * tank brakes, and does not fire, lay a mine or build. */
+            bool heldBrake = botManagerIsHeld(sim, count);
+            tankButton stallTb = heldBrake
+                ? TDECEL
+                : translateInputToTankButton(sim->lastInputButtons[count]);
 
             /* "Established at least once" is read off lastProcessedInput,
              * not the live inputBufferFilled flag: the dequeue loop above
@@ -1069,6 +1074,7 @@ static void simRunHalfStep(ServerSim *sim) {
                  * not turn in place on held keys. The apply saves 0 as the
                  * held buttons; the next real input brings them back. */
                 if (serverSimStaleKeysRelease(sim, count)) synth.buttons = 0;
+                if (heldBrake) synth.buttons = INPUT_BTN_DECEL;
                 serverSimApplyOneInput(sim, count, &synth, TRUE);
             } else {
                 /* A player that has not established an input stream still

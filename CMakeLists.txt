@@ -5088,6 +5088,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # sandbox, the relay and the machine id lines, and the game side's
     # list of stopped children (bothost_child_client.c).
     tests/unit/test_bothost_child.c
+    tests/unit/test_bot_lost_readd.c
     src/bothost_child/bothost_child.c src/bothost_child/bothost_child_client.c
     src/bothost_child/bothost_child_win.c src/bothost_child/bothost_child_posix.c
     src/bothost_child/bothost_child_relay.c
@@ -6732,6 +6733,17 @@ set(_unit_test_names
     bot_host_team_msg_fanout
     bot_host_ping_gap
     bot_host_remote_seat_stays_bot
+    bot_host_child_lost_holds_seats
+    bot_host_child_given_up_runs_in_process
+    bot_host_held_seat_brakes
+    bot_host_held_seat_brain_change
+    bot_host_child_away_spread_no_server
+    bot_host_child_away_move_holds
+    bot_host_child_away_drop_holds
+    bot_host_child_away_scenario_park
+    bot_host_child_back_fallback_builds
+    bot_host_held_seat_live_limit
+    bot_host_wait_host_time_limit
     bot_host_server_stop_takes_bots_back
     bot_host_hosted_game_takes_player_hosts
     bot_host_hosted_game_sends_player_ticket
@@ -6784,6 +6796,15 @@ set(_unit_test_names
     bothost_child_relay
     bothost_child_relay_stop_with_frames_queued
     bothost_child_silent_child_is_ended
+    bothost_child_stall_rule
+    bothost_ds_child_unlinked_rule
+    bot_lost_readd_lobby
+    bot_lost_readd_seat_taken
+    bot_lost_readd_rotation
+    bot_lost_readd_name_taken
+    bot_lost_readd_scenario_init
+    bot_host_child_lost_scenario_seat
+    bot_host_child_lost_readd_stays
     bothost_child_machine_id
     bothost_child_no_unsafe
     bothost_child_copy_tree

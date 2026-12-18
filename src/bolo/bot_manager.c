@@ -865,9 +865,11 @@ bool botManagerSetBrainIdx(ServerSim *sim, BYTE playerNum,
     if (SDL_strcasecmp(sim->botMgr.bots[playerNum].brainPath, brainPath) == 0) {
         return true;
     }
-    if (sim->botMgr.bots[playerNum].remote) {
-        /* The brain is on a Bot Host. The path is the seat's record; the
-           Bot Host side sees it change and has the host rebuild. */
+    if (sim->botMgr.bots[playerNum].remote ||
+        sim->botMgr.bots[playerNum].waitHost) {
+        /* The brain is on a Bot Host, or waits for one and is never built
+           here. The path is the seat's record; the Bot Host side sees it
+           change and has the host rebuild, or builds it there first. */
         SDL_strlcpy(sim->botMgr.bots[playerNum].brainPath, brainPath,
                     sizeof(sim->botMgr.bots[playerNum].brainPath));
         return true;
@@ -1805,6 +1807,13 @@ void botManagerTick(ServerSim *sim, aiType ai) {
     for (BYTE i = 0; i < MAX_TANKS; i++) {
         BotContext *bot = &sim->botMgr.bots[i];
         if (!bot->active) continue;
+        /* This runs once each frame of a running game that is not paused:
+         * the time a seat waits for a Bot Host (botManagerWaitedTooLong).
+         * Not while the AI players are paused either. */
+        if (bot->waitHost && !sim->botMgr.paused &&
+            bot->waitHostFrames < UINT32_MAX) {
+            bot->waitHostFrames++;
+        }
         if (gs->tanks[i] == NULL) continue;
         /* A seat whose brain runs on a Bot Host thinks there, and a held
          * seat has no brain to think with. Neither takes a share of the
@@ -2079,6 +2088,9 @@ void botManagerOnGameStart(ServerSim *sim) {
             bot->brain.isFirst = true;
             continue;
         }
+        /* A seat that waits for a Bot Host after the server's child was
+         * lost gets no brain here: it keeps its new tank and waits. */
+        if (bot->waitHost) continue;
         /* A seat on a Bot Host gets its fresh brain there. The hook sends
          * the host the reload; false means the seat is no longer on a host
          * and is rebuilt here like any other. */
@@ -2300,6 +2312,8 @@ void botManagerRemoveBot(ServerSim *sim, BYTE playerNum) {
         bot->remoteStatsValid = false;
     }
     bot->held = false;
+    bot->waitHost = false;
+    bot->waitHostFrames = 0;
 
     /* Deactivate FIRST: serverSimRemovePlayer below publishes and can
      * re-enter walkers (all-ready checks, scenario hooks) that iterate
@@ -2332,7 +2346,14 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
         sim->botMgr.remoteHooks.released(sim->botMgr.remoteHooks.ctx,
                                          playerNum);
     }
-    if (bot->remote) {
+    if (bot->remote && sim->botMgr.remoteHooks.noBrainHere != NULL &&
+        sim->botMgr.remoteHooks.noBrainHere(sim->botMgr.remoteHooks.ctx)) {
+        /* The server's own child is away: no brain is built here for the
+         * park. The seat is held, so its runner goes below. */
+        bot->remote           = false;
+        bot->remoteStatsValid = false;
+        bot->held             = true;
+    } else if (bot->remote) {
         (void)botManagerClearRemote(sim, playerNum);
     }
 
@@ -2350,6 +2371,16 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
      * releases them instead. */
     bot->parked = true;
 
+    if (bot->held) {
+        /* A held seat has no brain to keep: its runner goes, and the next
+         * fielding builds a fresh one. */
+        bot->held = false;
+        bot->waitHost = false;
+        bot->waitHostFrames = 0;
+        botManagerReleaseParkedRunner(sim, playerNum);
+        return;
+    }
+
     WB_LOG_INFO(WB_LOG_CAT_SIM,
             "botManager: bot %d off the field, runner parked", playerNum);
 }
@@ -2357,6 +2388,7 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
 void botManagerDestroy(ServerSim *sim) {
     BYTE i;
     if (sim == NULL) return;
+    botManagerLostClear(sim);
     for (i = 0; i < MAX_TANKS; i++) {
         if (sim->botMgr.bots[i].active) {
             botManagerRemoveBot(sim, i);
@@ -2548,6 +2580,7 @@ bool botManagerGetBotInfo(const ServerSim *sim, BYTE playerNum, BotInfo *out) {
     out->thinkCount   = bot->thinkCount;
     out->remote       = bot->remote;
     out->held         = bot->held;
+    out->waitHost     = bot->waitHost;
     if (bot->remote) {
         /* The think runs on the Bot Host; its last report is the truth. */
         out->hasBrain = true;
@@ -3129,6 +3162,8 @@ bool botManagerSetRemote(ServerSim *sim, BYTE playerNum) {
     bot->consecutiveCrashes   = 0;
     bot->remote               = true;
     bot->held                 = false;
+    bot->waitHost             = false;
+    bot->waitHostFrames       = 0;
     bot->remoteStatsValid     = false;
     memset(&bot->remoteStats, 0, sizeof(bot->remoteStats));
     {
@@ -3147,6 +3182,96 @@ bool botManagerSetRemote(ServerSim *sim, BYTE playerNum) {
 
 static bool botManagerBuildHere(ServerSim *sim, BotContext *bot,
                                 BYTE playerNum, const char *from);
+
+bool botManagerHoldRemote(ServerSim *sim, BYTE playerNum) {
+    BotContext *bot;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    bot = &sim->botMgr.bots[playerNum];
+    if (!bot->active || !bot->remote) return false;
+
+    bot->remote           = false;
+    bot->remoteStatsValid = false;
+    bot->held             = true;
+    bot->waitHost         = true;
+    bot->waitHostFrames   = 0;
+    WB_LOG_INFO(WB_LOG_CAT_SIM,
+                "[bothost] bot %d held with no brain: the server's Bot Host "
+                "child is away", (int)playerNum);
+    return true;
+}
+
+bool botManagerIsWaitingHost(const ServerSim *sim, BYTE playerNum) {
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    return sim->botMgr.bots[playerNum].active &&
+           sim->botMgr.bots[playerNum].waitHost;
+}
+
+bool botManagerWaitedTooLong(const ServerSim *sim, BYTE playerNum) {
+    if (!botManagerIsWaitingHost(sim, playerNum)) return false;
+    return sim->botMgr.bots[playerNum].waitHostFrames >=
+           BOT_WAIT_HOST_MAX_FRAMES;
+}
+
+bool botManagerBuildWaiting(ServerSim *sim, BYTE playerNum) {
+    BotContext *bot;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return false;
+    bot = &sim->botMgr.bots[playerNum];
+    if (!bot->active || !bot->waitHost) return false;
+    bot->waitHost = false;
+    bot->waitHostFrames = 0;
+    return botManagerBuildHere(sim, bot, playerNum,
+                               "waited for the server's Bot Host child");
+}
+
+void botManagerLoseBot(ServerSim *sim, BYTE playerNum) {
+    BotManager *bm;
+    BotContext *bot;
+    BotLostSeat *e = NULL;
+    const LobbyBotConfig *cfg;
+    int i;
+
+    if (sim == NULL || playerNum >= MAX_TANKS) return;
+    bm = &sim->botMgr;
+    bot = &bm->bots[playerNum];
+    if (!bot->active) return;
+    for (i = 0; i < bm->lostCount; i++) {
+        if (bm->lost[i].slot == playerNum) e = &bm->lost[i];
+    }
+    if (e == NULL && bm->lostCount < MAX_TANKS) e = &bm->lost[bm->lostCount++];
+    if (e != NULL) {
+        memset(e, 0, sizeof(*e));
+        e->slot = playerNum;
+        playersGetPlayerName(&sim->sim.plyrs, playerNum, e->name,
+                             sizeof(e->name), TRUE);
+        SDL_strlcpy(e->brainPath, bot->brainPath, sizeof(e->brainPath));
+        e->ai = bot->ai;
+        e->team = sim->lobbyPlayers[playerNum].teamNumber;
+        cfg = serverSimGetBotConfig(sim, playerNum);
+        if (cfg != NULL) e->cfg = *cfg;
+        /* The table the bot was added with, not the live one: a
+         * game.bot_init table is the scenario's, for this game only
+         * (botManagerResetInitTablesToAdded). */
+        e->init = bot->addedInit;
+    }
+    botManagerRemoveBot(sim, playerNum);
+}
+
+int botManagerLostCount(const ServerSim *sim) {
+    return sim != NULL ? sim->botMgr.lostCount : 0;
+}
+
+const BotLostSeat *botManagerLostGet(const ServerSim *sim, int i) {
+    if (sim == NULL || i < 0 || i >= sim->botMgr.lostCount) return NULL;
+    return &sim->botMgr.lost[i];
+}
+
+void botManagerLostClear(ServerSim *sim) {
+    if (sim == NULL) return;
+    sim->botMgr.lostCount = 0;
+    memset(sim->botMgr.lost, 0, sizeof(sim->botMgr.lost));
+}
 
 bool botManagerClearRemote(ServerSim *sim, BYTE playerNum) {
     BotContext *bot;

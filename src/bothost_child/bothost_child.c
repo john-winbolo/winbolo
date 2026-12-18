@@ -945,9 +945,6 @@ BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
         w = "-allow-unsafe-brains: the child runs its brains only in the "
             "Lua sandbox";
         where = BOT_HOST_DS_INPROC;
-    } else if (in->restartLimit) {
-        w = "the child ended by itself too many times";
-        where = BOT_HOST_DS_INPROC;
     } else if (in->tried) {
         switch (in->start) {
         case BOT_HOST_CHILD_STARTED:
@@ -970,4 +967,41 @@ BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
 
 bool botHostChildStatusLate(uint32_t lastMs, uint32_t nowMs) {
     return (uint32_t)(nowMs - lastMs) >= BOT_HOST_CHILD_STATUS_WAIT_MS;
+}
+
+bool botHostDsChildUnlinkedStep(BotHostDsUnlinked *u, bool linked,
+                                uint32_t nowMs) {
+    if (u == NULL) return false;
+    if (linked) {
+        u->unlinked = false;
+        return false;
+    }
+    if (!u->unlinked) {
+        u->unlinked = true;
+        u->sinceMs = nowMs;
+        return false;
+    }
+    return (uint32_t)(nowMs - u->sinceMs) >= BOT_HOST_DS_CHILD_UNLINKED_MS;
+}
+
+void botHostChildStallInit(BotHostChildStall *s) {
+    if (s == NULL) return;
+    memset(s, 0, sizeof(*s));
+}
+
+bool botHostChildStallStep(BotHostChildStall *s, uint32_t progress,
+                           uint32_t passMs) {
+    if (s == NULL) return false;
+    if (!s->have || progress != s->progress) {
+        s->have = true;
+        s->progress = progress;
+        s->stillMs = 0;
+        return false;
+    }
+    if (passMs > BOT_HOST_CHILD_STALL_PASS_MS) {
+        passMs = BOT_HOST_CHILD_STALL_PASS_MS;
+    }
+    s->stillMs += passMs;
+    if (s->stillMs > BOT_HOST_CHILD_STALL_MS) s->stillMs = BOT_HOST_CHILD_STALL_MS;
+    return s->stillMs >= BOT_HOST_CHILD_STALL_MS;
 }
