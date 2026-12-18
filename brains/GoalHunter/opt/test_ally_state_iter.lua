@@ -1,7 +1,7 @@
 -- =========================================================================
 -- test_ally_state_iter.lua — standalone unit tests for ally_state.iter_active
 --
--- iter_active is read by about 80 `for pn, slot in ally_state.iter_active(...)`
+-- iter_active is read by about 60 `for pn, slot in ally_state.iter_active(...)`
 -- loops across the brain, several of them nested. It hands the generic `for`
 -- a shared function plus one number, so a call allocates nothing. These tests
 -- pin what every caller relies on:
@@ -11,7 +11,7 @@
 --   * no active slot yields nothing
 --   * a nested loop does not disturb the outer loop
 --   * a cleared slot is no longer yielded
---   * the same answers as the closure it replaced, on random slot states
+--   * the same answers as a plain scan of the slots, on random slot states
 --   * a loop allocates nothing
 -- No engine: allies are fed straight into ally_state.
 --
@@ -46,7 +46,7 @@ local function yielded(now, max_age)
   return table.concat(out, ","), slots_ok
 end
 
--- The closure iter_active used to return; the reference for the random cases.
+-- A plain scan of the slots; the reference for the random cases.
 local function reference(now, max_age)
   local out = {}
   for pn = 0, AS.MAX_TANKS - 1 do
@@ -96,7 +96,7 @@ check("is no longer yielded", yielded(500, nil) == "0,9,15", yielded(500, nil))
 AS.clear(0); AS.clear(9); AS.clear(15)
 check("all cleared yields nothing", yielded(500, nil) == "", yielded(500, nil))
 
-print("random slot states against the old closure")
+print("random slot states against a plain scan")
 do
   math.randomseed(7)
   local cases, differ, first = 0, 0, nil
@@ -133,7 +133,8 @@ do
   end
   local kb = collectgarbage("count") - before
   collectgarbage("restart")
-  -- The closure version allocated over 4000 KB here. A few KB of slack covers
+  -- An iterator that allocates a closure on every call uses over 4000 KB
+  -- here. A few KB of slack covers
   -- what the VM itself allocates while the loop runs.
   check("20000 loops allocate under 16 KB", kb < 16, string.format("%.1f KB", kb))
 end

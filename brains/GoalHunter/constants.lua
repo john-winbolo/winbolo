@@ -493,13 +493,12 @@ M.ALLY_AVOID_COST           = 800
 M.ALLY_BLITZ_TILE_COST      = 12000
 -- Substate sets read on every think by init.lua's ally-avoid stamp and goal
 -- lookahead. They live here, built once at load, because a table literal
--- inside Brain.think is allocated again on every think, and Brain.think has
--- no room for another upvalue (it already reads C).
--- ALLY_COMBAT_SUBS: substates where an ally is committed AT its pill-take spot
--- (setup/standoff) and shouldn't be driven through. Covers the full blitz
--- lifecycle, the solo wall-shield take (ws_*) and hardline firing. Leaving
--- and transient states (disengage/post_engage/loiter/curve_away/reposition)
--- stay excluded.
+-- inside Brain.think is allocated again on every think, and Brain.think is
+-- too close to LuaJIT's limit of 60 upvalues to take four more file-level
+-- locals. It already reads C. Which substates belong in each set, and why,
+-- is explained where init.lua reads them.
+-- ALLY_COMBAT_SUBS: the ally is committed at its pill-take spot and
+-- shouldn't be driven through.
 M.ALLY_COMBAT_SUBS = {
   plan_position=true, approach=true, gather_trees=true,
   aim=true, charge=true, engage=true, shoot_pill=true, swerve=true,
@@ -510,16 +509,15 @@ M.ALLY_COMBAT_SUBS = {
   ws_advance=true, ws_rebuild=true, ws_retreat=true,
   kill_hardline=true,
 }
--- ALLY_AT_SPOT_SUBS: the ally is PARKED at its standoff, so its broadcast
--- standoff is a reliable position when we can't see its tank.
+-- ALLY_AT_SPOT_SUBS: the ally is parked at its standoff.
 M.ALLY_AT_SPOT_SUBS = {
   blitz_wait = true, aim = true, shoot_pill = true,
   in_range_position = true, in_range_aim = true, in_range_aim_pre = true,
   in_range_aim_finetune = true, ws_engage = true, ws_rebuild = true,
   kill_hardline = true,
 }
--- ALLY_FIRING_SUBS: the ally is locked on and firing (or about to / just did),
--- so shells are crossing the lane to its target pill.
+-- ALLY_FIRING_SUBS: the ally is firing at its target pill, is about to, or
+-- just did.
 M.ALLY_FIRING_SUBS = {
   charge = true, engage = true, shoot_pill = true,
   kill_hardline = true, ws_engage = true,
