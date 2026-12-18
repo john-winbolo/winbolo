@@ -3681,6 +3681,7 @@ int main(int argc, char **argv) {
     instCfg.skipLobby           = skipLobby;
     instCfg.teamSidesNoLobby    = skipLobby && teamSidesNoLobby;
     instCfg.emptyResetEnabled   = emptyResetEnabled;
+    instCfg.randomStartSides    = true;
     instCfg.hasPassword         = (pass[0] != '\0');
     instCfg.botBrainPath        = (brainPath[0] != '\0') ? brainPath : NULL;
     instCfg.botAiType           = (BYTE)ai;

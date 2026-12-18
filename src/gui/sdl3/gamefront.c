@@ -2948,6 +2948,7 @@ bool gameFrontSetDlgState(openingStates newState) {
           } else {
             cfg.lobbyEnabled      = true;
             cfg.emptyResetEnabled = true;
+            cfg.randomStartSides  = true;
             cfg.hasPassword       = (password[0] != '\0');
           }
           cfg.botBrainPath = (spBrainPath[0] != '\0') ? spBrainPath : NULL;
@@ -4846,6 +4847,7 @@ bool gameFrontSetupServer(void) {
   cfg.mdnsAdvertise       = true;
   cfg.lobbyEnabled        = true;
   cfg.emptyResetEnabled   = true;
+  cfg.randomStartSides    = true;
   cfg.hasPassword         = (password[0] != '\0');
   cfg.botBrainPath        = (brainPath[0] != '\0') ? brainPath : NULL;
   if (compTanks != aiNone) {
