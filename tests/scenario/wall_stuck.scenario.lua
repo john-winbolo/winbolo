@@ -20,8 +20,10 @@
 -- at the ring (within 1 square of a wall square) for at least one frame in
 -- every round, so the arena did put it against the wall.
 --
--- wall_stuck_off is the same arena with the knob at its default (0): the bot
--- shoots the ring, and that arena is expected to fail.
+-- There is no knob-off control any more. Since 1b5a7abad (Nov 7) the
+-- pathfinder prices a wall by the live building_life, so a 255-hit wall is
+-- no route at all and the bot does not drive into the ring even with the
+-- knob at 0; wall_stuck_off passed and was deleted (2026-12-18).
 --
 -- GATE: ticks=9000 bots=1 gametype=open ai=yesfull
 
