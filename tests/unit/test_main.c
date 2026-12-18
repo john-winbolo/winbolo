@@ -731,6 +731,7 @@ static const UnitTestEntry s_tests[] = {
     { "bot_lost_readd_seat_taken", run_bot_lost_readd_seat_taken },
     { "bot_lost_readd_rotation", run_bot_lost_readd_rotation },
     { "bot_lost_readd_name_taken", run_bot_lost_readd_name_taken },
+    { "bot_lost_readd_scenario_init", run_bot_lost_readd_scenario_init },
     { "bot_host_child_lost_scenario_seat", run_bot_host_child_lost_scenario_seat },
     { "bot_host_child_lost_readd_stays", run_bot_host_child_lost_readd_stays },
     { "bothost_child_machine_id", run_bothost_child_machine_id },

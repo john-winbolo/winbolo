@@ -1065,6 +1065,7 @@ int run_bot_lost_readd_lobby(void);
 int run_bot_lost_readd_seat_taken(void);
 int run_bot_lost_readd_rotation(void);
 int run_bot_lost_readd_name_taken(void);
+int run_bot_lost_readd_scenario_init(void);
 int run_bot_host_child_lost_scenario_seat(void);
 int run_bot_host_child_lost_readd_stays(void);
 int run_bothost_child_machine_id(void);

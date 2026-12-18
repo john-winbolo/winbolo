@@ -3205,7 +3205,6 @@ void botManagerLoseBot(ServerSim *sim, BYTE playerNum) {
     BotContext *bot;
     BotLostSeat *e = NULL;
     const LobbyBotConfig *cfg;
-    const ScnTable *init;
     int i;
 
     if (sim == NULL || playerNum >= MAX_TANKS) return;
@@ -3226,8 +3225,10 @@ void botManagerLoseBot(ServerSim *sim, BYTE playerNum) {
         e->team = sim->lobbyPlayers[playerNum].teamNumber;
         cfg = serverSimGetBotConfig(sim, playerNum);
         if (cfg != NULL) e->cfg = *cfg;
-        init = botManagerGetBotInitTable(sim, playerNum);
-        if (init != NULL) e->init = *init;
+        /* The table the bot was added with, not the live one: a
+         * game.bot_init table is the scenario's, for this game only
+         * (botManagerResetInitTablesToAdded). */
+        e->init = bot->addedInit;
     }
     botManagerRemoveBot(sim, playerNum);
 }

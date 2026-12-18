@@ -324,7 +324,7 @@ typedef struct {
     aiType         ai;
     uint8_t        team;
     LobbyBotConfig cfg;
-    ScnTable       init;
+    ScnTable       init;    /* the table it was added with (addedInit) */
 } BotLostSeat;
 
 typedef struct BotManager {

@@ -6795,6 +6795,7 @@ set(_unit_test_names
     bot_lost_readd_seat_taken
     bot_lost_readd_rotation
     bot_lost_readd_name_taken
+    bot_lost_readd_scenario_init
     bot_host_child_lost_scenario_seat
     bot_host_child_lost_readd_stays
     bothost_child_machine_id

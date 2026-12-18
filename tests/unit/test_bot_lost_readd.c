@@ -286,3 +286,100 @@ int run_bot_lost_readd_name_taken(void) {
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }
+
+/* The role the bot's live init table holds now, or "" for none. */
+static const char *lr_role(ServerSim *sim, BYTE slot) {
+    const ScnTable *init = botManagerGetBotInitTable(sim, slot);
+    const char *role = init != NULL ? scnTableGet(init, "role") : NULL;
+    return role != NULL ? role : "";
+}
+
+/* The slot a bot of this name is in now, or -1. */
+static int lr_slot_of(ServerSim *sim, const char *name) {
+    char got[PLAYER_NAME_LEN];
+    int i;
+    for (i = 0; i < MAX_TANKS; i++) {
+        if (!sim->playerConnected[i]) continue;
+        playersGetPlayerName(&sim->sim.plyrs, (BYTE)i, got, sizeof(got), TRUE);
+        if (strcmp(got, name) == 0) return i;
+    }
+    return -1;
+}
+
+/* A scenario handed the bot temporary orders (game.bot_init) before it
+ * left: it comes back with the table it was added with, through the lobby
+ * and through a map rotation, and the next plain game gets that table.
+ * With an empty table at the add it comes back with an empty table. */
+int run_bot_lost_readd_scenario_init(void) {
+    const char *fail = NULL;
+    int lobby, empty;
+    for (lobby = 1; lobby >= 0 && fail == NULL; lobby--) {
+        for (empty = 0; empty < 2 && fail == NULL; empty++) {
+            ServerSim *sim = lr_make_sim(lobby != 0);
+            ScnTable orders;
+            const char *want = empty ? "" : "scout";
+            int slot;
+            UT_ASSERT(sim != NULL);
+            ut_brain_stub_arm(true);
+            ut_brain_stub_lua(true);
+            if (!lobby) serverSimSetMapRotate(sim, true);
+            threadsWaitForMutex();
+            serverSimAddPlayer(sim, LR_HUMAN, "Person", false);
+            if (empty) {
+                if (!serverSimCreateBot(sim, LR_BOT, LR_BRAIN, "Lost", aiFull,
+                                        gameOpen, false,
+                                        SERVER_SIM_BOT_TEAM_DEFAULT, NULL)) {
+                    fail = "setup: the bot was not added";
+                }
+            } else if (!lr_add_bot(sim, LR_BOT, "Lost")) {
+                fail = "setup: the bot was not added";
+            }
+            if (fail == NULL) {
+                if (lobby) serverSimStartGame(sim);
+                scnTableClear(&orders);
+                (void)scnTableSet(&orders, "role", "horde");
+                if (!botManagerSetBotInitTable(sim, LR_BOT, &orders) ||
+                    strcmp(lr_role(sim, LR_BOT), "horde") != 0) {
+                    fail = "setup: the scenario's orders were not taken";
+                }
+            }
+            if (fail == NULL) {
+                botManagerLoseBot(sim, LR_BOT);
+                if (lobby) {
+                    serverSimReturnToLobby(sim);
+                } else {
+                    (void)serverSimCheckAutoClose(sim);
+                    serverSimRemovePlayer(sim, LR_HUMAN);
+                }
+            }
+            threadsReleaseMutex();
+            if (fail == NULL && !lobby) serverInstanceTick(sim);
+            threadsWaitForMutex();
+            slot = fail == NULL ? lr_slot_of(sim, "Lost") : -1;
+            if (fail == NULL && slot < 0) {
+                fail = "setup: the bot did not come back";
+            } else if (fail == NULL &&
+                       strcmp(lr_role(sim, (BYTE)slot), want) != 0) {
+                fail = "the bot came back with the scenario's orders in "
+                       "place of the table it was added with";
+            }
+            /* The next plain game. */
+            if (fail == NULL) {
+                if (lobby) {
+                    serverSimStartGame(sim);
+                } else {
+                    botManagerOnGameStart(sim);
+                }
+                if (strcmp(lr_role(sim, (BYTE)slot), want) != 0) {
+                    fail = "the next game gave the bot that came back the "
+                           "scenario's orders";
+                }
+            }
+            threadsReleaseMutex();
+            serverSimDestroy(sim);
+            ut_brain_stub_arm(false);
+        }
+    }
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
