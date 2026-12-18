@@ -202,9 +202,17 @@ typedef struct {
      * held is true when the seat came back from a Bot Host and the
      * in-process build failed: the seat keeps its tank, its name and its
      * stats, thinks nothing, and is built again at the next round start.
+     * waitHost is true for a held seat that left its Bot Host while the
+     * server's own child was lost or away (a crash, a stall, a link
+     * timeout): its brain is never built here, not at a round start
+     * either. It waits for the child or another Bot Host to take it, or
+     * leaves the game. waitHostFrames counts the frames of a running,
+     * unpaused game the seat has waited so (botManagerWaitedTooLong).
      * remoteStats is the last CMD_BOT_STATS the host sent for the seat. */
     bool            remote;
     bool            held;
+    bool            waitHost;
+    uint32_t        waitHostFrames;
     bool            remoteStatsValid;
     CmdBotStats     remoteStats;
 } BotContext;
@@ -298,7 +306,10 @@ typedef struct {
  *                let it go and its bot connection is released
  *   hostName   - the name of the Bot Host the seat's brain runs on, as the
  *                lobby's Bot Host rows show it, into out (cap bytes); false
- *                when the seat has no connected host */
+ *                when the seat has no connected host
+ *   noBrainHere - true when a seat that leaves its Bot Host must get no
+ *                brain in this process now (the server's own child is
+ *                away); NULL answers false */
 typedef struct BotRemoteHooks {
     void  *ctx;
     void (*teamMsg)(void *ctx, BYTE seat, BYTE fromPlayer, const char *msg);
@@ -307,7 +318,21 @@ typedef struct BotRemoteHooks {
     bool (*roundStart)(void *ctx, BYTE seat);
     void (*released)(void *ctx, BYTE seat);
     bool (*hostName)(void *ctx, BYTE seat, char *out, size_t cap);
+    bool (*noBrainHere)(void *ctx);
 } BotRemoteHooks;
+
+/* A bot that left the game because the server's own Bot Host child was lost
+ * for that game (botManagerLoseBot): what it takes to add the same bot
+ * again (serverSimReAddLostBots). */
+typedef struct {
+    BYTE           slot;
+    char           name[PLAYER_NAME_LEN];
+    char           brainPath[256];
+    aiType         ai;
+    uint8_t        team;
+    LobbyBotConfig cfg;
+    ScnTable       init;    /* the table it was added with (addedInit) */
+} BotLostSeat;
 
 typedef struct BotManager {
     struct ServerSim *sim;  /* back-pointer; callbacks read it */
@@ -397,6 +422,11 @@ typedef struct BotManager {
      * starts the next inside one server tick, so the server state alone does
      * not show the Bot Host code that a new round began. */
     uint32_t       gameStarts;
+    /* The bots that left because the server's Bot Host child was lost for
+     * the game, one entry a seat, to be added again at the next lobby or
+     * map rotation (serverSimReAddLostBots). */
+    BotLostSeat    lost[MAX_TANKS];
+    int            lostCount;
 } BotManager;
 
 /* ---- One bot's think, shared by the in-process pool and the Bot Host ----
@@ -476,6 +506,36 @@ bool botManagerDefaultDebugMode(const struct ServerSim *sim);
 bool botManagerIsHeld(const struct ServerSim *sim, BYTE playerNum);
 bool botManagerSetRemote(struct ServerSim *sim, BYTE playerNum);
 bool botManagerClearRemote(struct ServerSim *sim, BYTE playerNum);
+/* The server's own child is away (it was the seat's host and was lost, or
+ * the seat leaves another host meanwhile): the seat leaves its host but no
+ * brain is built here. It is held with waitHost
+ * (no brain, the server brakes its tank) until a host takes it
+ * (botManagerSetRemote) or it is removed. False when it was not remote. */
+bool botManagerHoldRemote(struct ServerSim *sim, BYTE playerNum);
+/* True for a seat held by botManagerHoldRemote. */
+bool botManagerIsWaitingHost(const struct ServerSim *sim, BYTE playerNum);
+/* How long a seat held by botManagerHoldRemote may wait for a Bot Host,
+ * counted in a running game only (not in the lobby, the countdown or a
+ * pause): after that it leaves the game and comes back at the next one,
+ * as the bots of a child lost for the game do (botManagerLoseBot). */
+#define BOT_WAIT_HOST_MAX_MS     60000u
+#define BOT_WAIT_HOST_MAX_FRAMES \
+    (BOT_WAIT_HOST_MAX_MS / (uint32_t)(GAME_TICK_LENGTH * 2))
+/* True for a waiting seat that has waited BOT_WAIT_HOST_MAX_FRAMES frames
+ * of a running game (botManagerTick counts them). */
+bool botManagerWaitedTooLong(const struct ServerSim *sim, BYTE playerNum);
+/* A seat held by botManagerHoldRemote gets its brain here after all (the
+ * server's child cannot start at all now). False when it was not waiting
+ * or the build failed (it stays held to the next round start). */
+bool botManagerBuildWaiting(struct ServerSim *sim, BYTE playerNum);
+/* The bot leaves the game (botManagerRemoveBot) because the server's own
+ * Bot Host child was lost for the game; what it takes to add it again is
+ * kept (one entry a seat: a later loss of the same seat replaces it). */
+void botManagerLoseBot(struct ServerSim *sim, BYTE playerNum);
+/* The bots botManagerLoseBot kept, and forgetting them. */
+int  botManagerLostCount(const struct ServerSim *sim);
+const BotLostSeat *botManagerLostGet(const struct ServerSim *sim, int i);
+void botManagerLostClear(struct ServerSim *sim);
 void botManagerSetRemoteStats(struct ServerSim *sim, BYTE playerNum,
                               const CmdBotStats *st);
 const char *botManagerGetBrainPath(const struct ServerSim *sim,

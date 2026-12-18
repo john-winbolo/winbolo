@@ -1209,6 +1209,9 @@ uint32_t serverBotHostSaltRoundsForTest(void);
 void serverBotHostMachineRoundForTest(const char *why);
 void serverBotHostMachineTickForTest(void);
 bool serverBotHostMachineKnownGetForTest(int h);
+/* Tests only: the bot manager's Bot Host hooks, as turning Bot Hosts on
+ * sets them. */
+void serverBotHostHooksForTest(struct ServerSim *sim);
 /* Tests only: Bot Host h's computer is known and has no other host or the
  * server on it, so its slots count (the same-computer groups). */
 void serverBotHostMachineKnownForTest(int h);

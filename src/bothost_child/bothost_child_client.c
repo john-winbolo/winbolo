@@ -992,6 +992,10 @@ void botHostChildClientPoll(void) {
         if (childEnd == BOT_HOST_CHILD_RUNS) {
             if (childExitCode == BOT_HOST_CHILD_EXIT_REFUSED) {
                 childEnd = BOT_HOST_CHILD_ENDED_REFUSED;
+            } else if (childExitCode == BOT_HOST_CHILD_EXIT_STALLED) {
+                /* Its bot loop stopped: a crash, so the restart rule
+                 * applies. */
+                childEnd = BOT_HOST_CHILD_ENDED_CRASH;
             } else if (childSandboxed &&
                        (childExitCode == BOT_HOST_CHILD_EXIT_SANDBOX ||
                         !childHello)) {

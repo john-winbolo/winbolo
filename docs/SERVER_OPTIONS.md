@@ -398,8 +398,11 @@ When the child cannot start (no `WinBoloBotHost` beside the server, no
 Landlock on Linux, a failed start, a child that does not match the server,
 the server refused it, or it did not join within 30 s), the server runs its
 bots in its own process for the rest of its run, and prints why. When the
-child ends by itself, the server starts it again after 2 s; after 3 such
-restarts in one game it stops trying and runs the bots in its own process.
+child ends by itself, the server starts it again after 2 s, and its bots
+wait with no brain; after 3 such restarts in one game, or 60 s of waiting
+in a running game, those bots leave the game, and the child and those bots
+come back at the next game. See
+[BOT_HOSTS.md](BOT_HOSTS.md#when-the-servers-own-child-ends).
 
 Every Bot Host must be built from the same version as the server: the Bot
 Host packets and control messages change between versions.

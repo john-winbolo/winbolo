@@ -300,6 +300,12 @@ static SDL_AtomicInt embedSameServerNow;
  * Bot Host inside a client ends it at once. */
 #define BOT_HOST_BRAIN_CHUNK_BUDGET_MS 10000u
 
+/* The host thread's progress count (botHostInprocProgress): one more each
+ * pass of its loop and around each long step that is not stuck (a brain
+ * build, the capacity query, a check of the brain files). */
+static SDL_AtomicInt hostProgress;
+static void hostProgressNote(void) { (void)SDL_AddAtomicInt(&hostProgress, 1); }
+
 /* The flag that stops a brain's code at once when the host stops; NULL
  * for the standalone host (its process just ends). */
 #ifdef WINBOLO_BOTHOST_EMBED
@@ -1740,6 +1746,7 @@ static void syncInstallOnlyManifest(HostServer *sv, BrainSyncManifest m,
     for (b = 0; b < hs->man.brainCount; b++) {
         const BrainSyncBrain *br = &hs->man.brains[b];
         ControlEvent evt;
+        hostProgressNote();
         hs->inPlace[b] = hs->installRoot[0] != '\0' &&
                          brainSyncInstallMatches(hs->installRoot, br) &&
                          (!HOST_OFFICIAL_ONLY ||
@@ -1811,6 +1818,7 @@ static bool syncNeedsConsent(const BrainSyncManifest *m) {
     syncInstallRoot(root, sizeof(root));
     if (root[0] == '\0') return m->brainCount > 0;
     for (b = 0; b < m->brainCount; b++) {
+        hostProgressNote();
         if (!brainSyncInstallMatches(root, &m->brains[b])) return true;
     }
     return false;
@@ -2049,6 +2057,7 @@ static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
     hs->fileGot += (uint32_t)n;
     hs->done += (uint32_t)n;
     hs->packWire += h->totalSize;
+    hostProgressNote();
     if (hs->fileGot < f->size) {
         syncSendProgress(sv);
         return;
@@ -2424,6 +2433,7 @@ static void seatBuildBrain(HostSeat *hs) {
     bool own = false;
 
     hs->wantBuild = false;
+    hostProgressNote();
     seatDestroyBrain(hs);
     SDL_strlcpy(runName, hs->brainName, sizeof(runName));
     /* The brain runs from the cache: the server's own files, sent to this
@@ -2531,6 +2541,7 @@ static void seatBuildBrain(HostSeat *hs) {
         hs->buildFailed = true;
         return;
     }
+    hostProgressNote();
     botRunnerWireBrain(&hs->bot);
     hs->bot.builtInit = hs->bot.initTable;
     hostRecSeatBuilt((int)(hs - seats), hs->srv, hs->bot.brain.L);
@@ -4531,6 +4542,7 @@ static int embedCapacityFor(const HostServer *sv, int *lessOut) {
     int cap = BRAIN_CAPACITY_UNKNOWN;
 
     *lessOut = 0;
+    hostProgressNote();
 
     brainCapacityGetMachine(&machine);
     if (sv->sync.haveManifest && sv->sync.release &&
@@ -4563,6 +4575,7 @@ static int embedCapacityFor(const HostServer *sv, int *lessOut) {
             if (less > cap) *lessOut = less;
         }
     }
+    hostProgressNote();
     if (cap < 0) cap = brainCapacityDefault(&machine);
     if (cap > BOT_HOST_MAX_SLOTS) cap = BOT_HOST_MAX_SLOTS;
     if (cap < 0) cap = 0;
@@ -4652,6 +4665,7 @@ static int SDLCALL embedThreadFn(void *arg) {
         uint32_t t;
         bool anyUsable = false;
         embedBrainTake();
+        hostProgressNote();
         for (i = 0; i < serverCount; i++) {
             ctlReceive(&servers[i]);
             ctlService(&servers[i]);
@@ -4875,6 +4889,10 @@ void botHostInprocStop(bool tellServer) {
 
 bool botHostInprocRunning(void) {
     return embedThread != NULL;
+}
+
+uint32_t botHostInprocProgress(void) {
+    return (uint32_t)SDL_GetAtomicInt(&hostProgress);
 }
 
 void botHostEmbedSweepSessions(const char *cacheDir) {

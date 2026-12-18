@@ -191,6 +191,17 @@ TeamMetadata    *serverSimGetTeamMetaMut(ServerSim *sim, BYTE teamId);
 LobbyBotConfig  *serverSimGetBotConfigMut(ServerSim *sim, BYTE slot);
 LobbyPlayer     *serverSimGetLobbyPlayerMut(ServerSim *sim, BYTE n);
 
+/* Adds again the bots that left a game because the server's own Bot Host
+ * child was lost for it (botManagerLoseBot), once each, through the normal
+ * add: the same name, brain, init table, team, mode, difficulty and
+ * personality, in the same seat when it is free, else in the first free
+ * one. A bot with no free seat, whose name another player or bot has now,
+ * or that cannot be added stays out, with one log line. The
+ * list is forgotten after. Called where the next game begins: the return
+ * to the lobby (after the reset and the scenario's seats), the empty
+ * reset, and a no-lobby map rotation (before botManagerOnGameStart). */
+void serverSimReAddLostBots(ServerSim *sim);
+
 /* Server-side map I/O root. Returns the operator-configured -mapdir
  * path when set, otherwise the built-in "data/maps". Callers: the
  * server's directory enumerate/search functions and the
