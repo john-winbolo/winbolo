@@ -251,14 +251,18 @@ before including `wb_log.h`.
 
 `wb_log_init` writes to a file under SDL's pref path:
 
-| Target                          | File name                   |
-|---------------------------------|-----------------------------|
-| WinBolo (client)                | `winbolo.log`               |
-| WinBoloDS                       | `winbolods.log`             |
-| WinBoloHeadless                 | `winbolo-headless.log`      |
-| WinBoloBotHost                  | `winbolo-bothost.log`       |
-| The game's Bot Host child       | `winbolo-bothost-child.log` |
-| LogViewer                       | `logviewer.log`             |
+| Target                                   | File name                   |
+|------------------------------------------|-----------------------------|
+| WinBolo (client)                         | `winbolo.log`               |
+| WinBoloDS                                | `winbolods.log`             |
+| WinBoloHeadless                          | `winbolo-headless.log`      |
+| WinBoloBotHost                           | `winbolo-bothost.log`       |
+| The game's Bot Host child (no sandbox)   | `winbolo-bothost-child.log` |
+| LogViewer                                | `logviewer.log`             |
+
+The Bot Host child in its sandbox opens no file of its own; its stderr
+is the game's `bothost-child.log` (see `WINBOLO_BOTHOST_CHILD_LOG` in
+`docs/BOT_HOSTS.md`).
 
 Pref-path location:
 - Linux: `~/.local/share/WinBolo/<App>/`

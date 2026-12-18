@@ -36,6 +36,11 @@
 
 #include "bothost_child.h"
 #include "platform_net.h"
+#include "../common/wb_log.h"
+
+/* One line on stderr and in the log file (wb_log_console). */
+#define HOST_WARN(...)   WB_CONSOLE_WARN(WB_LOG_CAT_NET, __VA_ARGS__)
+#define HOST_ERROR(...)  WB_CONSOLE_ERROR(WB_LOG_CAT_NET, __VA_ARGS__)
 
 #ifndef _WIN32
 #include <poll.h>
@@ -113,8 +118,8 @@ static void relayRefused(BotHostRelay *r, const char *what) {
     SDL_AddAtomicInt(&r->refused, 1);
     /* Both threads come here: only the first writes the line. */
     if (SDL_CompareAndSwapAtomicInt(&r->refusedSaid, 0, 1)) {
-        fprintf(stderr, "[bothost] the relay refused the child's %s (not the "
-                        "game's server); it says this once\n", what);
+        HOST_WARN("[bothost] the relay refused the child's %s (not the "
+                  "game's server); it says this once", what);
     }
 }
 
@@ -131,8 +136,8 @@ static int SDLCALL relayReaderFn(void *arg) {
         if (SDL_GetAtomicInt(&r->stop)) break;
         if (!botHostChildRelayRead(r->proc, hdr, sizeof(hdr))) break;
         if (!botHostRelayParseHeader(hdr, &type, &id, &len)) {
-            fprintf(stderr, "[bothost] the relay got a bad frame from the "
-                            "child: it stops\n");
+            HOST_ERROR("[bothost] the relay got a bad frame from the "
+                       "child: it stops");
             break;
         }
         if (len > 0 && !botHostChildRelayRead(r->proc, body, len)) break;
@@ -194,10 +199,10 @@ static int SDLCALL relayReaderFn(void *arg) {
                  * it. The first one says so once; the stop gives the
                  * count. */
                 if (SDL_AddAtomicInt(&r->overLimit, 1) == 0) {
-                    fprintf(stderr, "[bothost] the relay drops the child's "
-                                    "datagrams over %u bytes a second; it "
-                                    "says this once\n",
-                            (unsigned)BOT_HOST_RELAY_MAX_BYTES_PER_SEC);
+                    HOST_WARN("[bothost] the relay drops the child's "
+                              "datagrams over %u bytes a second; it "
+                              "says this once",
+                              (unsigned)BOT_HOST_RELAY_MAX_BYTES_PER_SEC);
                 }
                 continue;
             }
@@ -330,8 +335,8 @@ BotHostRelay *botHostRelayStart(BotHostChildProc *p, const char *serverHost,
     }
     if (bolo_net_init() != 0) return NULL;
     if (inet_pton(AF_INET, serverHost, &a) != 1) {
-        fprintf(stderr, "[bothost] the relay needs the server's IPv4 "
-                        "address, not %s\n", serverHost);
+        HOST_ERROR("[bothost] the relay needs the server's IPv4 "
+                   "address, not %s", serverHost);
         return NULL;
     }
     r = (BotHostRelay *)calloc(1, sizeof(*r));
@@ -356,7 +361,7 @@ BotHostRelay *botHostRelayStart(BotHostChildProc *p, const char *serverHost,
          * caller kills the child and stops the relay once the child ended
          * (botHostRelayRunning). A poller that started ends at its next
          * pass. */
-        fprintf(stderr, "[bothost] the relay's threads did not start\n");
+        HOST_ERROR("[bothost] the relay's threads did not start");
         r->failed = true;
         SDL_SetAtomicInt(&r->stop, 1);
     }
