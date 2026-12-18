@@ -18268,6 +18268,20 @@ function M.claim_eta(entry)
   return math.floor(s + 0.5)
 end
 
+-- steal_note_yield -- we gave pill `pid` to ally `to` (dual-hold loss or an
+-- accepted stq). Records the yield for STEAL_YIELD_BLOCK and, with
+-- C.STEAL_YIELD_DROPS_GRANT, drops any grant we hold for that pill: a grant
+-- must not outlive our own yield, or the pool row reads "KEEP
+-- [steal_granted]" and we take the pill straight back (ally_claim_tie_eta,
+-- arena1218x: p0 yielded at t=914 on p1's t=755 grant and re-picked at t=950).
+function M.steal_note_yield(state, pid, to, now)
+  state._steal_yielded = state._steal_yielded or {}
+  state._steal_yielded[pid] = { to = to, tick = now }
+  if C.STEAL_YIELD_DROPS_GRANT and state._steal_grants then
+    state._steal_grants[pid] = nil
+  end
+end
+
 -- steal_tie_accept -- the holder's side of C.ALLY_CLAIM_TIE_ETA on an stq.
 -- true (+ reason) when the costs are inside the ALLY_CLAIMED_STEAL_FRAC band
 -- and the challenger's path is strictly shorter (pt2_claim.tie_keep).

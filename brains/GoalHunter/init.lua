@@ -7240,8 +7240,7 @@ function Brain.think(info)
               or (world.pills and world.pills[ab.pid]
                   and world.pills[ab.pid].mx == state.goal.mx
                   and world.pills[ab.pid].my == state.goal.my)) then
-        state._steal_yielded = state._steal_yielded or {}
-        state._steal_yielded[ab.pid] = { to = ab.to, tick = now }
+        goals.steal_note_yield(state, ab.pid, ab.to, now)
         if BRAIN_DEBUG_MODE then print2(string.format("STEAL_YIELD t=%d pill=#%d to=p%d (%s)", now, ab.pid, ab.to, ab.why or "?")) end
         attack.clear_attack_goal(state, string.format(
           "steal: yield pill #%d to p%d (%s)", ab.pid, ab.to, ab.why or "?"))
@@ -7316,8 +7315,7 @@ function Brain.think(info)
                    and rq.cost < my_cost * (1 - (C.ALLY_CLAIMED_STEAL_FRAC or 0.10)) then
               -- Challenger meaningfully cheaper than our re-evaluated score:
               -- accept and yield for real.
-              state._steal_yielded = state._steal_yielded or {}
-              state._steal_yielded[rq.pid] = { to = rq.from, tick = now }
+              goals.steal_note_yield(state, rq.pid, rq.from, now)
               attack.clear_attack_goal(state, string.format(
                 "steal: accepted p%d's request for pill #%d (%s < our %s %.0f)",
                 rq.from, rq.pid, tostring(rq.cost), cost_units, my_cost))
@@ -7329,8 +7327,7 @@ function Brain.think(info)
                 -- cheaper) and the challenger's path to its firing spot is
                 -- shorter (the player number only on equal paths): accept and
                 -- yield for real.
-                state._steal_yielded = state._steal_yielded or {}
-                state._steal_yielded[rq.pid] = { to = rq.from, tick = now }
+                goals.steal_note_yield(state, rq.pid, rq.from, now)
                 attack.clear_attack_goal(state, string.format(
                   "steal: accepted p%d's request for pill #%d (cost band, our %s)",
                   rq.from, rq.pid, _why))

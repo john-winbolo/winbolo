@@ -4090,6 +4090,14 @@ M.STEAL_GRANT_TTL      = 250 -- ticks a received accept stays valid in goal sele
 M.STEAL_REPLY_DEADLINE = 20  -- holder answers with its cached score at latest after this many ticks
 M.STEAL_REEVAL_MAX_AGE = 40  -- cached pool-6 score older than this defers the reply (waits for a fresh re-eval)
 M.STEAL_YIELD_BLOCK    = 300 -- after yielding, don't re-pick that pill for this long (covers the gap until the winner's claim broadcast lands)
+-- STEAL_YIELD_DROPS_GRANT (2026-12-18, bot bug fix). A yield of a pill also
+-- drops any grant we hold for that pill. ally_claim_tie_eta (arena1218x):
+-- p1 granted pill #0 to p0 at t=754; p0 gave it back at t=914 but kept p1's
+-- grant (STEAL_GRANT_TTL), so its pool row read "KEEP [steal_granted by p1]"
+-- and p0 took the pill again at t=950. p1 then lost the dual hold, yet its own
+-- fresh grant re-picked the pill: yield, goal none, re-pick, every 5 ticks.
+-- false = the old way (a grant outlives our own yield). KEEL / MAST: false.
+M.STEAL_YIELD_DROPS_GRANT = true
 -- TARGETED STEAL REQUESTS + EARLY YIELD RELEASE (20260903_193428_1 bot3,
 -- t=1266-1270). p4 sent bot3 two steal requests back to back -- `stq 4 3 188`
 -- and `stq 0 3 379` -- while p4's own goal was attack_pill #5 and stayed #5 the
@@ -14206,6 +14214,8 @@ M.PRESETS = {
     BASE_KILL_FORCE_CAPTURE       = false,
     -- 2026-12-18: the drive-by piss shot needed an enemy near us only.
     NAV_PISS_ENEMY_IN_PILL_RANGE  = false,
+    -- 2026-12-18: a grant for a pill outlived our own yield of it.
+    STEAL_YIELD_DROPS_GRANT       = false,
   },
   -- nolgm_off: RUDDER as it stood BEFORE the loaded, builder-less work
   -- (2026-09-08) -- every knob that work added, at its pre-change value, and
@@ -14996,6 +15006,7 @@ M.PRESETS.mast = {
   CAPTURE_FREE_NO_BUILDER_TRIPS     = false,  -- 2026-12-16: 2.2.1 sends trips on capture
   TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = false,  -- 2026-12-17: 2.2.1 stuck-fired through our own pill
   NAV_PISS_ENEMY_IN_PILL_RANGE      = false,  -- 2026-12-18: 2.2.1 pissed our pill for an enemy near us only
+  STEAL_YIELD_DROPS_GRANT           = false,  -- 2026-12-18: 2.2.1 kept a grant after yielding that pill
   BOAT_HOLD_FIRE_OUT_OF_RANGE       = false,  -- 2026-12-18: 2.2.1 fired at a boat at any range
 }
 
