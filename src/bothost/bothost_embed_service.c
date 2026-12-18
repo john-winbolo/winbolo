@@ -44,6 +44,12 @@
 #include "control_event.h"  /* BOT_HOST_TICKET_LEN, BOT_HOST_BRAIN_NAME_LEN */
 #include "platform_types.h" /* BOLO_STATIC_ASSERT */
 #include "../gui/lang.h"    /* langGetTextFmt, STR_CLIENT_BOTHOST_NEWS_FMT */
+#include "../common/wb_log.h"
+
+/* One line on stderr and in the log file (wb_log_console). */
+#define HOST_EVENT(...)  WB_CONSOLE_INFO(WB_LOG_CAT_NET, __VA_ARGS__)
+#define HOST_WARN(...)   WB_CONSOLE_WARN(WB_LOG_CAT_NET, __VA_ARGS__)
+#define HOST_ERROR(...)  WB_CONSOLE_ERROR(WB_LOG_CAT_NET, __VA_ARGS__)
 
 static BotHostEmbedSettings embedSettings = {
     false, 0, NULL, false, -1, -1, false
@@ -54,6 +60,9 @@ static char embedSettingsCache[1024];
 static struct ClientSim *embedCs = NULL;
 static uint8_t embedTicketNow[BOT_HOST_TICKET_LEN];
 static bool embedHaveTicket = false;
+/* The bots' brain the running host was last told: the ticket's brain at
+ * the start, then each new one the server sends with the same ticket. */
+static char embedBrainNow[BOT_HOST_BRAIN_NAME_LEN];
 /* A ticket not to use again: refused, or the player left that game. */
 static uint8_t embedBlocked[BOT_HOST_TICKET_LEN];
 static bool embedHaveBlocked = false;
@@ -128,12 +137,12 @@ void botHostEmbedLoadPrefs(void) {
     prefsGetString("BOT HOST", "Child File Sandbox", "Yes", buf, sizeof(buf));
     embedSettings.childNoSandbox = SDL_strcasecmp(buf, "No") == 0 ||
                                    SDL_strcmp(buf, "0") == 0;
-    fprintf(stderr, "[bothost] this computer's Bot Host runs %s (memory "
-                    "limit %d MiB, CPU cap %d%%, file sandbox %s)\n",
-            embedSettings.inProcess ? "in this program"
-                                    : "as a child process",
-            embedSettings.childMemMb, embedSettings.childCpuPct,
-            embedSettings.childNoSandbox ? "off" : "on");
+    HOST_EVENT("[bothost] this computer's Bot Host runs %s (memory "
+               "limit %d MiB, CPU cap %d%%, file sandbox %s)",
+               embedSettings.inProcess ? "in this program"
+                                       : "as a child process",
+               embedSettings.childMemMb, embedSettings.childCpuPct,
+               embedSettings.childNoSandbox ? "off" : "on");
 }
 
 /* ---- Where the host runs: a child process or a thread here ----------- */
@@ -258,13 +267,19 @@ int botHostEmbedGetReserve(void) {
     return embedReserveNow;
 }
 
+void botHostEmbedSetClientFrameMs(double ms) {
+    /* The host on a thread here reads the average at once; a child is sent
+     * it now and then, and a child that starts later gets the latest. */
+    botHostChildClientSetFrameUs(botHostInprocAddClientFrameMs(ms));
+}
+
 void botHostEmbedConsentAnswer(bool yes) {
     if (embedWhere == EMBED_CHILD) {
         BotHostEmbedStatus st;
         botHostEmbedGetStatus(&st);
         if (!st.consentAsking) return;
-        fprintf(stderr, "[bothost] the player said %s to the server's own "
-                        "bot code for this join\n", yes ? "yes" : "no");
+        HOST_EVENT("[bothost] the player said %s to the server's own "
+                   "bot code for this join", yes ? "yes" : "no");
         botHostChildClientConsent(yes);
     } else {
         botHostInprocConsentAnswer(yes);
@@ -278,7 +293,7 @@ void botHostEmbedSetRecord(bool on) {
 
 static void embedStopNow(bool tellServer, const char *why) {
     if (!botHostEmbedRunning()) return;
-    fprintf(stderr, "[bothost] this computer's Bot Host stops (%s)\n", why);
+    HOST_EVENT("[bothost] this computer's Bot Host stops (%s)", why);
     botHostEmbedStop(tellServer);
     embedLastBots = 0;
 }
@@ -335,6 +350,8 @@ static void embedStartFor(struct ClientSim *cs, uint8_t player,
 
     embedCs = cs;
     memcpy(embedTicketNow, ticket, sizeof(embedTicketNow));
+    SDL_strlcpy(embedBrainNow, brain != NULL ? brain : "",
+                sizeof(embedBrainNow));
     embedHaveTicket = true;
     embedLastBots = 0;
     if (!embedHaveRestartTicket ||
@@ -351,8 +368,8 @@ static void embedStartFor(struct ClientSim *cs, uint8_t player,
             return;
         }
         if (!embedStartNoBots) {
-            fprintf(stderr, "[bothost] this computer's Bot Host did not "
-                            "start\n");
+            HOST_ERROR("[bothost] this computer's Bot Host did not "
+                       "start");
         }
         embedBlock(ticket);
         embedHaveTicket = false;
@@ -387,8 +404,8 @@ static bool embedChildEnded(struct ClientSim *cs, uint8_t player,
         (end == BOT_HOST_CHILD_ENDED_EARLY && !embedChildHelloOnce)) {
         /* Not a crash: the child program cannot do this job. The host
          * runs on a thread here from now on. */
-        fprintf(stderr, "[bothost] this computer's Bot Host child could not "
-                        "run: the Bot Host runs in this program\n");
+        HOST_WARN("[bothost] this computer's Bot Host child could not "
+                  "run: the Bot Host runs in this program");
         embedStopNow(false, "the child could not run");
         embedChildOff = true;
         embedStartFor(cs, player, ticket, brain);
@@ -399,14 +416,14 @@ static bool embedChildEnded(struct ClientSim *cs, uint8_t player,
     embedHaveTicket = false;
     if (botHostChildRestartAfterExit(&embedRestart,
                                      (uint32_t)SDL_GetTicks())) {
-        fprintf(stderr, "[bothost] this computer's Bot Host child ended by "
-                        "itself; it starts again in %u ms\n",
-                (unsigned)BOT_HOST_CHILD_RESTART_WAIT_MS);
+        HOST_WARN("[bothost] this computer's Bot Host child ended by "
+                  "itself; it starts again in %u ms",
+                  (unsigned)BOT_HOST_CHILD_RESTART_WAIT_MS);
     } else {
-        fprintf(stderr, "[bothost] this computer's Bot Host child ended by "
-                        "itself after %d restarts: no Bot Host on this "
-                        "computer for the rest of this game\n",
-                BOT_HOST_CHILD_MAX_RESTARTS);
+        HOST_ERROR("[bothost] this computer's Bot Host child ended by "
+                   "itself after %d restarts: no Bot Host on this "
+                   "computer for the rest of this game",
+                   BOT_HOST_CHILD_MAX_RESTARTS);
         embedBlock(embedTicketNow);
     }
     return true;
@@ -470,6 +487,17 @@ void botHostEmbedService(struct ClientSim *cs) {
                 embedHaveTicket = false;
                 return;
             }
+            if (strcmp(brain, embedBrainNow) != 0) {
+                /* The same ticket with another brain (the lobby's first
+                 * bot, or the bots' brain changed): the running host is
+                 * told, not restarted. */
+                SDL_strlcpy(embedBrainNow, brain, sizeof(embedBrainNow));
+                if (embedWhere == EMBED_CHILD) {
+                    (void)botHostChildClientSetBrain(brain);
+                } else {
+                    (void)botHostInprocSetBrain(brain);
+                }
+            }
 #ifndef WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
             if (st.connected && st.bots != embedLastBots) {
                 if (st.bots > 0) {
@@ -503,9 +531,9 @@ void botHostEmbedService(struct ClientSim *cs) {
                                            (uint32_t)SDL_GetTicks())) {
             return;
         } else {
-            fprintf(stderr, "[bothost] this computer's Bot Host child starts "
-                            "again (restart %d of %d for this game)\n",
-                    embedRestart.restarts, BOT_HOST_CHILD_MAX_RESTARTS);
+            HOST_EVENT("[bothost] this computer's Bot Host child starts "
+                       "again (restart %d of %d for this game)",
+                       embedRestart.restarts, BOT_HOST_CHILD_MAX_RESTARTS);
         }
     }
     embedStartFor(cs, player, ticket, brain);

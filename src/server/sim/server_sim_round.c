@@ -119,6 +119,8 @@ void serverSimResetLobbyToDefaults(ServerSim *sim) {
        included, so the decision below seats the template again even where
        it reaches the one attached already. */
     serverSimRemoveAllBots(sim);
+    /* The bots that left with a lost Bot Host child go with the rest. */
+    botManagerLostClear(sim);
 
     /* Clear per-slot start reservations back to the none sentinel. */
     for (i = 0; i < MAX_TANKS; i++) {
@@ -275,6 +277,16 @@ static void serverSimPrintBotTiming(const BotInfo *bi) {
                 bi->lastThinkMs, bi->avgThinkMs, bi->maxThinkMs,
                 bi->targetMs, bi->overrunCount, bi->thinkCount, rate,
                 bi->killCount, (unsigned)bi->tier);
+        return;
+    }
+    if (bi->held && bi->waitHost && botManagerNoLocalBrains()) {
+        fprintf(stdout,
+                "    [BOT] waits for a Bot Host (-nolocalbots): no brain until one takes it\n");
+        return;
+    }
+    if (bi->held && bi->waitHost) {
+        fprintf(stdout,
+                "    [BOT] held: its Bot Host child was lost, no brain until a Bot Host takes it\n");
         return;
     }
     if (bi->held) {
@@ -1188,6 +1200,7 @@ void serverSimReturnToLobby(ServerSim *sim) {
      * auto-lock, restoring the pre-round join policy (savedAllowNewPlayers,
      * captured by serverSimApplyAutoLockOnGameStart). */
     if (sim->roundHadHuman && serverSimGetNumHumans(sim) == 0) {
+        /* Clears the bots that left with a lost Bot Host child too. */
         serverSimResetLobbyToDefaults(sim);
     } else {
         sim->allowNewPlayers = sim->savedAllowNewPlayers;
@@ -1222,6 +1235,11 @@ void serverSimReturnToLobby(ServerSim *sim) {
            the new round's key is in, so it never renames the old game. */
         serverSimWbnLobbyUpdate(sim, FALSE);
     }
+
+    /* The bots that left because the server's Bot Host child was lost for
+       the game: back now, after the scenario's own seats, so the host sees
+       them before the next start. */
+    serverSimReAddLostBots(sim);
 
     serverSimConsoleMessage("Returned to lobby.");
     /* Lobby state fan-out happens via the control-event bus — the

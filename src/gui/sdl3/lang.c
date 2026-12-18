@@ -3728,6 +3728,8 @@ static const LangEntry langTable[] = {
     {4054, "{number} bots run on this Bot Host now and the other places have room for only {number3} of them. Remove bots first to set fewer than {number2}."},
     {4055, "{number} bots run in this game now. Remove bots first to set fewer than {number}."},
     {4056, "Too many bots run there now, and the other places have no room for them"},
+    {4761, "no Bot Host has room for another bot, and this server runs no bots itself"},
+    {4762, "{player} left the game: no Bot Host can run it, and this server runs no bots itself."},
     {4057, "Less capacity: bots play a little weaker (tiers 7-9)."},
     {4058, "Limited capacity: bots play much weaker (tier 6 and lower)."},
     {4700, "Bot Hosts: {number} ({string1})"},

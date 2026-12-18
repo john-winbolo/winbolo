@@ -478,6 +478,8 @@ typedef struct {
                                  * (overrun-rate denominator) */
     bool     remote;            /* the brain runs on a Bot Host */
     bool     held;              /* back from a Bot Host, no brain yet */
+    bool     waitHost;          /* held: waits for a Bot Host after the
+                                 * server's own child was lost */
     double   avgThinkMs;        /* Bot Host only: its running average */
     uint32_t killCount;         /* Bot Host only: thinks cut by the budget */
     uint8_t  tier;              /* Bot Host only: the brain's last tier */

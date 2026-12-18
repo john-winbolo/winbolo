@@ -250,6 +250,17 @@ int botHostReleaseBrainPick(const char *serverBrain, bool same,
     return BOT_HOST_BRAIN_NOTE_MISSING;
 }
 
+bool botHostInstallOnlyOffersSlots(int brain, const bool *inPlace,
+                                   int count) {
+    int b;
+    if (inPlace == NULL || count <= 0) return false;
+    if (brain >= 0) return brain < count && inPlace[brain];
+    for (b = 0; b < count; b++) {
+        if (inPlace[b]) return true;
+    }
+    return false;
+}
+
 bool botHostReleaseOffersSlots(int status) {
     return status == BOT_HOST_BRAIN_NOTE_SAME ||
            status == BOT_HOST_BRAIN_NOTE_DIFFERS ||

@@ -22,6 +22,11 @@
 # and do not add one. docs/ARCHITECTURE.md, "Exceptions", carries the same
 # list.
 
+# A -P script starts with no policies set, and CMake before 4.0 then reads
+# IN_LIST as a plain word, not an operator. Take the policies of the
+# version the top-level CMakeLists.txt asks for.
+cmake_minimum_required(VERSION 3.28)
+
 if(NOT SOURCE_ROOT)
     message(FATAL_ERROR "pass -DSOURCE_ROOT=<repo root>")
 endif()

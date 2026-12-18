@@ -3782,11 +3782,13 @@ extern "C" void imguiSettingsRenderNetworkTab(SettingsRenderCtx *ctx) {
             newsPrefSetAutoShow(b ? "show" : "dontShow");
         }
     }
-#if !BOLO_MOBILE && !defined(WINBOLO_HIDE_LOBBY_BOT_HOSTS)
+#if !BOLO_MOBILE
     /* This computer's Bot Host max bots, before a join: the same saved
      * setting as the lobby's Max bots box (Dynamic, 0 to 16). 0 runs no
      * Bot Host here at all. Dynamic shows the bots the host offers now,
-     * "Dynamic (4)", while it is connected to a server. */
+     * "Dynamic (4)", while it is connected to a server. It stays in a build
+     * that hides the lobby's Bot Hosts list: it is then the only place to
+     * turn this computer's Bot Host off. */
     {
         const int max = botHostEmbedGetMax();
         char preview[48];

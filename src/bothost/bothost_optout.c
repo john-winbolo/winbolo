@@ -56,11 +56,19 @@ int botHostMaxCeiling(int max, int capacity) {
     return c > BOT_HOST_MAX_TOP ? BOT_HOST_MAX_TOP : c;
 }
 
-int botHostSlotsMaxDefault(int slotsMax, int slots, int cpus, bool keel) {
+int botHostSlotsMaxDefault(int slotsMax, int slots, int cpus) {
     int v = slotsMax;
-    if (v <= 0) v = keel ? slots : (cpus - 1 > slots ? cpus - 1 : slots);
+    if (v <= 0) v = cpus - 1 > slots ? cpus - 1 : slots;
     if (v > BOT_HOST_MAX_TOP) v = BOT_HOST_MAX_TOP;
     return v < 0 ? 0 : v;
+}
+
+void botHostSlotsResolve(int slots, int slotsMax, int cpus, int *slotsOut,
+                         int *slotsMaxOut) {
+    int ceiling = botHostSlotsMaxDefault(slotsMax, slots > 0 ? slots : 1,
+                                         cpus);
+    *slotsOut = slots > 0 ? slots : ceiling;
+    *slotsMaxOut = ceiling;
 }
 
 int botHostMaxOffer(int ceiling, int start, bool hello) {
@@ -68,6 +76,11 @@ int botHostMaxOffer(int ceiling, int start, bool hello) {
     if (hello) return ceiling;
     if (start < 0) start = 0;
     return start < ceiling ? start : ceiling;
+}
+
+int botHostAnnounceFree(int ceiling, int used) {
+    int f = (ceiling > 0 ? ceiling : 0) - (used > 0 ? used : 0);
+    return f > 0 ? f : 0;
 }
 
 int botHostReserveClamp(int pct) {

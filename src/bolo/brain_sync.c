@@ -23,6 +23,7 @@
 #include "brain_sync.h"
 #include "brain_list_internal.h"   /* brainListScan, BRAIN_LIST_PATH_LEN */
 #include "machine_id.h"            /* machineSha256 */
+#include "platform_types.h"        /* BOLO_STATIC_ASSERT */
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -1000,6 +1001,18 @@ static bool copyIfSame(const char *src, const BrainSyncFile *f, bool useSha,
     return done;
 }
 
+/* brainSyncSetProgressFn: called once for each file the plans and the
+ * commit look at. */
+static void (*s_progressFn)(void);
+
+void brainSyncSetProgressFn(void (*fn)(void)) {
+    s_progressFn = fn;
+}
+
+static void progressNote(void) {
+    if (s_progressFn != NULL) s_progressFn();
+}
+
 /* Look through the other version folders of a brain for a copy of rel with
  * this size and hash (and sha when useSha), and copy it in to target. */
 static bool copyFromSiblingAs(const char *root, const BrainSyncBrain *br,
@@ -1025,12 +1038,13 @@ static bool copyFromSiblingAs(const char *root, const BrainSyncBrain *br,
         char cand[1400];
         if (strcmp(dn->names[i], hex) == 0) continue;
         if (!brainSyncNameSafe(dn->names[i])) continue;
-        /* Only version folders: not a stage folder ("<hex>.tmp"). */
+        /* Only version folders: not a stage folder ("<hex>.<tag>.tmp"). */
         if (strlen(dn->names[i]) != 16) continue;
         if ((size_t)SDL_snprintf(cand, sizeof(cand), "%s/%s/%s", brainDir,
                                  dn->names[i], f->path) >= sizeof(cand)) {
             continue;
         }
+        progressNote();
         done = copyIfSame(cand, f, useSha, target);
     }
     free(dn);
@@ -1056,6 +1070,7 @@ bool brainSyncPlanCache(const BrainSyncManifest *m, const char *root,
         for (i = 0; i < br->fileCount; i++) {
             const BrainSyncFile *f = &br->files[i];
             char target[1400];
+            progressNote();
             if (!brainSyncCacheFile(target, sizeof(target), root, br->name,
                                     br->version, f->path)) {
                 free(plan->need);
@@ -1078,10 +1093,74 @@ bool brainSyncPlanCache(const BrainSyncManifest *m, const char *root,
 /* ── Packed plan and the stage folder ──────────────────────────────────── */
 
 bool brainSyncStageDir(char *out, size_t outSz, const char *root,
-                       const char *brain, uint64_t version) {
+                       const char *brain, uint64_t version, int tag) {
     char dir[1024];
+    if (tag < 0 || tag >= BRAIN_SYNC_STAGE_TAGS) return false;
     if (!brainSyncCacheDir(dir, sizeof(dir), root, brain, version)) return false;
-    return (size_t)SDL_snprintf(out, outSz, "%s.tmp", dir) < outSz;
+    return (size_t)SDL_snprintf(out, outSz, "%s.%d.tmp", dir, tag) < outSz;
+}
+
+/* liveTags (brainSyncPlanPacked) has one bit for each tag. */
+BOLO_STATIC_ASSERT(BRAIN_SYNC_STAGE_TAGS <= 32, brain_sync_stage_tags_mask);
+
+/* True when name is a stage folder's: 16 hex digits, then ".tmp" (the name
+ * an older host used: *tag = -1) or "." and a tag then ".tmp". */
+static bool stageNameParse(const char *name, int *tag) {
+    int i, t = 0, digits = 0;
+    const char *p;
+    for (i = 0; i < 16; i++) {
+        char c = name[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+              (c >= 'A' && c <= 'F'))) {
+            return false;
+        }
+    }
+    p = name + 16;
+    if (strcmp(p, ".tmp") == 0) {
+        *tag = -1;
+        return true;
+    }
+    if (*p++ != '.') return false;
+    while (*p >= '0' && *p <= '9' && digits < 3) {
+        t = t * 10 + (*p - '0');
+        p++;
+        digits++;
+    }
+    if (digits == 0 || strcmp(p, ".tmp") != 0) return false;
+    *tag = t;
+    return true;
+}
+
+/* Remove the stage folders of a brain, of every version, that no transfer
+ * running now uses: those an older host named without a tag, tag's own
+ * (its earlier list is over), and each tag not in liveTags. */
+static void removeLeftoverStages(const char *root, const char *brain, int tag,
+                                 uint32_t liveTags) {
+    DirNames *dn;
+    char brainDir[1024];
+    int i;
+    if ((size_t)SDL_snprintf(brainDir, sizeof(brainDir), "%s/%s", root, brain)
+        >= sizeof(brainDir)) {
+        return;
+    }
+    dn = (DirNames *)calloc(1, sizeof(*dn));
+    if (dn == NULL) return;
+    if (SDL_EnumerateDirectory(brainDir, collectName, dn)) {
+        for (i = 0; i < dn->count; i++) {
+            char path[1200];
+            int t;
+            if (!stageNameParse(dn->names[i], &t)) continue;
+            if (t >= 0 && t != tag && t < BRAIN_SYNC_STAGE_TAGS &&
+                (liveTags & (1u << t))) {
+                continue;
+            }
+            if ((size_t)SDL_snprintf(path, sizeof(path), "%s/%s", brainDir,
+                                     dn->names[i]) < sizeof(path)) {
+                (void)brainSyncRemoveTree(path);
+            }
+        }
+    }
+    free(dn);
 }
 
 /* True when a path is a link or junction, which a tree removal must not
@@ -1415,10 +1494,12 @@ const char *brainSyncShippedResultText(BrainSyncShippedResult r) {
 }
 
 bool brainSyncPlanPacked(const BrainSyncManifest *m, const char *root,
-                         const char *installRoot, BrainSyncPlan *plan) {
+                         const char *installRoot, int tag, uint32_t liveTags,
+                         BrainSyncPlan *plan) {
     int b, i, total = 0;
 
     memset(plan, 0, sizeof(*plan));
+    if (tag < 0 || tag >= BRAIN_SYNC_STAGE_TAGS) return false;
     for (b = 0; b < m->brainCount; b++) total += m->brains[b].fileCount;
     plan->need = (uint32_t *)calloc((size_t)(total > 0 ? total : 1),
                                     sizeof(uint32_t));
@@ -1428,6 +1509,7 @@ bool brainSyncPlanPacked(const BrainSyncManifest *m, const char *root,
         char stage[1100];
         int need0 = plan->needCount, staged = 0;
 
+        progressNote();
         /* Run in place only outside debug mode: a debug brain may write
          * files into its own folder, and the install is never written. */
         if (installRoot != NULL && m->haveSha && !m->debugMode &&
@@ -1438,13 +1520,14 @@ bool brainSyncPlanPacked(const BrainSyncManifest *m, const char *root,
             continue;
         }
         if (!brainSyncStageDir(stage, sizeof(stage), root, br->name,
-                               br->version)) {
+                               br->version, tag)) {
             goto refused;
         }
-        (void)brainSyncRemoveTree(stage);
+        removeLeftoverStages(root, br->name, tag, liveTags);
         for (i = 0; i < br->fileCount; i++) {
             const BrainSyncFile *f = &br->files[i];
             char target[1400], staging[1400], inst[1400];
+            progressNote();
             if (!brainSyncCacheFile(target, sizeof(target), root, br->name,
                                     br->version, f->path) ||
                 (size_t)SDL_snprintf(staging, sizeof(staging), "%s/%s", stage,
@@ -1481,44 +1564,68 @@ refused:
     return false;
 }
 
-bool brainSyncCommitStage(const char *root, const BrainSyncBrain *br) {
+bool brainSyncCommitStage(const char *root, const BrainSyncBrain *br,
+                          int tag, bool useSha, int *badFile) {
     char stage[1100], ver[1100];
     SDL_PathInfo pi;
     bool ok = true;
     int i;
 
-    if (!brainSyncStageDir(stage, sizeof(stage), root, br->name, br->version) ||
+    if (badFile != NULL) *badFile = -1;
+    if (!brainSyncStageDir(stage, sizeof(stage), root, br->name, br->version,
+                           tag) ||
         !brainSyncCacheDir(ver, sizeof(ver), root, br->name, br->version)) {
         return false;
     }
-    if (!SDL_GetPathInfo(stage, &pi)) return true;
-    if (!SDL_GetPathInfo(ver, &pi)) {
+    if (SDL_GetPathInfo(stage, &pi)) {
         /* No version folder yet: the whole folder at once. */
-        if (SDL_RenamePath(stage, ver)) return true;
+        bool moved = !SDL_GetPathInfo(ver, &pi) && SDL_RenamePath(stage, ver);
+        for (i = 0; i < br->fileCount && !moved; i++) {
+            char from[1400], to[1400], dir[1400];
+            size_t n;
+            if ((size_t)SDL_snprintf(from, sizeof(from), "%s/%s", stage,
+                                     br->files[i].path) >= sizeof(from) ||
+                (size_t)SDL_snprintf(to, sizeof(to), "%s/%s", ver,
+                                     br->files[i].path) >= sizeof(to)) {
+                ok = false;
+                continue;
+            }
+            if (!SDL_GetPathInfo(from, &pi)) continue;
+            progressNote();
+            /* Another transfer of this version put the same file in place
+             * first: it stays. A brain may run from it, and on Windows a
+             * file that is open cannot be replaced. */
+            if (brainSyncFileIs(to, &br->files[i], useSha)) continue;
+            SDL_strlcpy(dir, to, sizeof(dir));
+            n = strlen(dir);
+            while (n > 0 && dir[n - 1] != '/') n--;
+            if (n > 0) {
+                dir[n - 1] = '\0';
+                (void)SDL_CreateDirectory(dir);
+            }
+            (void)SDL_RemovePath(to);
+            if (!SDL_RenamePath(from, to)) ok = false;
+        }
+        if (!ok) return false;
+        /* A stage folder that cannot be removed now (on Windows a file in
+         * it may be open for a moment) does not fail the commit: the check
+         * below decides, and the next file list removes the folder. */
+        if (!moved) (void)brainSyncRemoveTree(stage);
     }
+    /* Every file of the brain is in its version folder and is the file
+     * the list names. A missing stage folder is no proof: something else
+     * may have removed it, or a file of the version folder. */
     for (i = 0; i < br->fileCount; i++) {
-        char from[1400], to[1400], dir[1400];
-        size_t n;
-        if ((size_t)SDL_snprintf(from, sizeof(from), "%s/%s", stage,
-                                 br->files[i].path) >= sizeof(from) ||
-            (size_t)SDL_snprintf(to, sizeof(to), "%s/%s", ver,
-                                 br->files[i].path) >= sizeof(to)) {
-            ok = false;
-            continue;
+        char to[1400];
+        progressNote();
+        if ((size_t)SDL_snprintf(to, sizeof(to), "%s/%s", ver,
+                                 br->files[i].path) >= sizeof(to) ||
+            !brainSyncFileIs(to, &br->files[i], useSha)) {
+            if (badFile != NULL) *badFile = i;
+            return false;
         }
-        if (!SDL_GetPathInfo(from, &pi)) continue;
-        SDL_strlcpy(dir, to, sizeof(dir));
-        n = strlen(dir);
-        while (n > 0 && dir[n - 1] != '/') n--;
-        if (n > 0) {
-            dir[n - 1] = '\0';
-            (void)SDL_CreateDirectory(dir);
-        }
-        (void)SDL_RemovePath(to);
-        if (!SDL_RenamePath(from, to)) ok = false;
     }
-    if (!brainSyncRemoveTree(stage)) ok = false;
-    return ok;
+    return true;
 }
 
 /* ── Chunks ────────────────────────────────────────────────────────────── */

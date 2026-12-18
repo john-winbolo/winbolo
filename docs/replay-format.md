@@ -898,8 +898,10 @@ Then, by kind (0xFF in a byte field: none):
   bot that moved), `toHost:u8` (where it went, as `host`), then the reason
   as a length byte and its bytes. Decisions 8 and 9 carry the free CPU
   check of the host the bot goes to (`toHost`); the others carry that of
-  `host`. Their reason is why the bot moved: "over its slots" (`host` had
-  more bots than its slots), "overrun rate" (the window rate of `host` was
+  `host`. Their reason is why the bot moved: "the server is over its
+  slots" or "the Bot Host it leaves is over its slots" (`host` had more
+  bots than its slots; older recordings say "over its slots" for both),
+  "overrun rate" (the window rate of `host` was
   at or above the target rate), "low free CPU" (`host` failed the free CPU
   check for the bots it had), "low free CPU, batch" (one bot of a free CPU
   batch: `host` was short by several bots and gave them in one step; one

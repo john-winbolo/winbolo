@@ -151,6 +151,16 @@ int botHostMachineSlots(bool known, const BotHostMachineOut *m, int offered) {
     return offered > 0 ? offered : 0;
 }
 
+int botHostMachineNoLocal(BotHostMachineOut *out, int n) {
+    int i, changed = 0;
+    for (i = 0; out != NULL && i < n; i++) {
+        if (out[i].kind != BOT_HOST_MACHINE_SERVER || out[i].zero) continue;
+        out[i].zero = true;
+        changed++;
+    }
+    return changed;
+}
+
 bool botHostMachineTellSameServer(bool known, const BotHostMachineOut *m,
                                   bool sent) {
     if (!known || m == NULL || sent) return false;
