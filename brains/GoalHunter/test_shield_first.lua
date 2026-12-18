@@ -25,7 +25,8 @@
 --      send, the base blocked and the refuel goal dropped; angry during
 --      the wait with the builder in: END gave_up:angry; builder out: goes on.
 --  12. the wall-first wall takes 2 hits before the pad: the count is 2
---      (base_shield_v2.track from the wall up), not -1 (unknown).
+--      (base_shield_v2.track from the wall up), not -1 (unknown); the pad
+--      loop takes the fire history over (no double count).
 -- No engine: terrain, the plan and the walks are stubs.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -476,12 +477,22 @@ do
     tick(st); SF.track(st, w, inf, goal)   -- first hit: half wall, 1
     FIRE = st.tick + 1
     tick(st); SF.track(st, w, inf, goal)   -- a fire: lands on the wall, 2
-    return st, use
+    return st, use, w, inf
   end
-  local st, use = run(true)
+  local st, use, w, inf = run(true)
   check("UP: use.walls set", use and use.walls and use.walls[1].mx == 115)
   check("2 hits before the pad: count 2, not -1", V2.hits_tab(st)[WK] == 2, V2.hits_tab(st)[WK])
   check("hits left: wall life - 2", V2.hits_left(st, 115, 139) == C.BSV2_WALL_LIFE - 2, V2.hits_left(st, 115, 139))
+  -- the pad loop takes over: the same fire is not counted again
+  local X = require("live_physics").context(inf, {})
+  local L = { bmx = BMX, bmy = BMY, walls = { { mx = 115, my = 139 } }, pill = { mx = P15.mx, my = P15.my } }
+  st._bss = L
+  tick(st); V2.track(st, w, inf, L, st.tick, X)
+  check("loop start, same fire: still 2", V2.hits_tab(st)[WK] == 2, V2.hits_tab(st)[WK])
+  check("loop start: fire history handed over", L.v2 and L.v2.f1 == FIRE, L.v2 and L.v2.f1)
+  tick(st, 50); FIRE = st.tick
+  V2.track(st, w, inf, L, st.tick, X)
+  check("loop: the next fire is hit 3", V2.hits_tab(st)[WK] == 3, V2.hits_tab(st)[WK])
   local st2 = run(false)
   check("BASE_SHIELD_V2_SCHED off: no count (old: unknown)", not (st2._bsv2_hits and st2._bsv2_hits[WK]))
   local st3 = run(true, true)

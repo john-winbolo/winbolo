@@ -855,7 +855,19 @@ end
 function M.track(state, world, info, S, now, x)
   local v = S.v2
   if not v then v = { land = {}, farm_trips = 0 }; S.v2 = v end
+  v.land = v.land or {}
   v.t0 = v.t0 or now
+  -- The pad loop takes over from shield_first's count of the same pill
+  -- (SHIELD_WALL_BEFORE_PAD, the walls up before the pad): it starts with
+  -- that fire history, or it counts the last fire on the wall again.
+  local U0 = state._swf_use
+  if not v.f1 and not v.handed and U0 and U0 ~= S and U0.v2 and U0.v2.f1 and S.pill
+     and U0.pill.mx == S.pill.mx and U0.pill.my == S.pill.my then
+    local h = U0.v2
+    v.f0, v.f1, v.iv, v.iv_t, v.last_k = h.f0, h.f1, h.iv, h.iv_t, h.last_k
+    for k, t in pairs(h.land or {}) do v.land[k] = v.land[k] or t end
+  end
+  v.handed = true
   -- C.BSV2_OTHER_SHELLS: non-pill shells on the ring wall and the tank.
   local oth = nil
   if C.BSV2_OTHER_SHELLS then
