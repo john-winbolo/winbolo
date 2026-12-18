@@ -491,6 +491,43 @@ M.ALLY_AVOID_COST           = 800
 -- around it (not the soft 800 used for the solo 5x5). Massive but sub-32767 so a
 -- single occupied tile reroutes without hard-walling a tight cluster's approach.
 M.ALLY_BLITZ_TILE_COST      = 12000
+-- Substate sets read on every think by init.lua's ally-avoid stamp and goal
+-- lookahead. They live here, built once at load, because a table literal
+-- inside Brain.think is allocated again on every think, and Brain.think is
+-- too close to LuaJIT's limit of 60 upvalues to take four more file-level
+-- locals. It already reads C. Which substates belong in each set, and why,
+-- is explained where init.lua reads them.
+-- ALLY_COMBAT_SUBS: the ally is committed at its pill-take spot and
+-- shouldn't be driven through.
+M.ALLY_COMBAT_SUBS = {
+  plan_position=true, approach=true, gather_trees=true,
+  aim=true, charge=true, engage=true, shoot_pill=true, swerve=true,
+  in_range_position=true, in_range_aim=true, in_range_aim_pre=true,
+  in_range_aim_finetune=true, build_walls=true, detree=true,
+  blitz_wait=true,
+  ws_prebuild=true, ws_prewait=true, ws_engage=true,
+  ws_advance=true, ws_rebuild=true, ws_retreat=true,
+  kill_hardline=true,
+}
+-- ALLY_AT_SPOT_SUBS: the ally is parked at its standoff.
+M.ALLY_AT_SPOT_SUBS = {
+  blitz_wait = true, aim = true, shoot_pill = true,
+  in_range_position = true, in_range_aim = true, in_range_aim_pre = true,
+  in_range_aim_finetune = true, ws_engage = true, ws_rebuild = true,
+  kill_hardline = true,
+}
+-- ALLY_FIRING_SUBS: the ally is firing at its target pill, is about to, or
+-- just did.
+M.ALLY_FIRING_SUBS = {
+  charge = true, engage = true, shoot_pill = true,
+  kill_hardline = true, ws_engage = true,
+}
+-- LOOKAHEAD_GOAL_KINDS: goals the tank drives through without stopping, so
+-- the next goal is worked out early to keep momentum.
+M.LOOKAHEAD_GOAL_KINDS = {
+  capture_pill = true,
+  explore = true, flee_pill = true,
+}
 -- Penalty added to an ally tank's tile when the Dijkstra route tracer dodges it
 -- at trace time (cpf.path_to obstacles). Large so an occupied tile is a last
 -- resort, but finite so a fully-boxed tank still finds a step.
