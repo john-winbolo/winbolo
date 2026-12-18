@@ -4203,6 +4203,24 @@ M.REFUEL_FULL_COST_MULT    = 8.0   -- pool-1 cost multiplier ceiling when tank i
 -- deficit_ratio = max((ARMOUR_LOW - armour)/ARMOUR_LOW, (SHELLS_LOW - shells)/SHELLS_LOW)
 M.REFUEL_BASE_COST         = 45    -- flat floor so refuel-at-own-base isn't ~0
 M.REFUEL_DEFICIT_BONUS     = 25    -- max discount when fully depleted
+-- REFUEL_COMPETE_FLOOR (Andrew 2026-12-18, hvm20 r01_g29_oil p0 at brain
+-- t=3350): at armour 5 the critical urgency (x0.10) and the deficit bonus
+-- (-18.4) both cut the same refuel cost, so refuel competed at -11.0 and beat
+-- a free 2-pill capture next to the tank (cost 8). The competing refuel cost
+-- now never drops below REFUEL_COMPETE_FLOOR_COST. Applied after the deficit
+-- bonus and the top-off mult, before the LGM-wait clamp (a parked tank
+-- waiting for its builder may still sit cheaper). KEEL / MAST: false.
+M.REFUEL_COMPETE_FLOOR      = true
+M.REFUEL_COMPETE_FLOOR_COST = 10    -- Andrew 2026-12-18
+-- CAPTURE_CARRY_ENEMY (Andrew 2026-12-18): a capture while we carry pills
+-- and an enemy tank is near risks the pills already on board. Add
+-- CAPTURE_CARRY_ENEMY_PER_PILL per carried pill when an enemy tank is
+-- within CAPTURE_CARRY_ENEMY_RADIUS squares (Chebyshev) of our tank. Such a
+-- capture is not "free" (the free-pill caps do not take the cost back).
+-- Empty tank, or no enemy near: price unchanged. KEEL / MAST: false.
+M.CAPTURE_CARRY_ENEMY          = true
+M.CAPTURE_CARRY_ENEMY_RADIUS   = 6     -- Andrew 2026-12-18
+M.CAPTURE_CARRY_ENEMY_PER_PILL = 15    -- Andrew 2026-12-18
 -- "Gotta share" scarcity shaping. REFUEL_FULL_COST_MULT (above) is the cost of
 -- topping off PAST the LOW watermarks (SHELLS_LOW=20 / ARMOUR_LOW=15) toward
 -- target. We steepen that ramp when the team is starved for bases, so a bot
@@ -6700,6 +6718,18 @@ M.TANK_COMBAT_FIRE_CHECK_HEADING = true   -- keel false
 -- TANK_COMBAT_AIM_GATE_BRADS: in engage, fire when the gun is within this
 -- many brads of the lead point. 3 = the old gate.
 M.TANK_COMBAT_AIM_GATE_BRADS     = 3
+-- TANK_COMBAT_AIM_KEY_DELAY (2026-12-18, bot bug fix: JM saw two bots duel
+-- nose to nose, each shooting just left, then just right, of the other).
+-- Our keys reach the engine D brain ticks after we send them (D measured by
+-- lgm_aim, LGM_AIM_DELAY_EST; 1 inside the server, more on a remote Bot
+-- Host). In engage, aim and fire from the gun angle the tank will have when
+-- a key sent now lands (the turn keys already on their way added), and lead
+-- the target D - 1 more thinks (steering.engage_launch_pose). Before, the
+-- gun swung past the target by the turns in flight and the shot fired as it
+-- crossed landed on the far side: duel_sidemiss_off (delay 5) 48 % hits,
+-- 61 % of the misses on the other side from the one before. D = 1: no
+-- change. false = the old aim. KEEL / MAST: false.
+M.TANK_COMBAT_AIM_KEY_DELAY      = true
 -- WALL_SHOOT_LIFE_MAX: walls whose live building_life (info.rules) is above
 -- this are never shot by the combat wall-clear, the nav wall-clear, the
 -- drive-by wall shot or the stuck fallback; the stuck fallback reverses out
@@ -8131,6 +8161,17 @@ M.DEFEND_STAY_SPOT = true
 -- stationary, so no stuck count, STUCK_BLOCK, blacklist, goal clear or
 -- escape.  Off the spot, the stuck check is unchanged.  KEEL / MAST: false.
 M.STUCK_IGNORE_DEFEND_STAY = true
+-- DEFEND_STAY_ASHORE (2026-12-18, HELM; allbot1218 seeded_repair_A/A2/B/B2).
+-- With DEFEND_STAY_SPOT the stay spot was our own square whenever it was
+-- out of enemy pill range (here_safe), even in a boat on deep sea. The
+-- builder cannot leave a boat, so the defender never repaired or built for
+-- the pill; every start square is deep sea, so a bot that spawned within
+-- DEFEND_ARRIVE_RADIUS of its own pill sat in its boat all game (before
+-- STUCK_IGNORE_DEFEND_STAY the stuck check pushed it ashore by chance).
+-- On: while afloat, our own square is never the stay spot; the nearest
+-- standable (land) square in the radius is (log why=here_afloat).
+-- goals.lua M.defend_stay_spot.  KEEL / MAST: false.
+M.DEFEND_STAY_ASHORE = true
 -- DEFEND_DEAD_PILL (Andrew, 2026-12-14, HELM; hvm9 g18: our pill #14 died
 -- at t=10105 four tiles from bot1, enemy p3 picked it up at t=11002 with no
 -- answer). defend_pill may target our own team's DEAD pill (health 0, on the
@@ -12898,6 +12939,8 @@ M.PRESETS = {
     -- 2026-12-18: engage fired at a boat at any range.
     BOAT_HOLD_FIRE_OUT_OF_RANGE   = false,
     TANK_COMBAT_AIM_GATE_BRADS    = 3,
+    -- 2026-12-18: engage aimed from the snapshot's gun, keys in flight unseen.
+    TANK_COMBAT_AIM_KEY_DELAY     = false,
     WALL_SHOOT_LIFE_MAX           = 0,
     BOAT_SHELL_DODGE              = false,
     BOAT_SHELL_DODGE_GAP          = 192,
@@ -13047,6 +13090,8 @@ M.PRESETS = {
     DEFEND_STAY_SPOT               = false,
     --   2026-12-14: a defend tank on its stay spot is not stuck. KEEL: off.
     STUCK_IGNORE_DEFEND_STAY       = false,
+    --   2026-12-18: a defend stay spot is never our boat square. KEEL: off.
+    DEFEND_STAY_ASHORE             = false,
     --   2026-11-18: alarm defend heats D or a neighbour pill. KEEL: no heat.
     --   (DEFEND_HEAT_NEAR_ENEMY_* need no entry: unread with this off.)
     DEFEND_ALARM_HEAT             = false,
@@ -14247,6 +14292,10 @@ M.PRESETS = {
     FIREFIGHT_SEND_CHECKS         = false,
     -- 2026-12-16: the race counted a shot the tick the enemy got in range.
     TRIP_RACE_LAND_TIME           = false,
+    -- 2026-12-18: refuel could compete below 10 at critical armour.
+    REFUEL_COMPETE_FLOOR          = false,
+    -- 2026-12-18: no carry risk price on a capture with an enemy near.
+    CAPTURE_CARRY_ENEMY           = false,
     -- 2026-12-16: the race walked the builder back to where the tank stood.
     TRIP_RACE_PROJECT_NAV         = false,
     -- 2026-12-18: the bot's own give-up on a pill blocked a person's order.
@@ -14859,6 +14908,7 @@ M.PRESETS.mast = {
   DEFEND_ALARM_THREAT_TILES         = 0,      -- 2026-12-10: 2.2.1 had no threat hold on an arrived alarm
   DEFEND_STAY_SPOT                  = false,  -- 2026-12-10: 2.2.1 drove to the pill square
   STUCK_IGNORE_DEFEND_STAY          = false,  -- 2026-12-14: 2.2.1 counted a defend hold as stuck
+  DEFEND_STAY_ASHORE                = false,  -- unused: DEFEND_STAY_SPOT off
   DEFEND_STAY_ROAM_RADIUS           = 12,     -- unused: DEFEND_STAY_SPOT off
   DEFEND_ALARM_HEAT                 = false,
   DEFEND_ALARM_MIN_DIST             = 9,      -- 2.2.1 dropped the alarm inside 9 tiles
@@ -15031,6 +15081,8 @@ M.PRESETS.mast = {
   PANIC_DROP_BASE_GUARD             = false,  -- 2026-12-15: 2.2.1 never looked at the squares by our base
   FIREFIGHT_SEND_CHECKS             = false,  -- 2026-12-16: 2.2.1 emergency drops skipped the keep-out and trip race
   TRIP_RACE_LAND_TIME               = false,  -- 2026-12-16: 2.2.1 had no trip race
+  REFUEL_COMPETE_FLOOR              = false,  -- 2026-12-18: 2.2.1 refuel could compete below 10 (even negative)
+  CAPTURE_CARRY_ENEMY               = false,  -- 2026-12-18: 2.2.1 priced a capture the same with pills on board and an enemy near
   TRIP_RACE_PROJECT_NAV             = false,  -- 2026-12-16: 2.2.1 had no trip race
   ORDER_BEATS_SELF_ABANDON          = false,  -- 2026-12-18: 2.2.1 let a self-abandon block a person's order
   FARM_EN_ROUTE_ONLY                = false,  -- 2026-12-17: 2.2.1 stood in gather_trees for wood
@@ -15056,6 +15108,7 @@ M.PRESETS.mast = {
   NAV_PISS_ENEMY_IN_PILL_RANGE      = false,  -- 2026-12-18: 2.2.1 pissed our pill for an enemy near us only
   STEAL_YIELD_DROPS_GRANT           = false,  -- 2026-12-18: 2.2.1 kept a grant after yielding that pill
   BOAT_HOLD_FIRE_OUT_OF_RANGE       = false,  -- 2026-12-18: 2.2.1 fired at a boat at any range
+  TANK_COMBAT_AIM_KEY_DELAY         = false,  -- 2026-12-18: 2.2.1 aimed from the snapshot's gun
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

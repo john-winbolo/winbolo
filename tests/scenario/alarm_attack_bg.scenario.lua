@@ -22,6 +22,11 @@
 -- GATE: ticks=3800 bots=0 ai=yesfull gametype=open
 -- GATE: print2=ALARM_SUPPORT_BG\st=\d+\sgoal=attack_\S+\s.*builder places
 
+-- Since main #722 (Dec 12) every pill starts the game at the normal speed,
+-- whatever the map says. This field needs the map's fast speeds: the
+-- neutral pills must shoot p2 early, or p2 never comes for #13.
+scenario.rules = { pill_start_from_map = 1 }
+
 ASP_WANT = "support_by_p1"
 ASP_TOKENS = { [0] = "", [1] = "" }
 

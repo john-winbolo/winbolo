@@ -3682,6 +3682,30 @@ function M.rescue_round_step(info, world)
   return nil
 end
 
+-- C.TANK_COMBAT_AIM_KEY_DELAY: the pose our gun will have when a fire key
+-- sent on this think reaches the engine. Our keys take effect D brain ticks
+-- after we send them (lgm_aim.delay: measured online; D = 1 for a bot inside
+-- the server, more on a remote Bot Host, which does not predict its own
+-- tank). The engage aim compared the gun of THIS snapshot with the lead and
+-- held the turn key until they met, but D - 1 thinks of turn keys were still
+-- on their way: the gun swung past the target, the fire key sent as it
+-- crossed landed with the gun on the far side, and the turn back did the
+-- same the other way. Two such tanks shoot just left and right of each
+-- other, over and over (JM, Dec 2026; duel_sidemiss_off: delay 5, 48 % hits,
+-- 61 % of the misses on the other side from the one before). The pose is
+-- info plus the turn keys in flight (lgm_aim.pose, mode "fire": no key of
+-- this think). Returns { x, y, ang, extra = D - 1 } or nil (knob off, D <= 1).
+function M.engage_launch_pose(state, info, now)
+  if not C.TANK_COMBAT_AIM_KEY_DELAY then return nil end
+  local LA = require("lgm_aim")
+  local D = LA.delay(state)
+  if not D or D <= 1 then return nil end
+  local rate = M.turn_rate_brads(info, U.ttype(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)))
+  local x, y, ang = LA.pose(LA.st_of(state), info, now, { 0, 0, 0, 0 }, "fire",
+    { D = D, half = rate / 2, ramp = true, move = 0.25, pending = true })
+  return { x = x, y = y, ang = ang, extra = D - 1 }
+end
+
 local function tank_combat_steer(state, world, info, goal)
   if goal.kind ~= "attack_tank" then return nil end
   local keys = 0
@@ -4137,7 +4161,12 @@ local function tank_combat_steer(state, world, info, goal)
   -- Velocity svx/svy is EMA-smoothed WU per brain tick from perception.
   -- Skip lead prediction if target is barely moving (speed ≤ 4 in swamp/stuck)
   -- to avoid EMA residual noise offsetting the aim point.
-  local wdist = U.wdist(info.tankx, info.tanky, twx, twy)
+  -- C.TANK_COMBAT_AIM_KEY_DELAY: with our keys landing D thinks late, aim
+  -- from the pose the gun will have when a fire key sent now lands (kd: x,
+  -- y, ang, extra = D - 1 thinks the target also moves first). nil = aim
+  -- from info, as before (knob off, or D = 1).
+  local kd = M.engage_launch_pose(state, info, now)
+  local wdist = U.wdist(kd and kd.x or info.tankx, kd and kd.y or info.tanky, twx, twy)
   -- Shell speed in WU per BRAIN-tick — the frame the bot samples at, the SAME
   -- unit as svx (which perception derives per brain-tick). Measured empirically
   -- (TANK_ENGAGE shell_meas ≈ 33): the shell advances one SHELL_SPEED (~32) per
@@ -4190,7 +4219,7 @@ local function tank_combat_steer(state, world, info, goal)
     shell_travel_ticks = wdist / shell_speed_per_tick
     for _ = 1, 4 do
       local ex, ey = twx, twy
-      local n = math.floor(shell_travel_ticks + 0.5)
+      local n = math.floor(shell_travel_ticks + (kd and kd.extra or 0) + 0.5)
       if n > 100 then n = 100 end                    -- shell range backstop
       for _ = 1, n do
         local ett = U.ttype(bit.rshift(math.floor(ex), 8), bit.rshift(math.floor(ey), 8))
@@ -4202,7 +4231,8 @@ local function tank_combat_steer(state, world, info, goal)
         ey = ey + hy * step
       end
       pred_wx, pred_wy = ex, ey
-      shell_travel_ticks = U.wdist(info.tankx, info.tanky, pred_wx, pred_wy) / shell_speed_per_tick
+      shell_travel_ticks = U.wdist(kd and kd.x or info.tankx, kd and kd.y or info.tanky,
+                                   pred_wx, pred_wy) / shell_speed_per_tick
     end
   end
 
@@ -4234,8 +4264,8 @@ local function tank_combat_steer(state, world, info, goal)
     viz.text("tank_combat_viz", p_tx - 0.48, p_ty - 0.92, string.format("proj @+%.0ft", shell_travel_ticks), "topleft", 0, 255, 90, 255, 0.4)
   end
 
-  local aim_dir = U.aim_at(info.tankx, info.tanky, pred_wx, pred_wy)
-  local aim_corr = U.adiff(U.gun_angle(info), aim_dir)
+  local aim_dir = U.aim_at(kd and kd.x or info.tankx, kd and kd.y or info.tanky, pred_wx, pred_wy)
+  local aim_corr = U.adiff(kd and kd.ang or U.gun_angle(info), aim_dir)
 
   -- Jink: periodic lateral offset to make us harder to hit
   -- Alternate direction every JINK_PERIOD ticks

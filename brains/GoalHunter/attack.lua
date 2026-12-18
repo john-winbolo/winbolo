@@ -7140,8 +7140,11 @@ function M.blitz_spot_recheck(state, world, info, goal, now)
   if not bad then
     goal._bsr_scan_since = nil
     if BRAIN_DEBUG_MODE and _G._PRINT2_ENABLED then
-      print2(string.format("BLITZ_SPOT_RECHECK t=%d role=%s pill=#%s sub=%s spot=(%.2f,%.2f) safe infl %d -> keep",
-        now, role, tostring(pid), tostring(goal.substate), fx, fy, adj or 0))
+      -- in_range: the enemy pills in fire range and whether their shell
+      -- reaches the spot (clear=no@(x,y)wall = a wall makes it safe;
+      -- blitz_safety_S4 checks this on T).
+      print2(string.format("BLITZ_SPOT_RECHECK t=%d role=%s pill=#%s sub=%s spot=(%.2f,%.2f) safe infl %d in_range=[%s] -> keep",
+        now, role, tostring(pid), tostring(goal.substate), fx, fy, adj or 0, ptxt or ""))
     end
     return "keep"
   end

@@ -11704,8 +11704,17 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
     goal._stay = nil
   end
 
+  -- C.DEFEND_STAY_ASHORE (2026-12-18, HELM): our own square is no stay spot
+  -- while we sit in a boat. The builder cannot leave a boat
+  -- (builder_pool.lua "afloat"), so a defender parked afloat can never
+  -- repair or build for the pill it defends. Every start square is deep
+  -- sea, so a bot that spawns within R of its own pill parked there for
+  -- good (seeded_repair_A/A2/B/B2, allbot1218: here_safe on the spawn
+  -- square all game). Afloat, the pick below takes the nearest standable
+  -- (land) square instead. KEEL / MAST: false.
   local here_red, here_id = false, nil
-  if from ~= "out" then
+  local afloat = C.DEFEND_STAY_ASHORE and info.inboat and true or false
+  if from ~= "out" and not afloat then
     here_red, here_id = M.tc_in_pill_range(world, tmx, tmy)
     if not here_red then
       goal._stay, goal._stay_none = nil, nil
@@ -11735,7 +11744,9 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
     if a.my ~= b.my then return a.my < b.my end
     return a.mx < b.mx
   end)
-  local why = (from ~= "out") and string.format("here_in_range(#%s)", tostring(here_id))
+  local why = (from ~= "out")
+              and (afloat and "here_afloat"
+                   or string.format("here_in_range(#%s)", tostring(here_id)))
               or "outside_radius"
   local c = pick(cands, why, R)
   if c then return c.mx, c.my, why, from end
@@ -13495,6 +13506,38 @@ function M.capture_free_rivals(state, info, dx, dy, npath)
   return out
 end
 
+-- REFUEL_COMPETE_FLOOR: the competing refuel cost, floored at
+-- REFUEL_COMPETE_FLOOR_COST (knob off: unchanged).
+function M.refuel_compete_floor(cost)
+  if not C.REFUEL_COMPETE_FLOOR then return cost end
+  local fl = C.REFUEL_COMPETE_FLOOR_COST or 10
+  if cost < fl then return fl end
+  return cost
+end
+
+-- CAPTURE_CARRY_ENEMY: the carry risk price for a capture. Returns pen,
+-- dist, id: CAPTURE_CARRY_ENEMY_PER_PILL per carried pill when an enemy tank
+-- is within CAPTURE_CARRY_ENEMY_RADIUS squares (Chebyshev) of our tank
+-- (tmx, tmy); else 0. dist and id are the nearest such enemy.
+function M.capture_carry_enemy_pen(state, info, tmx, tmy)
+  if not C.CAPTURE_CARRY_ENEMY then return 0 end
+  local n = info and info.carried_pills or 0
+  if n < 1 or not tmx then return 0 end
+  local ets = state.perc and state.perc.enemy_tanks
+  if not ets then return 0 end
+  local best, bid
+  for _, et in ipairs(ets) do
+    if et.mx then
+      local d = U.cdist(et.mx, et.my, tmx, tmy)
+      if d <= (C.CAPTURE_CARRY_ENEMY_RADIUS or 6) and (not best or d < best) then
+        best, bid = d, et.id
+      end
+    end
+  end
+  if not best then return 0 end
+  return n * (C.CAPTURE_CARRY_ENEMY_PER_PILL or 15), best, bid
+end
+
 -- CAPTURE_FREE_PILL_WSIM: is the probed capture of `obj` free now?
 -- ent = the pill's capture_route verdict (not stale). Returns ok, why.
 -- An enemy that moved since the probe keeps a floor of max(Chebyshev now,
@@ -13506,6 +13549,13 @@ function M.capture_free_check(state, info, obj, ent)
     return false, "not_dead"
   end
   if not ent.into_arrived then return false, "no_arrival" end
+  -- CAPTURE_CARRY_ENEMY: pills on board with an enemy tank near = not free,
+  -- so the free-pill caps do not take the carry price back.
+  if C.CAPTURE_CARRY_ENEMY and info.tankx then
+    local pen = M.capture_carry_enemy_pen(state, info,
+      bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8))
+    if pen > 0 then return false, "carry_enemy" end
+  end
   local arm = info.armour or 0
   if ent.into_dmg > arm then return false, "lethal" end
   local dx, dy = ent.dx or obj.mx, ent.dy or obj.my
@@ -14119,6 +14169,20 @@ local function compute_pool4_cost(state, world, info, obj, tmx, tmy)
       state.tick or 0, obj.mx or -1, obj.my or -1, _rent.long, tostring(_rent.mode), dist_raw,
       tostring(dist_method), dist_score, danger_val * C.CAPTURE_PILL_DANGER_SCALE * _lgm_mult, _lgm_mult,
       intercept, _own_dead and "(own_dead_waived)" or "", free_bonus, _route_dmg, _rent.near or -1, c))
+  end
+  -- CAPTURE_CARRY_ENEMY: pills on board + an enemy tank near our tank. Last,
+  -- after the cluster divisor and the free cap, so neither cuts it.
+  if C.CAPTURE_CARRY_ENEMY then
+    local _cpen, _cd, _cid = M.capture_carry_enemy_pen(state, info, tmx, tmy)
+    if _cpen > 0 then
+      if BRAIN_DEBUG_MODE then
+        print2(string.format(
+          "CAPTURE_CARRY_ENEMY t=%d pill@(%d,%d) carried=%d enemy#%s @%dsq <= %d: cost %.1f + %.1f = %.1f",
+          state.tick or 0, obj.mx or -1, obj.my or -1, info.carried_pills or 0,
+          tostring(_cid), _cd, C.CAPTURE_CARRY_ENEMY_RADIUS or 6, c, _cpen, c + _cpen))
+      end
+      c = c + _cpen
+    end
   end
   return c, dist_raw, dist_score, danger_val, intercept, _lgm_mult, dist_method, free_bonus, _route_dmg, _route_far,
          _cl_n, _cl_div, _cl_guard_n, _cl_guard_m, _cl_ids,
@@ -24748,6 +24812,17 @@ local function goal_selection(state, world, info, quiet)
           -- a mine-heavy tank refuse to refuel; the surcharge is exponential and
           -- uncapped, so on remote candidates it dwarfs the real cost).
           local final_cost = base_cost * mult + (at_this_base and _ref_mine_cost or 0)
+          -- REFUEL_COMPETE_FLOOR: the urgency x and the deficit bonus both cut
+          -- this cost; never let refuel compete below the floor (g29 t=3350:
+          -- -11.0 beat a free 2-pill capture at 8). Before the LGM-wait clamp.
+          do
+            local fl = M.refuel_compete_floor(final_cost)
+            if fl ~= final_cost and BRAIN_DEBUG_MODE then
+              print2(string.format("REFUEL_COMPETE_FLOOR t=%d base=(%d,%d) cost %.1f -> %.1f",
+                now, entry.goal.mx or -1, entry.goal.my or -1, final_cost, fl))
+            end
+            final_cost = fl
+          end
           -- Every factor behind the multiplier, on one line: the ramp is the
           -- whole mechanism that decides whether a top-off beats real work, and
           -- `x2.75` on its own is not something you can check by hand.

@@ -72,14 +72,23 @@ local STILL_V         = 0.5
 -- ceil(16 / (speed x the larger axis part of his heading)) - 1 repeats. A
 -- remote seat's snapshot can also repeat for D - 1 thinks (D = the measured
 -- key delay, lgm_aim). A stand shorter than both is not a stop.
+-- resume (2026-12-18): for the velocity window's restart, one repeat
+-- (stood 0) never counts, whatever the measured speed. The speed is
+-- measured from the same 16 wu steps, so it can read 16 or more on an axis
+-- while he walks less. Arena lgm_return_snipe_C, man at (8, 14) wu a tick:
+-- both axes repeat on one tick in 8; the measured 18.4 x 0.87 = 16.0 said
+-- "no repeats", each repeat restarted the window just past it, and the
+-- window, now without a repeat, read (9, 16): 14% fast, and kept the
+-- measured speed at 18.4. The stop lead itself still counts stood 0.
 local LGM_POS_STEP_WU = 16
-local function stand_counts(h, stood)
+local function stand_counts(h, stood, resume)
   local need = (h.sr_D or 1) - 1
   local ax = math.max(math.abs(h.sr_ux), math.abs(h.sr_uy)) * (h.sr_sp or 16)
   if ax > 0 then
     local rep_max = math.ceil(LGM_POS_STEP_WU / ax) - 1
     if rep_max > need then need = rep_max end
   end
+  if resume and need < 1 then need = 1 end
   return stood >= need
 end
 
@@ -543,7 +552,7 @@ function M.update_velocity(state, lgm, now)
   -- window starts at his last standing sample, not 10 ticks back in the
   -- stand (that velocity is a fraction of his walk for 10 ticks).
   if C.LGM_LEAD_STOP_RETURN and prev and (lgm.wx ~= prev.wx or lgm.wy ~= prev.wy) then
-    if h.sr_stop_tick and h.sr_ux and stand_counts(h, prev.tick - h.sr_stop_tick) then
+    if h.sr_stop_tick and h.sr_ux and stand_counts(h, prev.tick - h.sr_stop_tick, true) then
       h.sr_resume_tick = prev.tick
     end
     h.sr_stop_tick = nil
