@@ -237,7 +237,7 @@ function on_tick(g, tick)
   end
   if not spawned and frame >= 2 then
     spawned = true
-    g.spawn_bot{ slot = TARGET, name = "Target", brain = DUMMY, team = 1, start = 2 }
+    g.spawn_bot{ slot = TARGET, name = "Target", brain = DUMMY, team = 2, start = 2 }
   end
   if SHOOTER_CFG and not cfg_sent and frame >= 3 then
     cfg_sent = true
