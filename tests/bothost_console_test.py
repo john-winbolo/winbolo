@@ -394,7 +394,7 @@ def check_plain(exe, out, hosts, baseline):
         say("baseline %s: exit code %s" % (baseline, bcode))
     else:
         want = [
-            '[bothost] WinBoloBotHost "Bot Host": 4 slots for 1 server, '
+            '[bothost] WinBoloBotHost "Bot Host": N slots for 1 server, '
             'listening on UDP port PORT; with dynamic slots up to N, trying '
             'to keep 25% CPU free',
             "[bothost]   server 127.0.0.1:1",
@@ -403,6 +403,8 @@ def check_plain(exe, out, hosts, baseline):
             "server record the bots it has here)",
             "[bothost] stopping",
         ]
+        got = [re.sub(r": \d+ slots for", ": N slots for", ln)
+               for ln in got]
         got = [re.sub(r"up to \d+,", "up to N,", ln) for ln in got
                if ln.startswith("[bothost]")]
     same = got == want

@@ -365,7 +365,7 @@ int run_bot_host_reserve_choice(void) {
     UT_ASSERT(botHostReserveFor(false, true, 10, 25, 30) == 10);
     UT_ASSERT(botHostReserveFor(false, true, -1, 25, 30) == 30);
     UT_ASSERT(botHostReserveFor(false, false, 10, 25, 30) == 30);
-    /* A reserve of 0 (a Bot Host program's --keel) is a value. */
+    /* A reserve of 0 (a Bot Host program's --cpu-reserve 0) is a value. */
     UT_ASSERT(botHostReserveFor(false, true, 0, 25, 30) == 0);
     /* Not a percent: none. */
     UT_ASSERT(botHostReserveFor(true, true, 0xFF, 25, 30) == 25);
@@ -409,34 +409,32 @@ int run_bot_host_max_saved(void) {
     UT_ASSERT(botHostMaxOffer(0, 2, true) == 0);
     UT_ASSERT(botHostMaxOffer(0, 2, false) == 0);
     /* The Bot Host program's ceiling: --slots-max, else the larger of
-     * --slots and CPUs - 1, at most 16; --keel: --slots. */
-    UT_ASSERT(botHostSlotsMaxDefault(6, 2, 12, false) == 6);
-    UT_ASSERT(botHostSlotsMaxDefault(0, 2, 12, false) == 11);
-    UT_ASSERT(botHostSlotsMaxDefault(0, 4, 2, false) == 4);
-    UT_ASSERT(botHostSlotsMaxDefault(0, 2, 64, false) == BOT_HOST_MAX_TOP);
-    UT_ASSERT(botHostSlotsMaxDefault(0, 3, 12, true) == 3);
-    UT_ASSERT(botHostSlotsMaxDefault(6, 3, 12, true) == 6);
-    /* No --slots: the start is the ceiling (4 with --keel). */
+     * --slots and CPUs - 1, at most 16. */
+    UT_ASSERT(botHostSlotsMaxDefault(6, 2, 12) == 6);
+    UT_ASSERT(botHostSlotsMaxDefault(0, 2, 12) == 11);
+    UT_ASSERT(botHostSlotsMaxDefault(0, 4, 2) == 4);
+    UT_ASSERT(botHostSlotsMaxDefault(0, 2, 64) == BOT_HOST_MAX_TOP);
+    /* No --slots: the start is the ceiling. */
     {
         int s, m;
-        botHostSlotsResolve(0, 0, 12, false, &s, &m);
+        botHostSlotsResolve(0, 0, 12, &s, &m);
         UT_ASSERT(s == 11 && m == 11);
-        botHostSlotsResolve(0, 0, 64, false, &s, &m);
+        botHostSlotsResolve(0, 0, 64, &s, &m);
         UT_ASSERT(s == BOT_HOST_MAX_TOP && m == BOT_HOST_MAX_TOP);
-        botHostSlotsResolve(0, 0, 1, false, &s, &m);
+        botHostSlotsResolve(0, 0, 1, &s, &m);
         UT_ASSERT(s == 1 && m == 1);
-        botHostSlotsResolve(0, 6, 12, false, &s, &m);
+        botHostSlotsResolve(0, 6, 12, &s, &m);
         UT_ASSERT(s == 6 && m == 6);
-        botHostSlotsResolve(0, 0, 12, true, &s, &m);
-        UT_ASSERT(s == BOT_HOST_KEEL_SLOTS_DEFAULT &&
-                  m == BOT_HOST_KEEL_SLOTS_DEFAULT);
-        /* --slots given: as before. */
-        botHostSlotsResolve(2, 0, 12, false, &s, &m);
+        /* --slots given: the start is --slots; the ceiling is --slots-max,
+         * else the larger of --slots and CPUs - 1. */
+        botHostSlotsResolve(2, 0, 12, &s, &m);
         UT_ASSERT(s == 2 && m == 11);
-        botHostSlotsResolve(4, 0, 2, false, &s, &m);
+        botHostSlotsResolve(4, 0, 2, &s, &m);
         UT_ASSERT(s == 4 && m == 4);
-        botHostSlotsResolve(3, 8, 12, true, &s, &m);
+        botHostSlotsResolve(3, 8, 12, &s, &m);
         UT_ASSERT(s == 3 && m == 8);
+        botHostSlotsResolve(4, 4, 12, &s, &m);
+        UT_ASSERT(s == 4 && m == 4);
     }
 
     /* The client config keeps it for later games. */
@@ -853,11 +851,11 @@ int run_bot_host_dyn_keel(void) {
     UT_ASSERT(st->limit == -1 && botHostOverrunLimit(st, 8) == 8);
     (void)dynRun(st, &cfg, &dynGood, 120);
     UT_ASSERT(st->limit == -1 && botHostOverrunLimit(st, 8) == 8);
-    /* The Bot Host program's --keel: its ceiling is --slots, and an older
+    /* A Bot Host program with --slots-max equal to --slots: an older
      * server or this one gets the same slots. */
-    UT_ASSERT(botHostMaxOffer(botHostSlotsMaxDefault(0, 4, 12, true), 4,
+    UT_ASSERT(botHostMaxOffer(botHostSlotsMaxDefault(4, 4, 12), 4,
                               true) == 4);
-    UT_ASSERT(botHostMaxOffer(botHostSlotsMaxDefault(0, 4, 12, true), 4,
+    UT_ASSERT(botHostMaxOffer(botHostSlotsMaxDefault(4, 4, 12), 4,
                               false) == 4);
     free(st);
     return 0;

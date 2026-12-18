@@ -79,18 +79,14 @@ int  botHostMaxOffer(int ceiling, int start, bool hello);
  * ceiling. */
 int  botHostAnnounceFree(int ceiling, int used);
 /* The Bot Host program's ceiling: slotsMax (--slots-max) when given (above
- * 0), else slots with --keel, else the larger of slots and cpus - 1; at
- * most BOT_HOST_MAX_TOP. */
-int  botHostSlotsMaxDefault(int slotsMax, int slots, int cpus, bool keel);
-/* The --slots a --keel host gets when it gives none: its fixed slots. */
-#define BOT_HOST_KEEL_SLOTS_DEFAULT 4
+ * 0), else the larger of slots and cpus - 1; at most BOT_HOST_MAX_TOP. */
+int  botHostSlotsMaxDefault(int slotsMax, int slots, int cpus);
 /* The Bot Host program's start (--slots) and ceiling (--slots-max) from
  * its options; 0 for one not given. A start not given is the ceiling, so
- * a server with dynamic slots may place bots up to the ceiling and the CPU
- * reserve from the first one; with --keel it is
- * BOT_HOST_KEEL_SLOTS_DEFAULT. */
-void botHostSlotsResolve(int slots, int slotsMax, int cpus, bool keel,
-                         int *slotsOut, int *slotsMaxOut);
+ * a server with dynamic slots may place bots up to the ceiling from the
+ * first one, as long as each keeps the free CPU above the reserve. */
+void botHostSlotsResolve(int slots, int slotsMax, int cpus, int *slotsOut,
+                         int *slotsMaxOut);
 
 /* Keep CPU free: the free CPU percent the Bot Host inside a client asks
  * the server to keep on this computer while it adds bots (the lobby's box

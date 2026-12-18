@@ -56,19 +56,17 @@ int botHostMaxCeiling(int max, int capacity) {
     return c > BOT_HOST_MAX_TOP ? BOT_HOST_MAX_TOP : c;
 }
 
-int botHostSlotsMaxDefault(int slotsMax, int slots, int cpus, bool keel) {
+int botHostSlotsMaxDefault(int slotsMax, int slots, int cpus) {
     int v = slotsMax;
-    if (v <= 0) v = keel ? slots : (cpus - 1 > slots ? cpus - 1 : slots);
+    if (v <= 0) v = cpus - 1 > slots ? cpus - 1 : slots;
     if (v > BOT_HOST_MAX_TOP) v = BOT_HOST_MAX_TOP;
     return v < 0 ? 0 : v;
 }
 
-void botHostSlotsResolve(int slots, int slotsMax, int cpus, bool keel,
-                         int *slotsOut, int *slotsMaxOut) {
-    int ceiling;
-    if (slots <= 0 && keel) slots = BOT_HOST_KEEL_SLOTS_DEFAULT;
-    ceiling = botHostSlotsMaxDefault(slotsMax, slots > 0 ? slots : 1, cpus,
-                                     keel);
+void botHostSlotsResolve(int slots, int slotsMax, int cpus, int *slotsOut,
+                         int *slotsMaxOut) {
+    int ceiling = botHostSlotsMaxDefault(slotsMax, slots > 0 ? slots : 1,
+                                         cpus);
     *slotsOut = slots > 0 ? slots : ceiling;
     *slotsMaxOut = ceiling;
 }
