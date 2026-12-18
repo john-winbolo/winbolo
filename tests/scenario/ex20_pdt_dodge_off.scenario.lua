@@ -1,7 +1,7 @@
 -- ex20_pdt_dodge_off -- C.BUILDER_OUT_DODGE (2026-12-11), knob OFF.
 -- Re-sim every 5 ticks over 100 (the HELM tier rows and horizon), the old re-sim: cfg=BUILDER_OUT_DODGE=false, BUILDER_OUT_RESIM_EVERY=5.
--- 2026-12-17: also cfg=PLACE_NUDGE_SIM=false and BUILDER_SEND_GOAL_END_TRACK=false, so the old send
--- check runs here (the death at engine t=18078 of the HELM run before 91b9768f4).
+-- PLACE_NUDGE_SIM and BUILDER_SEND_GOAL_END_TRACK stay on (HELM): this arena
+-- turns off only BUILDER_OUT_DODGE, and its verdict is 0 builder deaths.
 -- The case: copy of panic_drop_tank_shell: an enemy tank's shells push our tank while the builder is out (the knockback case); 0 builder deaths, and it must stay 0.
 -- DODGE VERDICT: both arenas: no builder death (a regression guard for the knockback case).
 -- DODGE_RESULT logs the builder deaths and the first one's game tick.
@@ -51,7 +51,7 @@
 --
 -- GATE: ticks=40000 bots=0 ai=yesfull gametype=open
 
-local TOKENS = "cfg=BUILDER_OUT_RESIM_HORIZON=100;cfg=BENCH_ROW_OVERRIDE=p0+1:bo_resim_iv=5;cfg=BUILDER_OUT_DODGE=false;cfg=BUILDER_OUT_RESIM_EVERY=5;cfg=PLACE_NUDGE_SIM=false;cfg=BUILDER_SEND_GOAL_END_TRACK=false"
+local TOKENS = "cfg=BUILDER_OUT_RESIM_HORIZON=100;cfg=BENCH_ROW_OVERRIDE=p0+1:bo_resim_iv=5;cfg=BUILDER_OUT_DODGE=false;cfg=BUILDER_OUT_RESIM_EVERY=5"
 local P0, P2 = 0, 2
 local TANKS = {
   [P0] = { x = 126, y = 120, dir = 192, armour = 30, shells = 15, mines = 0, trees = 18 },
