@@ -303,6 +303,24 @@ function M.piss_enemy_in_pill_range(perc, pmx, pmy)
   return false
 end
 
+-- C.BOAT_HOLD_FIRE_OUT_OF_RANGE (2026-12-18, bot bug fix): should engage
+-- hold its shot at this target? True when the target stands on water (deep
+-- sea or river: a boat, or a tank wading a river) and the lead point
+-- (pred_wx, pred_wy: the meeting point the aim is built on) is more than
+-- shell range + C.BOAT_FIRE_RANGE_MARGIN squares from our tank. Shell range
+-- = where a shell from the gunsight we hold now bursts (combat_reach_wu
+-- without its 64 wu of slack). A land target, or the knob off, never holds.
+-- lead_aim_boat_measured: the tank drove at a boat it could not reach and
+-- fired 38 of 46 shots past shell range (3 hits).
+function M.boat_shot_out_of_range(info, twx, twy, pred_wx, pred_wy)
+  if not C.BOAT_HOLD_FIRE_OUT_OF_RANGE then return false end
+  local tt = U.ttype(bit.rshift(math.floor(twx), 8), bit.rshift(math.floor(twy), 8))
+  if not U.is_water(tt) then return false end
+  local reach = M.combat_reach_wu(info) - 64
+                + (C.BOAT_FIRE_RANGE_MARGIN or 1) * 256
+  return U.wdist(info.tankx, info.tanky, pred_wx, pred_wy) > reach
+end
+
 -- Crossfire-aware engage point for attack_base. Trace the approach path to the
 -- base-adjacent rush tile, then return the CLOSEST-to-base path tile that (a) can
 -- still land a shell on the base (clear LOS + in shell reach) and (b) at most
@@ -4020,6 +4038,11 @@ local function tank_combat_steer(state, world, info, goal)
   local _range_ok = true
   if C.TANK_COMBAT_FIRE_MAX_FLIGHT then
     _range_ok = U.wdist(info.tankx, info.tanky, pred_wx, pred_wy) <= M.combat_reach_wu(info)
+  end
+  -- C.BOAT_HOLD_FIRE_OUT_OF_RANGE: hold the shot at a boat whose lead point
+  -- is past shell range + C.BOAT_FIRE_RANGE_MARGIN squares.
+  if _range_ok and M.boat_shot_out_of_range(info, twx, twy, pred_wx, pred_wy) then
+    _range_ok = false
   end
   local _gate_why = (not _aim_ok and "aim") or (not _shells_ok and "shells")
                     or (not _steady_ok and "steady") or (not _range_ok and "range") or nil

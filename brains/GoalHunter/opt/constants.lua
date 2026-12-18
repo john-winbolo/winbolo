@@ -6623,6 +6623,17 @@ M.LEAD_CAP_USE_MEASURED          = false
 -- to the lead point is longer than the shell lives (live shell_life and the
 -- current gunsight). Off: fire whatever the range.
 M.TANK_COMBAT_FIRE_MAX_FLIGHT    = false
+-- BOAT_HOLD_FIRE_OUT_OF_RANGE (2026-12-18, bot bug fix, Andrew's yes). In
+-- engage, hold fire at an enemy on water (a boat; a tank wading a river too)
+-- while the lead point is more than shell range + BOAT_FIRE_RANGE_MARGIN
+-- squares away (steering.boat_shot_out_of_range: the predicted meeting point,
+-- the burst of the gunsight we hold now). Within that the tank fires as
+-- before, in case the boat drives into range. Since TANK_COMBAT_CLOSE_NO_PARK
+-- the tank drives at a boat it cannot reach and fires all the way:
+-- lead_aim_boat_measured, 38 of 46 shots past shell range, 3 hits.
+-- Land tanks keep the old rule. false = the old rule. KEEL / MAST: false.
+M.BOAT_HOLD_FIRE_OUT_OF_RANGE    = true
+M.BOAT_FIRE_RANGE_MARGIN         = 1      -- squares past shell range (approved)
 -- TANK_COMBAT_FIRE_CHECK_HEADING: in engage, the shot-path check also walks
 -- the line the GUN points along, not only the line to the aim point, and holds
 -- fire while that line runs into a pill, base or wall. The bot fires with the
@@ -12828,6 +12839,8 @@ M.PRESETS = {
     TANK_COMBAT_TURN_FIRST_BRADS  = 0,
     LEAD_CAP_USE_MEASURED         = false,
     TANK_COMBAT_FIRE_MAX_FLIGHT   = false,
+    -- 2026-12-18: engage fired at a boat at any range.
+    BOAT_HOLD_FIRE_OUT_OF_RANGE   = false,
     TANK_COMBAT_AIM_GATE_BRADS    = 3,
     WALL_SHOOT_LIFE_MAX           = 0,
     BOAT_SHELL_DODGE              = false,
@@ -14224,6 +14237,7 @@ M.PRESETS = {
     TANK_COMBAT_TURN_FIRST_BRADS  = 24,
     LEAD_CAP_USE_MEASURED         = true,
     TANK_COMBAT_FIRE_MAX_FLIGHT   = false,  -- off: fire at any range, a boat may sail into it
+    BOAT_HOLD_FIRE_OUT_OF_RANGE   = false,  -- 2026-12-18: Joust keeps its benched fire-at-any-range
     TANK_COMBAT_AIM_GATE_BRADS    = 24,     -- fire early: a miss costs one shell, back in 2 s
     TANK_COMBAT_STEADY_TICKS      = 0,      -- do not wait for the target's heading to settle
     WALL_SHOOT_LIFE_MAX           = 8,
@@ -14982,6 +14996,7 @@ M.PRESETS.mast = {
   CAPTURE_FREE_NO_BUILDER_TRIPS     = false,  -- 2026-12-16: 2.2.1 sends trips on capture
   TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = false,  -- 2026-12-17: 2.2.1 stuck-fired through our own pill
   NAV_PISS_ENEMY_IN_PILL_RANGE      = false,  -- 2026-12-18: 2.2.1 pissed our pill for an enemy near us only
+  BOAT_HOLD_FIRE_OUT_OF_RANGE       = false,  -- 2026-12-18: 2.2.1 fired at a boat at any range
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────
