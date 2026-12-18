@@ -29,6 +29,8 @@ static char                 g_log_path[1024];
 static SDL_LogOutputFunction g_default_sink = NULL;
 static void                *g_default_sink_userdata = NULL;
 static bool                 g_installed = false;
+/* True when WINBOLO_LOG was set at wb_log_init. */
+static bool                 g_enabled = false;
 /* Covers g_log_file and every write to it. file_sink runs under SDL's own
    log lock, but wb_log_console does not, so the file needs a lock of its
    own. Created by the first wb_log_init and never destroyed: a thread that
@@ -222,8 +224,12 @@ static void file_sink(void *userdata,
                       const char *message) {
     (void)userdata;
     /* Chain to the default sink first so console/stderr/OutputDebugString
-       behave exactly as before this module was installed. */
-    if (g_default_sink) {
+       behave exactly as before this module was installed. With the console
+       switched off (wb_log_set_console) only ERROR and above are printed,
+       the same rule wb_log_console follows; the file still gets the line. */
+    if (g_default_sink &&
+        (priority >= SDL_LOG_PRIORITY_ERROR ||
+         SDL_GetAtomicInt(&g_console_off) == 0)) {
         g_default_sink(g_default_sink_userdata, category, priority, message);
     }
 
@@ -295,6 +301,7 @@ bool wb_log_init(const char *prefOrgName,
     }
     SDL_SetLogOutputFunction(file_sink, NULL);
     g_installed = true;
+    g_enabled = enabled;
 
     /* Silence every category by default, then let the env spec re-enable
        what it names. Unset/empty spec leaves everything off, so no message
@@ -317,7 +324,15 @@ bool wb_log_init(const char *prefOrgName,
 
 void wb_log_shutdown(void) {
     if (!g_installed) return;
-    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "wb_log: session end");
+    /* Only when logging was turned on. The priorities set by wb_log_init
+       cannot be relied on here: this runs from atexit in most programs,
+       after SDL_Quit, which puts every category back at SDL's defaults. An
+       unconditional line was then printed on the console at exit by a
+       program that had WINBOLO_LOG unset. */
+    if (g_enabled) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "wb_log: session end");
+    }
+    g_enabled = false;
     /* Restore previous sink before closing the file so any late SDL
        internal logs during teardown still go somewhere sensible. */
     SDL_SetLogOutputFunction(g_default_sink, g_default_sink_userdata);

@@ -20,10 +20,11 @@ CHECKS (one PASS/FAIL line each)
     3. eof:         with --interactive and stdin closed at once, the host is
                     still running a few seconds later, used little CPU in
                     that time, and stops on SIGINT.
-    4. quiet:       with --quiet, stderr has no "[bothost]" line.
-    5. quietlog:    with --quiet and WINBOLO_LOG='*=info', stderr has no line
-                    that starts with "[bothost]", and the log file has the
-                    start and stop lines all the same. This run writes the
+    4. quiet:       with --quiet, stderr is empty.
+    5. quietlog:    with --quiet and WINBOLO_LOG='*=info', stderr is empty
+                    (no "[bothost]" line and no line printed by SDL), and the
+                    log file has the start and stop lines and the session end
+                    line all the same. This run writes the
                     real log file of WinBoloBotHost (on macOS in
                     ~/Library/Application Support/WinBolo/WinBoloBotHost),
                     which rotates the files there.
@@ -31,9 +32,11 @@ CHECKS (one PASS/FAIL line each)
                     the "cannot listen" error is still on stderr and the exit
                     code is not 0.
     7. quietinfo:   with --quiet --interactive, "info" still prints on
-                    stdout.
+                    stdout and stderr is empty.
     8. plain:       with neither option, stdout is empty and stderr has the
-                    same lines as before these options. With --baseline EXE
+                    same lines as before these options, less the "wb_log:
+                    session end" line a build from before them printed at
+                    exit. With --baseline EXE
                     (a WinBoloBotHost built without them) the two stderr
                     texts are compared, the listen port and cache folder
                     aside; without it the lines are compared with the
@@ -271,12 +274,23 @@ def check_quiet(exe, out, hosts):
     h.interrupt()
     code = h.wait(5)
     err = h.stderr()
-    bad = [ln for ln in err.splitlines() if "[bothost]" in ln]
-    say("--quiet: exit code %s; [bothost] lines on stderr: %d" %
-        (code, len(bad)))
+    bad = [ln for ln in err.splitlines() if ln.strip()]
+    say("--quiet: exit code %s; lines on stderr: %d" % (code, len(bad)))
     for ln in bad[:5]:
         say("  " + ln)
     return code == 0 and not bad
+
+
+def bothost_log_path():
+    """Where WinBoloBotHost opens its log file (SDL's pref path)."""
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    elif os.name == "nt":
+        base = Path(os.environ.get("APPDATA", str(Path.home())))
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME",
+                                   str(Path.home() / ".local" / "share")))
+    return base / "WinBolo" / "WinBoloBotHost" / "winbolo-bothost.log"
 
 
 def check_quiet_log(exe, out, hosts):
@@ -290,16 +304,20 @@ def check_quiet_log(exe, out, hosts):
     h.interrupt()
     code = h.wait(5)
     err = h.stderr()
-    bad = [ln for ln in err.splitlines() if ln.startswith("[bothost]")]
-    m = re.search(r"wb_log: session start, file=(.*), compile-level=", err)
-    log = Path(m.group(1)) if m else None
-    text = read_text(log) if log else ""
+    # Nothing at all: not the [bothost] lines, and not the lines SDL prints
+    # with WINBOLO_LOG set (the session lines, the WB_LOG_* lines).
+    bad = [ln for ln in err.splitlines() if ln.strip()]
+    log = bothost_log_path()
+    text = read_text(log) if log.exists() else ""
     has_start = ('[bothost] WinBoloBotHost "%s"' % name) in text
     has_stop = "[bothost] stopping" in text
-    say("--quiet with WINBOLO_LOG: exit code %s; [bothost] lines on stderr: "
-        "%d; log file %s: start line %s, stop line %s" %
-        (code, len(bad), log, has_start, has_stop))
-    return code == 0 and not bad and has_start and has_stop
+    has_end = "wb_log: session end" in text
+    say("--quiet with WINBOLO_LOG: exit code %s; lines on stderr: %d; log "
+        "file %s: start line %s, stop line %s, session end %s" %
+        (code, len(bad), log, has_start, has_stop, has_end))
+    for ln in bad[:5]:
+        say("  " + ln)
+    return code == 0 and not bad and has_start and has_stop and has_end
 
 
 def check_quiet_error(exe, out, hosts):
@@ -325,9 +343,9 @@ def check_quiet_info(exe, out, hosts):
     ok = h.wait_out("Brain recordings:", 10)
     h.send("quit\n")
     code = h.wait(5)
-    bad = [ln for ln in h.stderr().splitlines() if "[bothost]" in ln]
-    say("--quiet --interactive: info on stdout: %s; exit code %s; [bothost] "
-        "lines on stderr: %d" % (ok, code, len(bad)))
+    bad = [ln for ln in h.stderr().splitlines() if ln.strip()]
+    say("--quiet --interactive: info on stdout: %s; exit code %s; lines on "
+        "stderr: %d" % (ok, code, len(bad)))
     return ok and code == 0 and not bad
 
 
@@ -338,7 +356,10 @@ def plain_lines(h, err):
     # The date, time and process id of the macOS log prefix.
     text = re.sub(r"^\S+ \S+ WinBoloBotHost(\.\w+)?\[\d+:\d+\] ", "",
                   text, flags=re.M)
-    return text.splitlines()
+    # A build from before these options printed this line at exit with
+    # WINBOLO_LOG unset; check_plain tests on its own that this build does
+    # not.
+    return [ln for ln in text.splitlines() if ln != "wb_log: session end"]
 
 
 def check_plain(exe, out, hosts, baseline):
@@ -352,7 +373,10 @@ def check_plain(exe, out, hosts, baseline):
 
     h, code = run(exe, "plain")
     got = plain_lines(h, h.stderr())
-    ok = code == 0 and h.stdout() == ""
+    stray = "wb_log:" in h.stderr()
+    if stray:
+        say("no option: a wb_log line is on stderr with WINBOLO_LOG unset")
+    ok = code == 0 and h.stdout() == "" and not stray
     if baseline is not None:
         b, bcode = run(baseline, "plain_baseline")
         want = plain_lines(b, b.stderr())

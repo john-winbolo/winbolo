@@ -239,6 +239,82 @@ int run_wb_log_console_off(void) {
     return rc;
 }
 
+/* With the console off, a WB_LOG_* line (through SDL) follows the same rule
+   as a wb_log_console line: below ERROR it is in the file only. */
+int run_wb_log_console_off_sdl(void) {
+    char errPath[1024], logPath[1024];
+    char *err, *log;
+    int rc = 0;
+
+    UT_ASSERT(utScratchPath(errPath, sizeof errPath, "stderr.txt"));
+    wb_log_set_console(false);
+    UT_ASSERT(wlcCaptureBegin(errPath));
+    if (!wlcInit("*=info", logPath, sizeof logPath)) {
+        wlcCaptureEnd();
+        wlcReset();
+        UT_FAIL("wb_log_init did not open a file in the scratch directory");
+    }
+    SDL_LogInfo(WB_LOG_CAT_NET, "sdl quiet info");
+    SDL_LogWarn(WB_LOG_CAT_NET, "sdl quiet warn");
+    SDL_LogError(WB_LOG_CAT_NET, "sdl loud error");
+    wb_log_shutdown();
+    wlcCaptureEnd();
+    wlcReset();
+
+    err = wlcReadAll(errPath);
+    log = wlcReadAll(logPath);
+    if (wlcCount(err, "sdl quiet info") != 0 ||
+        wlcCount(err, "sdl quiet warn") != 0 ||
+        wlcCount(err, "wb_log: session") != 0) {
+        fprintf(stderr, "FAIL: lines below ERROR printed with the console "
+                        "off; stderr was '%s'\n", err);
+        rc = 1;
+    }
+    if (wlcCount(err, "sdl loud error") != 1) {
+        fprintf(stderr, "FAIL: ERROR line missing with the console off; "
+                        "stderr was '%s'\n", err);
+        rc = 1;
+    }
+    if (wlcCount(log, "[INFO ] sdl quiet info\n") != 1 ||
+        wlcCount(log, "[WARN ] sdl quiet warn\n") != 1 ||
+        wlcCount(log, "[ERROR] sdl loud error\n") != 1 ||
+        wlcCount(log, "wb_log: session start") != 1 ||
+        wlcCount(log, "wb_log: session end\n") != 1) {
+        fprintf(stderr, "FAIL: the file must have every line; was '%s'\n",
+                log);
+        rc = 1;
+    }
+    SDL_free(err);
+    SDL_free(log);
+    return rc;
+}
+
+/* A program with WINBOLO_LOG unset prints nothing at shutdown, also when
+   SDL_Quit has put the log priorities back at SDL's defaults first, as it
+   has when wb_log_shutdown runs from atexit. */
+int run_wb_log_shutdown_silent(void) {
+    char errPath[1024];
+    char *err;
+    bool ok;
+
+    UT_ASSERT(utScratchPath(errPath, sizeof errPath, "stderr.txt"));
+    SDL_unsetenv_unsafe("WINBOLO_LOG");
+    UT_ASSERT(!wb_log_init(NULL, NULL, "wb_log_console_test.log"));
+    SDL_ResetLogPriorities();
+
+    UT_ASSERT(wlcCaptureBegin(errPath));
+    wb_log_shutdown();
+    wlcCaptureEnd();
+    wlcReset();
+
+    err = wlcReadAll(errPath);
+    ok = err[0] == '\0';
+    if (!ok) fprintf(stderr, "  stderr was: '%s'\n", err);
+    SDL_free(err);
+    UT_ASSERT_MSG(ok, "shutdown printed a line with WINBOLO_LOG unset");
+    return 0;
+}
+
 int run_wb_log_console_long(void) {
     enum { LONG_LEN = 5000 };
     char errPath[1024], logPath[1024];

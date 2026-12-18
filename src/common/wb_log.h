@@ -156,9 +156,10 @@ void wb_log_console(int category, SDL_LogPriority priority,
                     SDL_PRINTF_FORMAT_STRING const char *fmt, ...)
     SDL_PRINTF_VARARG_FUNC(3);
 
-/* Turn the stderr half of wb_log_console off or back on. When off,
+/* Turn console output off or back on, for wb_log_console and for the
+   WB_LOG_* lines that SDL prints when WINBOLO_LOG is set. When off,
    priorities below ERROR are not printed; ERROR and above still are. The
-   log file half does not change. On by default. */
+   log file does not change. On by default. */
 void wb_log_set_console(bool on);
 bool wb_log_console_enabled(void);
 

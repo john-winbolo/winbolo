@@ -7739,6 +7739,8 @@ set(_unit_test_names
     wb_log_console_file
     wb_log_console_off
     wb_log_console_long
+    wb_log_console_off_sdl
+    wb_log_shutdown_silent
     input_catchup
     catchup_ignores_redundant_duplicates
     input_tick_offset_adopts_jump

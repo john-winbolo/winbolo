@@ -1866,6 +1866,8 @@ static const UnitTestEntry s_tests[] = {
     { "wb_log_console_file",                     run_wb_log_console_file                     },
     { "wb_log_console_off",                      run_wb_log_console_off                      },
     { "wb_log_console_long",                     run_wb_log_console_long                     },
+    { "wb_log_console_off_sdl",                  run_wb_log_console_off_sdl                  },
+    { "wb_log_shutdown_silent",                  run_wb_log_shutdown_silent                  },
     { "input_catchup",                           run_input_catchup                           },
     { "catchup_ignores_redundant_duplicates",    run_catchup_ignores_redundant_duplicates    },
     { "input_tick_offset_adopts_jump",           run_input_tick_offset_adopts_jump           },
