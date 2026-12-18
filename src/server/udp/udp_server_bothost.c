@@ -4517,23 +4517,39 @@ void transportUdpServerDsChildGiveUp(ServerSim *sim) {
     botHostApplySettings(sim);
 }
 
-/* While the child is lost for the game, each seat still held for it leaves
- * the game, as a client that is gone does. A seat another host took or is
- * taking stays. */
-static void botHostRemoveLostSeats(ServerSim *sim) {
+/* A seat still waiting for a Bot Host leaves the game, as a client that is
+ * gone does, while the child is lost for the game, or once it has waited
+ * BOT_WAIT_HOST_MAX_MS in a running game (botManagerWaitedTooLong). A seat
+ * another host took or is taking stays: an offer ends first. */
+static void botHostRemoveWaitingSeats(ServerSim *sim) {
     int s;
-    if (!dsChildLostGame || sim == NULL) return;
+    if (sim == NULL) return;
     for (s = 0; s < MAX_TANKS; s++) {
         if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL ||
             !botManagerIsWaitingHost(sim, (BYTE)s)) {
             continue;
         }
-        fprintf(stderr, "[bothost] bot %d \"%s\" leaves the game: the "
-                        "server's Bot Host child is lost for this game "
-                        "(game tick %u)\n",
-                s, botSeatName(sim, s), (unsigned)serverSimGetTick(sim));
-        WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d leaves the game: the "
-                    "server's Bot Host child is lost for this game", s);
+        if (dsChildLostGame) {
+            fprintf(stderr, "[bothost] bot %d \"%s\" leaves the game: the "
+                            "server's Bot Host child is lost for this game "
+                            "(game tick %u)\n",
+                    s, botSeatName(sim, s), (unsigned)serverSimGetTick(sim));
+            WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d leaves the game: "
+                        "the server's Bot Host child is lost for this game",
+                        s);
+        } else if (botManagerWaitedTooLong(sim, (BYTE)s)) {
+            fprintf(stderr, "[bothost] bot %d \"%s\" leaves the game: it "
+                            "waited %u s for a Bot Host; it comes back at "
+                            "the next game (game tick %u)\n",
+                    s, botSeatName(sim, s),
+                    (unsigned)(BOT_WAIT_HOST_MAX_MS / 1000u),
+                    (unsigned)serverSimGetTick(sim));
+            WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d leaves the game: "
+                        "it waited %u s for a Bot Host", s,
+                        (unsigned)(BOT_WAIT_HOST_MAX_MS / 1000u));
+        } else {
+            continue;
+        }
         {
             const LobbyPlayer *lp = serverSimGetLobbyPlayer(sim, (BYTE)s);
             if (lp != NULL && lp->keepSeat) {
@@ -4553,7 +4569,7 @@ static void botHostRemoveLostSeats(ServerSim *sim) {
 void transportUdpServerDsChildLost(ServerSim *sim, const char *why) {
     transportUdpServerDsChildEnd(sim, why);
     dsChildLostGame = true;
-    botHostRemoveLostSeats(sim);
+    botHostRemoveWaitingSeats(sim);
 }
 
 bool serverDsChildJoinSource(const BoloAddr *fromAddr) {
@@ -6962,8 +6978,8 @@ void serverServiceBotHosts(ServerSim *sim) {
     botHostDsChildBackStep();
     /* A waiting seat that was offered to another host while the server's
      * child is lost for the game, and that the host refused or did not
-     * connect, leaves the game too. */
-    botHostRemoveLostSeats(sim);
+     * connect, leaves the game too; so does one that waited too long. */
+    botHostRemoveWaitingSeats(sim);
     botHostServiceTickets(sim);
     botHostMachineUpdate();
     botHostTellSameServer();

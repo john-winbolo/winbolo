@@ -1807,6 +1807,13 @@ void botManagerTick(ServerSim *sim, aiType ai) {
     for (BYTE i = 0; i < MAX_TANKS; i++) {
         BotContext *bot = &sim->botMgr.bots[i];
         if (!bot->active) continue;
+        /* This runs once each frame of a running game that is not paused:
+         * the time a seat waits for a Bot Host (botManagerWaitedTooLong).
+         * Not while the AI players are paused either. */
+        if (bot->waitHost && !sim->botMgr.paused &&
+            bot->waitHostFrames < UINT32_MAX) {
+            bot->waitHostFrames++;
+        }
         if (gs->tanks[i] == NULL) continue;
         /* A seat whose brain runs on a Bot Host thinks there, and a held
          * seat has no brain to think with. Neither takes a share of the
@@ -2306,6 +2313,7 @@ void botManagerRemoveBot(ServerSim *sim, BYTE playerNum) {
     }
     bot->held = false;
     bot->waitHost = false;
+    bot->waitHostFrames = 0;
 
     /* Deactivate FIRST: serverSimRemovePlayer below publishes and can
      * re-enter walkers (all-ready checks, scenario hooks) that iterate
@@ -2368,7 +2376,8 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
          * fielding builds a fresh one. */
         bot->held = false;
         bot->waitHost = false;
-            botManagerReleaseParkedRunner(sim, playerNum);
+        bot->waitHostFrames = 0;
+        botManagerReleaseParkedRunner(sim, playerNum);
         return;
     }
 
@@ -3154,6 +3163,7 @@ bool botManagerSetRemote(ServerSim *sim, BYTE playerNum) {
     bot->remote               = true;
     bot->held                 = false;
     bot->waitHost             = false;
+    bot->waitHostFrames       = 0;
     bot->remoteStatsValid     = false;
     memset(&bot->remoteStats, 0, sizeof(bot->remoteStats));
     {
@@ -3184,6 +3194,7 @@ bool botManagerHoldRemote(ServerSim *sim, BYTE playerNum) {
     bot->remoteStatsValid = false;
     bot->held             = true;
     bot->waitHost         = true;
+    bot->waitHostFrames   = 0;
     WB_LOG_INFO(WB_LOG_CAT_SIM,
                 "[bothost] bot %d held with no brain: the server's Bot Host "
                 "child is away", (int)playerNum);
@@ -3196,6 +3207,12 @@ bool botManagerIsWaitingHost(const ServerSim *sim, BYTE playerNum) {
            sim->botMgr.bots[playerNum].waitHost;
 }
 
+bool botManagerWaitedTooLong(const ServerSim *sim, BYTE playerNum) {
+    if (!botManagerIsWaitingHost(sim, playerNum)) return false;
+    return sim->botMgr.bots[playerNum].waitHostFrames >=
+           BOT_WAIT_HOST_MAX_FRAMES;
+}
+
 bool botManagerBuildWaiting(ServerSim *sim, BYTE playerNum) {
     BotContext *bot;
 
@@ -3203,6 +3220,7 @@ bool botManagerBuildWaiting(ServerSim *sim, BYTE playerNum) {
     bot = &sim->botMgr.bots[playerNum];
     if (!bot->active || !bot->waitHost) return false;
     bot->waitHost = false;
+    bot->waitHostFrames = 0;
     return botManagerBuildHere(sim, bot, playerNum,
                                "waited for the server's Bot Host child");
 }

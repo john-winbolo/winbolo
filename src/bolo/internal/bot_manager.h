@@ -206,11 +206,13 @@ typedef struct {
      * server's own child was lost or away (a crash, a stall, a link
      * timeout): its brain is never built here, not at a round start
      * either. It waits for the child or another Bot Host to take it, or
-     * leaves the game.
+     * leaves the game. waitHostFrames counts the frames of a running,
+     * unpaused game the seat has waited so (botManagerWaitedTooLong).
      * remoteStats is the last CMD_BOT_STATS the host sent for the seat. */
     bool            remote;
     bool            held;
     bool            waitHost;
+    uint32_t        waitHostFrames;
     bool            remoteStatsValid;
     CmdBotStats     remoteStats;
 } BotContext;
@@ -506,6 +508,16 @@ bool botManagerClearRemote(struct ServerSim *sim, BYTE playerNum);
 bool botManagerHoldRemote(struct ServerSim *sim, BYTE playerNum);
 /* True for a seat held by botManagerHoldRemote. */
 bool botManagerIsWaitingHost(const struct ServerSim *sim, BYTE playerNum);
+/* How long a seat held by botManagerHoldRemote may wait for a Bot Host,
+ * counted in a running game only (not in the lobby, the countdown or a
+ * pause): after that it leaves the game and comes back at the next one,
+ * as the bots of a child lost for the game do (botManagerLoseBot). */
+#define BOT_WAIT_HOST_MAX_MS     60000u
+#define BOT_WAIT_HOST_MAX_FRAMES \
+    (BOT_WAIT_HOST_MAX_MS / (uint32_t)(GAME_TICK_LENGTH * 2))
+/* True for a waiting seat that has waited BOT_WAIT_HOST_MAX_FRAMES frames
+ * of a running game (botManagerTick counts them). */
+bool botManagerWaitedTooLong(const struct ServerSim *sim, BYTE playerNum);
 /* A seat held by botManagerHoldRemote gets its brain here after all (the
  * server's child cannot start at all now). False when it was not waiting
  * or the build failed (it stays held to the next round start). */

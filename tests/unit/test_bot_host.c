@@ -1922,3 +1922,65 @@ int run_bot_host_held_seat_live_limit(void) {
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }
+
+/* A bot that waits BOT_WAIT_HOST_MAX_MS for a Bot Host in a running game
+ * leaves it, to come back at the next game. A game pause and a pause of
+ * the AI players do not count. */
+int run_bot_host_wait_host_time_limit(void) {
+    BhFixture f;
+    const char *fail = NULL;
+    uint32_t i;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_child_setup(&f);
+    transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
+    /* Bots 3 and 4 think elsewhere: this test ticks no brain. The fixture
+     * made its bots active by hand, so the count the tick looks at is set
+     * here. */
+    f.sim->botMgr.bots[3].remote = true;
+    f.sim->botMgr.bots[4].remote = true;
+    f.sim->botMgr.numBots = 4;
+    for (i = 0; i + 1 < BOT_WAIT_HOST_MAX_FRAMES; i++) {
+        (void)serverSimLocalTick(f.sim, i, NULL, NULL);
+    }
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, true,
+                                  SIM_PAUSE_WHO_NONE);
+    for (i = 0; i < 10; i++) (void)serverSimLocalTick(f.sim, i, NULL, NULL);
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, false,
+                                  SIM_PAUSE_WHO_NONE);
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_BOTS, true,
+                                  SIM_PAUSE_WHO_NONE);
+    for (i = 0; i < 10; i++) (void)serverSimLocalTick(f.sim, i, NULL, NULL);
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_BOTS, false,
+                                  SIM_PAUSE_WHO_NONE);
+    serverServiceBotHosts(f.sim);
+    if (!botManagerIsWaitingHost(f.sim, 1) ||
+        !botManagerIsWaitingHost(f.sim, 2)) {
+        fail = "a bot left before it had waited the whole time in a running "
+               "game";
+    }
+    if (fail == NULL) {
+        (void)serverSimLocalTick(f.sim, i, NULL, NULL);
+        serverServiceBotHosts(f.sim);
+        if (botManagerIsBot(f.sim, 1) || botManagerIsBot(f.sim, 2)) {
+            fail = "a bot that waited the whole time for a Bot Host stayed "
+                   "in the game";
+        } else if (botManagerLostCount(f.sim) != 2) {
+            fail = "the bots that waited too long were not kept to come "
+                   "back at the next game";
+        }
+    }
+    for (b = 1; b <= 2; b++) {
+        if (!f.sim->botMgr.bots[b].active) f.cs[b] = NULL; /* torn down */
+    }
+    f.sim->botMgr.bots[3].remote = false;
+    f.sim->botMgr.bots[4].remote = false;
+    f.sim->botMgr.numBots = 0;
+    botManagerLostClear(f.sim);
+    bh_child_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}

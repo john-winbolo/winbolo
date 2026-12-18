@@ -6743,6 +6743,7 @@ set(_unit_test_names
     bot_host_child_away_scenario_park
     bot_host_child_back_fallback_builds
     bot_host_held_seat_live_limit
+    bot_host_wait_host_time_limit
     bot_host_server_stop_takes_bots_back
     bot_host_hosted_game_takes_player_hosts
     bot_host_hosted_game_sends_player_ticket

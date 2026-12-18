@@ -1001,6 +1001,7 @@ int run_bot_host_child_away_drop_holds(void);
 int run_bot_host_child_away_scenario_park(void);
 int run_bot_host_child_back_fallback_builds(void);
 int run_bot_host_held_seat_live_limit(void);
+int run_bot_host_wait_host_time_limit(void);
 int run_bot_host_server_stop_takes_bots_back(void);
 int run_bot_host_hosted_game_takes_player_hosts(void);
 int run_bot_host_hosted_game_sends_player_ticket(void);
