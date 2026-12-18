@@ -993,8 +993,18 @@ class Job(object):
             if not os.path.exists(path):
                 continue
             try:
-                data = gzip.open(path).read()
-            except (OSError, EOFError):
+                with open(path, "rb") as fh:
+                    zst = fh.read(4) == b"P*M"
+                if zst:
+                    # New .btr: zstd behind a skippable marker frame
+                    # (brain_record_io.h); older files are gzip.
+                    import zstandard
+                    with open(path, "rb") as fh:
+                        data = zstandard.ZstdDecompressor().stream_reader(
+                            fh, read_across_frames=True).read()
+                else:
+                    data = gzip.open(path).read()
+            except Exception:
                 continue
             for w in items:
                 if re.search(w.encode("utf-8"), data):
