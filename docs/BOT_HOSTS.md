@@ -361,7 +361,11 @@ are in `src/bolo/internal/bot_host_guard.h`.
   brains installed with the game in its Bot Host. The host takes no brain
   file from a server. With `-bothost-code custom` on the server it runs a
   bot only when the server's brain is the same, file for file (checked with
-  SHA-256), as the brain in its own install. With `official` it may also
+  SHA-256), as the brain in its own install; while no bot names a brain yet
+  (a lobby with no bot), it offers slots when any of the server's brains is
+  the same as its install. When the bots' brain changes later (the first bot
+  is added, or another brain is picked), the server tells the player's host,
+  which works out its slots again without a restart. With `official` it may also
   run its own installed brain for a bot of the server's default brain (see
   `-bothost-code` below). The game passes the
   rule to its child (`--official-only`). The `WinBoloBotHost` program run
@@ -571,7 +575,10 @@ its part of the game bot limit. The default is the number above (the
 recommended value). A higher value is taken; the lobby shows a warning.
 Players who may change the other settings may change it, in the lobby and
 while a game runs. A lower value is refused when it is below the bots the
-server runs less the room the Bot Hosts have for them. During a game a
+server runs less the room the Bot Hosts have for them. The bots of the
+server's own child Bot Host count as the server's here, and so do the
+bots waiting for a Bot Host while that child is away; the child's room
+does not count as room. During a game a
 lower value moves only bots that may move, and none with `-bothost-nomove`.
 
 `tests/ds_bot_capacity_test.py` tests these steps; see
@@ -818,8 +825,10 @@ Bot Host child runs on the server's own slots.
     For each lobby, each game and each host join, the server sends a new
     16-byte salt. Each host answers SHA-256(id || salt). The id never leaves
     the computer. A host answers each salt once only (it keeps the last 64
-    in `machine_salts`, beside the id). No answer in 5 s counts as another
-    computer.
+    in `machine_salts`, beside the id), and at most one a second. Two salts
+    go out at least 1.5 s apart: one asked for sooner (a second host joins
+    at once) waits, and a host that joined meanwhile gets no bot until it
+    has answered. No answer in 5 s counts as another computer.
 - A player's own host on the server's computer gets 0 slots. A listed host
   there keeps its slots. Of hosts on one other computer, the first-joined
   host that offers slots keeps them, and the others get 0. When it leaves,

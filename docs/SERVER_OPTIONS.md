@@ -527,7 +527,7 @@ to the lobby without resuming; a player's pause ends with the game, and a
 
 | Console command | `-cmd-stdin` op | What it does |
 |---|---|---|
-| `pausebots` / `resumebots` | `pause_bots` / `resume_bots` | Stops or restarts every bot. The bots' tanks brake to a stop; human players and the game go on. |
+| `pausebots` / `resumebots` | `pause_bots` / `resume_bots` | Stops or restarts every bot. The bots' tanks brake to a stop; human players and the game go on. This includes bots whose brains run on a Bot Host: no brain thinks there either, and their chat and team messages are dropped until the resume. |
 | `pausegame` / `resumegame` | `pause_game` / `resume_game` | Stops or restarts the whole game for everyone. Nothing moves, and the game clock and `-ticklimit` stand still. Players stay connected and can chat. |
 | `pausestatus` (or `botstatus`) | `pause_status` | Shows what is paused, why, and for how many seconds. |
 

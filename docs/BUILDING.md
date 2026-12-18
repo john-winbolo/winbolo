@@ -593,7 +593,7 @@ bots" line.
 | `WINBOLO_BOTHOST_OFFICIAL_ONLY` | `ON` | `ON`: the Bot Host inside a client never takes brain code from a server. It runs only the brains installed with the game (the rule for a brain that differs from the server's is in [BOT_HOSTS.md](BOT_HOSTS.md#official-brains-only)), and only with the init values on the allowed list. `OFF`: a server may send its own brain code, and the player is asked on each join before any of it runs. The `WinBoloBotHost` program is not changed by this option. |
 | `WINBOLO_BOTHOST_ALLOW_FULL_MAP` | `ON` | `ON`: a Bot Host tells the server that it takes bots that see the whole map, and a player's built-in host runs them. The player's computer then receives the whole map for those bots. `OFF`: a bot that sees the whole map never runs on a player's computer. |
 | `WINBOLO_HIDE_CLIENT_BOT_HOST_MSG` | `OFF` | `ON` hides the lobby line and the newswire message that say how many of the server's bots this computer runs. The Bot Host itself still runs. |
-| `WINBOLO_HIDE_LOBBY_BOT_HOSTS` | `OFF` | `ON` hides the Bot Hosts list in the lobby. System Info still shows each bot's host. |
+| `WINBOLO_HIDE_LOBBY_BOT_HOSTS` | `OFF` | `ON` hides the Bot Hosts list in the lobby. The Bot Host max bots setting in Settings stays, and System Info still shows each bot's host. |
 
 ```bash
 cmake -B build -S . -DWINBOLO_BOTHOST_OFFICIAL_ONLY=OFF

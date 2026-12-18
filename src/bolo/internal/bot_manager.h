@@ -451,6 +451,11 @@ typedef struct BotManager {
  *                         the bot's own ClientSim world and own tank.
  * botRunnerThink        - the think itself: deadline, budget hook, brain
  *                         tick and both input packets stamped for `tick`.
+ * botRunnerBrakeInput   - while the bots are paused, in place of the think:
+ *                         no brain runs, the build order is cleared and both
+ *                         input packets for `tick` only slow the tank down
+ *                         (j->hasInput); none for a dead tank, and newTank is
+ *                         left for the first think after the pause.
  * botRunnerTargetMs     - the per-bot budget from the 20 ms formula, with
  *                         the server's 6 ms reserve for its game sim.
  * botRunnerTargetMsReserve - the same formula with the caller's own sim
@@ -461,6 +466,7 @@ void   botRunnerBeginTick(BotContext *bot, double targetMs);
 void   botRunnerPrepareThink(BotContext *bot, GameSim *world,
                              const TankModifiers *mods);
 void   botRunnerThink(BotJobCtx *j, double targetMs, uint32_t tick);
+void   botRunnerBrakeInput(BotJobCtx *j, uint32_t tick);
 double botRunnerTargetMs(double serialMsEwma, int runners, int activeBots);
 double botRunnerTargetMsReserve(double serialMsEwma, double reservedSimMs,
                                 int runners, int activeBots);
