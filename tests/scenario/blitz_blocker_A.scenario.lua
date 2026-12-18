@@ -14,7 +14,8 @@
 -- WHAT IS SCRIPTED. The enemy tank: tests/brains/idle.lua, parked far out of
 -- view (it only owns the pill; it cannot die). The arena puts our two tanks
 -- on their places, full shells and armour, and gives the CARRIER one pill
--- and BBK_TREES trees (the other tank 0 trees). No forest on the field, so
+-- and BBK_TREES trees (the other tank 0 trees). No forest on the field (a
+-- tree the engine grows on it is cleared at each job start), so
 -- nobody farms. Pins: TANK_COMBAT_ENABLED=false (the bots saw the owner's
 -- tank while it spawned and went attack_tank after it, 50 squares away, and
 -- attack_tank's place_pill mode dropped the carried pill: smoke run 1) and
@@ -89,6 +90,7 @@ local LAYOUT = {
 
 local frame = 0
 local Pp = nil                   -- P = (Pp.x, Pp.y)
+local FIELD = nil                -- {x0, y0, x1, y1}, the grass field
 local spawned = {}
 local T, K = nil, nil            -- target pill, carried pill (slot numbers)
 local trial = 0
@@ -136,8 +138,22 @@ end
 
 local function is_us(o) return o == P0 or o == P1 end
 
+-- Trees grow on the grass during the game (engine tree growth). Fix
+-- 2026-12-18 (allbot1217): a tree grown at (124,120) by job 2 let B's
+-- 2-tree carrier farm up to 6 and build, so the field is kept clear.
+local function clear_grown_trees(g)
+  if not FIELD then return end
+  local F = g.TERRAIN.forest
+  for x = FIELD[1], FIELD[3] do
+    for y = FIELD[2], FIELD[4] do
+      if g.map_tile(x, y) == F then g.set_tile(x, y, g.TERRAIN.grass) end
+    end
+  end
+end
+
 local function place(g)
   trial = trial + 1
+  clear_grown_trees(g)
   local L = layout_of(trial)
   -- the target back on P, the enemy's, full armour
   local tp = g.pill(T)
@@ -362,6 +378,7 @@ function on_tick(g, tick)
       local x0, y0 = math.max(21, Pp.x - 28), math.max(21, Pp.y - 24)
       local x1, y1 = math.min(235, Pp.x + 38), math.min(235, Pp.y + 24)
       g.fill_rect(x0, y0, x1, y1, g.TERRAIN.grass)
+      FIELD = { x0, y0, x1, y1 }
       g.log(string.format("BBK field (%d,%d)-(%d,%d) P=(%d,%d) start1=(%d,%d)",
         x0, y0, x1, y1, Pp.x, Pp.y, g.start(1).x, g.start(1).y))
     end
