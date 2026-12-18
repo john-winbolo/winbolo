@@ -202,12 +202,14 @@ typedef struct {
      * held is true when the seat came back from a Bot Host and the
      * in-process build failed: the seat keeps its tank, its name and its
      * stats, thinks nothing, and is built again at the next round start.
-     * waitHost is true for a held seat that left its Bot Host while the
+     * waitHost is true for a held seat whose brain is never built here,
+     * not at a round start either: it left its Bot Host while the
      * server's own child was lost or away (a crash, a stall, a link
-     * timeout): its brain is never built here, not at a round start
-     * either. It waits for the child or another Bot Host to take it, or
-     * leaves the game. waitHostFrames counts the frames of a running,
-     * unpaused game the seat has waited so (botManagerWaitedTooLong).
+     * timeout), or the server runs with -nolocalbots
+     * (botManagerSetNoLocalBrains). It waits for the child or another Bot
+     * Host to take it, or leaves the game. waitHostFrames counts the
+     * frames of a running, unpaused game the seat has waited so
+     * (botManagerWaitedTooLong, botManagerNoLocalWaitedTooLong).
      * remoteStats is the last CMD_BOT_STATS the host sent for the seat. */
     bool            remote;
     bool            held;
@@ -1183,6 +1185,42 @@ double botManagerComputePerBotTargetMs(const struct ServerSim *sim,
  *********************************************************/
 void botManagerSetSlowMoDebug(int on);
 int  botManagerGetSlowMoDebug(void);
+
+/*********************************************************
+ *NAME:          botManagerSetNoLocalBrains / botManagerNoLocalBrains
+ *PURPOSE:
+ *  WinBoloDS -nolocalbots: no bot brain is ever built in this
+ *  process. A bot added, a round start and a seat back from
+ *  its Bot Host all leave the seat waiting for a Bot Host
+ *  (botManagerIsWaitingHost, the state botManagerHoldRemote
+ *  gives): its player, tank and ClientSim are there, it has no
+ *  brain, its tank brakes, and a Bot Host may take it
+ *  (botManagerSetRemote). A brain swap on such a seat records
+ *  the new path only, and no runner is warmed ahead of a round.
+ *
+ *  Default OFF. Process-global, like the debug toggles above.
+ *********************************************************/
+void botManagerSetNoLocalBrains(bool on);
+bool botManagerNoLocalBrains(void);
+
+/*********************************************************
+ *NAME:          botManagerSetNoLocalWaitMs / botManagerNoLocalWaitMs
+ *               botManagerNoLocalWaitedTooLong
+ *PURPOSE:
+ *  With -nolocalbots, how long a seat may wait for a Bot Host in
+ *  a running game (-nolocalbots-wait, default
+ *  BOT_NO_LOCAL_WAIT_DEFAULT_MS) before the server drops it. It
+ *  counts the frames of a running, unpaused game only, as
+ *  waitHostFrames does: from when the seat began to wait, or
+ *  from the game start for a seat already waiting then. 0 drops
+ *  a waiting seat at once. WaitedTooLong: true for a waiting
+ *  seat that has waited that long.
+ *********************************************************/
+#define BOT_NO_LOCAL_WAIT_DEFAULT_MS 30000u
+void     botManagerSetNoLocalWaitMs(uint32_t ms);
+uint32_t botManagerNoLocalWaitMs(void);
+bool     botManagerNoLocalWaitedTooLong(const struct ServerSim *sim,
+                                        BYTE playerNum);
 
 /*********************************************************
  *NAME:          botManagerSetBrainTierOverride

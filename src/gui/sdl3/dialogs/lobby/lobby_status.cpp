@@ -278,6 +278,7 @@ void lobbyRenderRejectToast(ClientSim *cs, float s) {
         case 16: reason = langGetText(STR_DLGLOBBY_REJECT_SCENARIO);       break;  /* CMD_REJECT_SCENARIO */
         case 17: reason = langGetText(STR_DLGLOBBY_REJECT_SCENARIO_TEAM);  break;  /* CMD_REJECT_SCENARIO_TEAM */
         case 18: reason = langGetText(STR_DLGLOBBY_REJECT_SLOT_FLOOR);     break;  /* CMD_REJECT_SLOT_FLOOR */
+        case 19: reason = langGetText(STR_DLGLOBBY_REJECT_NO_BOT_HOST);    break;  /* CMD_REJECT_NO_BOT_HOST */
         default: break;
     }
     ImGui::PushStyleColor(ImGuiCol_Text, wbThemeColor(g_theme->lockBadge));

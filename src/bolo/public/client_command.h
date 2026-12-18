@@ -148,7 +148,12 @@ typedef enum {
      * value and the other places have no room for the extra ones
      * (botHostSlotFloorRefuses). Appended like the two above; an older
      * client shows the generic "rejected" line. */
-    CMD_REJECT_SLOT_FLOOR
+    CMD_REJECT_SLOT_FLOOR,
+    /* A lobby Add Bot on a server started with -nolocalbots when no Bot
+     * Host has room for another bot: the server runs no bot itself.
+     * Appended like the ones above; an older client shows the generic
+     * "rejected" line. */
+    CMD_REJECT_NO_BOT_HOST
 } CmdResult;
 
 /* CMD_TEAM_SET — set the team number for a lobby slot. Sender must

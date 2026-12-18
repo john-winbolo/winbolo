@@ -1002,6 +1002,23 @@ int run_bot_host_child_away_scenario_park(void);
 int run_bot_host_child_back_fallback_builds(void);
 int run_bot_host_held_seat_live_limit(void);
 int run_bot_host_wait_host_time_limit(void);
+/* -nolocalbots: no bot runs on the server's computer (test_no_local_bots.c,
+ * and the cases on the Bot Host tables in test_bot_host.c). */
+int run_no_local_bots_room(void);
+int run_no_local_bots_capacity(void);
+int run_no_local_bots_wait_option(void);
+int run_no_local_bots_same_computer(void);
+int run_no_local_bots_add_bot_refused(void);
+int run_no_local_bots_runner_no_brain(void);
+int run_no_local_bots_wait_drop(void);
+int run_no_local_bots_wait_zero(void);
+int run_no_local_bots_game_start_never_placed(void);
+int run_no_local_bots_floor(void);
+int run_no_local_bots_bind_refused_waits(void);
+int run_no_local_bots_host_leaves_waits(void);
+int run_no_local_bots_off_unchanged(void);
+int run_no_local_bots_room_brain(void);
+int run_no_local_bots_room_dynamic(void);
 int run_bot_host_server_stop_takes_bots_back(void);
 int run_bot_host_hosted_game_takes_player_hosts(void);
 int run_bot_host_hosted_game_sends_player_ticket(void);
