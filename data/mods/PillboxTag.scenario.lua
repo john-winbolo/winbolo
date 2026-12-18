@@ -1174,6 +1174,7 @@ local DEFAULTS = {
   FIGHT_COST_MULT                      = 1,
   PILL_DANGER_MULT                     = 1,
   FINISH_RUN                           = true,
+  DEFEND_DEAD_PILL                     = true,
 }
 
 -- The flag words a brain keeps until it is told the opposite. GoalHunter puts
@@ -1214,6 +1215,12 @@ local SHARED = {
   CAPTURE_PILL_BASE_COST               = 0,
   PILL_DANGER_MULT                     = walled.PILL_DANGER_MULT,
   FINISH_RUN                           = walled.FINISH_RUN,
+  -- The prize is the only pillbox, and a dead one is picked up, not
+  -- defended: the brain's dead-pill defend (it stays near its dead pill and
+  -- leaves the pick-up to capture_pill only when that is cheap) let a hunter
+  -- drive over the guard's dead prize first
+  -- (pilltag_guard_quickly_takes_prize_a_hunter_kills).
+  DEFEND_DEAD_PILL                     = false,
 }
 
 -- What a hunter (and a manhunt and a mate) adds to the cost of driving onto

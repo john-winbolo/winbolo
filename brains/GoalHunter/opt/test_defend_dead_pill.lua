@@ -361,5 +361,35 @@ do
     ssrc:find("goal%.alarm or %(C%.DEFEND_DEAD_SUPPORT and goal%.dead_pill%)") ~= nil)
 end
 
+-- Pillbox Tag (2026-12-17, Andrew: "defend_pill was added later and should
+-- be tweaked for pillbox tag"). pilltag_guard_quickly_takes_prize_a_hunter_kills:
+-- the guard's dead prize one square off, the hunter 6 tiles off. Outside Pill
+-- Tag the dead-pill defend row is still offered there, unchanged. Pill Tag's
+-- script sends DEFEND_DEAD_PILL=false to every part (the prize is its only
+-- pillbox), and the knob gates the whole row, so the pick-up is capture_pill's.
+do
+  local pg = { { id = 1, mx = 141, my = 145 } }
+  local pr = mkpill({ mx = 141, my = 139, _died_tick = 892 })
+  local dok, dwhy = G.defend_dead_check({ tick = 893, perc = { enemy_tanks = pg } },
+    mkinfo({ shells = 0 }), pr, 893, 142, 138)
+  check("pilltag layout, plain game: dead-pill defend row still offered", dok, dwhy)
+  local f = io.open("goals.lua", "r"); local gsrc = f:read("*a"); f:close()
+  check("goals: DEFEND_DEAD_PILL off offers no dead-pill defend row",
+    gsrc:find("if C%.DEFEND_DEAD_PILL then%s+local dok, dwhy, dd = M%.defend_dead_check") ~= nil)
+  -- The script, from this folder or from opt/.
+  local sf = io.open("../../data/mods/PillboxTag.scenario.lua", "r")
+          or io.open("../../../data/mods/PillboxTag.scenario.lua", "r")
+  check("PillboxTag.scenario.lua found", sf ~= nil)
+  if sf then
+    local ssrc = sf:read("*a"); sf:close()
+    local shared = ssrc:match("\nlocal SHARED = (%b{})")
+    local defaults = ssrc:match("\nlocal DEFAULTS = (%b{})")
+    check("Pill Tag: every part gets DEFEND_DEAD_PILL = false",
+      shared ~= nil and shared:find("\n%s*DEFEND_DEAD_PILL%s*=%s*false,") ~= nil)
+    check("Pill Tag: DEFAULTS has the brain's DEFEND_DEAD_PILL = true",
+      defaults ~= nil and defaults:find("\n%s*DEFEND_DEAD_PILL%s*=%s*true,") ~= nil)
+  end
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
