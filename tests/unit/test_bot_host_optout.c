@@ -1118,25 +1118,27 @@ int run_bot_host_optout_announce_free(void) {
     uint8_t buf[512];
     int len;
 
-    UT_ASSERT_MSG(botHostAnnounceFree(16, 4, 4) == 12, "free %d",
-                  botHostAnnounceFree(16, 4, 4));
-    UT_ASSERT(botHostAnnounceFree(16, 4, 0) == 16);
-    UT_ASSERT(botHostAnnounceFree(16, 4, 16) == 0);
-    UT_ASSERT(botHostAnnounceFree(16, 4, 20) == 0);
+    UT_ASSERT_MSG(botHostAnnounceFree(16, 4) == 12, "free %d",
+                  botHostAnnounceFree(16, 4));
+    UT_ASSERT(botHostAnnounceFree(16, 0) == 16);
+    UT_ASSERT(botHostAnnounceFree(16, 16) == 0);
+    UT_ASSERT(botHostAnnounceFree(16, 20) == 0);
     /* Fixed slots (the ceiling is the start). */
-    UT_ASSERT(botHostAnnounceFree(4, 4, 4) == 0);
-    UT_ASSERT(botHostAnnounceFree(4, 4, 1) == 3);
-    UT_ASSERT(botHostAnnounceFree(4, 4, 0) == 4);
-    /* A player's Max below the start: the Max. */
-    UT_ASSERT(botHostAnnounceFree(2, 4, 1) == 1);
-    UT_ASSERT(botHostAnnounceFree(0, 4, 0) == 0);
+    UT_ASSERT(botHostAnnounceFree(4, 4) == 0);
+    UT_ASSERT(botHostAnnounceFree(4, 1) == 3);
+    UT_ASSERT(botHostAnnounceFree(4, 0) == 4);
+    /* A player's Max of 2: the Max less its bots. */
+    UT_ASSERT(botHostAnnounceFree(2, 1) == 1);
+    UT_ASSERT(botHostAnnounceFree(0, 0) == 0);
+    UT_ASSERT(botHostAnnounceFree(-1, 0) == 0);
+    UT_ASSERT(botHostAnnounceFree(4, -1) == 4);
 
     /* The announce of the 4-bot host: 12 of 16 free goes on the wire. */
     memset(&a, 0, sizeof(a));
     a.verMajor = 1;
     a.listenPort = 28950;
     a.slots = 16;
-    a.freeSlots = (uint8_t)botHostAnnounceFree(16, 4, 4);
+    a.freeSlots = (uint8_t)botHostAnnounceFree(16, 4);
     SDL_strlcpy(a.name, "test-host", sizeof(a.name));
     len = botHostAnnounceEncode(&a, buf, sizeof(buf));
     UT_ASSERT(len > 0);

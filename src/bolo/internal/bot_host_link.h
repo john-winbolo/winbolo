@@ -1039,8 +1039,12 @@ int botHostSyncRowState(const BotHostSyncRowIn *in);
  * BOT_HOST_SETUP_QUIET_MS after the last one are not counted as overruns,
  * so a server is not charged a bad reading for another server's setup.
  * Steady load, such as the player's game drawing on a player's computer,
- * is no setup: those overruns still count. */
+ * is no setup: those overruns still count. A bind counts as a setup only
+ * for its first BOT_HOST_SETUP_BIND_MS: a connection that does not join
+ * is given much longer before it is cleared, and overruns must be counted
+ * while it waits. */
 #define BOT_HOST_SETUP_QUIET_MS 2000u
+#define BOT_HOST_SETUP_BIND_MS  5000u
 #define BOT_HOST_OVERRUN_FACTOR 1.5
 
 typedef struct {
@@ -1050,6 +1054,9 @@ typedef struct {
 
 /* A setup on the host at now (ms). */
 void botHostSetupNote(BotHostSetupWatch *w, uint32_t now);
+/* Whether a bind that has been joining or loading its map for elapsedMs
+ * still counts as a setup: its first BOT_HOST_SETUP_BIND_MS. */
+bool botHostSetupBindCounts(uint32_t elapsedMs);
 /* True from a setup until BOT_HOST_SETUP_QUIET_MS after the newest. */
 bool botHostSetupNear(const BotHostSetupWatch *w, uint32_t now);
 /* Whether a think of thinkMs against the per-bot targetMs counts as an

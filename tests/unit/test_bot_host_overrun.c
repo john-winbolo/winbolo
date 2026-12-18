@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "bot_host_cpu.h"
 #include "bot_host_link.h"
 #include "bothost_record.h"
 #include "control_event.h"
@@ -1049,7 +1050,7 @@ static void setupSecond(BotHostOverrunState *st, const BotHostOverrunCfg *cfg,
     in.bots = 1;
     in.slots = 16;
     in.freePct = 99;
-    in.botCpu = 0xFEu;   /* BOT_HOST_CPU_UNDER_ONE: 0.5% for one bot */
+    in.botCpu = BOT_HOST_CPU_UNDER_ONE;   /* 0.5% for one bot */
     in.running = true;
     (void)botHostOverrunProbe(st, cfg, &in, NULL);
 }
@@ -1061,7 +1062,9 @@ static void setupSecond(BotHostOverrunState *st, const BotHostOverrunCfg *cfg,
  * server's next bot (predicted free 98.5% with nothing to beat). The same
  * slow thinks with no setup (a player's computer whose game stalls its
  * bots) are overruns: a bad reading at 99% free, and the host takes no
- * new bot. A slow think after the quiet time counts again. */
+ * new bot. A slow think after the quiet time counts again. A bind counts
+ * as a setup only for its first BOT_HOST_SETUP_BIND_MS: slow thinks 20 s
+ * into a connection that never joins are overruns. */
 int run_bot_host_overrun_setup_not_charged(void) {
     BotHostOverrunState st;
     BotHostOverrunCfg cfg;
@@ -1070,6 +1073,10 @@ int run_bot_host_overrun_setup_not_charged(void) {
     uint32_t s;
 
     /* The host's rule on its own. */
+    UT_ASSERT(botHostSetupBindCounts(0));
+    UT_ASSERT(botHostSetupBindCounts(BOT_HOST_SETUP_BIND_MS - 1));
+    UT_ASSERT(!botHostSetupBindCounts(BOT_HOST_SETUP_BIND_MS));
+    UT_ASSERT(!botHostSetupBindCounts(30000));
     memset(&w, 0, sizeof(w));
     UT_ASSERT(!botHostSetupNear(&w, 1000));
     UT_ASSERT(botHostThinkOverran(7.6, 5.0, false));
@@ -1114,6 +1121,31 @@ int run_bot_host_overrun_setup_not_charged(void) {
     for (s = 0; s < 90; s++) {
         if (s == 60) botHostSetupNote(&w, 60000);
         setupSecond(&st, &cfg, &w, s * 1000, 63000, 63400);
+    }
+    UT_ASSERT(!botHostOverrunMayTake(&st, &cfg, 1, 99, &rep));
+    UT_ASSERT(rep.highestBad == 99);
+
+    /* A connection that joins from second 40 and never gets in (it is
+     * cleared at second 70), noted at the start of each second while it
+     * counts as a setup. Slow thinks at second 42 are the bind's: no bad reading. */
+    botHostOverrunReset(&st);
+    memset(&w, 0, sizeof(w));
+    for (s = 0; s < 90; s++) {
+        if (s >= 40 && s < 70 && botHostSetupBindCounts((s - 40) * 1000)) {
+            botHostSetupNote(&w, s * 1000);
+        }
+        setupSecond(&st, &cfg, &w, s * 1000, 42000, 42400);
+    }
+    UT_ASSERT_MSG(botHostOverrunMayTake(&st, &cfg, 1, 99, &rep),
+                  "refused: %s (highest bad %d)", rep.why, rep.highestBad);
+    /* Slow thinks at second 60, 20 s into the same join: they count. */
+    botHostOverrunReset(&st);
+    memset(&w, 0, sizeof(w));
+    for (s = 0; s < 90; s++) {
+        if (s >= 40 && s < 70 && botHostSetupBindCounts((s - 40) * 1000)) {
+            botHostSetupNote(&w, s * 1000);
+        }
+        setupSecond(&st, &cfg, &w, s * 1000, 60000, 60400);
     }
     UT_ASSERT(!botHostOverrunMayTake(&st, &cfg, 1, 99, &rep));
     UT_ASSERT(rep.highestBad == 99);

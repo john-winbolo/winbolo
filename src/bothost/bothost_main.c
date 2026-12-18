@@ -728,7 +728,7 @@ static int hostCeiling(void);
  * ceiling a server with dynamic slots is offered, so a host whose start
  * one server fills is still invited by another while it has room. */
 static int poolFree(void) {
-    return botHostAnnounceFree(hostCeiling(), optSlots, poolUsed());
+    return botHostAnnounceFree(hostCeiling(), poolUsed());
 }
 
 static int poolUsedFor(int srv) {
@@ -3677,9 +3677,9 @@ static void listenReceive(void) {
  * server's 6 ms sim reserve comes off the budget. */
 static double serialMsEwma = 0.0;
 static double lastTargetMs = 0.0;
-/* The newest setup on this host (a bot's bind, a brain build, a first
- * think), for every server's bots: thinks near one are not overruns
- * (botHostThinkOverran). */
+/* The newest setup on this host (the first seconds of a bot's bind, a
+ * brain build, a first think), for every server's bots: thinks near one
+ * are not overruns (botHostThinkOverran). */
 static BotHostSetupWatch hostSetup;
 static bool   optBudgetLegacy = false;
 
@@ -3810,8 +3810,13 @@ static bool seatsService(void) {
         clientSimNetTick(hs->cs);
         st = clientSimGetConnectState(hs->cs);
         if (st == CLIENT_CONNECT_JOINING || st == CLIENT_CONNECT_DOWNLOADING_MAP) {
-            /* A bind: the join and the map load are setup work. */
-            botHostSetupNote(&hostSetup, nowMs());
+            /* A bind: the join and the map load are setup work, for the
+             * first BOT_HOST_SETUP_BIND_MS. A connection still joining
+             * after that is waiting on its server, and the host's
+             * overruns must be counted while it waits. */
+            if (botHostSetupBindCounts(nowMs() - hs->connectStartMs)) {
+                botHostSetupNote(&hostSetup, nowMs());
+            }
             if (nowMs() - hs->connectStartMs > BOT_HOST_CONNECT_MS) {
                 seatClear(hs, "its connection did not join");
             }

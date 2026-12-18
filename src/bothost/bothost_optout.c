@@ -70,8 +70,8 @@ int botHostMaxOffer(int ceiling, int start, bool hello) {
     return start < ceiling ? start : ceiling;
 }
 
-int botHostAnnounceFree(int ceiling, int start, int used) {
-    int f = botHostMaxOffer(ceiling, start, true) - (used > 0 ? used : 0);
+int botHostAnnounceFree(int ceiling, int used) {
+    int f = (ceiling > 0 ? ceiling : 0) - (used > 0 ? used : 0);
     return f > 0 ? f : 0;
 }
 

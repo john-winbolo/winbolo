@@ -2071,6 +2071,10 @@ void botHostSetupNote(BotHostSetupWatch *w, uint32_t now) {
     w->lastMs = now;
 }
 
+bool botHostSetupBindCounts(uint32_t elapsedMs) {
+    return elapsedMs < BOT_HOST_SETUP_BIND_MS;
+}
+
 bool botHostSetupNear(const BotHostSetupWatch *w, uint32_t now) {
     if (w == NULL || !w->seen) return false;
     return (uint32_t)(now - w->lastMs) < BOT_HOST_SETUP_QUIET_MS;

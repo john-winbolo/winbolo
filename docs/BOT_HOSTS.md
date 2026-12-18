@@ -62,7 +62,10 @@ A host announces its free slots to the servers (and to the bot pool) as
 as its slots. A server invites no host that announces 0 free, so a host
 whose `--slots` one server fills is still invited by another while it has
 room up to `--slots-max`. With fixed slots (`--keel`) that is `--slots`
-less its bots.
+less its bots. Each server with dynamic slots starts the host at `--slots`
+bots of its own, so a host that serves two servers can run twice `--slots`
+bots (at most `--slots-max`) before either has raised its limit. The free
+CPU check still applies to each bot placed.
 
 ### The child mode
 
@@ -731,12 +734,14 @@ default is in [SERVER_OPTIONS.md](SERVER_OPTIONS.md#bot-hosts); below, P is
   map), a brain build and a bot's first think slow the whole host for a
   moment, for the bots of every server on it, so a Bot Host counts no
   overrun from the start of such a setup until 2 s after the last one. A
-  server is then not charged a bad reading for another server's setup on a
-  host they share. Steady load is no setup: a player's computer whose game
+  bind is a setup for its first 5 s only: a connection that does not join
+  is cleared after 30 s, and overruns are counted while it waits. A server
+  is then not charged a bad reading for another server's setup on a host
+  they share. Steady load is no setup: a player's computer whose game
   stalls its bots still has overruns and bad readings, and gets no more
   bots. The host's rate is the sum of its overruns over the sum of its
-  thinks in the last W seconds. The rate is known only when the host had bots in each
-  second of a full window. A host with no bots has no rate.
+  thinks in the last W seconds. The rate is known only when the host had
+  bots in each second of a full window. A host with no bots has no rate.
 - When a host's rate is over P%, one bot may move to a better host. For a
   bot with m overrun moves in this game, a normal move needs all of these:
   the target's rate is known and below P% (or the target has no bots: a

@@ -71,13 +71,13 @@ int  botHostMaxCeiling(int max, int capacity);
  * an older server never counts the ceiling as the host's slots. */
 int  botHostMaxOffer(int ceiling, int start, bool hello);
 /* The free slots a host announces (the announce and the bot pool's
- * update): the slots a server that sent the dynamic slots hello would be
- * offered (botHostMaxOffer with the hello, the ceiling) less the bots the
- * host runs for every server; never below 0. A host with fixed slots
- * (ceiling equal to start) announces its start less its bots. A server
- * invites no host that announces 0 free, so a host whose start is taken by
- * one server still has room for another up to its ceiling. */
-int  botHostAnnounceFree(int ceiling, int start, int used);
+ * update): its ceiling, which is what a server that sent the dynamic slots
+ * hello is offered (botHostMaxOffer), less the bots the host runs for
+ * every server; never below 0. For a host with fixed slots the ceiling is
+ * its start. A server invites no host that announces 0 free, so a host
+ * whose start is taken by one server still has room for another up to its
+ * ceiling. */
+int  botHostAnnounceFree(int ceiling, int used);
 /* The Bot Host program's ceiling: slotsMax (--slots-max) when given (above
  * 0), else slots with --keel, else the larger of slots and cpus - 1; at
  * most BOT_HOST_MAX_TOP. */
