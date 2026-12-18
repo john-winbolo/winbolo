@@ -36,8 +36,8 @@ built from the same version as the server.
 |---|---|---|---|
 | `--servers <list>` | `ADDR[:PORT],...`, `@file` or a file name | none (required without `--pool`) | The servers this host offers its slots to. A file has one entry per line, with `#` comments. The port is the server's game port (default `27500`). |
 | `--listen <port>` | `1` to `65535` | `27510` | The UDP port for the servers' queries and invites. List it in the server's `-bothosts`. |
-| `--slots <N>` | `1` to `16` | `4` | The most bots this host runs, for all servers together. With a server that has dynamic slots, the bots it starts a game with. |
-| `--slots-max <N>` | `1` to `16` | `--slots` or logical CPUs - 1, the larger | With dynamic slots, the most bots the server may raise this host to. Never less than `--slots`. |
+| `--slots <N>` | `1` to `16` | `--slots-max` (`4` with `--keel`) | The most bots this host runs, for all servers together. With a server that has dynamic slots, the bots it starts a game with. Left out, a server with dynamic slots may place bots up to the ceiling from the start, as long as each keeps the free CPU above `--cpu-reserve`. |
+| `--slots-max <N>` | `1` to `16` | logical CPUs - 1, or `--slots` when that is larger | With dynamic slots, the most bots the server may raise this host to. Never less than `--slots`. |
 | `--cpu-reserve <P>` | `0` to `100` | `25` | The free CPU percent this host tries to keep: the server gives it no raise and no new bot that would take it under P. The bots may still push the CPU past it when no other place has room. |
 | `--keel` | none | off | `--slots-max` equal to `--slots` and `--cpu-reserve 0` (fixed slots). An option given as well still counts. |
 | `--threads <N>` | number | one per CPU core | Brain threads. A number below 0 counts as `0`, the default. |

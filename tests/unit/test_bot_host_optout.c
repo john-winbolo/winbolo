@@ -416,6 +416,28 @@ int run_bot_host_max_saved(void) {
     UT_ASSERT(botHostSlotsMaxDefault(0, 2, 64, false) == BOT_HOST_MAX_TOP);
     UT_ASSERT(botHostSlotsMaxDefault(0, 3, 12, true) == 3);
     UT_ASSERT(botHostSlotsMaxDefault(6, 3, 12, true) == 6);
+    /* No --slots: the start is the ceiling (4 with --keel). */
+    {
+        int s, m;
+        botHostSlotsResolve(0, 0, 12, false, &s, &m);
+        UT_ASSERT(s == 11 && m == 11);
+        botHostSlotsResolve(0, 0, 64, false, &s, &m);
+        UT_ASSERT(s == BOT_HOST_MAX_TOP && m == BOT_HOST_MAX_TOP);
+        botHostSlotsResolve(0, 0, 1, false, &s, &m);
+        UT_ASSERT(s == 1 && m == 1);
+        botHostSlotsResolve(0, 6, 12, false, &s, &m);
+        UT_ASSERT(s == 6 && m == 6);
+        botHostSlotsResolve(0, 0, 12, true, &s, &m);
+        UT_ASSERT(s == BOT_HOST_KEEL_SLOTS_DEFAULT &&
+                  m == BOT_HOST_KEEL_SLOTS_DEFAULT);
+        /* --slots given: as before. */
+        botHostSlotsResolve(2, 0, 12, false, &s, &m);
+        UT_ASSERT(s == 2 && m == 11);
+        botHostSlotsResolve(4, 0, 2, false, &s, &m);
+        UT_ASSERT(s == 4 && m == 4);
+        botHostSlotsResolve(3, 8, 12, true, &s, &m);
+        UT_ASSERT(s == 3 && m == 8);
+    }
 
     /* The client config keeps it for later games. */
     UT_ASSERT(utScratchPath(path, sizeof(path), "bothost_max_prefs.json"));
