@@ -33,14 +33,19 @@ CHECKS (one PASS/FAIL line each)
                     code is not 0.
     7. quietinfo:   with --quiet --interactive, "info" still prints on
                     stdout and stderr is empty.
-    8. plain:       with neither option, stdout is empty and stderr has the
-                    same lines as before these options, less the "wb_log:
-                    session end" line a build from before them printed at
-                    exit. With --baseline EXE
-                    (a WinBoloBotHost built without them) the two stderr
-                    texts are compared, the listen port and cache folder
-                    aside; without it the lines are compared with the
-                    expected list.
+    8. plain:       with neither option, stdout is empty and stderr has
+                    only the expected start and stop lines. With --baseline
+                    EXE (a WinBoloBotHost without these options) the two
+                    stderr texts are compared, the listen port and cache
+                    folder aside; a "wb_log: session end" line from the
+                    baseline is left out.
+    9. nostdin:     with --interactive and file descriptor 0 closed (not
+                    /dev/null), the host says on stderr that it reads no
+                    commands, prints no "Type help" line, runs on, and stops
+                    on SIGINT. Not run on Windows.
+   10. closedout:   with --interactive and stdout a pipe whose reader has
+                    gone, "info" does not end the host, and "quit" then
+                    stops it with exit code 0. Not run on Windows.
 
 Usage: python3 tests/bothost_console_test.py [--build DIR] [--out DIR]
            [--baseline EXE]
@@ -50,6 +55,7 @@ folder bothost_console_<time> under the system temp folder).
 import argparse
 import os
 import re
+import select
 import signal
 import socket
 import subprocess
@@ -95,7 +101,7 @@ class Host:
     files."""
 
     def __init__(self, exe, out, name, args, stdin=subprocess.PIPE, env=None,
-                 port=None):
+                 port=None, stdout_pipe=False, preexec_fn=None):
         self.dir = out / name
         self.dir.mkdir(parents=True, exist_ok=True)
         self.port = port if port is not None else free_udp_port()
@@ -104,10 +110,14 @@ class Host:
         self.cache = self.dir / "cache"
         cmd = [str(exe), "--servers", "127.0.0.1:1", "--listen",
                str(self.port), "--cachedir", str(self.cache)] + list(args)
-        self.fo = open(self.out_path, "wb")
+        # stdout_pipe: stdout is a pipe this test reads (self.p.stdout) and
+        # not the file.
+        self.fo = None if stdout_pipe else open(self.out_path, "wb")
         self.fe = open(self.err_path, "wb")
-        self.p = subprocess.Popen(cmd, cwd=str(self.dir), env=env,
-                                  stdin=stdin, stdout=self.fo, stderr=self.fe)
+        self.p = subprocess.Popen(
+            cmd, cwd=str(self.dir), env=env, stdin=stdin,
+            stdout=subprocess.PIPE if stdout_pipe else self.fo,
+            stderr=self.fe, preexec_fn=preexec_fn)
         self.code = None
         self.rusage = None
 
@@ -118,8 +128,13 @@ class Host:
         return read_text(self.err_path)
 
     def send(self, text):
-        self.p.stdin.write(text.encode("utf-8"))
-        self.p.stdin.flush()
+        """False when the host has ended and its stdin is gone."""
+        try:
+            self.p.stdin.write(text.encode("utf-8"))
+            self.p.stdin.flush()
+        except (BrokenPipeError, OSError):
+            return False
+        return True
 
     def running(self):
         return self.wait(0) is None
@@ -168,14 +183,11 @@ class Host:
             if self.wait(10) is None:
                 self.p.kill()
                 self.wait(10)
-        for f in (self.fo, self.fe):
+        for f in (self.fo, self.fe, self.p.stdin, self.p.stdout):
+            if f is None:
+                continue
             try:
                 f.close()
-            except OSError:
-                pass
-        if self.p.stdin is not None:
-            try:
-                self.p.stdin.close()
             except OSError:
                 pass
 
@@ -356,9 +368,8 @@ def plain_lines(h, err):
     # The date, time and process id of the macOS log prefix.
     text = re.sub(r"^\S+ \S+ WinBoloBotHost(\.\w+)?\[\d+:\d+\] ", "",
                   text, flags=re.M)
-    # A build from before these options printed this line at exit with
-    # WINBOLO_LOG unset; check_plain tests on its own that this build does
-    # not.
+    # A --baseline build may print this line at exit with WINBOLO_LOG
+    # unset; check_plain tests on its own that this build does not.
     return [ln for ln in text.splitlines() if ln != "wb_log: session end"]
 
 
@@ -384,8 +395,8 @@ def check_plain(exe, out, hosts, baseline):
     else:
         want = [
             '[bothost] WinBoloBotHost "Bot Host": 4 slots for 1 server, '
-            'listening on UDP port PORT; with dynamic slots up to %s, trying '
-            'to keep 25% CPU free' % "N",
+            'listening on UDP port PORT; with dynamic slots up to N, trying '
+            'to keep 25% CPU free',
             "[bothost]   server 127.0.0.1:1",
             "[bothost] brain cache: CACHE",
             "[bothost] brain recordings: off (--record lets a -brain-debug "
@@ -404,6 +415,53 @@ def check_plain(exe, out, hosts, baseline):
         for ln in want:
             say("  want: " + ln)
     return ok and same
+
+
+def check_no_stdin(exe, out, hosts):
+    if os.name == "nt":
+        say("not run on Windows")
+        return True
+    # stdin=None leaves fd 0 as this test's own; the child then closes it,
+    # so the host starts with no fd 0 at all.
+    h = Host(exe, out, "nostdin", ["--interactive"], stdin=None,
+             preexec_fn=lambda: os.close(0))
+    hosts.append(h)
+    time.sleep(3)
+    alive = h.running()
+    h.interrupt()
+    code = h.wait(5)
+    told = "--interactive: stdin is closed" in h.stderr()
+    prompt = "Type help" in h.stdout()
+    say("fd 0 closed: running after 3 s: %s; said so on stderr: %s; "
+        "\"Type help\" on stdout: %s; exit code %s on SIGINT" %
+        (alive, told, prompt, code))
+    return alive and told and not prompt and code == 0
+
+
+def check_closed_stdout(exe, out, hosts):
+    if os.name == "nt":
+        say("not run on Windows")
+        return True
+    h = Host(exe, out, "closedout", ["--interactive"], stdout_pipe=True)
+    hosts.append(h)
+    # Wait for the first line, so the reader thread is up, then go away.
+    ready, _, _ = select.select([h.p.stdout], [], [], 15)
+    first = os.read(h.p.stdout.fileno(), 4096) if ready else b""
+    h.p.stdout.close()
+    h.send("info\n")
+    time.sleep(0.5)
+    h.send("info\n")
+    time.sleep(1.5)
+    alive = h.running()
+    code_before = h.code
+    if alive:
+        h.send("quit\n")
+    code = h.wait(5)
+    say("stdout reader gone: first line read: %s; running after two info "
+        "commands: %s%s; exit code %s on quit" %
+        (b"Type help" in first, alive,
+         "" if alive else " (ended with %s)" % code_before, code))
+    return b"Type help" in first and alive and code == 0
 
 
 def main():
@@ -435,6 +493,8 @@ def main():
         ("quieterror", lambda h: check_quiet_error(exe, a.out, h)),
         ("quietinfo", lambda h: check_quiet_info(exe, a.out, h)),
         ("plain", lambda h: check_plain(exe, a.out, h, a.baseline)),
+        ("nostdin", lambda h: check_no_stdin(exe, a.out, h)),
+        ("closedout", lambda h: check_closed_stdout(exe, a.out, h)),
     ]
     results = []
     for name, fn in checks:

@@ -62,6 +62,7 @@
 #define getpid _getpid
 #else
 #include <unistd.h>
+#include <fcntl.h>   /* fcntl(F_GETFD): is fd 0 open (--interactive) */
 #endif
 
 #include <SDL3/SDL.h>
@@ -4565,6 +4566,19 @@ static int SDLCALL consoleReader(void *data) {
     return 0;
 }
 
+/* True when the program was started with a stdin. main asks this before
+ * anything else runs: with fd 0 closed (not /dev/null), the next descriptor
+ * the program opens gets the number 0, and the reader would take what comes
+ * in on it as commands. */
+static bool consoleStdinIsOpen(void) {
+#ifdef _WIN32
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    return in != NULL && in != INVALID_HANDLE_VALUE;
+#else
+    return fcntl(0, F_GETFD) != -1;
+#endif
+}
+
 static bool consoleStart(void) {
     SDL_Thread *t;
     consoleLock = SDL_CreateMutex();
@@ -4772,6 +4786,8 @@ static void consoleService(void) {
 int main(int argc, char *argv[]) {
     uint32_t nextTick;
     int i;
+    /* Asked first, before the program opens any descriptor of its own. */
+    const bool stdinOpen = consoleStdinIsOpen();
 
     /* The game's built-in Bot Host as a child process (bothost_child.h). */
     if (botHostChildWanted(argc, argv)) return botHostChildMain(argc, argv);
@@ -4783,6 +4799,11 @@ int main(int argc, char *argv[]) {
     if (!parseArgs(argc, argv)) return 1;
     /* --quiet: from here on only ERROR lines print on stderr. */
     if (optQuiet) wb_log_set_console(false);
+    if (optInteractive && !stdinOpen) {
+        HOST_WARN("[bothost] --interactive: stdin is closed; no commands "
+                  "are read");
+        optInteractive = false;
+    }
     /* This computer's id and the salts answered before, read now, so two
      * programs on one computer both answer a new salt. */
     (void)machineIdInit();
@@ -4791,6 +4812,12 @@ int main(int argc, char *argv[]) {
     signal(SIGTERM, signalHandler);
 #ifdef SIGBREAK
     signal(SIGBREAK, signalHandler);
+#endif
+#ifdef SIGPIPE
+    /* --interactive answers on stdout. With stdout a pipe whose reader has
+     * gone, the write then fails and the host runs on; left at its default,
+     * the signal would end the host at its next answer. */
+    if (optInteractive) signal(SIGPIPE, SIG_IGN);
 #endif
 
     if (!SDL_Init(0)) {

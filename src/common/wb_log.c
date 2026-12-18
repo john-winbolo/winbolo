@@ -326,9 +326,9 @@ void wb_log_shutdown(void) {
     if (!g_installed) return;
     /* Only when logging was turned on. The priorities set by wb_log_init
        cannot be relied on here: this runs from atexit in most programs,
-       after SDL_Quit, which puts every category back at SDL's defaults. An
-       unconditional line was then printed on the console at exit by a
-       program that had WINBOLO_LOG unset. */
+       after SDL_Quit, which puts every category back at SDL's defaults.
+       Without this check a program with WINBOLO_LOG unset would print the
+       line on the console at exit. */
     if (g_enabled) {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "wb_log: session end");
     }

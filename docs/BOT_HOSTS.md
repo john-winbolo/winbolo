@@ -75,7 +75,15 @@ closed, as a service does.
 | `quit` | Stops the host as Ctrl+C does: each server is told the host is leaving, and the exit code is `0`. |
 
 At the end of stdin the host stops reading and runs on; Ctrl+C or a
-`SIGTERM` still stops it.
+`SIGTERM` still stops it. A host started with stdin closed (not
+`/dev/null`) reads no commands, and says so on stderr unless `--quiet`
+is set. When the reader of
+its stdout has gone, the host runs on and its answers are lost.
+
+Do not start a host with `--interactive` in the background of a terminal
+(`WinBoloBotHost --interactive ... &`): the shell stops a background
+program when it reads the terminal. Run it in the foreground, give it a
+pipe for stdin, or leave `--interactive` out.
 
 The lines of `info`:
 

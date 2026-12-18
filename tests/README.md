@@ -131,9 +131,10 @@ dedicated server places its bots are described in
   its `go-tracker` folder. Without it the test is skipped.
 - `python3 tests/bothost_console_test.py --build DIR [--baseline EXE]`
   runs `WinBoloBotHost` alone with `--quiet` and `--interactive`: the
-  `info`, `help` and `quit` commands, stdin closed, the error lines that
-  `--quiet` still prints, and stderr without either option (compared with
-  `EXE`, a build without the options, when given). One run sets
+  `info`, `help` and `quit` commands, stdin at its end or closed, a
+  stdout whose reader has gone, the error lines that `--quiet` still
+  prints, and stderr without either option (compared with `EXE`, a build
+  without the options, when given). One run sets
   `WINBOLO_LOG`, so it writes and rotates the real `WinBoloBotHost` log
   file.
 - Bot Hosts on one computer: run a DS and two headless clients (each has
