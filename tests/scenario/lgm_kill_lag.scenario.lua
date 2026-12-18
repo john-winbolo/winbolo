@@ -84,13 +84,19 @@
 -- model burst, and (LKL_PILL) no shell hit the pillbox on his
 -- square without killing him (C.LGM_FIRE_LOS_STRICT).
 --
+-- LKL_MODEL_CHECK = false leaves the model check out of the verdict. The
+-- _old twins set it: with C.LGM_SHELL_MODEL_RULES off every burst is about
+-- 32 wu past the 128 x sight model, so the check alone would fail them
+-- whatever the aim did. Their verdict rests on the aim.
+--
 -- The twins: lgm_kill_lag_old (every LGM_AIM_* knob, LGM_TELEPORT_REPEAT_VIEW,
 -- LGM_SHELL_MODEL_RULES, LGM_FIRE_LOS_STRICT, LGM_LEAD_STOP_RETURN and the
--- two DRIVEBY_* knobs off),
--- _d1 / _d1_old (delay 1), _stop / _stop_old (LKL_ARRIVE), _pill (LKL_PILL
--- and LKL_ARRIVE, no old twin: see its header), _near / _near_old (the man
--- 2-3.6 squares from our tank). The _old twins are
--- expected to fail.
+-- two DRIVEBY_* knobs off), _d1 / _d1_old (delay 1), _stop (LKL_ARRIVE),
+-- _pill (LKL_PILL and LKL_ARRIVE, no old twin: see its header), _near and
+-- _near_d1 (the man 2-3.6 squares from our tank). The _old twins are
+-- expected to fail. _near, _near_d1 and _stop have no old twin since
+-- 2026-12-17: on the circle of 144 (#691) the old aim met their bars, so
+-- those twins failed only on the model check.
 --
 -- GATE: ticks=40000 bots=0 ai=yesfull gametype=open
 
@@ -540,7 +546,8 @@ function on_tick(g, tick)
       g.log(string.format("LKL rewind probe: %d kill-LGM shells split (man/scr); death agrees with man %d, scr %d",
         rw_split, rw_srv_ok, rw_scr_ok))
       -- (a verdict line is cut at VERDICT_MAX, so the words are short)
-      verdict(first_kills >= need_first and kills >= need_kills and model_bad == 0
+      verdict(first_kills >= need_first and kills >= need_kills
+              and (model_bad == 0 or not opt("LKL_MODEL_CHECK", true))
               and (not pill or pill_wasted == 0), string.format(
         "first %d/%d (need %d) kills %d (need %d) [%s] model>%dwu %d/%d worst %.0f%s",
         first_kills, trial, need_first, kills, need_kills, table.concat(results),

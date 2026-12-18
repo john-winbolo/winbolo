@@ -7,6 +7,9 @@
 -- GATE: ticks=40000 bots=0 ai=yesfull gametype=open include=tests/scenario/lgm_kill_lag.scenario.lua
 -- GATE: expect=fail the old aim misses a builder with keys 3 ticks late
 
+-- The model check is left out: with LGM_SHELL_MODEL_RULES off it fails
+-- every shell, so the verdict rests on the aim.
+LKL_MODEL_CHECK = false
 LKL_TOKENS = "cfg=LGM_AIM_KEYS_IN_FLIGHT=false;cfg=LGM_AIM_DELAY_EST=false;"
           .. "cfg=LGM_AIM_LAUNCH_POSE=false;cfg=LGM_AIM_TURN_RULE=false;"
           .. "cfg=LGM_AIM_SEARCH_MOVE=false;cfg=LGM_AIM_SIGHT_TAP=false;"

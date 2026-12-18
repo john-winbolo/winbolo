@@ -5,6 +5,9 @@
 -- GATE: expect=fail the old aim misses a builder with keys 1 tick late
 
 LKL_KEY_DELAY = 0
+-- The model check is left out: with LGM_SHELL_MODEL_RULES off it fails
+-- every shell, so the verdict rests on the aim.
+LKL_MODEL_CHECK = false
 LKL_TOKENS = "cfg=LGM_AIM_KEYS_IN_FLIGHT=false;cfg=LGM_AIM_DELAY_EST=false;"
           .. "cfg=LGM_AIM_LAUNCH_POSE=false;cfg=LGM_AIM_TURN_RULE=false;"
           .. "cfg=LGM_AIM_SEARCH_MOVE=false;cfg=LGM_AIM_SIGHT_TAP=false;"
