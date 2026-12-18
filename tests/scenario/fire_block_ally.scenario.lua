@@ -1,6 +1,8 @@
 -- Scenario script for maps/fire_block_ally.map (a copy of heat_pill_A.map).
 --
--- fire_block_A for an ally's builder. danger.fire_block also holds fire when
+-- The fire block for an ally's builder (fire_block_A, the same test for
+-- our own builder, was deleted Dec 17 2026: its bot no longer fires near
+-- the builder, so it had nothing to hold). danger.fire_block also holds fire when
 -- the shell would for sure kill a builder we know is an ally's: one we can
 -- see that is not hostile. This ally runs the idle brain, so it sends no
 -- lgmd advert. The bot has only what it sees of his builder: his motion over
