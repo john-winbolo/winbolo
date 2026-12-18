@@ -153,6 +153,15 @@ typedef struct ViewTrack {
   float   aim;   /* a tank's: where it aims, its heading plus its turret's
                     turn (Scene3dPlacement.turret) */
   float   pitch, roll;
+  /* A builder under his parachute's: where the lists had him last frame,
+     the speed he is taken to fly at, in squares a second along each axis,
+     where the lists had him `fromAge` seconds ago that the speed is
+     measured from, and the seconds since the lists last moved him. */
+  float   listed[2];
+  float   vel[2];
+  float   from[2];
+  float   fromAge;
+  float   since;
 } ViewTrack;
 
 /* How quickly a drawn thing closes on its place in the sim, per second (the
@@ -162,6 +171,22 @@ typedef struct ViewTrack {
 #define VIEW_TRACK_SHELL_RATE 55.0f
 #define VIEW_TRACK_TURN_RATE  16.0f
 #define VIEW_TRACK_CUT        1.5f
+
+/* A builder under his parachute flies straight at a steady speed, but the
+ * lists move him a game pixel (VIEW_PIXEL squares) at a time, a few ticks
+ * apart, so easing him to each would have him hop and stop. He is drawn
+ * flying on at the speed he is measured to fly at over the last
+ * VIEW_GLIDE_SPAN seconds, once he has been seen for VIEW_GLIDE_WARM, and
+ * drawn back gently towards where the lists have him (VIEW_GLIDE_PULL a
+ * second), never further from it than VIEW_GLIDE_SLACK. A move in the lists
+ * longer than VIEW_GLIDE_JUMP is not flying: the landing, a respawn or a
+ * seek. */
+#define VIEW_PIXEL            0.0625f
+#define VIEW_GLIDE_SPAN       1.2f
+#define VIEW_GLIDE_WARM       0.25f
+#define VIEW_GLIDE_PULL       2.5f
+#define VIEW_GLIDE_SLACK      0.09f
+#define VIEW_GLIDE_JUMP       0.25f
 
 typedef struct ViewModel {
   uint8_t            kind;
@@ -2784,6 +2809,77 @@ static ViewTrack *viewFindTrack(Scene3dView *v, const Scene3dPlacement *p) {
   return best;
 }
 
+/* A track with nothing yet known of how its thing moves, listed at
+ * `listed`. */
+static void viewGlideStart(ViewTrack *n, const float listed[2]) {
+  for (int c = 0; c < 2; c++) {
+    n->listed[c] = listed[c];
+    n->from[c] = listed[c];
+    n->vel[c] = 0.0f;
+  }
+  n->fromAge = 0.0f;
+  n->since = 0.0f;
+}
+
+/* Places p, a builder under his parachute that the lists have at `listed`
+ * and that was drawn last frame as track t, flying on from where t drew him
+ * at the speed he is measured to fly at, and keeps in n what the next frame
+ * goes on from. p's place has already been eased the usual way, which
+ * stands while he is too newly seen to be measured, has jumped, has stopped
+ * or the world stands still. */
+static void viewGlide(const ViewTrack *t, ViewTrack *n, Scene3dPlacement *p,
+                      const float listed[2], float dt, bool still) {
+  float step[2] = {listed[0] - t->listed[0], listed[1] - t->listed[1]};
+  if (still) {
+    *n = *t;
+    return;
+  }
+  if (step[0] * step[0] + step[1] * step[1] >
+      VIEW_GLIDE_JUMP * VIEW_GLIDE_JUMP) {
+    return;
+  }
+  n->since = (step[0] != 0.0f || step[1] != 0.0f) ? 0.0f : t->since + dt;
+  n->fromAge = t->fromAge + dt;
+  for (int c = 0; c < 2; c++) {
+    n->from[c] = t->from[c];
+  }
+  if (n->fromAge > VIEW_GLIDE_SPAN) {
+    /* The place measured from moves along at the speed he flies, so the
+       span stays VIEW_GLIDE_SPAN long. */
+    float keep = VIEW_GLIDE_SPAN / n->fromAge;
+    for (int c = 0; c < 2; c++) {
+      n->from[c] = listed[c] - (listed[c] - n->from[c]) * keep;
+    }
+    n->fromAge = VIEW_GLIDE_SPAN;
+  }
+  float fastest = 0.0f;
+  for (int c = 0; c < 2; c++) {
+    n->vel[c] = n->fromAge > 0.0f ? (listed[c] - n->from[c]) / n->fromAge
+                                  : 0.0f;
+    if (fabsf(n->vel[c]) > fastest) {
+      fastest = fabsf(n->vel[c]);
+    }
+  }
+  /* The lists have not moved him for well over the time a pixel takes at
+     his speed: he has stopped, and is measured again from here. */
+  if (fastest > 0.0f && n->since > 2.5f * VIEW_PIXEL / fastest + 0.05f) {
+    viewGlideStart(n, listed);
+    return;
+  }
+  if (n->fromAge < VIEW_GLIDE_WARM) {
+    return;
+  }
+  float pull = 1.0f - expf(-VIEW_GLIDE_PULL * dt);
+  for (int c = 0, i = 0; c < 2; c++, i += 2) {
+    float at = t->pos[i] + n->vel[c] * dt;
+    at += (listed[c] - at) * pull;
+    float off = at - listed[c];
+    if (off > VIEW_GLIDE_SLACK) at = listed[c] + VIEW_GLIDE_SLACK;
+    if (off < -VIEW_GLIDE_SLACK) at = listed[c] - VIEW_GLIDE_SLACK;
+    p->pos[i] = at;
+  }
+}
+
 /* The sim moves things once a tick, and a recording in sixteenths of a
  * square and of a turn; the picture is drawn more often than either. Each
  * moving thing is drawn part of the way from where it was drawn last frame
@@ -2809,11 +2905,17 @@ static void viewSmoothPlacements(Scene3dView *v, int total, float dt,
       continue;
     }
     ViewTrack *t = blend ? viewFindTrack(v, p) : NULL;
+    ViewTrack *n = &next[nextCount++];
+    float listed[2] = {p->pos[0], p->pos[2]};
+    viewGlideStart(n, listed);
     if (t != NULL) {
       float a = p->kind == SCENE3D_MODEL_SHELL ? shell : move;
       t->taken = true;
       for (int c = 0; c < 3; c++) {
         p->pos[c] = t->pos[c] + (p->pos[c] - t->pos[c]) * a;
+      }
+      if (p->kind == SCENE3D_MODEL_BUILDER_CHUTE) {
+        viewGlide(t, n, p, listed, dt, still);
       }
       float aim = p->heading + p->turret;
       float gap = p->heading - t->heading;
@@ -2837,7 +2939,6 @@ static void viewSmoothPlacements(Scene3dView *v, int total, float dt,
       p->pitch = t->pitch + (p->pitch - t->pitch) * turn;
       p->roll = t->roll + (p->roll - t->roll) * turn;
     }
-    ViewTrack *n = &next[nextCount++];
     n->kind = p->kind;
     n->playerNum = p->playerNum;
     n->taken = false;

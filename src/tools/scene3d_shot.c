@@ -1530,6 +1530,8 @@ typedef struct Options {
                              and firing, and a boat firing */
   const char *splash;     /* in place of the play: --splash's case, or NULL */
   bool        waterFire;  /* an explosion on the water drawn as on land too */
+  bool        smooth;     /* moving things eased between the lists, as the
+                             game's view draws them */
   bool        playBirds;  /* in place of the play: a tank firing twice into a
                              forest */
   const char *alive;      /* in place of the play: --alive's case, or NULL */
@@ -1870,7 +1872,11 @@ static int usage(void) {
           "       mine the map memory shows; past: walking to a wall\n"
           "       that is there all along), and --build land\n"
           "       the builder landing from his parachute (or the skin's\n"
-          "       craft) by the tank and walking back to it; --drive plays\n"
+          "       craft) by the tank and walking back to it (fly: a\n"
+          "       longer flight on a slant, listed by the game pixel and\n"
+          "       the game tick as the game lists him); --smooth eases\n"
+          "       moving things between the lists as the game's view\n"
+          "       does; --drive plays\n"
           "       an enemy tank setting off, turning, stopping and being\n"
           "       shot at instead; with --eye the camera stays put;\n"
           "       --wade plays a tank wading into a river and firing, and\n"
@@ -2094,6 +2100,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playWade = false;
   o->splash = NULL;
   o->waterFire = false;
+  o->smooth = false;
   o->playBirds = false;
   o->playSail = false;
   o->alive = NULL;
@@ -2354,6 +2361,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->dusk = true;
       continue;
     }
+    if (strcmp(arg, "--smooth") == 0) {
+      o->smooth = true;
+      continue;
+    }
     if (strcmp(arg, "--thicket") == 0) {
       o->playThicket = true;
       continue;
@@ -2587,7 +2598,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       if (strcmp(value, "wall") != 0 && strcmp(value, "half") != 0 &&
           strcmp(value, "pill") != 0 && strcmp(value, "repair") != 0 &&
           strcmp(value, "road") != 0 && strcmp(value, "trees") != 0 &&
-          strcmp(value, "land") != 0 && strcmp(value, "mine") != 0 &&
+          strcmp(value, "land") != 0 && strcmp(value, "fly") != 0 &&
+          strcmp(value, "mine") != 0 &&
           strcmp(value, "past") != 0) {
         return false;
       }
@@ -4729,10 +4741,17 @@ static bool hitsLists(float t, float step, float x, float z, ShotMap *map,
 #define LAND_Z     39.6f
 #define LAND_AT    1.2f
 #define LAND_SPEED (3.0f * 50.0f / 256.0f) /* squares a second */
-static void landLists(float t, screenTanks *tanks, struct screenLgmObj lgm[2],
-                      float self[3]) {
+/* --build fly: the same, but a flight of FLY_AT seconds on a slant, FLY_GO
+ * (x, z) the way he flies, with him listed as the game lists him: where he
+ * was at the last game tick, rounded down to a game pixel. */
+#define FLY_AT     4.0f
+static const float FLY_GO[2] = {0.906f, 0.423f}; /* 25 degrees south of
+                                                     east */
+static void landLists(float t, bool fly, screenTanks *tanks,
+                      struct screenLgmObj lgm[2], float self[3]) {
   const float walkTo[2] = {41.5f, 41.2f};
   const float go = 0.7071f;
+  const float landAt = fly ? FLY_AT : LAND_AT;
   memset(tanks, 0, sizeof *tanks);
   memset(lgm, 0, 2 * sizeof lgm[0]);
   self[0] = walkTo[0];
@@ -4744,8 +4763,18 @@ static void landLists(float t, screenTanks *tanks, struct screenLgmObj lgm[2],
   tanks->pos[0].frame = TANK_SELF_2;
   tanks->pos[0].playerNum = 0;
   tanks->numTanksScreen = 1;
-  if (t < LAND_AT) {
-    float back = (LAND_AT - t) * LAND_SPEED * go;
+  if (fly && t < landAt) {
+    float tick = floorf(t * 50.0f) / 50.0f;
+    float back = (landAt - tick) * LAND_SPEED;
+    float x = (LAND_X - back * FLY_GO[0] - 0.5f) * 16.0f;
+    float z = (LAND_Z - back * FLY_GO[1] - 0.5f) * 16.0f;
+    playPlace(&lgm[0].mx, &lgm[0].my, &lgm[0].wx, &lgm[0].wy,
+              floorf(x) / 16.0f, floorf(z) / 16.0f);
+    lgm[0].frame = LGM3;
+    return;
+  }
+  if (t < landAt) {
+    float back = (landAt - t) * LAND_SPEED * go;
     playPlace(&lgm[0].mx, &lgm[0].my, &lgm[0].wx, &lgm[0].wy,
               LAND_X - back - 0.5f, LAND_Z - back - 0.5f);
     lgm[0].frame = LGM3;
@@ -4755,8 +4784,8 @@ static void landLists(float t, screenTanks *tanks, struct screenLgmObj lgm[2],
     /* Then on foot, after a moment's stand, back to the tank. */
     float dx = walkTo[0] - LAND_X, dz = walkTo[1] - LAND_Z;
     float d = sqrtf(dx * dx + dz * dz);
-    float walked = t < LAND_AT + 0.3f ? 0.0f
-                                      : (t - LAND_AT - 0.3f) * BUILD_WALK;
+    float walked = t < landAt + 0.3f ? 0.0f
+                                     : (t - landAt - 0.3f) * BUILD_WALK;
     if (walked >= d - 0.2f) return; /* in the tank: off the list */
     playPlace(&lgm[0].mx, &lgm[0].my, &lgm[0].wx, &lgm[0].wy,
               LAND_X + dx / d * walked - 1.0f / 32.0f,
@@ -4774,8 +4803,8 @@ static void landLists(float t, screenTanks *tanks, struct screenLgmObj lgm[2],
 static bool buildLists(float t, float step, const char *what, ShotMap *map,
                        screenTanks *tanks, struct screenLgmObj lgm[2],
                        float self[3]) {
-  if (strcmp(what, "land") == 0) {
-    landLists(t, tanks, lgm, self);
+  if (strcmp(what, "land") == 0 || strcmp(what, "fly") == 0) {
+    landLists(t, strcmp(what, "fly") == 0, tanks, lgm, self);
     return false;
   }
   const float there = (float)BUILD_SQUARE_Y + 0.5f;
@@ -5792,7 +5821,7 @@ static bool shotViewOpen(ShotView *sv, SDL_GPUDevice *device, const Options *o,
      where they say. */
   scene3dViewSetSteady(v, true);
   if (o->groundThreads > 0) scene3dViewSetBuildThreads(v, o->groundThreads);
-  scene3dViewSetSmoothMotion(v, false);
+  scene3dViewSetSmoothMotion(v, o->smooth);
   scene3dViewSetShake(v, false);
   mapViewInit();
   scene3dViewSetTileSheet(v, sheet, sheetW, sheetH, mapViewPosX, mapViewPosY,

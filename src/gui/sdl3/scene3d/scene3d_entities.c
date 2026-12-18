@@ -67,6 +67,7 @@
 #include "scene3d_palette.h"
 #include "scene3d_swell.h"
 
+#define PI_F     3.14159265359f
 #define TWO_PI_F 6.28318530718f
 
 /* World units to a map square, and to a game pixel. */
@@ -555,6 +556,15 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_LANDER_RISE   1.1f  /* squares it rises in that time */
 #define FX_HOVER_BOB     0.03f /* how far a craft bobs up and down in
                                   flight */
+#define FX_CHUTE_SIGHT   0.25f /* squares a builder under his parachute
+                                  flies before the way he is flying is
+                                  taken from it: the lists round him to a
+                                  game pixel, a sixteenth of a square */
+#define FX_CHUTE_LINE    0.75f /* and the furthest back along his flight it
+                                  is measured from, so that it follows a
+                                  flight that bends */
+#define FX_CHUTE_TURN    3.0f  /* how quickly he turns to face it, per
+                                  second */
 #define FX_RIPPLE_LIFE   1.8f
 #define FX_RIPPLE_FROM   0.18f /* how big a ring starts, of how big it ends */
 #define FX_SHAKE_REACH   7.0f  /* an explosion further off shakes nothing */
@@ -1415,6 +1425,10 @@ struct Scene3dEntityState {
     float landedAt;  /* the clock when he was seen to land, 0 for none or
                         once his parachute has come down */
     float landHeading; /* the way he faced as he came in */
+    float flyX, flyZ; /* under his parachute: a place he flew over, at most
+                         FX_CHUTE_LINE behind him, that the way he is flying
+                         is measured from */
+    bool  flyAimed;   /* and he has been turned to face it */
     uint8_t tileX, tileY, tile;
     bool  tileMine;  /* and whether the map memory showed a mine there */
   } builder[FX_BUILDERS];
@@ -7664,6 +7678,54 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
 
 /* ---- builders ---- */
 
+/* Which way builder `slot`, under his parachute at p, faces. The game flies
+ * him straight at where he is going, but the lists round him to a game
+ * pixel, so a step from one pixel to the next goes along a side of a square
+ * or a diagonal whatever way he is flying. The way he flies is taken instead
+ * from a place he flew over, from FX_CHUTE_SIGHT to FX_CHUTE_LINE behind
+ * him, and he turns to it gently. `fresh` is a builder just seen, who is
+ * turned straight to it the first time. */
+static void fxBuilderFlying(Scene3dEntityState *es, int slot,
+                            const Scene3dPlacement *p, float dt, bool fresh) {
+  float dx, dz, far;
+  if (!es->builder[slot].chute) {
+    es->builder[slot].flyX = p->pos[0];
+    es->builder[slot].flyZ = p->pos[2];
+    es->builder[slot].flyAimed = !fresh;
+  }
+  es->builder[slot].x = p->pos[0];
+  es->builder[slot].z = p->pos[2];
+  es->builder[slot].still = 0.0f;
+  dx = p->pos[0] - es->builder[slot].flyX;
+  dz = p->pos[2] - es->builder[slot].flyZ;
+  far = sqrtf(dx * dx + dz * dz);
+  if (far < FX_CHUTE_SIGHT) return;
+  {
+    float want = atan2f(dx, -dz);
+    if (!es->builder[slot].flyAimed) {
+      es->builder[slot].heading = want;
+      es->builder[slot].flyAimed = true;
+    } else {
+      float gap = want - es->builder[slot].heading;
+      while (gap > PI_F) gap -= TWO_PI_F;
+      while (gap < -PI_F) gap += TWO_PI_F;
+      es->builder[slot].heading += gap * (1.0f - expf(-FX_CHUTE_TURN * dt));
+      while (es->builder[slot].heading > PI_F) {
+        es->builder[slot].heading -= TWO_PI_F;
+      }
+      while (es->builder[slot].heading < -PI_F) {
+        es->builder[slot].heading += TWO_PI_F;
+      }
+    }
+  }
+  if (far > FX_CHUTE_LINE) {
+    /* Drawn along behind him, so the way he flies follows a flight that
+       bends. */
+    es->builder[slot].flyX = p->pos[0] - dx * FX_CHUTE_LINE / far;
+    es->builder[slot].flyZ = p->pos[2] - dz * FX_CHUTE_LINE / far;
+  }
+}
+
 /* Which way a builder faces, which pose it is in and how its parachute
  * swings, from how it has moved since the last build. The lists give a
  * builder no name, so each is taken to be the nearest one remembered.
@@ -7673,6 +7735,7 @@ static int fxBuilder(Scene3dEntityState *es, Scene3dPlacement *p, float dt) {
   int i, best = -1, spare = -1;
   float bestD = 2.0f * 2.0f;
   bool chute = p->kind == SCENE3D_MODEL_BUILDER_CHUTE;
+  bool fresh = false;
   float dx, dz, moved;
 
   for (i = 0; i < FX_BUILDERS; i++) {
@@ -7693,6 +7756,7 @@ static int fxBuilder(Scene3dEntityState *es, Scene3dPlacement *p, float dt) {
   if (best < 0) {
     if (spare < 0) return -1;
     best = spare;
+    fresh = true;
     memset(&es->builder[best], 0, sizeof(es->builder[best]));
     es->builder[best].used = true;
     es->builder[best].x = p->pos[0];
@@ -7702,7 +7766,16 @@ static int fxBuilder(Scene3dEntityState *es, Scene3dPlacement *p, float dt) {
   dx = p->pos[0] - es->builder[best].x;
   dz = p->pos[2] - es->builder[best].z;
   moved = sqrtf(dx * dx + dz * dz);
-  if (moved > 0.004f) {
+  if (chute) {
+    fxBuilderFlying(es, best, p, dt, fresh);
+  } else if (es->builder[best].chute) {
+    /* Just landed: the step from where the lists had him under his
+       parachute to where they have him on foot is not a way he walked, so
+       he goes on facing the way he flew in. */
+    es->builder[best].x = p->pos[0];
+    es->builder[best].z = p->pos[2];
+    es->builder[best].still = 0.0f;
+  } else if (moved > 0.004f) {
     /* The list rounds to a game pixel, so the way it faces is taken from a
        step at least that long. */
     if (moved > 0.03f) {
