@@ -37,6 +37,14 @@
  *       just built (the engine blesses his job square; the brain run has
  *       no record of it and blesses the speed-0 square under him,
  *       GoalHunter C.BUILDER_SIM_STUCK_BLESS); off, he stays on the wall
+ *   run_wsim_dodge_pick_clean  - the whole pick (brainWorldSimDodgePick):
+ *       a shell will hit the tank rolling north and its blast kills the
+ *       builder beside it. The plan (no path: brake) dies; accelerating
+ *       (straight) takes the tank off the shell's line and is picked, rule
+ *       clean. The
+ *       engine then runs both: the plan's input kills him, the picked one
+ *       does not (GoalHunter C.BUILDER_OUT_DODGE; the knob off is the Lua
+ *       test test_builder_out_dodge.lua: no dodge run, no held keys)
  *   run_wsim_dodge_choose      - the pick from runs made (no engine): with
  *       no clean input, plan_fallback keeps the plan unless an input dies
  *       strictly later (GoalHunter C.BUILDER_OUT_DODGE_PLAN_FALLBACK)
@@ -152,7 +160,16 @@ typedef struct {
   int man_wall;          /* a building under the builder, his job square
                           * (blessed in the engine); his track is compared */
   int stuck_bless;       /* WSimDodgeIn.stuck_bless */
+  int plan;              /* the run is the plan (no path: it brakes) */
+  int pick;              /* run brainWorldSimDodgePick first: the plan
+                          * dies and the clean pick is this candidate
+                          * (1 straight, 2 left, 3 right, 4 brake) */
 } WdCase;
+
+/* GoalHunter's candidates (danger.lua BOD_CAND_KEYS), the plan first. */
+static const WSimDodgeCand WD_CANDS[5] = {
+  { 1, 0, 0 }, { 0, 0, 1 }, { 0, -1, 1 }, { 0, 1, 1 }, { 0, 0, -1 }
+};
 
 static BYTE wd_map[256 * 256];
 
@@ -316,7 +333,7 @@ static int wd_case(const WdCase *k, int set) {
     p->wait = (int16_t) (k->pill_speed - k->pill_reload);
     p->id = 0;
   }
-  cand.plan = 0;
+  cand.plan = k->plan;
   cand.turn = 0;
   cand.accel = k->accel;
 
@@ -325,6 +342,19 @@ static int wd_case(const WdCase *k, int set) {
   ws = brainWorldSimCreate();
   UT_ASSERT_MSG(ws != NULL, "brainWorldSimCreate returned NULL");
   brainWorldSimSetMap(ws, wd_map);
+  if (k->pick) {
+    WSimDodgeOut outs[5];
+    int n_run = 0, rule = -1, pick;
+    in->plan_fallback = 1;
+    pick = brainWorldSimDodgePick(ws, in, WD_CANDS, 5, outs, &n_run, &rule, NULL, NULL);
+    UT_ASSERT_MSG(n_run == 5 && outs[0].dead,
+                  "%s/%s: the plan must kill him (runs %d, plan dead %d)", k->name, sn, n_run, outs[0].dead);
+    UT_ASSERT_MSG(rule == WSIM_DODGE_RULE_CLEAN && pick == k->pick,
+                  "%s/%s: pick %d rule %d, want pick %d rule clean (plan +%d straight %d left %d right %d brake %d)",
+                  k->name, sn, pick, rule, k->pick, outs[0].tick, outs[1].dead ? outs[1].tick : 0,
+                  outs[2].dead ? outs[2].tick : 0, outs[3].dead ? outs[3].tick : 0,
+                  outs[4].dead ? outs[4].tick : 0);
+  }
   UT_ASSERT_MSG(brainWorldSimDodge(ws, in, &cand, &out) == 1, "%s/%s: the run did not run", k->name, sn);
   n = brainWorldSimDodgeTrack(ws, out.ticks, cx, cy);
   brainWorldSimDodgeManTrack(ws, out.ticks, bmx, bmy);
@@ -582,6 +612,42 @@ int run_wsim_dodge_expiry(void) {
   k.man_dx = 0;
   k.man_dy = 768;
   k.want_dead = -1;
+  return wd_all_sets(&k);
+}
+
+int run_wsim_dodge_pick_clean(void) {
+  WdCase k;
+  memset(&k, 0, sizeof(k));
+  /* A shell from 1000 west flies along the row of the tank's centre; the
+   * tank rolls north at speed 6. The builder stands at his stand on the
+   * tank's square, south-west of its centre, near where the shell blows
+   * up on it. (From 1400 west the slow mod_b tank cannot get clear and
+   * the shell runs out beside him.) */
+  k.name = "pick_clean";
+  k.dir = TANK_NORTH;
+  k.speed = 6;           /* already rolling north */
+  k.n_shots = 1;
+  k.shots[0].dx = -1000;
+  k.shots[0].dy = 0;
+  k.shots[0].angle = TANK_EAST;
+  k.shots[0].len = 7.0f;
+  k.man_dx = -100;
+  k.man_dy = 100;
+  k.pick = 1;
+  /* The picked input: accelerate north the whole run. He lives. */
+  k.tb = TACCEL;
+  k.accel = 1;
+  k.want_dead = 0;
+  if (wd_all_sets(&k) != 0) return 1;
+  /* The plan: no path, so it brakes. The shell hits the tank and the
+   * blast kills him. */
+  k.name = "pick_clean_plan";
+  k.pick = 0;
+  k.plan = 1;
+  k.tb = TDECEL;
+  k.accel = -1;
+  k.want_dead = 1;
+  k.want_hits = 1;
   return wd_all_sets(&k);
 }
 

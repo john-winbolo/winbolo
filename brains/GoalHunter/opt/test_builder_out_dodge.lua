@@ -217,9 +217,14 @@ do
   home.man_status = C.LGM_INTANK
   keys = danger.bo_dodge_keys(st, home, KEY_FASTER, 0, 530)
   check("home: keys dropped", keys == KEY_FASTER and st._bo_keys == nil)
-  -- The knob off: the old re-sim (no dodge line).
+  -- The knob off: the old re-sim (no dodge line). The same scene as the
+  -- knob on would dodge (the plan kills him, straight is clean): no input
+  -- is run or held.
   C.BUILDER_OUT_DODGE = false
   st._bo_plan, st._bo_keys = nil, nil
+  for k in pairs(R) do R[k] = nil end
+  R.plan, R.straight = { t = 40 }, {}
+  for i = #CALLS, 1, -1 do CALLS[i] = nil end
   LOG = {}
   danger.builder_move_veto(st, W, info_out(), goal, 700, nil)
   danger.builder_move_veto(st, W, info_out(), goal, 705, nil)
@@ -228,6 +233,10 @@ do
   if HAS_PRINT2 then
     check("knob off: run at +50, no dodge line", count("^BUILDER_RESIM") == 1 and count("^BUILDER_OUT_DODGE") == 0)
   end
+  check("knob off: no input run", #CALLS == 0, table.concat(CALLS, ","))
+  check("knob off: no keys held", st._bo_keys == nil)
+  keys = danger.bo_dodge_keys(st, info_out(), KEY_TURNLEFT, 0, 751)
+  check("knob off: normal driving", keys == KEY_TURNLEFT, keys)
   C.BUILDER_OUT_DODGE = true
 end
 
