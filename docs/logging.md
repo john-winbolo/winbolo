@@ -260,9 +260,10 @@ before including `wb_log.h`.
 | The game's Bot Host child (no sandbox)   | `winbolo-bothost-child.log` |
 | LogViewer                                | `logviewer.log`             |
 
-The Bot Host child in its sandbox opens no file of its own; its stderr
-is the game's `bothost-child.log` (see `WINBOLO_BOTHOST_CHILD_LOG` in
-`docs/BOT_HOSTS.md`).
+A Bot Host child in its sandbox opens no file of its own. Its stderr is
+a file its parent chooses: `bothost-child.log` for the game's child and
+`bothost-ds-child.log` for the server's child (see
+`WINBOLO_BOTHOST_CHILD_LOG` in `docs/BOT_HOSTS.md`).
 
 Pref-path location:
 - Linux: `~/.local/share/WinBolo/<App>/`
@@ -315,7 +316,9 @@ These call `wb_log_console(category, priority, fmt, ...)`, which:
   a file is open and `WINBOLO_LOG` lets that category and priority
   through;
 - does not go through SDL's output, so the line is on the console once
-  even with `WINBOLO_LOG` set.
+  even with `WINBOLO_LOG` set. For the same reason the line is not in
+  the Windows debugger output, where SDL sends `WB_LOG_*` lines; read
+  it on stderr or in the log file.
 
 `WB_CONSOLE_*` are not removed by `WB_LOG_LEVEL`; the arguments are
 always evaluated. `wb_log_set_console(false)` stops the stderr half for
