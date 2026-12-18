@@ -35,7 +35,7 @@
 --
 -- PASS: a ring wall built (on a pad neighbour), the tank parked on the pad with a
 -- wall up for 10 s or more, 3 or more repairs, every repair made with 1 hit left on the wall (C.BSV2_REPAIR_AT_HITS 4),
--- one job per builder trip (no road on a ring square, no trip with two
+-- one job per builder trip (no road on a ring square while the pill stands, no trip with two
 -- jobs, at most 1 trip with no job), 2 or more harvest trips with the wall up (in the repair gaps),
 -- no wall lost to rubble while the tank had trees, the builder never died, the tank
 -- never died before its armour was full, and the armour reached full (40).
@@ -115,7 +115,10 @@ function on_built(g, p, action, x, y, scripted)
   end
   if action == "building" and not ring_key(x, y) and not A.off_ring_at then A.off_ring_at = g.tick() end
   if A.trip then A.trip.acts = A.trip.acts + 1; A.trip.what = (A.trip.what or "") .. action .. " " end
-  if k and action == "road" then A.ring_roads = A.ring_roads + 1 end
+  -- a ring road counts only while the shield pill stands: once it is shot dead or
+  -- carried off there is no shield, and a road on the wall's rubble is a drive
+  -- (slow-build), not a shield trip
+  if k and action == "road" and not A.pill_gone then A.ring_roads = A.ring_roads + 1 end
   if action == "trees" and near then
     A.harvests = A.harvests + 1
   elseif k and WANT == "skip" and A.tank_dead > 0 then
@@ -157,6 +160,14 @@ function on_tank_killed(g, victim, killer, cause, scripted)
     g.log(string.format("BSV2_TANK_DIED t=%d cause=%s", g.tick(), tostring(cause)))
   end
 end
+
+local function pill_gone(g, n, how)
+  if n ~= A.pill_n or A.pill_gone then return end
+  A.pill_gone = g.tick()
+  g.log(string.format("BSV2_ARENA pill_gone t=%d %s", A.pill_gone, how))
+end
+function on_pill_killed(g, n, by, scripted) pill_gone(g, n, "killed") end
+function on_pill_picked_up(g, n, p, scripted) pill_gone(g, n, "picked_up") end
 
 function on_tank_hit(victim, attacker, cause, amount, pill, scripted)
   if victim ~= p0 or pill == nil then return end

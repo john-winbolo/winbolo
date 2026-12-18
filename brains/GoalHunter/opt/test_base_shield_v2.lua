@@ -22,6 +22,9 @@
 --  13. park kept through dispatch (item 3); cover forest protected from
 --      every harvest path (item 4); T_BOAT (item 6).
 --  14. steering parks on the v2 point with CLOSE_PARK off.
+--  15. C.BSV2_PLAN_APPROACH_COVER: tank east -> wall (102,132), north ->
+--      (101,131), knob off / side unknown -> today's pick; side kept on the
+--      pad; cache keyed by side; a standing wall still reused.
 -- The shell walk is the Lua port of the engine walk from
 -- test_base_shield_close_pill.lua.
 --
@@ -591,6 +594,66 @@ do
   inf.tankx, inf.tanky = TX * 256 + 128, TY * 256 + 128
   x = S.refuel_park_target(st, w, inf, goal)
   check("both knobs off: no v2 park override", x ~= P.wx or y ~= P.wy, x)
+end
+
+print("15. C.BSV2_PLAN_APPROACH_COVER: the wall also covers the drive in")
+-- bsv2_shield_a_corner: pad (102,131), pill (101,132). Wall (102,132) (east
+-- of the pill) is on the shell lines to the drive in from the east along
+-- y=131; wall (101,131) (north of the pill) on those from the north.
+reset()
+do
+  local function plan_from(tx, ty, st0)
+    local st, w = mk({ { 101, 132 } })
+    if st0 then st = st0 end
+    if tx then
+      st._last_info = { tankx = tx * 256 + 128, tanky = ty * 256 + 128 }
+    else
+      st._last_info = nil
+    end
+    local walls, pk = V2.plan(st, w, { mx = 101, my = 132 }, TX, TY)
+    return walls and walls[1] and sq(walls[1]) or "nil", pk, st
+  end
+  check("knob default true", C.BSV2_PLAN_APPROACH_COVER == true)
+  check("PRESETS.keel false", C.PRESETS.keel.BSV2_PLAN_APPROACH_COVER == false)
+  check("PRESETS.mast false", C.PRESETS.mast.BSV2_PLAN_APPROACH_COVER == false)
+  local found = false
+  for _, n in ipairs(require("pool_render").C_NAMES) do if n == "BSV2_PLAN_APPROACH_COVER" then found = true end end
+  check("in C_NAMES", found)
+  local off_pick = (function()
+    C.BSV2_PLAN_APPROACH_COVER = false
+    local w1 = plan_from(112, 134)
+    C.BSV2_PLAN_APPROACH_COVER = true
+    return w1
+  end)()
+  check("knob off: today's pick (101,131)", off_pick == "(101,131)", off_pick)
+  local we, pke = plan_from(112, 134)
+  check("tank east (112,134): wall (102,132)", we == "(102,132)", we)
+  check("tank east: approach squares covered > 0", pke and (pke.appr or 0) > 0, pke and pke.appr)
+  local wn, pkn = plan_from(102, 121)
+  check("tank north (102,121): wall (101,131)", wn == "(101,131)", wn)
+  check("tank north: approach squares covered > 0", pkn and (pkn.appr or 0) > 0, pkn and pkn.appr)
+  -- on the pad: the side it came from is kept (no flip on arrival)
+  local _, _, st2 = plan_from(112, 134)
+  local wpad = plan_from(102, 131, st2)
+  check("on the pad after coming from the east: still (102,132)", wpad == "(102,132)", wpad)
+  -- the goal pick's short copy of info (goals.lua: tmx, tmy only)
+  local stc = mk({ { 101, 132 } })
+  stc._last_info = { tmx = 112, tmy = 134 }
+  local wc = V2.plan(stc, select(2, mk({ { 101, 132 } })), { mx = 101, my = 132 }, TX, TY)
+  check("goal-pick info copy (tmx,tmy), tank east: wall (102,132)", wc and wc[1] and sq(wc[1]) == "(102,132)", wc and wc[1] and sq(wc[1]))
+  local wnone = plan_from(nil)
+  check("no tank info: today's pick (101,131)", wnone == "(101,131)", wnone)
+  local wfresh = plan_from(102, 131)
+  check("on the pad, side unknown: today's pick (101,131)", wfresh == "(101,131)", wfresh)
+  -- the cache: one pad, two sides, two plans
+  local _, _, st3 = plan_from(112, 134)
+  local w3 = plan_from(102, 121, st3)
+  check("cache: side change re-plans (east then north)", w3 == "(101,131)", w3)
+  -- a standing wall is still reused (no new wall), whatever the side
+  TER[131 * 256 + 101] = C.T_BUILDING
+  local ws = plan_from(112, 134)
+  check("standing wall (101,131), tank east: no new wall", ws == "nil", ws)
+  TER[131 * 256 + 101] = nil
 end
 
 print(string.format("%d passed, %d failed", pass, fail))

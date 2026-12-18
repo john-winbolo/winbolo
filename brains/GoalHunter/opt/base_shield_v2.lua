@@ -238,7 +238,9 @@ end
 --      point never has full margin: knockback there leaves the pad. No such
 --      point: the point with the most covered neighbours (pk.margin < 8),
 --      the park point itself covered.
---   D. Tie-breaks in order: full margin; no new wall (out of range first,
+--   D. Tie-breaks in order: full margin; (C.BSV2_PLAN_APPROACH_COVER) no
+--      new wall, then the wall covering the most squares of the tank's
+--      approach; no new wall (out of range first,
 --      then a standing wall or half wall reused); no forest wall (weak
 --      cover: harvest, then build); the wall not on another hostile pill's
 --      ray; shortest builder walk (gt); the point nearest the grid centre;
@@ -282,6 +284,11 @@ function M.plan(state, world, pill, bmx, bmy, others)
     end
     sig[#sig + 1] = "#" .. table.concat(rs)
   end
+  -- C.BSV2_PLAN_APPROACH_COVER: the plan depends on the tank's side of the pad
+  if C.BSV2_PLAN_APPROACH_COVER then
+    local ux, uy = M.approach_dir(state, bmx, bmy)
+    sig[#sig + 1] = "^" .. tostring(ux) .. "," .. tostring(uy)
+  end
   local skey = table.concat(sig)
   local key = ((pill.my * 256 + pill.mx) * 256 + bmy) * 256 + bmx
   local pc = state._bsv2_plans
@@ -301,6 +308,62 @@ local function ring(bmx, bmy, sk)
   return math.max(abs(mx - bmx), abs(my - bmy)) == 1
 end
 M.ring = ring
+
+-- C.BSV2_PLAN_APPROACH_COVER: the tank's side of pad (bmx,bmy), as a unit
+-- step (ux,uy) in -1..1 (its octant: each axis rounded from the offset over
+-- the larger axis). On the pad or its ring: the side kept from the last
+-- call for this pad, else nil. No tank (state._last_info): nil.
+-- state._last_info is the think's info (tankx, tanky in world units) or,
+-- after the goal pick, its short copy (goals.lua: tmx, tmy squares).
+function M.approach_dir(state, bmx, bmy)
+  local li = state and state._last_info
+  if not li then return nil end
+  local tmx, tmy = li.tmx, li.tmy
+  if not (tmx and tmy) and li.tankx and li.tanky then
+    tmx, tmy = floor(li.tankx / 256), floor(li.tanky / 256)
+  end
+  if not (tmx and tmy) then return nil end
+  local dx = tmx - bmx
+  local dy = tmy - bmy
+  local m = math.max(abs(dx), abs(dy))
+  local A = state._bsv2_appr
+  local pkey = bmy * 256 + bmx
+  if m <= 1 then
+    if A and A.key == pkey then return A.ux, A.uy end
+    return nil
+  end
+  local ux, uy = floor(dx / m + 0.5), floor(dy / m + 0.5)
+  state._bsv2_appr = { key = pkey, ux = ux, uy = uy }
+  return ux, uy
+end
+
+-- The approach squares (straight in from side (ux,uy)) in the pill's range,
+-- each with the set of squares its shell line from the pill centre
+-- crosses (pill and target squares left out). A list of { sk, set }.
+local function approach_lines(pill, bmx, bmy, ux, uy)
+  local out = {}
+  local R = C.PILL_FIRE_RANGE
+  local pcx, pcy = pill.mx + 0.5, pill.my + 0.5
+  for d = 1, 2 * R do
+    local sx, sy = bmx + ux * d, bmy + uy * d
+    local ex, ey = sx + 0.5 - pcx, sy + 0.5 - pcy
+    if ex * ex + ey * ey <= R * R and not (sx == pill.mx and sy == pill.my) then
+      local len = sqrt(ex * ex + ey * ey)
+      local n = math.max(1, math.ceil(len * 16))
+      local set = {}
+      for s = 1, n - 1 do
+        local f = s / n
+        local qx, qy = floor(pcx + ex * f), floor(pcy + ey * f)
+        if not (qx == pill.mx and qy == pill.my) and not (qx == sx and qy == sy) then
+          set[qy * 256 + qx] = true
+        end
+      end
+      out[#out + 1] = { sk = sy * 256 + sx, set = set }
+    end
+  end
+  return out
+end
+M._approach_lines = approach_lines
 function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
   local cls = {}
   local function class_of(k)
@@ -417,6 +480,25 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
       end
     end
   end
+  -- C.BSV2_PLAN_APPROACH_COVER: rank 3, minus the approach squares a new
+  -- wall covers (more first); a point that needs no new wall ranks ahead
+  -- of every new wall (-huge), as the old "new wall" rank put it. Knob off
+  -- or no side known: 0 for all, the old pick.
+  local appr = {}
+  if C.BSV2_PLAN_APPROACH_COVER then
+    local ux, uy = M.approach_dir(state, bmx, bmy)
+    if ux then
+      local lines = approach_lines(pill, bmx, bmy, ux, uy)
+      for _, w in ipairs(cands) do
+        local n = 0
+        for _, L in ipairs(lines) do
+          if L.sk ~= w and L.set[w] then n = n + 1 end
+        end
+        appr[w] = n
+      end
+    end
+  end
+  local NOWALL_APPR = C.BSV2_PLAN_APPROACH_COVER and -math.huge or 0
   for j = 0, 4 do
     for i = 0, 4 do
       local k = j * 5 + i + 1
@@ -425,7 +507,7 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
         local m, nb = margin(i, j, nil)
         local need = stand[k] and 1 or 0
         if not free[k] then need = 1 end
-        local t = { m == 8 and 0 or 1, 8 - m, 0, need, 0, 0, 0, cen, k }
+        local t = { m == 8 and 0 or 1, 8 - m, NOWALL_APPR, 0, need, 0, 0, 0, cen, k }
         if better(t, bt) then best, bt = { i = i, j = j, w = nil, m = m, nb = nb }, t end
       end
       for _, w in ipairs(cands) do
@@ -434,7 +516,7 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
           local wk = walk_c[w]
           if not wk then wk = M.walk_gt(tcx, tcy, w % 256, floor(w / 256)); walk_c[w] = wk end
           local cw = class_of(w)
-          local t = { m == 8 and 0 or 1, 8 - m, 1, 0, (cw == "forest" or cw == "river") and 1 or 0,
+          local t = { m == 8 and 0 or 1, 8 - m, -(appr[w] or 0), 1, 0, (cw == "forest" or cw == "river") and 1 or 0,
                       other_sq[w] and 1 or 0, wk, cen, k }
           if better(t, bt) then best, bt = { i = i, j = j, w = w, m = m, nb = nb }, t end
         end
@@ -501,6 +583,7 @@ function M.plan_raw(state, world, pill, bmx, bmy, others, rays)
     pk.forest = class_of(best.w) == "forest" or nil
     pk.river = class_of(best.w) == "river" or nil
     pk.walk = walk_c[best.w]
+    pk.appr = appr[best.w]   -- C.BSV2_PLAN_APPROACH_COVER: approach squares covered
   end
   return walls, pk
 end

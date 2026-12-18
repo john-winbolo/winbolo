@@ -46,7 +46,8 @@ local p0 = 0
 local PAD = { 102, 131 }
 local PILL = { 101, 132 }
 local FORESTS = { { 104, 133 }, { 105, 133 }, { 106, 133 }, { 104, 134 }, { 105, 134 }, { 106, 134 }, { 104, 135 }, { 105, 135 } }
-local WALL = { 101, 131 }          -- the plan's wall square from the unit test, or nil
+local WALL = { 102, 132 }          -- the plan's wall square from the unit test, or nil
+                                   -- (C.BSV2_PLAN_APPROACH_COVER: the tank comes from the east)
 local TREES = 2
 local SPAWN = { 112, 134 }
 local ARMOUR0, SHELLS0 = 15, 2
@@ -111,7 +112,10 @@ function on_built(g, p, action, x, y, scripted)
   end
   if action == "building" and not ring_key(x, y) and not A.off_ring_at then A.off_ring_at = g.tick() end
   if A.trip then A.trip.acts = A.trip.acts + 1; A.trip.what = (A.trip.what or "") .. action .. " " end
-  if k and action == "road" then A.ring_roads = A.ring_roads + 1 end
+  -- a ring road counts only while the shield pill stands: once it is shot dead or
+  -- carried off there is no shield, and a road on the wall's rubble is a drive
+  -- (slow-build), not a shield trip
+  if k and action == "road" and not A.pill_gone then A.ring_roads = A.ring_roads + 1 end
   if action == "trees" and near then
     A.harvests = A.harvests + 1
   elseif k and WANT == "skip" and A.tank_dead > 0 then
@@ -153,6 +157,14 @@ function on_tank_killed(g, victim, killer, cause, scripted)
     g.log(string.format("BSV2_TANK_DIED t=%d cause=%s", g.tick(), tostring(cause)))
   end
 end
+
+local function pill_gone(g, n, how)
+  if n ~= A.pill_n or A.pill_gone then return end
+  A.pill_gone = g.tick()
+  g.log(string.format("BSV2_ARENA pill_gone t=%d %s", A.pill_gone, how))
+end
+function on_pill_killed(g, n, by, scripted) pill_gone(g, n, "killed") end
+function on_pill_picked_up(g, n, p, scripted) pill_gone(g, n, "picked_up") end
 
 function on_tank_hit(victim, attacker, cause, amount, pill, scripted)
   if victim ~= p0 or pill == nil then return end
