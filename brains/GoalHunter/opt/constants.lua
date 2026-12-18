@@ -4203,6 +4203,24 @@ M.REFUEL_FULL_COST_MULT    = 8.0   -- pool-1 cost multiplier ceiling when tank i
 -- deficit_ratio = max((ARMOUR_LOW - armour)/ARMOUR_LOW, (SHELLS_LOW - shells)/SHELLS_LOW)
 M.REFUEL_BASE_COST         = 45    -- flat floor so refuel-at-own-base isn't ~0
 M.REFUEL_DEFICIT_BONUS     = 25    -- max discount when fully depleted
+-- REFUEL_COMPETE_FLOOR (Andrew 2026-12-18, hvm20 r01_g29_oil p0 at brain
+-- t=3350): at armour 5 the critical urgency (x0.10) and the deficit bonus
+-- (-18.4) both cut the same refuel cost, so refuel competed at -11.0 and beat
+-- a free 2-pill capture next to the tank (cost 8). The competing refuel cost
+-- now never drops below REFUEL_COMPETE_FLOOR_COST. Applied after the deficit
+-- bonus and the top-off mult, before the LGM-wait clamp (a parked tank
+-- waiting for its builder may still sit cheaper). KEEL / MAST: false.
+M.REFUEL_COMPETE_FLOOR      = true
+M.REFUEL_COMPETE_FLOOR_COST = 10    -- Andrew 2026-12-18
+-- CAPTURE_CARRY_ENEMY (Andrew 2026-12-18): a capture while we carry pills
+-- and an enemy tank is near risks the pills already on board. Add
+-- CAPTURE_CARRY_ENEMY_PER_PILL per carried pill when an enemy tank is
+-- within CAPTURE_CARRY_ENEMY_RADIUS squares (Chebyshev) of our tank. Such a
+-- capture is not "free" (the free-pill caps do not take the cost back).
+-- Empty tank, or no enemy near: price unchanged. KEEL / MAST: false.
+M.CAPTURE_CARRY_ENEMY          = true
+M.CAPTURE_CARRY_ENEMY_RADIUS   = 6     -- Andrew 2026-12-18
+M.CAPTURE_CARRY_ENEMY_PER_PILL = 15    -- Andrew 2026-12-18
 -- "Gotta share" scarcity shaping. REFUEL_FULL_COST_MULT (above) is the cost of
 -- topping off PAST the LOW watermarks (SHELLS_LOW=20 / ARMOUR_LOW=15) toward
 -- target. We steepen that ramp when the team is starved for bases, so a bot
@@ -14274,6 +14292,10 @@ M.PRESETS = {
     FIREFIGHT_SEND_CHECKS         = false,
     -- 2026-12-16: the race counted a shot the tick the enemy got in range.
     TRIP_RACE_LAND_TIME           = false,
+    -- 2026-12-18: refuel could compete below 10 at critical armour.
+    REFUEL_COMPETE_FLOOR          = false,
+    -- 2026-12-18: no carry risk price on a capture with an enemy near.
+    CAPTURE_CARRY_ENEMY           = false,
     -- 2026-12-16: the race walked the builder back to where the tank stood.
     TRIP_RACE_PROJECT_NAV         = false,
     -- 2026-12-18: the bot's own give-up on a pill blocked a person's order.
@@ -15059,6 +15081,8 @@ M.PRESETS.mast = {
   PANIC_DROP_BASE_GUARD             = false,  -- 2026-12-15: 2.2.1 never looked at the squares by our base
   FIREFIGHT_SEND_CHECKS             = false,  -- 2026-12-16: 2.2.1 emergency drops skipped the keep-out and trip race
   TRIP_RACE_LAND_TIME               = false,  -- 2026-12-16: 2.2.1 had no trip race
+  REFUEL_COMPETE_FLOOR              = false,  -- 2026-12-18: 2.2.1 refuel could compete below 10 (even negative)
+  CAPTURE_CARRY_ENEMY               = false,  -- 2026-12-18: 2.2.1 priced a capture the same with pills on board and an enemy near
   TRIP_RACE_PROJECT_NAV             = false,  -- 2026-12-16: 2.2.1 had no trip race
   ORDER_BEATS_SELF_ABANDON          = false,  -- 2026-12-18: 2.2.1 let a self-abandon block a person's order
   FARM_EN_ROUTE_ONLY                = false,  -- 2026-12-17: 2.2.1 stood in gather_trees for wood
