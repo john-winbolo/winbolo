@@ -59,12 +59,15 @@
  *  cleardebug deletes debug_sessions/ except the open block
  *  and has every host delete its recordings of this server:
  *  the hosts connected now at once, the others when they
- *  next connect.
+ *  next connect. Each run has its own id, sent with CLEAR at
+ *  each connection; a host acts on each id once, so a
+ *  reconnect does not delete blocks recorded after the run.
  *********************************************************/
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 /* Lean, so windows.h does not pull the old winsock.h that clashes with
@@ -94,6 +97,7 @@
 #include "../../common/wb_log.h"
 #include "../threads.h"          /* threadsWaitForMutex, threadsReleaseMutex */
 #include "bot_host_guard.h"      /* BotHostRecAsked: the blocks asked for */
+#include "machine_id.h"          /* machineRandomBytes */
 
 #define REC_ROOT            "debug_sessions"
 /* The largest recording piece a host may send. */
@@ -134,6 +138,11 @@ static uint32_t s_startTick;
 static uint32_t s_seq;
 /* cleardebug runs; each host is told once. */
 static uint32_t s_clearGen;
+/* The last run's id: random, never 0 and never the run before's, so a
+ * host that acted on an earlier run (also one before a restart of this
+ * server) clears again; two runs share an id by chance about once in
+ * 4 billion. */
+static uint32_t s_clearId;
 /* The blocks opened to each host (by name and kind): a host may upload
  * only those. */
 static BotHostRecAsked s_asked;
@@ -1171,7 +1180,7 @@ void serverBotRecService(ServerSim *sim, bool betweenGames) {
 
         if (s_clearGen != 0 && hc->recClearSent != s_clearGen) {
             hc->recClearSent = s_clearGen;
-            recSend(h, BOT_HOST_REC_OP_CLEAR, 0, 0, 0, NULL);
+            recSend(h, BOT_HOST_REC_OP_CLEAR, 0, 0, s_clearId, NULL);
         }
         if (s_seq != 0 && hc->recSentSeq != s_seq) {
             hc->recSentSeq = s_seq;
@@ -1307,6 +1316,22 @@ static SDL_EnumerationResult SDLCALL recClearEntry(void *userdata,
     return SDL_ENUM_CONTINUE;
 }
 
+/* A random id for a cleardebug run, never 0 and never the last one. */
+static uint32_t recNewClearId(void) {
+    uint32_t id = 0;
+    uint8_t b[4];
+    if (machineRandomBytes(b, sizeof(b))) {
+        id = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) |
+             ((uint32_t)b[3] << 24);
+    }
+    /* No system random source: the clock, which differs between runs and
+     * between restarts. */
+    if (id == 0) id = (uint32_t)SDL_GetTicksNS() ^ (uint32_t)time(NULL);
+    if (id == 0 || id == s_clearId) id = s_clearId + 1u;
+    if (id == 0) id = 1;
+    return id;
+}
+
 bool transportUdpServerClearDebug(char *msg, size_t msgLen) {
     ClearCtx c;
     int h, hosts = 0;
@@ -1328,6 +1353,7 @@ bool transportUdpServerClearDebug(char *msg, size_t msgLen) {
         (void)SDL_EnumerateDirectory(REC_ROOT, recClearEntry, &c);
     }
     s_clearGen++;
+    s_clearId = recNewClearId();
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
         if (udpServer.botHosts[h].connected) hosts++;
     }

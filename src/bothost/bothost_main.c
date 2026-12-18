@@ -139,6 +139,10 @@ BOLO_STATIC_ASSERT(BOT_POOL_MAX_SERVERS == BOT_HOST_MAX_SERVERS,
                    bot_pool_server_places_drift);
 BOLO_STATIC_ASSERT(BOT_POOL_MAX_ROWS >= BOT_HOST_MAX_SERVERS,
                    bot_pool_update_rows_drift);
+/* A server's place number names its brain stage folders (brainSyncStageDir):
+ * a place past the tags could never take a custom brain. */
+BOLO_STATIC_ASSERT(BOT_HOST_MAX_SERVERS <= BRAIN_SYNC_STAGE_TAGS,
+                   bot_host_places_past_stage_tags);
 
 static uint16_t optListenPort  = BOT_HOST_DEFAULT_LISTEN_PORT;
 static int      optSlots       = 4;
@@ -1044,6 +1048,13 @@ static bool recIoBulkSend(int srv, const BulkStreamHeader *h,
     return true;
 }
 
+/* Nothing of the recorder's bulk data is waiting to be sent or for the
+ * server's acknowledgement. */
+static bool recIoBulkAcked(int srv) {
+    if (!recIoBulkIdle(srv)) return false;
+    return channelBulkSendIdle(&servers[srv].mux);
+}
+
 static void recIoBulkWide(int srv, uint32_t wide) {
     HostServer *sv;
     uint32_t win = wide & 0xFFFFFu, seg = wide >> 20;
@@ -1379,17 +1390,71 @@ static void syncCapacityIfOwed(HostServer *sv) {
     }
 }
 
+static bool syncNeeds(const HostSync *hs, uint32_t id);
+
+/* A file of brain b was missing or wrong in its version folder after the
+ * stage moved in: ask the server for it again, as for a damaged file.
+ * False when this manifest has had its retries. */
+static bool syncAskAgain(HostServer *sv, int b, int file) {
+    HostSync *hs = &sv->sync;
+    const BrainSyncFile *f = &hs->man.brains[b].files[file];
+    uint32_t id = ((uint32_t)b << 16) | (uint32_t)file;
+    if (hs->retries >= BOT_HOST_SYNC_MAX_RETRIES) return false;
+    hs->retries++;
+    if (syncNeeds(hs, id)) {
+        /* Asked for and written before: it counts as not come. */
+        if (brainPackBitGet(hs->packGot[b], file)) {
+            hs->packGot[b][file >> 3] &= (uint8_t)~(1u << (file & 7));
+            hs->gotCount--;
+            hs->done -= f->size;
+        }
+        syncRequestFile(sv, id);
+    } else {
+        /* Held or copied in when the list came: now it is downloaded. need
+         * has room for every file of the list, and id is not in it. */
+        hs->need[hs->needCount++] = id;
+        hs->total += f->size;
+        syncRequestMore(sv);
+    }
+    return true;
+}
+
 static void syncFinishIfDone(HostServer *sv) {
     HostSync *hs = &sv->sync;
-    int b;
+    int b, bad;
     if (hs->ready || hs->gotCount < hs->needCount) return;
     if (hs->packPending > 0) return;
     for (b = 0; b < hs->man.brainCount; b++) {
         if (!hs->staged[b]) continue;
-        if (!brainSyncCommitStage(hs->root, &hs->man.brains[b])) {
+        /* This also checks each file of the brain in its version folder:
+         * each is read and hashed here, for each brain that had files
+         * staged. */
+        if (!brainSyncCommitStage(hs->root, &hs->man.brains[b],
+                                  serverIndex(sv), hs->man.haveSha, &bad)) {
+            if (bad >= 0) {
+                fprintf(stderr, "[bothost] brain file \"%s/%s\" is missing or "
+                                "wrong after the move into place%s\n",
+                        hs->man.brains[b].name,
+                        hs->man.brains[b].files[bad].path,
+                        hs->retries < BOT_HOST_SYNC_MAX_RETRIES
+                            ? "; it is asked for again" : "");
+                hs->staged[b] = false;
+                if (syncAskAgain(sv, b, bad)) {
+                    syncSendProgress(sv);
+                    return;
+                }
+                fprintf(stderr, "[bothost] the files of brain \"%s\" are not "
+                                "all in place after %d files were asked for "
+                                "again; this host waits for its next brain "
+                                "file list (sent again when it connects "
+                                "again)\n", hs->man.brains[b].name,
+                        BOT_HOST_SYNC_MAX_RETRIES);
+                return;
+            }
             fprintf(stderr, "[bothost] the files of brain \"%s\" could not be "
                             "moved into place; this host waits for its next "
-                            "brain file list\n", hs->man.brains[b].name);
+                            "brain file list (sent again when it connects "
+                            "again)\n", hs->man.brains[b].name);
             return;
         }
         hs->staged[b] = false;
@@ -1413,6 +1478,20 @@ static void syncFinishIfDone(HostServer *sv) {
     }
     syncCapacityIfOwed(sv);
     syncSendProgress(sv);
+}
+
+/* The stage folder tags (server places) of the other packed transfers
+ * that are under way now: their stage folders are not removed as
+ * leftovers. */
+static uint32_t syncLiveStageTags(const HostServer *sv) {
+    uint32_t tags = 0;
+    int i;
+    for (i = 0; i < serverCount && i < BRAIN_SYNC_STAGE_TAGS; i++) {
+        const HostSync *o = &servers[i].sync;
+        if (&servers[i] == sv) continue;
+        if (o->haveManifest && o->packMode && !o->ready) tags |= 1u << i;
+    }
+    return tags;
 }
 
 /* Take a new manifest m (its brains and files become hs->man) and start
@@ -1457,6 +1536,7 @@ static void syncProcessManifest(HostServer *sv, BrainSyncManifest m,
         if (!brainSyncPlanPacked(&hs->man, hs->root,
                                  hs->installRoot[0] != '\0' ? hs->installRoot
                                                             : NULL,
+                                 serverIndex(sv), syncLiveStageTags(sv),
                                  &plan)) {
             fprintf(stderr, "[bothost] cannot check the brain cache at "
                             "\"%s\"\n", hs->root);
@@ -2066,7 +2146,7 @@ static void syncOnChunk(HostServer *sv, const BulkStreamHeader *h,
         char stage[1100];
         if (!brainSyncDataIs(f, hs->fileBuf, f->size) ||
             !brainSyncStageDir(stage, sizeof(stage), hs->root, br->name,
-                               br->version) ||
+                               br->version, serverIndex(sv)) ||
             (size_t)SDL_snprintf(path, sizeof(path), "%s/%s", stage, f->path)
                 >= sizeof(path) ||
             !brainSyncWriteFile(path, hs->fileBuf, f->size)) {
@@ -2117,7 +2197,7 @@ static bool syncPackFile(void *ctx, int file, const uint8_t *data,
         return false;
     }
     if (!brainSyncStageDir(stage, sizeof(stage), hs->root, br->name,
-                           br->version) ||
+                           br->version, serverIndex(pc->sv)) ||
         (size_t)SDL_snprintf(path, sizeof(path), "%s/%s", stage, f->path)
             >= sizeof(path) ||
         !brainSyncWriteFile(path, data, size)) {
@@ -4450,7 +4530,8 @@ int main(int argc, char *argv[]) {
          * is turned on per block (its log goes into the block's folder);
          * the jsonl log is not recorded here. */
         static const HostRecIo io = { recIoSendEvent, recIoBulkIdle,
-                                      recIoBulkSend, recIoBulkWide };
+                                      recIoBulkSend, recIoBulkWide,
+                                      recIoBulkAcked };
         char recRoot[600];
         SDL_snprintf(recRoot, sizeof(recRoot), "%s/recordings", optCacheDir);
         luaBrainsSetDebugParts(0, 1, 1, 0);
@@ -4833,7 +4914,8 @@ bool botHostInprocStart(const BotHostEmbedConfig *cfg) {
          * one Bot Host at a time; if other bots must ever record in
          * another way at the same time, these need per-host options. */
         static const HostRecIo io = { recIoSendEvent, recIoBulkIdle,
-                                      recIoBulkSend, recIoBulkWide };
+                                      recIoBulkSend, recIoBulkWide,
+                                      recIoBulkAcked };
         char recRoot[600];
         luaBrainsGetDebugParts(&embedSavedParts[0], &embedSavedParts[1],
                                &embedSavedParts[2], &embedSavedParts[3]);
