@@ -121,7 +121,7 @@
 #include "brain_capacity.h"
 #include "bot_host_cpu.h"   /* BotHostCpuMeter */
 #include "bot_host_guard.h" /* the init token list, the salt limit */
-#include "bothost_optout.h"   /* botHostMaxOffer, botHostSlotsMaxDefault */
+#include "bothost_optout.h"   /* botHostMaxOffer, botHostSlotsResolve */
 #ifdef WINBOLO_BOTHOST_EMBED
 #include "bothost_embed.h"
 #else
@@ -155,7 +155,9 @@ BOLO_STATIC_ASSERT(BOT_HOST_MAX_SERVERS <= BRAIN_SYNC_STAGE_TAGS,
                    bot_host_places_past_stage_tags);
 
 static uint16_t optListenPort  = BOT_HOST_DEFAULT_LISTEN_PORT;
-static int      optSlots       = 4;
+/* --slots: the bots a server with dynamic slots starts this host at; 0
+ * until parseArgs gives it the option or the ceiling. */
+static int      optSlots       = 0;
 /* The top of the brain's "less capacity" band beside optSlots (the host
  * inside a client asks its brain; capacity_bands), sent to a server with
  * dynamic slots for the lobby's Max bots box. 0: none. */
@@ -4190,19 +4192,18 @@ static void printUsage(const char *prog) {
             "  --listen PORT   UDP port for the servers' queries and invites\n"
             "                  (default %d). List it in the server's -bothosts.\n"
             "  --slots N       bots this host runs at most, for all servers\n"
-            "                  together (default 4); with a server that has\n"
-            "                  dynamic slots, the bots it starts a game with\n"
+            "                  together (default: --slots-max); with a\n"
+            "                  server that has dynamic slots, the bots it\n"
+            "                  starts a game with\n"
             "  --slots-max N   with dynamic slots, the most bots the server\n"
-            "                  may raise this host to (default: --slots or\n"
-            "                  logical CPUs - 1, the larger, at most %d)\n"
+            "                  may raise this host to (default: logical\n"
+            "                  CPUs - 1, or --slots when that is larger, at\n"
+            "                  most %d)\n"
             "  --cpu-reserve P the free CPU percent this host tries to keep:\n"
             "                  the server gives it no raise and no new bot\n"
             "                  that would take it under P; the bots may still\n"
             "                  push the CPU past it when no other place has\n"
             "                  room (default %d)\n"
-            "  --keel          --slots-max = --slots and --cpu-reserve 0\n"
-            "                  (fixed slots, as before); a flag given as\n"
-            "                  well still counts\n"
             "  --threads N     brain threads (default: one per CPU core)\n"
             "  --key KEY       the servers' -bothostkey, when they have one\n"
             "  --name NAME     the name the server operators and players see\n"
@@ -4263,8 +4264,8 @@ static bool argDouble(const char *v, double *out) {
 static bool parseArgs(int argc, char **argv) {
     int i;
     long n;
-    bool haveServers = false, keel = false, haveReserve = false;
-    bool haveSlotsMax = false;
+    bool haveServers = false;
+    bool haveSlotsMax = false, haveSlots = false;
     bool havePool = false, havePoolKey = false;
     const char *poolOnly = NULL;   /* a pool option that needs --pool */
     for (i = 1; i < argc; i++) {
@@ -4273,10 +4274,6 @@ static bool parseArgs(int argc, char **argv) {
         if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
             printUsage(argv[0]);
             return false;
-        }
-        if (strcmp(a, "--keel") == 0) {
-            keel = true;
-            continue;
         }
         if (strcmp(a, "--record") == 0) {
             recordAllowed = true;
@@ -4317,6 +4314,7 @@ static bool parseArgs(int argc, char **argv) {
                 return false;
             }
             optSlots = (int)n;
+            haveSlots = true;
         } else if (strcmp(a, "--slots-max") == 0) {
             if (!argLong(v, &n) || n < 1 || n > BOT_HOST_MAX_SLOTS) {
                 fprintf(stderr, "--slots-max takes a whole number from 1 to "
@@ -4330,7 +4328,6 @@ static bool parseArgs(int argc, char **argv) {
                 fprintf(stderr, "--cpu-reserve takes 0 to 100\n");
                 return false;
             }
-            haveReserve = true;
         } else if (strcmp(a, "--threads") == 0) {
             if (!argLong(v, &n)) {
                 fprintf(stderr, "--threads takes a whole number, not %s\n",
@@ -4453,16 +4450,15 @@ static bool parseArgs(int argc, char **argv) {
         SDL_strlcpy(optName, "Bot Host", sizeof(optName));
     }
     SDL_strlcpy(optStatsName, optName, sizeof(optStatsName));
-    if (haveSlotsMax && optSlotsMax < optSlots) {
+    if (haveSlotsMax && haveSlots && optSlotsMax < optSlots) {
         fprintf(stderr, "--slots-max %d is below --slots %d: the most bots "
                         "cannot be fewer than the start\n", optSlotsMax,
                 optSlots);
         return false;
     }
-    /* The KEEL values: fixed slots, no reserve. */
-    if (keel && !haveReserve) optCpuReserve = 0;
-    optSlotsMax = botHostSlotsMaxDefault(optSlotsMax, optSlots,
-                                         SDL_GetNumLogicalCPUCores(), keel);
+    botHostSlotsResolve(haveSlots ? optSlots : 0, optSlotsMax,
+                        SDL_GetNumLogicalCPUCores(), &optSlots,
+                        &optSlotsMax);
     if (optSlotsMax < optSlots) optSlotsMax = optSlots;
     return true;
 }

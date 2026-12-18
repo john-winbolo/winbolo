@@ -36,10 +36,9 @@ built from the same version as the server.
 |---|---|---|---|
 | `--servers <list>` | `ADDR[:PORT],...`, `@file` or a file name | none (required without `--pool`) | The servers this host offers its slots to. A file has one entry per line, with `#` comments. The port is the server's game port (default `27500`). |
 | `--listen <port>` | `1` to `65535` | `27510` | The UDP port for the servers' queries and invites. List it in the server's `-bothosts`. |
-| `--slots <N>` | `1` to `16` | `4` | The most bots this host runs, for all servers together. With a server that has dynamic slots, the bots it starts a game with. |
-| `--slots-max <N>` | `1` to `16` | `--slots` or logical CPUs - 1, the larger | With dynamic slots, the most bots the server may raise this host to. Never less than `--slots`. |
+| `--slots <N>` | `1` to `16` | `--slots-max` | The most bots this host runs, for all servers together. With a server that has dynamic slots, the bots it starts a game with. Left out, a server with dynamic slots may place bots up to the ceiling from the start, as long as each keeps the free CPU above `--cpu-reserve`; a computer with 4 or fewer logical CPUs then runs fewer than 4 bots. |
+| `--slots-max <N>` | `1` to `16` | logical CPUs - 1, or `--slots` when that is larger | With dynamic slots, the most bots the server may raise this host to. Never less than `--slots`. |
 | `--cpu-reserve <P>` | `0` to `100` | `25` | The free CPU percent this host tries to keep: the server gives it no raise and no new bot that would take it under P. The bots may still push the CPU past it when no other place has room. |
-| `--keel` | none | off | `--slots-max` equal to `--slots` and `--cpu-reserve 0` (fixed slots). An option given as well still counts. |
 | `--threads <N>` | number | one per CPU core | Brain threads. A number below 0 counts as `0`, the default. |
 | `--key <key>` | up to 64 characters | none | The servers' `-bothostkey`, when they have one. |
 | `--pool <host[:port]>` | a name or IPv4 address | none | The tracker of a bot pool (default port `50000`). The host registers there and offers its slots to the pool's servers as well as to `--servers`. Needs `--pool-key`. See [Bot pool](#bot-pool). |
@@ -110,8 +109,7 @@ A host announces its free slots to the servers (and to the bot pool) as
 `--slots-max` less the bots it runs for all servers, and gives `--slots-max`
 as its slots. A server invites no host that announces 0 free, so a host
 whose `--slots` one server fills is still invited by another while it has
-room up to `--slots-max`. With fixed slots (`--keel`) that is `--slots`
-less its bots. Each server with dynamic slots starts the host at `--slots`
+room up to `--slots-max`. Each server with dynamic slots starts the host at `--slots`
 bots of its own, so a host that serves two servers can run twice `--slots`
 bots (at most `--slots-max`) before either has raised its limit. The free
 CPU check still applies to each bot placed.
