@@ -16,6 +16,9 @@
 package.path = "./?.lua;" .. package.path
 
 local C   = require("constants")
+-- The #12 case leans on the old x0.75 for every neutral pill; the
+-- NEUTRAL_NEAR_ENEMY_ONLY rule (2026-12-18) is tested in test_pool6_neutral.
+C.NEUTRAL_NEAR_ENEMY_ONLY = false
 _G.TERRAIN_MASK = 0x0F
 _G.TERRAIN_MINE_FLAG = 0x40
 _G.get_terrain = function() return C.T_GRASS end

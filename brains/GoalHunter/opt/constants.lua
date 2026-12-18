@@ -4459,6 +4459,18 @@ M.NEUTRAL_PILL_OWN_GROUND_FACTOR = 0.75
 -- keeps the think's answer in state._inf_ub. PRESETS.mast and
 -- PRESETS.keel = false.
 M.NEUTRAL_FACTOR_ANYWHERE = true
+-- NEUTRAL_NEAR_ENEMY_ONLY (Andrew 2026-12-18, HELM): hvm20 g29 part 4,
+-- t=16938: the x0.75 neutral discount let a double take on neutral pills
+-- #8+#9 (raw 211.1) beat hostile #7 (raw 179.5) and #6, with its firing
+-- spot inside hostile #7's range. Andrew: "That neutral bonus should be
+-- like 1.25x only if it's in range of a true enemy pill" ... "let's say
+-- 0.95 instead of 0.75". With this on, the neutral factor is
+-- NEUTRAL_NEAR_ENEMY_FACTOR, and only when a live hostile pill is within
+-- PILL_FIRE_RANGE of the neutral pill (else 1.0). The ground / anywhere
+-- gates above still apply. goals.lua M.neutral_own_ground_mult.
+-- KEEL / MAST: false (the old x NEUTRAL_PILL_OWN_GROUND_FACTOR rule).
+M.NEUTRAL_NEAR_ENEMY_ONLY   = true   -- Andrew 2026-12-18
+M.NEUTRAL_NEAR_ENEMY_FACTOR = 0.95   -- Andrew 2026-12-18
 -- defend_pill (reactive: a friendly pill is being destroyed NOW) vs an in-progress
 -- attack_pill. How hard it is to pull us off the take scales with the take's real
 -- investment: FULL hysteresis only while actually shooting/aiming (shells + position
@@ -14187,6 +14199,7 @@ M.PRESETS = {
     KILL_HARDLINE_RECHECK = false,
     --   2026-11-16: neutral live pill in our ground x0.75. KEEL: x1.
     NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0,
+    NEUTRAL_NEAR_ENEMY_ONLY = false,  -- 2026-12-18: x0.75 for every neutral pill as before
     --   2026-11-16: the attack_base commitment bonus counts only after the
     --   first shell at the base. KEEL counted it from the start of the goal.
     ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT = false,
@@ -14759,6 +14772,7 @@ M.PRESETS.mast = {
   PLACE_FRONT_NEAR_CHEB             = false,  -- 2026-12-13: 2.2.1 needed a front placement tile on the band
   LIVE_PHYSICS_WALL                 = false,  -- 2.2.1 had no WALL group
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
+  NEUTRAL_NEAR_ENEMY_ONLY = false,  -- 2026-12-18: x0.75 for every neutral pill as before
   PF_REROUTE_KEEP_FRAC              = 0,
   PF_REROUTE_KEEP_MARGIN            = 0,
   PF_START_HEADING                  = false,
