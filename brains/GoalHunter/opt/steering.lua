@@ -124,6 +124,9 @@ end
 
 local function shot_path_clear(info, world, target_wx, target_wy, target_mx, target_my, max_walls, src_wx, src_wy, require_reach, allow_ally_pn, sight, hostile_hit_reaches)
   max_walls = max_walls or 0
+  -- C.TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL: true when this check is refused
+  -- by one of our own (friendly) pills. Read by M.stuck_fire_spares_own_pill.
+  M._spc_own_pill = false
   local ox = src_wx or info.tankx
   local oy = src_wy or info.tanky
   local wall_count = 0
@@ -220,6 +223,7 @@ local function shot_path_clear(info, world, target_wx, target_wy, target_mx, tar
             blocked = true
             block_reason = string.format("pill(hp=%d)", e.pill.health)
             block_mx, block_my = st.mx, st.my
+            M._spc_own_pill = (e.pill.owner == "friendly")
             break
           end
         end
@@ -271,6 +275,17 @@ local function shot_path_clear(info, world, target_wx, target_wy, target_mx, tar
 end
 -- Exported so init.lua shares this exact implementation (no second copy).
 M.shot_path_clear = shot_path_clear
+
+-- C.TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL: true when the engage stuck-fire
+-- must hold, because the last shot_path_clear was refused by one of our own
+-- pills. Stuck-fire is for a WALL in the way; with our pill on the line every
+-- shell lands on that pill (1 armour and one anger halving each), past the
+-- heat cap and the ATTACK_TANK_HEAT_PILL gate. heat_pill_B (2026-12-17): the
+-- tank sat behind its own 6-armour pill, stuck-fired 3 shells at the enemy
+-- and took the pill's period from 100 to 13 where the cap allows 0 shots.
+function M.stuck_fire_spares_own_pill()
+  return (C.TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL and M._spc_own_pill) and true or false
+end
 
 -- Crossfire-aware engage point for attack_base. Trace the approach path to the
 -- base-adjacent rush tile, then return the CLOSEST-to-base path tile that (a) can
@@ -4032,6 +4047,10 @@ local function tank_combat_steer(state, world, info, goal)
       keys = bit.band(keys, bit.bnot(bit.bor(KEY_TURNLEFT, KEY_TURNRIGHT)))
       if _fcorr > 0 then keys = bit.bor(keys, KEY_TURNRIGHT)
       elseif _fcorr < 0 then keys = bit.bor(keys, KEY_TURNLEFT) end
+      goal._engage_blocked_ticks = 0
+    elseif M.stuck_fire_spares_own_pill() then
+      -- C.TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL: our own pill is on the line.
+      -- Hold fire; it does not count towards stuck-fire.
       goal._engage_blocked_ticks = 0
     elseif _stuck_in_place then
       goal._engage_blocked_ticks = (goal._engage_blocked_ticks or 0) + 1

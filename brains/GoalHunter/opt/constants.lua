@@ -6754,6 +6754,11 @@ M.TANK_COMBAT_STUCK_FIRE_TICKS  = 30
 -- the aim and shells gates, so it fires only once the gun is on the target.
 -- false = the old way (any gate miss zeroes the count).
 M.TANK_COMBAT_STUCK_FIRE_HOLD  = true  -- keel false (2026-10-15: engage beside a walled tank)
+-- STUCK-FIRE SPARES OUR OWN PILL (2026-12-17, bot bug fix). Stuck-fire holds
+-- when the shot line is refused by one of our own pills: the shell would land
+-- on that pill and heat it past the ATTACK_TANK_HEAT_* rules (heat_pill_B,
+-- B2, F). false = the old way (stuck-fire through anything). MAST false.
+M.TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = true
 
 -- Heading-stability fire gate (see steering.lua tank_combat_steer): only trust
 -- the lead once the target's heading has held steady, so we don't fire during a
@@ -14919,6 +14924,7 @@ M.PRESETS.mast = {
   CAPTURE_FREE_PILL_CAP_TOTAL       = false,  -- 2026-12-16: 2.2.1 has no free-pill cap
   CAPTURE_FREE_PILL_CLUSTER_TICKS   = false,  -- 2026-12-16: 2.2.1 has no free-pill check
   CAPTURE_FREE_NO_BUILDER_TRIPS     = false,  -- 2026-12-16: 2.2.1 sends trips on capture
+  TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = false,  -- 2026-12-17: 2.2.1 stuck-fired through our own pill
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────
