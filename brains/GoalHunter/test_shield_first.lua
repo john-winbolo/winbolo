@@ -24,6 +24,8 @@
 --  11. the pill too angry (BASE_SHIELD_ANGRY_SKIP): SKIP why=angry, no
 --      send, the base blocked and the refuel goal dropped; angry during
 --      the wait with the builder in: END gave_up:angry; builder out: goes on.
+--  12. the wall-first wall takes 2 hits before the pad: the count is 2
+--      (base_shield_v2.track from the wall up), not -1 (unknown).
 -- No engine: terrain, the plan and the walks are stubs.
 --
 -- Run from this directory with the LuaJIT built beside the game:
@@ -442,6 +444,51 @@ do
   check("angry, builder out: use goes on", SF.active(st, w, inf, goal) ~= nil)
   check("angry, builder out: no END", count_log("SHIELD_WALL_FIRST_END") == 0)
   BSV2.pill_angry_skip = real
+end
+
+-- 12. the wall-first wall's hits on the drive in (base_shield_v2.track
+-- from the wall up until the pad loop): the loop meets a known count.
+print("12. hits on the wall-first wall before the pad")
+do
+  local V2 = require("base_shield_v2")
+  local QR = require("quick_repair")
+  local FIRE
+  local real_pnf, real_land, real_exact = QR.pill_next_fire, V2.land_square, V2.exact_sim
+  QR.pill_next_fire = function(p, info, now, x) return (FIRE or now) + 100, 100, FIRE end
+  local WK = 139 * 256 + 115
+  V2.land_square = function() return WK, 8 end
+  V2.exact_sim = function() return true end
+  local function run(sched, bss)
+    reset()
+    C.BASE_SHIELD_V2_SCHED = sched
+    local st, w, inf, goal = mk()
+    st._bsv2_hits = nil
+    st.perc.pill_threats = { { pill = w.pills[16], id = 16, dist = 7 } }
+    SF.active(st, w, inf, goal)
+    TER[WK] = C.T_BUILDING
+    tick(st)
+    SF.active(st, w, inf, goal)            -- the wall stands: UP
+    local use = st._swf_use
+    if bss then st._bss = {} end
+    FIRE = nil
+    tick(st); SF.track(st, w, inf, goal)   -- full wall seen: 0
+    TER[WK] = C.T_HALFBUILD
+    tick(st); SF.track(st, w, inf, goal)   -- first hit: half wall, 1
+    FIRE = st.tick + 1
+    tick(st); SF.track(st, w, inf, goal)   -- a fire: lands on the wall, 2
+    return st, use
+  end
+  local st, use = run(true)
+  check("UP: use.walls set", use and use.walls and use.walls[1].mx == 115)
+  check("2 hits before the pad: count 2, not -1", V2.hits_tab(st)[WK] == 2, V2.hits_tab(st)[WK])
+  check("hits left: wall life - 2", V2.hits_left(st, 115, 139) == C.BSV2_WALL_LIFE - 2, V2.hits_left(st, 115, 139))
+  local st2 = run(false)
+  check("BASE_SHIELD_V2_SCHED off: no count (old: unknown)", not (st2._bsv2_hits and st2._bsv2_hits[WK]))
+  local st3 = run(true, true)
+  check("pad loop open (state._bss): the loop counts, not shield_first",
+        not (st3._bsv2_hits and st3._bsv2_hits[WK]))
+  C.BASE_SHIELD_V2_SCHED = true
+  QR.pill_next_fire, V2.land_square, V2.exact_sim = real_pnf, real_land, real_exact
 end
 
 C.SHIELD_WALL_BEFORE_PAD = true

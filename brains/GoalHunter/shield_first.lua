@@ -153,6 +153,17 @@ function M.track(state, world, info, goal)
     if not S.on_arm then S.on_arm, S.on_sh = arm, info.shells or 0 end
     if arm > S.on_arm or (info.shells or 0) > S.on_sh then S.drank = true end
   end
+  -- C.BASE_SHIELD_V2_SCHED: from the tick the walls stand (S.t_up) until
+  -- the loop on the pad (state._bss) takes over, count the pill's hits on
+  -- them with the loop's own tracker (base_shield_v2.track: the full wall
+  -- seen, then each pill fire that lands on it). The walls stop the shells
+  -- at the tank on the drive in; without this the loop met a half wall it
+  -- never saw full (hits -1, unknown: 1 left, the worst case) and repaired
+  -- it at its first gap (arena bsv2_shield_a_corner, 2026-12-17: 2 hits).
+  if C.BASE_SHIELD_V2_SCHED and S.t_up and S.walls and not state._bss then
+    require("base_shield_v2").track(state, world, info, S, state.tick or 0,
+      require("live_physics").context(info, {}))
+  end
   if not goal or goal.kind ~= "refuel_at_base" or goal.mx ~= S.bmx or goal.my ~= S.bmy then
     finish(state, info, S.drank and "refuelled" or "left_unrefuelled")
   end
@@ -255,6 +266,7 @@ function M.active(state, world, info, goal)
     if use then
       if not use.t_up then
         use.t_up = now
+        use.walls = P.walls   -- M.track: the hit count from here
         print2(string.format("SHIELD_WALL_FIRST_UP t=%d id=%s base=(%d,%d) pill=(%d,%d) walls=%s wait=%d tank=%s dist=%.2f armour=%d hits=%d",
           now, use.id, use.bmx, use.bmy, use.pill.mx, use.pill.my, walls_str(P.walls), now - use.t0,
           tank_str(info), pdist(info, P.pill), info.armour or 0, use.hits))
