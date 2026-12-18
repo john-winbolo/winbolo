@@ -99,7 +99,11 @@ do
     for i = 2, #f do if f[i - 1] > 845 then gap = f[i] - f[i - 1]; break end end
     check("after our hit at 845 the reload is shorter",
           gap and r0 and gap < r0, list(f))
-    check("more shots before the kill", #f > #base, #f .. " vs " .. #base)
+    -- Shots BEFORE the kill tick 858: since fba41fa30 (QUICK_REPAIR_DEATH_TICK_SHOT)
+    -- both lists may also hold a shot on 858 itself, and the plain list's
+    -- reload-12 row lands on it (786 + 6 x 12), which hid the extra shot.
+    local function before(l) local n = 0; for _, t in ipairs(l) do if t < 858 then n = n + 1 end end; return n end
+    check("more shots before the kill", before(f) > before(base), before(f) .. " vs " .. before(base))
   end
 end
 
