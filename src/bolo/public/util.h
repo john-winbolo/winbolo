@@ -358,8 +358,4 @@ uint8_t bolo_detect_client_type(void);
  * (e.g. "Windows", "Steam Deck", "Web"); "Unknown" for anything else. */
 const char *bolo_client_type_name(uint8_t type);
 
-/* Returns true iff the running Steam build owns the Supporter DLC.
- * Currently a stub — DLC AppID is not yet allocated. */
-bool bolo_steam_has_supporter_dlc(void);
-
 #endif /* UTILS_H */

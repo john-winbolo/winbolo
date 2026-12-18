@@ -73,9 +73,10 @@ bool winboloNetVerifyClientKey(const char *playerKey, const char *playerName, BY
   return FALSE;
 }
 
-bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut, bool *isLoggedInOut, char *countryOut, int *userIdOut, char *playerKeyOut, char *errorMsg) {
+bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut, bool *isLoggedInOut, char *countryOut, int *userIdOut, char *playerKeyOut, bool *isSupporterOut, char *errorMsg) {
   (void)joinCode;
   if (playerKeyOut)  playerKeyOut[0]  = '\0';
+  if (isSupporterOut) *isSupporterOut = FALSE;
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';
@@ -121,9 +122,11 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
                                          bool *isLoggedInOut,
                                          char *countryOut, int *userIdOut,
                                          char *playerKeyOut,
+                                         bool *isSupporterOut,
                                          char *errorMsg) {
   (void)status; (void)response;
   if (playerKeyOut)  playerKeyOut[0]  = '\0';
+  if (isSupporterOut) *isSupporterOut = FALSE;
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';
@@ -154,17 +157,20 @@ void winboloNetSpectatorLeaveGame(const char *spectatorKey) {
   (void)spectatorKey;
 }
 
-bool winbolonetAuthLogin(const char *username, const char *password, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg) {
+bool winbolonetAuthLogin(const char *username, const char *password, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg) {
+  (void)supporterOut;
   (void)username; (void)password; (void)tokenOut; (void)expiryOut; (void)playerNameOut; (void)rankOut; (void)rankTotalOut; (void)statsOut; (void)errorMsg;
   return FALSE;
 }
 
-bool winbolonetAuthSteam(const char *steamTicketHex, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg) {
+bool winbolonetAuthSteam(const char *steamTicketHex, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg) {
+  (void)supporterOut;
   (void)steamTicketHex; (void)tokenOut; (void)expiryOut; (void)playerNameOut; (void)rankOut; (void)rankTotalOut; (void)statsOut; (void)errorMsg;
   return FALSE;
 }
 
-bool winbolonetAuthSteamRegister(const char *steamTicketHex, const char *username, const char *email, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, char *errorMsg, char *errorCodeOut) {
+bool winbolonetAuthSteamRegister(const char *steamTicketHex, const char *username, const char *email, char *tokenOut, char *expiryOut, char *playerNameOut, int *rankOut, int *rankTotalOut, WbnStats *statsOut, WbnSupporterInfo *supporterOut, char *errorMsg, char *errorCodeOut) {
+  (void)supporterOut;
   (void)steamTicketHex; (void)username; (void)email; (void)tokenOut; (void)expiryOut; (void)playerNameOut; (void)rankOut; (void)rankTotalOut; (void)statsOut; (void)errorMsg; (void)errorCodeOut;
   return FALSE;
 }

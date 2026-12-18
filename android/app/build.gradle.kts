@@ -183,6 +183,11 @@ dependencies {
     // FileProvider, which serves a recording or a clip GIF from the app's
     // private storage to the app the share sheet picks.
     implementation("androidx.core:core:1.13.1")
+    // The Play Billing Library, which sells the Supporter item
+    // (WinBoloBilling.java). Its manifest adds the billing permission. Play
+    // accepts a major version for new releases for two years after it comes
+    // out, so this needs raising to the next one before then.
+    implementation("com.android.billingclient:billing:9.1.0")
 }
 
 // ---------------------------------------------------------------------------

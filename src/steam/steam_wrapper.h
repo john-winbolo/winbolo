@@ -53,6 +53,14 @@ void     steam_cancel_auth_ticket(void);
  * builds and when Steam is not initialized. */
 bool     steam_owns_dlc(uint32_t dlc_app_id);
 
+/* Open the Steam overlay on the store page of app_id (a DLC's app id opens
+ * that DLC's page, where it can be bought). Returns true when the overlay
+ * was asked to open; false when Steam is not initialized or the player has
+ * the overlay turned off, in which case nothing is shown. Whether a purchase
+ * follows is not reported here: the caller watches steam_owns_dlc and
+ * steam_overlay_is_active. Always false in stub builds. */
+bool     steam_open_store_page(uint32_t app_id);
+
 /* True iff Steam is initialized and currently running on a Steam Deck. */
 bool     steam_is_steam_deck(void);
 

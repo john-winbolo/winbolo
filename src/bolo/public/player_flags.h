@@ -27,7 +27,14 @@ typedef enum {
 
 #define PLAYER_FLAG_WBN_VERIFIED     0x01  /* server-set, trusted */
 #define PLAYER_FLAG_WBN_STEAM_LINKED 0x02  /* server-set, trusted */
-#define PLAYER_FLAG_SUPPORTER        0x04  /* server OR client; trusted iff WBN_VERIFIED */
+#define PLAYER_FLAG_SUPPORTER        0x04  /* For a WBN_VERIFIED player the server
+                                            * sets it from WinBolo.net's answer
+                                            * alone and drops the client's hint.
+                                            * For any other player it is the
+                                            * client's hint, from the store the
+                                            * client was bought through. The
+                                            * server applies this in
+                                            * playerClientFlagsMerge. */
 #define PLAYER_FLAG_STEAM_BUILD      0x08  /* client-set, untrusted */
 #define PLAYER_FLAG_ADMIN            0x10  /* server-set, trusted — gives
                                             * host-level lobby authority. No

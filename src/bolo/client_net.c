@@ -448,6 +448,14 @@ bool clientSimGetSignInFirst(const ClientSim *cs) {
   return cs != NULL && cs->signInFirst;
 }
 
+void clientSimSetSupporterHint(ClientSim *cs, bool on) {
+  if (cs != NULL) cs->supporterHint = on;
+}
+
+bool clientSimGetSupporterHint(const ClientSim *cs) {
+  return cs != NULL && cs->supporterHint;
+}
+
 BYTE clientSimGetServerPlayerNum(const ClientSim *cs) {
   if (cs == NULL || !cs->hasTransport) return 0;
   /* The in-process transport learns its slot once, at the join

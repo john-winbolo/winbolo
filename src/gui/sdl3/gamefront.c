@@ -113,6 +113,8 @@
 #include "../../winbolonet/wbn_prefs_sync.h"
 #include "../../common/prefs_doc.h"
 #include "../../steam/steam_wrapper.h"
+#include "../../store/store.h"
+#include "../../winbolonet/wbn_supporter.h"
 #include "../../mapeditor/mapeditor.h"
 #include "dialogs/imgui_settings.h"  /* imguiSettingsShowInTool */
 #include "mapgen.h"
@@ -398,6 +400,11 @@ int gameFrontWbnRankTotal = 0;
 /* Per-mode WinBolo.net play stats, refreshed on every auth/validate.
  * `valid` is FALSE until the first response that carries a stats object. */
 static WbnStats gameFrontWbnStats;
+
+/* The signed-in account's Supporter answer, refreshed on every sign-in and
+ * auth/validate and by each supporter/claim reply. Not a supporter with no
+ * platforms until answered, and again after sign-out. */
+static WbnSupporterInfo gameFrontWbnSupporter;
 
 /* Dialog window position (separate from game window) */
 int gameFrontDialogX = -1;
@@ -1760,6 +1767,7 @@ static bool gameFrontDialogs(void) {
       for (;;) {
         spectatorSim = clientSimAlloc();
         clientSimCreate(spectatorSim);
+        clientSimSetSupporterHint(spectatorSim, storeSupporterOwned());
         clientSimConnectUdp(spectatorSim, gameFrontUdpAddress, gameFrontTargetUdp,
                             gameFrontName, winbolonetGetCountryCode(), password,
                             "", "", FALSE,
@@ -1890,11 +1898,13 @@ bool gameFrontGetSteamTicketHex(char *outHex, size_t outSize) {
 
 void gameFrontApplySteamAuthResult(const char *token, const char *expiry,
                                    const char *playerName, int rank,
-                                   int rankTotal, const WbnStats *stats) {
+                                   int rankTotal, const WbnStats *stats,
+                                   const WbnSupporterInfo *supporter) {
   gameFrontSetWinbolonetToken(token, expiry);
   gameFrontSetWbnAuthMethod("steam");
   gameFrontSetWinbolonetRank(rank, rankTotal);
   gameFrontSetWinbolonetStats(stats);
+  gameFrontSetWinbolonetSupporter(supporter);
   if (playerName[0] != '\0') {
     /* The WBN account display_name is canonical: it wins over any locally
      * chosen name, matching the username/password sign-in path. Validate it
@@ -1928,10 +1938,12 @@ void gameFrontApplySteamAuthResult(const char *token, const char *expiry,
 static void gameFrontApplyWbnValidate(bool ok, bool tokenRejected,
                                       const char *playerName, int rank,
                                       int rankTotal, WbnStats *stats,
+                                      const WbnSupporterInfo *supporter,
                                       const char *errorMsg) {
   if (ok) {
     gameFrontSetWinbolonetRank(rank, rankTotal);
     gameFrontSetWinbolonetStats(stats);
+    gameFrontSetWinbolonetSupporter(supporter);
     if (playerName[0] != '\0') {
       gameFrontSetPlayerName((char *)playerName);
     }
@@ -1965,13 +1977,16 @@ static void gameFrontValidateWbnBeforeJoin(void) {
       char tokenOut[256], expiryOut[256], playerName[PLAYER_NAME_LEN], errorMsg[512];
       int rank = -1, rankTotal = 0;
       WbnStats stats;
+      WbnSupporterInfo supporter;
       stats.valid = FALSE;
+      memset(&supporter, 0, sizeof(supporter));
       tokenOut[0] = expiryOut[0] = playerName[0] = errorMsg[0] = '\0';
 
       if (winbolonetAuthSteam(ticketHex, tokenOut, expiryOut, playerName,
-                              &rank, &rankTotal, &stats, errorMsg)) {
+                              &rank, &rankTotal, &stats, &supporter,
+                              errorMsg)) {
         gameFrontApplySteamAuthResult(tokenOut, expiryOut, playerName,
-                                      rank, rankTotal, &stats);
+                                      rank, rankTotal, &stats, &supporter);
       } else {
         WB_LOG_WARN(WB_LOG_CAT_PLATFORM, "[Steam] WBN Steam auth failed: %s", errorMsg);
       }
@@ -1984,15 +1999,17 @@ static void gameFrontValidateWbnBeforeJoin(void) {
   char errorMsg[512];
   int rank = -1, rankTotal = 0;
   WbnStats stats;
+  WbnSupporterInfo supporter;
   stats.valid = FALSE;
+  memset(&supporter, 0, sizeof(supporter));
   playerName[0] = '\0';
   errorMsg[0] = '\0';
 
   bool tokenRejected = FALSE;
   bool ok = winbolonetAuthValidateEx(token, playerName, &rank, &rankTotal, &stats,
-                                     errorMsg, &tokenRejected);
+                                     &supporter, errorMsg, &tokenRejected);
   gameFrontApplyWbnValidate(ok, tokenRejected, playerName, rank, rankTotal,
-                            &stats, errorMsg);
+                            &stats, &supporter, errorMsg);
 }
 
 /* -------------------------------------------------------
@@ -2045,6 +2062,7 @@ typedef struct {
   char errorMsg[512];
   int rank, rankTotal;
   WbnStats stats;
+  WbnSupporterInfo supporter;
   bool ok, tokenRejected;
 } WbnCheckJob;
 
@@ -2053,11 +2071,12 @@ static int SDLCALL wbnCheckThread(void *data) {
   if (job->steam) {
     job->ok = winbolonetAuthSteam(job->ticketHex, job->tokenOut, job->expiryOut,
                                   job->playerName, &job->rank, &job->rankTotal,
-                                  &job->stats, job->errorMsg);
+                                  &job->stats, &job->supporter, job->errorMsg);
   } else {
     job->ok = winbolonetAuthValidateEx(job->token, job->playerName, &job->rank,
                                        &job->rankTotal, &job->stats,
-                                       job->errorMsg, &job->tokenRejected);
+                                       &job->supporter, job->errorMsg,
+                                       &job->tokenRejected);
   }
   if (!SDL_CompareAndSwapAtomicInt(&job->state, WBN_CHECK_RUNNING, WBN_CHECK_DONE)) {
     SDL_free(job);  /* the screen gave up on it */
@@ -2162,7 +2181,7 @@ static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
     if (job->ok) {
       gameFrontApplySteamAuthResult(job->tokenOut, job->expiryOut,
                                     job->playerName, job->rank, job->rankTotal,
-                                    &job->stats);
+                                    &job->stats, &job->supporter);
     } else {
       WB_LOG_WARN(WB_LOG_CAT_PLATFORM, "[Steam] WBN Steam auth failed: %s",
                   job->errorMsg);
@@ -2171,7 +2190,7 @@ static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
   } else {
     gameFrontApplyWbnValidate(job->ok, job->tokenRejected, job->playerName,
                               job->rank, job->rankTotal, &job->stats,
-                              job->errorMsg);
+                              &job->supporter, job->errorMsg);
   }
   SDL_free(job);
   return TRUE;
@@ -2265,6 +2284,9 @@ static void gameFrontJoinStartClient(void) {
    * WinBolo.net first. The client answers that itself, while the join
    * screen waits. */
   clientSimSetSignInFirst(humanSim, !spServerSimActive);
+  /* The store's own answer, not the account's: a server that has the
+   * player verified by WinBolo.net asks WinBolo.net instead. */
+  clientSimSetSupporterHint(humanSim, storeSupporterOwned());
   fprintf(stderr, "[gameFront] openUdpJoin: addr=%s port=%u myPort=%u\n",
           gameFrontUdpAddress, (unsigned)gameFrontTargetUdp, (unsigned)gameFrontMyUdp);
   fflush(stderr);
@@ -3049,7 +3071,7 @@ bool gameFrontSetDlgState(openingStates newState) {
 #ifdef HAVE_STEAM
             selfFlags |= PLAYER_FLAG_STEAM_BUILD;
 #endif
-            if (bolo_steam_has_supporter_dlc()) selfFlags |= PLAYER_FLAG_SUPPORTER;
+            if (gameFrontIsSupporter()) selfFlags |= PLAYER_FLAG_SUPPORTER;
 
             /* Run the 12-step join+install body. On success the
              * ClientSim is populated with the map, the local tank, the
@@ -3912,6 +3934,9 @@ void gameFrontGetWinbolonetToken(char *token, char *expiry) {
   strcpy(expiry, gameFrontWbnTokenExpiry);
 }
 
+/* Defined with the Supporter claim below. */
+static void gameFrontSupporterClaimSignedOut(void);
+
 void gameFrontClearWinbolonetToken(void) {
   gameFrontWbnToken[0] = '\0';
   gameFrontWbnTokenExpiry[0] = '\0';
@@ -3919,6 +3944,8 @@ void gameFrontClearWinbolonetToken(void) {
   gameFrontWbnRank = -1;
   gameFrontWbnRankTotal = 0;
   gameFrontWbnStats.valid = FALSE;
+  memset(&gameFrontWbnSupporter, 0, sizeof(gameFrontWbnSupporter));
+  gameFrontSupporterClaimSignedOut();
   gameFrontSaveWbnTokenToPrefs();
   gameFrontSetWbnAuthMethod("");
 }
@@ -3964,10 +3991,192 @@ void gameFrontGetWinbolonetStats(WbnStats *out) {
 }
 
 bool gameFrontIsSupporter(void) {
-  /* Mirrors the self-flag resolution used at join time. Currently this is
-   * Steam DLC ownership only (the WBN-account supporter flag is not yet
-   * plumbed to the client). */
-  return bolo_steam_has_supporter_dlc();
+  /* Signed in, the account decides, as a server that verifies the player
+   * does. Signed out, the store this build sells through decides. */
+  if (gameFrontWbnUse) {
+    return gameFrontWbnSupporter.supporter;
+  }
+  return storeSupporterOwned();
+}
+
+void gameFrontGetWinbolonetSupporter(WbnSupporterInfo *out) {
+  if (out) *out = gameFrontWbnSupporter;
+}
+
+/* -------------------------------------------------------
+ * Supporter claim.
+ *
+ * A sign-in or token validation stores the account's
+ * Supporter answer and marks a check due. The check runs from
+ * the frame pump, on the main thread: when the store reports
+ * the item owned on a platform the account does not list, it
+ * asks the store for its proof, and once the proof is ready a
+ * worker thread posts supporter/claim. The pump joins the
+ * worker and applies the reply. No message is shown; the last
+ * result stays readable through
+ * gameFrontGetSupporterClaimResult.
+ *
+ * The check runs a frame after the sign-in rather than inside
+ * it: a Steam sign-in cancels its auth ticket once its reply
+ * is applied, and the claim's own ticket must be taken after
+ * that, or the cancel would void it.
+ * ------------------------------------------------------- */
+typedef struct {
+  /* inputs (captured on the main thread) */
+  char token[FILENAME_MAX];
+  char platform[16];
+  char proof[STORE_PROOF_MAX];
+  /* outputs */
+  WbnClaimResult result;
+  WbnSupporterInfo supporter;
+  char errorMsg[512];
+  SDL_AtomicInt done;
+} SupporterClaimWork;
+
+static SDL_Thread *s_claimThread = NULL;
+static SupporterClaimWork s_claimWork;
+static bool s_claimCheckDue = false;     /* a sign-in or validation asked */
+static bool s_claimAwaitProof = false;   /* proof asked of the store */
+static bool s_claimFinal = false;        /* a final answer came back this run */
+static WbnClaimResult s_claimLastResult = WBN_CLAIM_NONE;
+
+static int SDLCALL gameFrontSupporterClaimThread(void *data) {
+  SupporterClaimWork *w = (SupporterClaimWork *)data;
+  w->result = winbolonetSupporterClaim(w->token, w->platform, w->proof,
+                                       &w->supporter, w->errorMsg);
+  SDL_SetAtomicInt(&w->done, 1);
+  return 0;
+}
+
+void gameFrontSetWinbolonetSupporter(const WbnSupporterInfo *s) {
+  if (s) gameFrontWbnSupporter = *s;
+  s_claimCheckDue = true;
+}
+
+void gameFrontClaimSupporter(void) {
+  s_claimFinal = false;
+  s_claimCheckDue = true;
+}
+
+WbnClaimResult gameFrontGetSupporterClaimResult(bool *inFlight) {
+  if (inFlight) *inFlight = (s_claimThread != NULL) || s_claimAwaitProof;
+  return s_claimLastResult;
+}
+
+/* Sign-out: nothing more is sent for the account that left. A claim
+ * already with WinBolo.net still lands and records its result, but its
+ * account state is not applied (gameFrontPumpSupporterClaim compares the
+ * token). */
+static void gameFrontSupporterClaimSignedOut(void) {
+  s_claimCheckDue = false;
+  if (s_claimAwaitProof) {
+    char discard[STORE_PROOF_MAX];
+    s_claimAwaitProof = false;
+    (void)storePollProof(discard, sizeof(discard));
+  }
+}
+
+/* Starts the worker with the proof the store gave. */
+static void gameFrontLaunchSupporterClaim(const char *proof) {
+  const char *platform = storePlatformName(storePlatform());
+  char token[FILENAME_MAX], expiry[FILENAME_MAX];
+
+  gameFrontGetWinbolonetToken(token, expiry);
+  if (platform == NULL || token[0] == '\0') return;
+
+  memset(&s_claimWork, 0, sizeof(s_claimWork));
+  SDL_SetAtomicInt(&s_claimWork.done, 0);
+  SDL_strlcpy(s_claimWork.token, token, sizeof(s_claimWork.token));
+  SDL_strlcpy(s_claimWork.platform, platform, sizeof(s_claimWork.platform));
+  SDL_strlcpy(s_claimWork.proof, proof, sizeof(s_claimWork.proof));
+  s_claimThread = SDL_CreateThread(gameFrontSupporterClaimThread,
+                                   "WBNSupporterClaim", &s_claimWork);
+  if (s_claimThread == NULL) {
+    /* Tried again at the next sign-in or validation. */
+    WB_LOG_WARN(WB_LOG_CAT_NET,
+                "supporter: claim not sent — SDL_CreateThread returned NULL");
+    return;
+  }
+  WB_LOG_INFO(WB_LOG_CAT_NET, "supporter: claiming the %s purchase", platform);
+}
+
+/* Attaches a purchase to the signed-in account as soon as the store reports
+ * it, whether or not a dialog is open: a purchase or restore that has just
+ * ended in success, or the item turning up owned at any time (the App Store
+ * can approve a purchase long after it was asked for). Runs straight after
+ * storeUpdate, the only place a finished status appears apart from a
+ * restore that ends at once, so the Settings dialog, which shows the status
+ * and clears it, cannot clear one before it is seen here. */
+static void gameFrontWatchStoreForClaim(void) {
+  static StoreStatus s_lastStatus = STORE_STATUS_IDLE;
+  static bool s_lastOwned = false;
+  StoreStatus status = storeStatus();
+  bool owned = storeSupporterOwned();
+
+  if ((status == STORE_STATUS_SUCCEEDED &&
+       s_lastStatus != STORE_STATUS_SUCCEEDED) ||
+      (owned && !s_lastOwned)) {
+    gameFrontClaimSupporter();
+  }
+  s_lastStatus = status;
+  s_lastOwned = owned;
+}
+
+static void gameFrontPumpSupporterClaim(void) {
+  storeUpdate();
+  gameFrontWatchStoreForClaim();
+
+  if (s_claimThread != NULL && SDL_GetAtomicInt(&s_claimWork.done)) {
+    char token[FILENAME_MAX], expiry[FILENAME_MAX];
+    SDL_WaitThread(s_claimThread, NULL);
+    s_claimThread = NULL;
+    s_claimLastResult = s_claimWork.result;
+    if (wbnSupporterClaimFinal(s_claimWork.result)) {
+      s_claimFinal = true;
+    }
+    gameFrontGetWinbolonetToken(token, expiry);
+    /* Applied only to the account it was sent for. */
+    if (s_claimWork.result != WBN_CLAIM_NO_ANSWER && gameFrontWbnUse &&
+        strcmp(token, s_claimWork.token) == 0) {
+      gameFrontWbnSupporter = s_claimWork.supporter;
+    }
+    if (s_claimWork.result == WBN_CLAIM_NO_ANSWER) {
+      WB_LOG_WARN(WB_LOG_CAT_NET, "supporter: claim got no answer: %s",
+                  s_claimWork.errorMsg);
+    } else {
+      WB_LOG_INFO(WB_LOG_CAT_NET, "supporter: claim answered %s (supporter=%d)",
+                  wbnSupporterClaimResultName(s_claimWork.result),
+                  s_claimWork.supporter.supporter ? 1 : 0);
+    }
+    /* The proof and the token leave memory with the work. */
+    memset(s_claimWork.proof, 0, sizeof(s_claimWork.proof));
+    memset(s_claimWork.token, 0, sizeof(s_claimWork.token));
+  }
+
+  if (s_claimAwaitProof) {
+    char proof[STORE_PROOF_MAX];
+    StoreProofState st = storePollProof(proof, sizeof(proof));
+    if (st == STORE_PROOF_PENDING) return;
+    s_claimAwaitProof = false;
+    if (st == STORE_PROOF_READY && gameFrontWbnUse) {
+      gameFrontLaunchSupporterClaim(proof);
+    }
+    memset(proof, 0, sizeof(proof));
+    return;
+  }
+
+  if (!s_claimCheckDue || s_claimThread != NULL) return;
+  s_claimCheckDue = false;
+  if (!gameFrontWbnUse) return;
+  if (!wbnSupporterClaimWanted(storeSupporterOwned(),
+                               wbnSupporterPlatformBit(
+                                   storePlatformName(storePlatform())),
+                               &gameFrontWbnSupporter, s_claimFinal)) {
+    return;
+  }
+  if (storeRequestProof()) {
+    s_claimAwaitProof = true;
+  }
 }
 
 /* -------------------------------------------------------
@@ -6606,6 +6815,7 @@ void gameFrontPumpDirty(void) {
    * back-off that keeps writes under the server's ~1/sec limit. */
   if (prefsPumpAutosave((uint64_t)SDL_GetTicks())) gameFrontMaybeUploadPrefs();
   gameFrontPumpPrefsSync();
+  gameFrontPumpSupporterClaim();
   if (!s_windowSettingsDirty) return;
   Uint64 now = SDL_GetTicks();
   if (now - s_lastWindowWriteTime < 500) return;

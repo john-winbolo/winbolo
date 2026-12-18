@@ -146,6 +146,7 @@ struct WbnLoginWork {
     int rankOut;
     int rankTotalOut;
     WbnStats statsOut;
+    WbnSupporterInfo supporterOut;
     char errorMsg[512];
     char errorCode[128];   /* register: server machine error code, if any */
     bool isValidate;
@@ -179,15 +180,15 @@ static int wbnLoginThreadFunc(void *data) {
         w->success = winbolonetAuthSteamRegister(w->steamTicketHex, w->regUsername, w->regEmail,
                                                  w->tokenOut, w->expiryOut, w->playerNameOut,
                                                  &w->rankOut, &w->rankTotalOut, &w->statsOut,
-                                                 w->errorMsg, w->errorCode);
+                                                 &w->supporterOut, w->errorMsg, w->errorCode);
     } else if (w->isSteam) {
         w->success = winbolonetAuthSteam(w->steamTicketHex, w->tokenOut, w->expiryOut,
                                          w->playerNameOut, &w->rankOut, &w->rankTotalOut,
-                                         &w->statsOut, w->errorMsg);
+                                         &w->statsOut, &w->supporterOut, w->errorMsg);
     } else if (w->isValidate) {
-        w->success = winbolonetAuthValidateEx(w->token, w->playerNameOut, &w->rankOut, &w->rankTotalOut, &w->statsOut, w->errorMsg, &w->tokenRejected);
+        w->success = winbolonetAuthValidateEx(w->token, w->playerNameOut, &w->rankOut, &w->rankTotalOut, &w->statsOut, &w->supporterOut, w->errorMsg, &w->tokenRejected);
     } else {
-        w->success = winbolonetAuthLogin(w->username, w->password, w->tokenOut, w->expiryOut, w->playerNameOut, &w->rankOut, &w->rankTotalOut, &w->statsOut, w->errorMsg);
+        w->success = winbolonetAuthLogin(w->username, w->password, w->tokenOut, w->expiryOut, w->playerNameOut, &w->rankOut, &w->rankTotalOut, &w->statsOut, &w->supporterOut, w->errorMsg);
     }
     SDL_SetAtomicInt(&w->done, 1);
     return 0;
@@ -346,7 +347,8 @@ static void wbnCheckThread(void) {
             gameFrontSetWbnSignedOut(false);
             gameFrontApplySteamAuthResult(wbnWork.tokenOut, wbnWork.expiryOut,
                                           wbnWork.playerNameOut, wbnWork.rankOut,
-                                          wbnWork.rankTotalOut, &wbnWork.statsOut);
+                                          wbnWork.rankTotalOut, &wbnWork.statsOut,
+                                          &wbnWork.supporterOut);
             steam_cancel_auth_ticket();
             wbnState = WBN_SUCCESS;
         } else if (wbnWork.isSteam) {
@@ -365,7 +367,8 @@ static void wbnCheckThread(void) {
                 }
                 gameFrontApplySteamAuthResult(wbnWork.tokenOut, wbnWork.expiryOut,
                                               wbnWork.playerNameOut, wbnWork.rankOut,
-                                              wbnWork.rankTotalOut, &wbnWork.statsOut);
+                                              wbnWork.rankTotalOut, &wbnWork.statsOut,
+                                              &wbnWork.supporterOut);
                 steam_cancel_auth_ticket();
                 /* Silent launch re-auth stays quiet; the visible popup button
                  * closes via the success handler. */
@@ -380,6 +383,7 @@ static void wbnCheckThread(void) {
             }
             gameFrontSetWinbolonetRank(wbnWork.rankOut, wbnWork.rankTotalOut);
             gameFrontSetWinbolonetStats(&wbnWork.statsOut);
+            gameFrontSetWinbolonetSupporter(&wbnWork.supporterOut);
             if (wbnWork.playerNameOut[0] != '\0') {
                 gameFrontSetPlayerName(wbnWork.playerNameOut);
             }

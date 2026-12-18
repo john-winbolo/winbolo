@@ -70,6 +70,7 @@ extern "C" {
 #include "imgui_keyboard.h"
 #include "imgui_keysetup.h"
 #include "imgui_winbolonet.h"
+#include "imgui_supporter.h"
 #include "imgui_news.h"
 #include "../../../bothost/bothost_embed.h"  /* botHostEmbedGet/SetMax — the Bot Host Max bots row */
 #include "../../../bothost/bothost_optout.h" /* BOT_HOST_MAX_*, botHostMaxFormat */
@@ -392,6 +393,10 @@ extern "C" void imguiSettingsRenderGeneralTab(SettingsRenderCtx *ctx) {
 
     ImGui::Spacing();
     imguiWinbolonetDrawSection(ctx->inGame || ctx->inLobby);
+#if !defined(__EMSCRIPTEN__)
+    /* The web build sells through no store and links no store layer. */
+    imguiSupporterDrawSection();
+#endif
 }
 
 /* -------------------------------------------------------
