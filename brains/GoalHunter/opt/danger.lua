@@ -1508,6 +1508,63 @@ end
 -- c-sim's damage model): the planned path's cost for the steer choice.
 function M.our_track_long_damage() return long_memo.dmg or 0 end
 
+-- C.BUILDER_SEND_GOAL_END_TRACK (Andrew 2026-12-17, ex20_pdt_dodge brain
+-- t=9005): the send hands over the pill that the tank's build goal is
+-- for, so the tank drops that goal on the next tick and drives on for
+-- the next one. The nav chain (the build goal's) is then not what the
+-- tank drives: in the arena it braked to park one square west, while
+-- the real tank turned back to attack_tank and drove on south-west at
+-- 4 to 7 wu a tick (84 wu off the chain's track 31 ticks later). The
+-- track here is a dead reckoning instead: the c-sim's hold keys (no turn,
+-- no accelerate or brake key; brain_worldsim.c wsim_hold_step) from the
+-- tank's real speed and heading, with the engine's building nudge.
+-- M.our_track_hold(world, info, ticks) -> n, TRACK_HOLD; one run per tick.
+local TRACK_HOLD = {}
+local hold_memo = { tick = nil, n = 0, ticks = 0, dmg = 0 }
+function M.our_track_hold(world, info, ticks)
+  local st = track_state
+  if not st then return 0, TRACK_HOLD end
+  if ticks > TRACK_LONG_MAX then ticks = TRACK_LONG_MAX end
+  local now = st.tick or 0
+  local m = hold_memo
+  if m.tick == now and m.ticks >= ticks then return m.n, TRACK_HOLD end
+  m.tick, m.n, m.ticks, m.dmg = now, 0, ticks, 0
+  if type(rawget(_G, "wsim_our_track_long")) ~= "function" then return 0, TRACK_HOLD end
+  if not (world and world.pills) then return 0, TRACK_HOLD end
+  wsim.snapshot(world, info, nil, nil)
+  wsim.set_real_speed(true, info)
+  wsim.set_real_turn(true, info)
+  if not wsim.set_hold_keys(true, 0, 0, info) then
+    wsim.set_real_turn(false)
+    wsim.set_real_speed(false)
+    return 0, TRACK_HOLD
+  end
+  local r = wsim.run(ticks)
+  wsim.set_hold_keys(false)
+  wsim.set_real_turn(false)
+  wsim.set_real_speed(false)
+  local n = wsim.our_track_long(ticks, TRACK_HOLD)
+  m.n = n or 0
+  m.dmg = (type(r) == "table" and r.damage) or 0
+  return m.n, TRACK_HOLD
+end
+-- Tests: make M.our_track_hold give `n` points `pts` on state st's tick.
+function M._test_hold_track(st, n, pts)
+  track_state = st
+  for i = 1, 2 * n do TRACK_HOLD[i] = pts[i] end
+  hold_memo.tick, hold_memo.n, hold_memo.ticks, hold_memo.dmg = st.tick, n, TRACK_LONG_MAX, 0
+end
+
+-- The build goals a pill send ends (C.BUILDER_SEND_GOAL_END_TRACK): the
+-- tank carries the pill for them, and the send hands over its last one.
+local GOAL_END_KINDS = { place_pill_strategic = true, pill_place = true }
+local function send_ends_goal(state, info, job)
+  local g = state and state.goal
+  return job == "pill" and g ~= nil and GOAL_END_KINDS[g.kind] == true
+         and (tonumber(info.carried_pills) or 1) <= 1
+end
+M._send_ends_goal = send_ends_goal   -- unit tests
+
 -- M.cand_track(world, info, cand, ticks) -> n, trk, damage: the c-sim run
 -- of our tank (real speed and turn: it starts on its heading and speed)
 -- along steer candidate cand.path (x1, y1, ... squares) for `ticks` ticks;
@@ -1782,14 +1839,7 @@ local function fly_shell(cx, ob, off, hp)
         local hx = sx - tx
         local hy = sy - ty
         local d2 = hx * hx + hy * hy
-        if i == 0 and cx.nudge_pass and d2 < TANK_HIT2 then
-          -- C.PLACE_NUDGE_SIM pass: after the push the real tank is off
-          -- its c-sim track (ex20_pdt_dodge: 81 wu off 23 ticks later), so
-          -- our tank does not stop the shell. A blast test here, as for
-          -- "tank_near", and the shell flies on.
-          local h = test(t, sx, sy, "tank_near", tx, ty)
-          if h then return h end
-        elseif d2 < TANK_HIT2 then
+        if d2 < TANK_HIT2 then
           hit = true
           how = (i == 0) and "tank" or ("tank_p" .. tostring(TANKS[i * 3 + 3]))
           if i == 0 then htx, hty = tx, ty end
@@ -1928,7 +1978,7 @@ local TANK_SLIDE_STEP = 32        -- tank.h TANK_SLIDE
 local TANK_BUMP_DECAY_SHIFT = 2   -- tank.h TANK_BUMP_DECAY_SHIFT
 local KN_CX = {}
 local KN_T, KN_A = {}, {}
-local KTRK_CD, KTRK_P, KTRK_BO = {}, {}, {}
+local KTRK_CD, KTRK_P, KTRK_BO, KTRK_N = {}, {}, {}, {}
 
 local function bump_move(b)
   if b >= 0 then return bit.rshift(b, 9) end
@@ -2515,6 +2565,15 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   local need = EW.N + 1 + total
   local trk_n, trk = M.our_track_long(world, info, need)
   local tdmg = long_memo.dmg or 0
+  -- C.BUILDER_SEND_GOAL_END_TRACK: the send ends the tank's build goal, so
+  -- the track is the dead reckoning (M.our_track_hold), not the chain's.
+  local hold = false
+  if not cand and C.BUILDER_SEND_GOAL_END_TRACK and send_ends_goal(state, info, job) then
+    local hn, htrk = M.our_track_hold(world, info, need)
+    if hn > 0 then
+      trk_n, trk, tdmg, hold = hn, htrk, hold_memo.dmg or 0, true
+    end
+  end
   if cand then
     local cn, ctrk, cdmg = M.cand_track(world, info, cand, math.min(need, cand.ticks))
     tdmg, cand.n = cdmg, cn
@@ -2552,8 +2611,8 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   -- track. The steer lock follows the planned one (res.trk).
   local plan_n, plan_trk = trk_n, trk
   -- C.PLACE_NUDGE_SIM: our tank pushed out of the pill his job puts down
-  -- (place_nudge_track), from the planned track. No knock on it: in the
-  -- nudge pass our tank stops no shell (see below).
+  -- (place_nudge_track), from the planned track; the shells in the air
+  -- knock it as the planned one (C.BUILDER_SIM_TANK_MOVE).
   local nudge_n, nudge_trk
   if C.PLACE_NUDGE_SIM then
     local R = tonumber(x.tank_hit_radius) or rad
@@ -2563,6 +2622,9 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   end
   if C.BUILDER_SIM_TANK_MOVE then
     trk_n, trk = knock_track(world, info, nt, trk_n, trk, need, KTRK_P, true)
+    if nudge_n then
+      nudge_n, nudge_trk = knock_track(world, info, nt, nudge_n, nudge_trk, need, KTRK_N, true)
+    end
   end
   EW.trk_n, EW.trk = trk_n, trk
   local trip
@@ -2610,7 +2672,7 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
   cx.miss = miss
   local dbg = BRAIN_DEBUG_MODE and {} or nil
   local res = { lag = total, jit = down, trip = trip, n = 0, shots = dbg,
-                tank_dmg = tdmg, trk_n = plan_n, trk = plan_trk }
+                tank_dmg = tdmg, trk_n = plan_n, trk = plan_trk, hold = hold }
 
   -- C.SHELL_PRED_FOREST_CLEAR: the forest and boat squares they clear.
   scan_clears(cx, info.objects)
@@ -2630,15 +2692,11 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
     end
   end
   -- C.PLACE_NUDGE_SIM: the shells in the air again, with our tank pushed
-  -- out of the pill his job puts down (place_nudge_track). In this pass
-  -- our tank stops no shell (cx.nudge_pass, fly_shell): the real tank
-  -- drives on from where the push left it, off the c-sim track. A shell
-  -- inside the hit radius of the pushed track is a blast test there and
-  -- flies on. A blast that catches him refuses the send (res.hit.nudge;
-  -- the log says how=<how>+nudge).
+  -- out of the pill his job puts down (place_nudge_track). A shell that
+  -- misses the pushed tank flies on; a blast that catches him refuses the
+  -- send (res.hit.nudge; the log says how=<how>+nudge).
   if not res.hit and nudge_n then
     cx.trk_n, cx.trk = nudge_n, nudge_trk
-    cx.nudge_pass = true
     for _, ob in ipairs(info.objects or {}) do
       if ob.type == OBJECT_SHOT then
         local h = fly_shell(cx, ob, 0, nil)
@@ -2650,7 +2708,6 @@ function M.pill_shot_predict(state, world, info, now, dest_mx, dest_my, job, can
       end
     end
     cx.trk_n, cx.trk = trk_n, trk
-    cx.nudge_pass = nil
   end
 
   -- The pills' coming shots.

@@ -37,8 +37,11 @@
 --      blast 268 wu from him is outside 128 + 128 and inside 144 + 128.
 --  17. a forest an earlier shell cleared (C.SHELL_PRED_FOREST_CLEAR).
 --  18. our tank pushed out of the new pill (C.PLACE_NUDGE_SIM): a shell
---      that ends on the still tank flies past the pushed one and hits
---      the pill he builds; knob off: sent as today.
+--      that ends on the still tank misses the pushed one and hits the
+--      pill he builds; knob off: sent as today.
+--  19. the send ends the tank's build goal (C.BUILDER_SEND_GOAL_END_TRACK):
+--      the dead-reckoned track; pushed and driving, a shell misses the
+--      tank and hits the pill: refused.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build-own/_deps/luajit_src-src/src/luajit.exe test_builder_pill_fire_hold.lua
@@ -1235,16 +1238,14 @@ do
   -- Shell A flies east along y = 34020, 100 wu south of the tank's centre,
   -- and reaches square 107 on tick 20 (x 27392). Still tank: it ends on
   -- the tank on tick 19 (x 27360: 105 wu from the centre), out of his
-  -- blast reach: sent. Pushed tank (x 27280): it passes within the hit
-  -- radius on ticks 16-18 (x 27264 .. 27328), flies on, and hits the new
-  -- pill on tick 20 while he builds there.
+  -- blast reach: sent. Pushed tank (x 27280): it ends on it on tick 15
+  -- (x 27232: 111 wu from the centre), further from him: sent too. The pushed tank
+  -- stops shells as the planned one does.
   local SA = { 26752, 34020, 64, 2, 40 }
   r = run(false, { SA })
   check("A, knob off: ends on the still tank: sent (today)", r and not r.hit, desc(r))
   r = run(true, { SA })
-  check("A, knob on: flies past the pushed tank (inside its hit radius) and hits the pill: refused",
-        r and r.hit and r.hit.nudge == true and r.hit.how == "pill" and r.hit.t == 20,
-        desc(r) .. " how=" .. how(r))
+  check("A, knob on: ends on the pushed tank: sent", r and not r.hit, desc(r) .. " how=" .. how(r))
   -- Shell B flies north-east (angle 32); its line passes 49 wu from the
   -- still tank's centre (it ends there on tick 18) and 127 wu from the
   -- pushed one (a miss). It enters (107,132) on tick 20: the arena case.
@@ -1265,6 +1266,74 @@ do
   r = predict(tstate(), W, tinfo(PX, PY, { SA }), 107, 132, "road")
   check("road job: no pill, no push: no nudge hit", not (r and r.hit and r.hit.nudge), desc(r))
   C.PLACE_NUDGE_SIM = n0
+end
+
+-- 19. C.BUILDER_SEND_GOAL_END_TRACK (Andrew 2026-12-17, ex20_pdt_dodge
+-- brain t=9005): the send hands over the last pill the tank carries for
+-- place_pill_strategic, so the tank drops that goal and drives on; the
+-- send check's track is then the dead reckoning (M.our_track_hold: hold
+-- no keys from the real speed and heading), not the goal's nav chain.
+-- Here the chain's track is the still tank of section 18, and the dead
+-- reckoning drives it west at 4 wu a tick (the arena tank's speed 16 / 4).
+print("19. the send ends the build goal: dead-reckoned track (BUILDER_SEND_GOAL_END_TRACK)")
+do
+  local n0, h0 = C.PLACE_NUDGE_SIM, C.BUILDER_SEND_GOAL_END_TRACK
+  check("BUILDER_SEND_GOAL_END_TRACK default true", C.BUILDER_SEND_GOAL_END_TRACK == true)
+  check("  PRESETS.keel off", C.PRESETS.keel.BUILDER_SEND_GOAL_END_TRACK == false)
+  check("  PRESETS.mast off", C.PRESETS.mast.BUILDER_SEND_GOAL_END_TRACK == false)
+  local ends = danger._send_ends_goal
+  local G = { kind = "place_pill_strategic" }
+  check("place_pill_strategic, 1 pill, pill job: ends", ends({ goal = G }, { carried_pills = 1 }, "pill"))
+  check("pill_place, 1 pill: ends", ends({ goal = { kind = "pill_place" } }, { carried_pills = 1 }, "pill"))
+  check("2 pills carried: the goal goes on", not ends({ goal = G }, { carried_pills = 2 }, "pill"))
+  check("a road job: no", not ends({ goal = G }, { carried_pills = 1 }, "road"))
+  check("attack_tank goal: no", not ends({ goal = { kind = "attack_tank" } }, { carried_pills = 1 }, "pill"))
+  local W = { pills = {}, pill_at = {} }
+  local PX, PY = 107 * 256 - 1, 132 * 256 + 128
+  local HOLD = {}
+  for e = 1, 288 do HOLD[2 * e - 1], HOLD[2 * e] = PX - 4 * e, PY end
+  local function run(nudge, hold, shells, goal, carried)
+    C.PLACE_NUDGE_SIM, C.BUILDER_SEND_GOAL_END_TRACK = nudge, hold
+    local st = tstate(goal or G)
+    danger._test_hold_track(st, 288, HOLD)
+    local inf = tinfo(PX, PY, shells)
+    inf.carried_pills = carried or 1
+    LOG = {}
+    return predict(st, W, inf, 107, 132, "pill")
+  end
+  local function how(r) return r and r.hit and (tostring(r.hit.how) .. (r.hit.nudge and "+nudge" or "")) or "-" end
+  -- The track used.
+  local r = run(true, true, {})
+  check("knob on: the dead-reckoned track", r and r.hold == true and r.trk_n == 288
+        and r.trk[1] == PX - 4 and r.trk[2 * 20 - 1] == PX - 80, desc(r))
+  r = run(true, false, {})
+  check("knob off: the chain's track (still)", r and not r.hold, desc(r))
+  r = run(true, true, {}, { kind = "attack_tank" })
+  check("another goal: the chain's track", r and not r.hold, desc(r))
+  r = run(true, true, {}, nil, 2)
+  check("2 pills carried: the chain's track", r and not r.hold, desc(r))
+  -- The arena case. Shell C flies north-north-east (angle 16) and enters
+  -- the pill square (107,132) on tick 22.
+  --   Still tank (x 27391): it ends on the tank: sent (today).
+  --   Pushed still tank (x 27280 from tick 8): it passes 99 wu from it
+  --     on tick 18 and ends there: sent (PLACE_NUDGE_SIM alone).
+  --   Dead reckoned, not pushed (x 27391 - 4 e): 75 wu on tick 18: it
+  --     ends on the tank: sent.
+  --   Dead reckoned and pushed (x 27280 - 4 (e - 8)): 130 wu or more on
+  --     every tick (a miss); it flies on and hits the new pill on tick 22
+  --     while he builds there: refused, how=pill+nudge.
+  local SC = { 27130, 34522, 16, 2, 40 }
+  r = run(false, false, { SC })
+  check("C, both knobs off: ends on the tank: sent (today)", r and not r.hit, desc(r))
+  r = run(true, false, { SC })
+  check("C, push only: ends on the pushed still tank: sent", r and not r.hit, desc(r))
+  r = run(false, true, { SC })
+  check("C, dead reckoning only: ends on the driving tank: sent", r and not r.hit, desc(r))
+  r = run(true, true, { SC })
+  check("C, pushed and driving: misses the tank and hits the pill: refused",
+        r and r.hit and r.hit.nudge == true and r.hit.how == "pill" and r.hit.t == 22,
+        desc(r) .. " how=" .. how(r))
+  C.PLACE_NUDGE_SIM, C.BUILDER_SEND_GOAL_END_TRACK = n0, h0
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

@@ -510,6 +510,22 @@ function M.set_real_turn(on, info)
   return true
 end
 
+-- Hold keys (wsim_set_hold_keys, C.BUILDER_SEND_GOAL_END_TRACK): in the
+-- next run our tank holds fixed keys instead of driving a path (turn: -1
+-- left, 0 none, 1 right; accel: 1 accelerate, 0 none, -1 brake), with the
+-- engine's building nudge. Call after M.snapshot and M.set_real_speed (it
+-- uses their rates); the next snapshot turns it off. The brake rate from
+-- info.rules (0 takes the classic rule). Returns false without the C
+-- function.
+function M.set_hold_keys(on, turn, accel, info)
+  local set = rawget(_G, "wsim_set_hold_keys")
+  if type(set) ~= "function" then return false end
+  if not on then set(false); return true end
+  local r = info and info.rules
+  set(true, turn or 0, accel or 0, r and r.tank_brake_rate or 0)
+  return true
+end
+
 -- Thin pass-through wrappers
 
 function M.clear()
