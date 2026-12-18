@@ -28,7 +28,8 @@
 #include <math.h>
 #include <stddef.h>
 
-#include "scene3d_camera.h" /* scene3dCameraZoomAllowed, SCENE3D_CAM_YAW_RATE */
+#include "scene3d_camera.h" /* scene3dCameraZoomAllowed, scene3dCameraZoomRung,
+                                SCENE3D_CAM_YAW_RATE */
 
 static float overheadSlide(float slide) {
   if (!(slide > 0.0f)) return 0.0f;
@@ -38,6 +39,10 @@ static float overheadSlide(float slide) {
 
 static float overheadZoom(float zoom) {
   return (zoom > 0.0f && isfinite(zoom)) ? zoom : 1.0f;
+}
+
+float scene3dOverheadFurthestZoom(void) {
+  return 1.0f / scene3dCameraZoomRung(0);
 }
 
 /* What is asked now: the camera's own slide and zoom while on, the
@@ -52,7 +57,7 @@ static void overheadAsked(const Scene3dOverhead *o, float playerSlide,
 void scene3dOverheadInit(Scene3dOverhead *o) {
   o->on = false;
   o->slide = SCENE3D_OVERHEAD_SLIDE;
-  o->zoom = 1.0f;
+  o->zoom = scene3dOverheadFurthestZoom();
   o->kept.panAcross = 0.0f;
   o->kept.panAhead = 0.0f;
   o->kept.panUp = 0.0f;
@@ -78,8 +83,15 @@ void scene3dOverheadOn(Scene3dOverhead *o, float playerSlide, float playerZoom,
   if (o->on) return;
   scene3dOverheadShown(o, playerSlide, playerZoom, &slide, &zoom);
   o->on = true;
-  o->slide = SCENE3D_OVERHEAD_SLIDE;
-  o->zoom = overheadZoom(playerZoom);
+  /* The slide and zoom it had the last time on, kept while it was off (the
+     wheel zooming in lowers the slide before it moves the zoom, so both are
+     the player's zoom). None yet is the top of the slide and the furthest
+     zoom. */
+  if (!(o->zoom > 0.0f) || !isfinite(o->zoom) || !(o->slide >= 0.0f) ||
+      o->slide > 1.0f) {
+    o->slide = SCENE3D_OVERHEAD_SLIDE;
+    o->zoom = scene3dOverheadFurthestZoom();
+  }
   if (rig != NULL) {
     o->kept = *rig;
   } else {

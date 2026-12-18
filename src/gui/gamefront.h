@@ -1257,6 +1257,11 @@ extern bool  gameFrontView3dWind;
    (scene3dCameraSetTopDown); the camera heading, the turn time and the top
    angle do nothing while it is on. */
 extern bool  gameFrontView3dTopDown;
+/* Whether the straight down key's camera (scene3d_overhead.h) was on when
+   the last game ended, so the next game's 3D view comes up with it on, at
+   its furthest zoom. It never puts the 3D view on by itself. Off when the
+   player last turned it off with its key or by leaving the 3D view. */
+extern bool  gameFrontView3dStraightDown;
 /* How the 3D chase camera picks the way it faces from the tank's aim
    (Camera Heading): 0 straight behind the aim, and 1 the
    bubble round the tank (Scene3dCamHeadingMode, whose numbers these are).

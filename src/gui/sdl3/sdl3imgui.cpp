@@ -2154,10 +2154,16 @@ static void view3dMapFrame(bool shown);
    high up over the tank looking straight down, the next brings it back to
    the tank as the player had it. While it is on the player's own slide and
    zoom are left as they were and the camera has its own, so neither a save
-   of the settings nor the end of the game can keep the camera's. It belongs
-   to this game. The key is read on its edge every frame (keyWas). */
+   of the settings nor the end of the game can keep the camera's. Its slide
+   and zoom belong to this game: the top of the slide and the furthest zoom
+   the first time on, then the ones last used with it on (the wheel zooming
+   in lowers the slide first). Only whether it is on carries to the next
+   game (gameFrontView3dStraightDown): opens says this game's 3D view comes
+   up with it on, read as the game starts. The key is read on its edge
+   every frame (keyWas). */
 static Scene3dOverhead s_view3dOverhead;
 static bool            s_view3dOverheadKeyWas = false;
+static bool            s_view3dOverheadOpens  = false;
 
 /* The slide and zoom the camera is drawn at now (a view's zoom, the rung
    the slide allows): the player's own, or the straight down key's. */
@@ -3174,6 +3180,12 @@ static void view3dFrame(ClientSim *cs) {
             clientMutexRelease();
             s_view3dScrollHeld = false;
         }
+        /* A game that starts with the 3D view on comes up with the straight
+           down key's camera on if the last game ended with it on. A game
+           that starts in the 2D view does not, whenever the 3D view is
+           later put on. */
+        s_view3dOverheadOpens =
+            running && gameFrontView3d && gameFrontView3dStraightDown;
         s_view3dWasRunning = running;
     }
 
@@ -3210,6 +3222,16 @@ static void view3dFrame(ClientSim *cs) {
         } else if (gameFrontView3dOpen == VIEW3D_OPEN_TOP_DOWN) {
             gameFrontView3dSlide = 1.0f;
         }
+        /* And straight down, at once, as the last game ended, at the top of
+           its slide and its furthest zoom (a new game's). Not where the
+           window is kept to the classic view's squares, where the key does
+           nothing, and not for the debug pictures, which set the slide they
+           want. */
+        if (s_view3dOverheadOpens && !overviewSuppressed() &&
+            debugSwitchGet("WINBOLO_DEBUG_SHOTS") == nullptr) {
+            view3dOverheadOn(false, false);
+        }
+        s_view3dOverheadOpens = false;
     }
     /* Kept to the classic view's squares, the window is the classic view's
        own and stays the classic scroll's: it is not kept to be put back. */
@@ -3220,6 +3242,10 @@ static void view3dFrame(ClientSim *cs) {
     if (s_view3dOverhead.on &&
         (!gameFrontView3d || (!want && s_view3dApplied))) {
         view3dOverheadOff(false, false);
+        /* The player leaving the 3D view turns it off for the next game
+           too. The view going down as the game ends does not: the next
+           game comes up with it on. */
+        if (!gameFrontView3d) gameFrontView3dStraightDown = false;
     }
     if (want != s_view3dApplied) {
         if (want) {
@@ -4675,6 +4701,7 @@ static void view3dOverheadPress(ClientSim *cs) {
         } else {
             view3dOverheadOn(false, false);
         }
+        gameFrontView3dStraightDown = s_view3dOverhead.on;
         return;
     }
     if (view3dKeptToWindow() || inItem) return;
@@ -4691,6 +4718,8 @@ static void view3dOverheadPress(ClientSim *cs) {
     } else {
         view3dOverheadOn(true, alive);
     }
+    /* Whether it is on is kept for the next game; see view3dFrame. */
+    gameFrontView3dStraightDown = s_view3dOverhead.on;
 }
 
 /* Whether the straight down press does anything now, for the menu's item:
