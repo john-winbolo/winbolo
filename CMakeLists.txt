@@ -3543,6 +3543,9 @@ set(BOTHOST_SOURCES
     src/bothost/bothost_main.c src/headless/headless_frontend.c
     src/bothost/bothost_optout.c
     src/bothost/bothost_rec.c
+    # --interactive: line splitting and command matching. The standalone
+    # program only; the embed copies of bothost_main.c do not use it.
+    src/bothost/bothost_console.c
     # --embed-child: the game's built-in Bot Host as a child process. It
     # runs the embed copy of bothost_main.c, as the game does
     # (bothost_child.h).
@@ -6085,7 +6088,10 @@ target_sources(WinBoloUnitTests PRIVATE src/steam/steam_wrapper_stub.c
     tests/unit/test_voice_talker_select.c
     # The Bot Host's recorder, for its upload and keep rules.
     src/bothost/bothost_rec.c
-    tests/unit/test_bothost_rec.c)
+    tests/unit/test_bothost_rec.c
+    # The commands of WinBoloBotHost --interactive.
+    src/bothost/bothost_console.c
+    tests/unit/test_bothost_console.c)
 if(WINBOLO_BOTHOST_ALLOW_FULL_MAP)
     # The tests start the real WinBoloBotHost child, whose hello says this
     # value; botHostChildBuildFullMap here must say the same.
@@ -7118,6 +7124,9 @@ set(_unit_test_names
     bothost_rec_hold_keeps_place
     bothost_rec_small_upload_done_after_bytes
     bothost_rec_clear_once_per_run
+    bothost_console_split_lines
+    bothost_console_overlong_line
+    bothost_console_parse
     brainrec_host_path_checks
     brainrec_dir_lock_orders_merge_and_gzip
     brainrec_host_make_absolute

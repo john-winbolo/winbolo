@@ -1997,6 +1997,10 @@ int run_bothost_rec_pool_raw_flag(void);
 int run_bothost_rec_hold_keeps_place(void);
 int run_bothost_rec_small_upload_done_after_bytes(void);
 int run_bothost_rec_clear_once_per_run(void);
+/* The commands of WinBoloBotHost --interactive (test_bothost_console.c). */
+int run_bothost_console_split_lines(void);
+int run_bothost_console_overlong_line(void);
+int run_bothost_console_parse(void);
 int run_brainrec_host_path_checks(void);
 int run_brainrec_dir_lock_orders_merge_and_gzip(void);
 int run_brainrec_host_make_absolute(void);

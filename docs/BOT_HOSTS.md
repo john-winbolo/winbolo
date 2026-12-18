@@ -52,10 +52,51 @@ built from the same version as the server.
 | `--record` | none | off | Lets a `-brain-debug` server record the bots this host runs for it. Without it this host records nothing, whatever the server asks. See [Recordings](#recordings). |
 | `--record-min-free-gb <N>` | number | `50` | With `--record`: records only while the cache's disk has N GB free. |
 | `--budget-legacy <on\|off>` | `on`, `off`, `1`, `0` | `off` | `on`: the old think budget, where the recorder's work and the server's 6 ms reserve come off each bot's budget. |
+| `--quiet` | none | off | Prints no event lines on stderr, only errors (an option error, a port that cannot be used). With `WINBOLO_LOG` set the lines still go to the log file; without it they are recorded nowhere. |
+| `--interactive` | none | off | Reads commands from stdin, one per line. See [Commands](#commands). |
 | `--help`, `-h` | none | | Prints the options and exits. |
 
 `--server` and `--port` are gone: the program stops with a message that
 names `--servers`.
+
+### Commands
+
+With `--interactive` the host reads commands from stdin, one per line. Case
+does not count, and spaces at either end of a line are not read. The
+answers go to stdout, with `--quiet` too. An empty line does nothing; any
+other line that is not a command gets one line that says so. Without
+`--interactive` the host does not read stdin, so it can run with stdin
+closed, as a service does.
+
+| Command | What it does |
+|---|---|
+| `info` | Prints the host's state now, one item a line. |
+| `help` | Lists the commands. |
+| `quit` | Stops the host as Ctrl+C does: each server is told the host is leaving, and the exit code is `0`. |
+
+At the end of stdin the host stops reading and runs on; Ctrl+C or a
+`SIGTERM` still stops it.
+
+The lines of `info`:
+
+| Line | What it shows |
+|---|---|
+| `Bot Host:` | The host's `--name`. |
+| `Running for:` | The time since the host started. |
+| `Listening on:` | The `--listen` port. |
+| `Slots used:` | The bots this host runs now, for all servers, and the most it may run. |
+| `Slots free:` | The free slots the host announces. |
+| `Slots:` | `--slots`, and the most with dynamic slots, `--slots-max`. |
+| `Server:` | One line for each server: its address, its state (connected with its ping, connecting, not connected and waiting for an invite, refused, or a name that does not resolve), `dynamic slots` when the server has them, where it came from (`--servers` or the bot pool), and the bots this host runs for it. `Server: none` when there is none. |
+| `CPU of the bots:` | The part of this machine's CPU the bots use. |
+| `Free CPU:` | The free CPU of the whole machine, read every 5 s. |
+| `Keep CPU free:` | `--cpu-reserve`. |
+| `CPU per bot, measured:` | One bot's part of this machine's CPU, from the bots that ran. |
+| `CPU per bot, full budget:` | One bot's part of this machine's CPU when it uses its whole think budget. |
+| `Bot pool:` | `off`, or the tracker's address, whether the host is registered, and the servers the tracker lists. |
+| `Brain recordings:` | `off`, or the folder they go to, as the line at the start says. |
+
+A value that is not measured yet is `unknown`.
 
 A host announces its free slots to the servers (and to the bot pool) as
 `--slots-max` less the bots it runs for all servers, and gives `--slots-max`
