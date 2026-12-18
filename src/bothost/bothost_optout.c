@@ -70,6 +70,11 @@ int botHostMaxOffer(int ceiling, int start, bool hello) {
     return start < ceiling ? start : ceiling;
 }
 
+int botHostAnnounceFree(int ceiling, int used) {
+    int f = (ceiling > 0 ? ceiling : 0) - (used > 0 ? used : 0);
+    return f > 0 ? f : 0;
+}
+
 int botHostReserveClamp(int pct) {
     if (pct < BOT_HOST_RESERVE_MIN) return BOT_HOST_RESERVE_MIN;
     if (pct > BOT_HOST_RESERVE_MAX) return BOT_HOST_RESERVE_MAX;

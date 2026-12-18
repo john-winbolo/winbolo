@@ -1190,6 +1190,7 @@ int run_bot_host_overrun_no_raise_bad_reading(void);
 int run_bot_host_overrun_no_raise_no_free_data(void);
 int run_bot_host_overrun_new_game_reset(void);
 int run_bot_host_overrun_may_take(void);
+int run_bot_host_overrun_setup_not_charged(void);
 int run_bot_host_cpu_free_codec(void);
 int run_machine_cpu_proc_stat_steal(void);
 int run_bothost_record_roundtrip(void);
@@ -1234,6 +1235,8 @@ int run_bot_host_same_server_stop(void);
  * (test_bot_host_optout.c). */
 int run_bot_host_optout_slots_codec(void);
 int run_bot_host_optout_give_back(void);
+int run_bot_host_optout_announce_free(void);
+int run_bot_host_dyn_move_keeps_limit(void);
 int run_bot_host_max_saved(void);
 int run_bot_host_server_slots_saved(void);
 int run_bot_host_max_zero_no_host(void);

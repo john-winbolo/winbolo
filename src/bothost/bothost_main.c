@@ -724,9 +724,13 @@ static int poolUsed(void) {
     return n;
 }
 
+static int hostCeiling(void);
+
+/* The free slots this host announces (botHostAnnounceFree): against the
+ * ceiling a server with dynamic slots is offered, so a host whose start
+ * one server fills is still invited by another while it has room. */
 static int poolFree(void) {
-    int f = optSlots - poolUsed();
-    return f > 0 ? f : 0;
+    return botHostAnnounceFree(hostCeiling(), poolUsed());
 }
 
 static int poolUsedFor(int srv) {
@@ -3191,7 +3195,8 @@ static void announceSend(HostServer *sv, const BoloAddr *to) {
     a.verMinor = BOLO_VERSION_MINOR;
     a.verRevision = BOLO_VERSION_REVISION;
     a.listenPort = optListenPort;
-    a.slots = (uint8_t)optSlots;
+    /* The whole pool is the ceiling: the free slots count against it. */
+    a.slots = (uint8_t)hostCeiling();
     a.freeSlots = (uint8_t)poolFree();
     SDL_strlcpy(a.name, optName, sizeof(a.name));
     a.brainCount = (uint8_t)cacheBrainCount;
@@ -3685,6 +3690,10 @@ static void listenReceive(void) {
  * server's 6 ms sim reserve comes off the budget. */
 static double serialMsEwma = 0.0;
 static double lastTargetMs = 0.0;
+/* The newest setup on this host (the first seconds of a bot's bind, a
+ * brain build, a first think), for every server's bots: thinks near one
+ * are not overruns (botHostThinkOverran). */
+static BotHostSetupWatch hostSetup;
 static bool   optBudgetLegacy = false;
 
 /* Tick timing for the once-a-minute log line: ticks with bots, how many
@@ -3814,6 +3823,13 @@ static bool seatsService(void) {
         clientSimNetTick(hs->cs);
         st = clientSimGetConnectState(hs->cs);
         if (st == CLIENT_CONNECT_JOINING || st == CLIENT_CONNECT_DOWNLOADING_MAP) {
+            /* A bind: the join and the map load are setup work, for the
+             * first BOT_HOST_SETUP_BIND_MS. A connection still joining
+             * after that is waiting on its server, and the host's
+             * overruns must be counted while it waits. */
+            if (botHostSetupBindCounts(nowMs() - hs->connectStartMs)) {
+                botHostSetupNote(&hostSetup, nowMs());
+            }
             if (nowMs() - hs->connectStartMs > BOT_HOST_CONNECT_MS) {
                 seatClear(hs, "its connection did not join");
             }
@@ -3846,6 +3862,7 @@ static bool seatsService(void) {
         }
         if (hs->wantBuild && !hs->awaitTable) {
             seatBuildBrain(hs);
+            botHostSetupNote(&hostSetup, nowMs());
             built = true;
         }
     }
@@ -3860,7 +3877,7 @@ static int pausedIndices[BOT_HOST_MAX_SLOTS];
 static void hostTick(uint32_t startLate) {
     int i, active = 0, runners, pausedCount = 0;
     bool anyFirst = false;
-    bool built;
+    bool built, setupNear;
     Uint64 setupStart, brainStart, brainEnd, sendEnd;
     double freq = (double)SDL_GetPerformanceFrequency();
 
@@ -3958,6 +3975,7 @@ static void hostTick(uint32_t startLate) {
         }
     }
 
+    if (anyFirst) botHostSetupNote(&hostSetup, nowMs());
     brainStart = SDL_GetPerformanceCounter();
     if (anyFirst) {
         for (i = 0; i < active; i++) hostThinkJob(jobIndices[i], NULL);
@@ -3965,6 +3983,7 @@ static void hostTick(uint32_t startLate) {
         botWorkerPoolRun(jobIndices, active, hostThinkJob, NULL);
     }
     brainEnd = SDL_GetPerformanceCounter();
+    setupNear = botHostSetupNear(&hostSetup, nowMs());
 
     for (i = 0; i < active; i++) {
         HostSeat *hs = &seats[jobIndices[i]];
@@ -3999,7 +4018,8 @@ static void hostTick(uint32_t startLate) {
         }
         if (j->wasKilled) {
             hs->bot.wasKilled = true;
-            hs->bot.overrunCount++;
+            /* Near a setup the stop is the setup's, not the bot's. */
+            if (!setupNear) hs->bot.overrunCount++;
             hs->killCount++;
             continue;
         }
@@ -4013,7 +4033,8 @@ static void hostTick(uint32_t startLate) {
             for (q = 0; q < hs->pingCount; q++) {
                 clientSimSubmitCommand(hs->cs, &hs->pings[q]);
             }
-            if (hs->bot.lastThinkMs > lastTargetMs * 1.5) {
+            if (botHostThinkOverran(hs->bot.lastThinkMs, lastTargetMs,
+                                    setupNear)) {
                 hs->bot.overrunCount++;
             }
         }
