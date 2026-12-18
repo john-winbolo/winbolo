@@ -3277,9 +3277,10 @@ static void botHostDsChildBackStep(void) {
     }
 }
 
-/* A seat leaves its host. hold: the server's own child is away
- * (botHostDsChildAway), or the host was that child: no brain is built here
- * (botManagerHoldRemote), and the seat may go to a host again at once.
+/* A seat leaves its host. hold: no brain may be built in the server's
+ * process (botHostNoBrainHere), or the host was the server's own child: no
+ * brain is built here (botManagerHoldRemote), and the seat may go to a host
+ * again at once.
  * Otherwise its brain comes back in-process. */
 static void botSeatLeaveHost(ServerSim *sim, int s, const char *why,
                              bool tellHost, bool hold) {
@@ -3345,7 +3346,8 @@ static void botSeatLeaveHost(ServerSim *sim, int s, const char *why,
 /* Every way off a host but the server's own child dropping
  * (botHostDrop). While the child is away the seat waits for a Bot Host
  * with no brain, so a brain that may have ended the child is not built in
- * the server's process. */
+ * the server's process. With -nolocalbots it waits the same way, always
+ * (botHostNoBrainHere). */
 static void botSeatFallBack(ServerSim *sim, int s, const char *why,
                             bool tellHost) {
     botSeatLeaveHost(sim, s, why, tellHost, botHostNoBrainHere());
@@ -3375,7 +3377,8 @@ static void botHostDrop(ServerSim *sim, int h, const char *why) {
      * (botHostPlaceHeld); none is built in the server's process. A child
      * the server no longer wants (it cannot start) gives its bots back
      * in-process. The bots of another host that leaves while the child is
-     * away are held the same way. */
+     * away are held the same way, and so are the bots of any host that
+     * leaves with -nolocalbots. */
     hold = (hc->localChild && udpServer.dsChildWanted) ||
            botHostNoBrainHere();
     for (s = 0; s < MAX_TANKS; s++) {
@@ -4731,7 +4734,8 @@ static void botHostNoLocalDropStep(ServerSim *sim) {
 /* A seat still waiting for a Bot Host leaves the game, as a client that is
  * gone does, while the child is lost for the game, or once it has waited
  * BOT_WAIT_HOST_MAX_MS in a running game (botManagerWaitedTooLong). A seat
- * another host took or is taking stays: an offer ends first. */
+ * another host took or is taking stays: an offer ends first. With
+ * -nolocalbots botHostNoLocalDropStep decides instead. */
 static void botHostRemoveWaitingSeats(ServerSim *sim) {
     int s;
     if (sim == NULL) return;
@@ -5315,8 +5319,8 @@ static bool botSeatLocalOfferable(ServerSim *sim, int s) {
     const char *path;
     char brainName[BOT_HOST_BRAIN_NAME_LEN];
     if (seat->state != BOT_SEAT_LOCAL) return false;
-    /* A seat that waits for a host after the server's child was lost may
-     * go at once, however often it came back. */
+    /* A seat that waits for a host (the server's child was lost, or
+     * -nolocalbots) may go at once, however often it came back. */
     if (seat->noReturn && !botManagerIsWaitingHost(sim, (BYTE)s)) {
         return false;
     }

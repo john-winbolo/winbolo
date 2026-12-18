@@ -202,12 +202,14 @@ typedef struct {
      * held is true when the seat came back from a Bot Host and the
      * in-process build failed: the seat keeps its tank, its name and its
      * stats, thinks nothing, and is built again at the next round start.
-     * waitHost is true for a held seat that left its Bot Host while the
+     * waitHost is true for a held seat whose brain is never built here,
+     * not at a round start either: it left its Bot Host while the
      * server's own child was lost or away (a crash, a stall, a link
-     * timeout): its brain is never built here, not at a round start
-     * either. It waits for the child or another Bot Host to take it, or
-     * leaves the game. waitHostFrames counts the frames of a running,
-     * unpaused game the seat has waited so (botManagerWaitedTooLong).
+     * timeout), or the server runs with -nolocalbots
+     * (botManagerSetNoLocalBrains). It waits for the child or another Bot
+     * Host to take it, or leaves the game. waitHostFrames counts the
+     * frames of a running, unpaused game the seat has waited so
+     * (botManagerWaitedTooLong, botManagerNoLocalWaitedTooLong).
      * remoteStats is the last CMD_BOT_STATS the host sent for the seat. */
     bool            remote;
     bool            held;
