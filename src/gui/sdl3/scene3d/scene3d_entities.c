@@ -7687,7 +7687,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
  * turned straight to it the first time. */
 static void fxBuilderFlying(Scene3dEntityState *es, int slot,
                             const Scene3dPlacement *p, float dt, bool fresh) {
-  float dx, dz, far;
+  float dx, dz, flown;
   if (!es->builder[slot].chute) {
     es->builder[slot].flyX = p->pos[0];
     es->builder[slot].flyZ = p->pos[2];
@@ -7698,8 +7698,8 @@ static void fxBuilderFlying(Scene3dEntityState *es, int slot,
   es->builder[slot].still = 0.0f;
   dx = p->pos[0] - es->builder[slot].flyX;
   dz = p->pos[2] - es->builder[slot].flyZ;
-  far = sqrtf(dx * dx + dz * dz);
-  if (far < FX_CHUTE_SIGHT) return;
+  flown = sqrtf(dx * dx + dz * dz);
+  if (flown < FX_CHUTE_SIGHT) return;
   {
     float want = atan2f(dx, -dz);
     if (!es->builder[slot].flyAimed) {
@@ -7718,11 +7718,11 @@ static void fxBuilderFlying(Scene3dEntityState *es, int slot,
       }
     }
   }
-  if (far > FX_CHUTE_LINE) {
+  if (flown > FX_CHUTE_LINE) {
     /* Drawn along behind him, so the way he flies follows a flight that
        bends. */
-    es->builder[slot].flyX = p->pos[0] - dx * FX_CHUTE_LINE / far;
-    es->builder[slot].flyZ = p->pos[2] - dz * FX_CHUTE_LINE / far;
+    es->builder[slot].flyX = p->pos[0] - dx * FX_CHUTE_LINE / flown;
+    es->builder[slot].flyZ = p->pos[2] - dz * FX_CHUTE_LINE / flown;
   }
 }
 
