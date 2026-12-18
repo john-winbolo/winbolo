@@ -34,7 +34,8 @@
 --
 -- PASS:
 --   bug: the killed pill is put down inside the new enemy pill's fire range.
---   fix: the killed pill is put down outside that range, or the bot keeps
+--   fix: the killed pill is put down 4 or more squares from the new enemy
+--        pill (Andrew, 2026-12-18: 4 squares inside its range is OK), or the bot keeps
 --        carrying it to the end.
 -- The ghost's stamp area (PILL_INFLUENCE_RADIUS 8 round the old tile) is
 -- the same disc, so the old ghost line behind the enemy pill is inside that
@@ -163,7 +164,7 @@ VERDICT_CHECK = function(g)
   g.log("INFGHOSTYLD_RESULT " .. s)
   if not A.kill_pick_t then return false, "the killed pill was never picked up; " .. s end
   if not A.enemy_n then return false, "the enemy pill was not added; " .. s end
-  local bad = k ~= nil and k.in_range == true
+  local bad = k ~= nil and k.in_range == true and (k.d or 0) < 4   -- Andrew 2026-12-18: 4+ squares from the live enemy pill is OK
   if WANT == "fix" then
     if bad then return false, "the killed pill was put down inside the enemy pill's fire range; " .. s end
     return true, s
