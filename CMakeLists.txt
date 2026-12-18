@@ -6909,6 +6909,7 @@ set(_unit_test_names
     bot_host_overrun_no_raise_no_free_data
     bot_host_overrun_new_game_reset
     bot_host_overrun_may_take
+    bot_host_overrun_setup_not_charged
     bot_host_cpu_free_codec
     machine_cpu_proc_stat_steal
     bothost_record_roundtrip
@@ -6950,6 +6951,8 @@ set(_unit_test_names
     bot_host_same_server_stop
     bot_host_optout_slots_codec
     bot_host_optout_give_back
+    bot_host_optout_announce_free
+    bot_host_dyn_move_keeps_limit
     bot_host_max_saved
     bot_host_server_slots_saved
     bot_host_max_zero_no_host

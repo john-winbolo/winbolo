@@ -5541,7 +5541,11 @@ static void botHostPlaceMarkBad(BotHostPlaceHost *hosts, const char **why,
 static const char *botHostSpreadReason(BotHostSpreadWhy why, int from,
                                        const char *const *badWhy) {
     switch (why) {
-    case BOT_HOST_SPREAD_OVER_SLOTS: return "over its slots";
+    case BOT_HOST_SPREAD_OVER_SLOTS:
+        /* The place the bot leaves is over its slots, not the one it goes
+         * to. */
+        return from == 0 ? "the server is over its slots"
+                         : "the Bot Host it leaves is over its slots";
     case BOT_HOST_SPREAD_LAG: return "lower lag";
     case BOT_HOST_SPREAD_BAD:
         return from >= 0 && from <= MAX_BOT_HOSTS && badWhy[from] != NULL
