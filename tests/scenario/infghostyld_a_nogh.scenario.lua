@@ -17,8 +17,12 @@
 -- until the killed pill is put down it keeps armour and shells full (40),
 -- so no refuel trip comes first. With full shells HELM would go to take
 -- the new enemy pill, and that take plan puts our pill beside it; so the
--- arena turns pill takes off (noblitz, ATTACK_PILL_BASE_COST = 1e30),
--- so only the place scan puts the pill down. The script also puts a spare
+-- arena turns pill takes off (noblitz, and CARRY_APPROACH_MIN_ARMOUR_ONE /
+-- _MANY = 99: the live attack_pill pool rejects every take while we carry
+-- a pill), so only the place scan puts the pill down. (Until 2026-12-18
+-- this was ATTACK_PILL_BASE_COST = 1e30, which the live pool-6 cost never
+-- reads; in allbot1217 the bot took the enemy pill and dropped our pill
+-- 2.2 tiles from it as the take's weapon.) The script also puts a spare
 -- own pill into the tank, and at engine tick 600 kills our middle front
 -- pill (armour 0). The bot picks it up (builder pickup of a dead own
 -- pill). On the engine tick after that pickup the script adds an ENEMY pill
@@ -39,7 +43,7 @@
 -- Clock: game.tick() counts 100 a second (engine ticks). Brain ticks are
 -- half of that.
 
-local TOKENS = "noblitz;cfg=ATTACK_PILL_BASE_COST=1e30;cfg=INF_GHOST_STAMP=false"
+local TOKENS = "noblitz;cfg=CARRY_APPROACH_MIN_ARMOUR_ONE=99;cfg=CARRY_APPROACH_MIN_ARMOUR_MANY=99;cfg=INF_GHOST_STAMP=false"
 local WANT   = "fix"          -- "bug" or "fix"
 local p0 = 0
 local KILL_N, KILL_T = 2, 600
