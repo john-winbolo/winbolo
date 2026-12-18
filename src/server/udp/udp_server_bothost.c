@@ -291,6 +291,14 @@ static uint8_t           botHostSalt[MACHINE_SALT_LEN];
 static bool              botHostSaltHave;
 static uint32_t          botHostSaltSeq;
 static uint32_t          botHostSaltTick;
+/* Rounds are at least BOT_HOST_SALT_ROUND_GAP_TICKS apart: a host answers
+ * at most one salt a second (BOT_HOST_SALT_MIN_GAP_MS) and only an answer to
+ * the newest round counts, so two rounds close together would leave the
+ * first answer of a host uncounted and its second refused. A round asked
+ * for sooner is owed, with the latest reason, and goes out when due. */
+#define BOT_HOST_SALT_ROUND_GAP_TICKS 75  /* 1.5 s */
+static bool              botHostRoundOwed;
+static const char       *botHostRoundOwedWhy = "";
 static uint8_t           botHostServerHash[MACHINE_HASH_LEN];
 static bool              botHostServerHashHave;
 static uint32_t          botHostJoinSeqNext = 1;
@@ -855,7 +863,7 @@ static void botHostOwnIpsRefresh(void) {
 
 /* A new salt round: every host is sent a new salt, and the server works
  * out its own answer. A host keeps its group until the answers are in. */
-static void botHostMachineRound(const char *why) {
+static void botHostMachineRoundNow(const char *why) {
     ControlEvent evt;
     uint8_t id[MACHINE_ID_LEN];
     int h, sent = 0;
@@ -892,6 +900,30 @@ static void botHostMachineRound(const char *why) {
         WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] same-computer check: new salt "
                     "for %d hosts (%s)", sent, why);
     }
+}
+
+/* A salt round now, or owed until BOT_HOST_SALT_ROUND_GAP_TICKS have
+ * passed since the last one (botHostMachineRoundDue sends it). */
+static void botHostMachineRound(const char *why) {
+    if (botHostSaltHave &&
+        udpServer.tickCount - botHostSaltTick < BOT_HOST_SALT_ROUND_GAP_TICKS) {
+        botHostRoundOwed = true;
+        botHostRoundOwedWhy = why;
+        return;
+    }
+    botHostRoundOwed = false;
+    botHostMachineRoundNow(why);
+}
+
+/* Each tick: the owed round, once it is due. */
+static void botHostMachineRoundDue(void) {
+    if (!botHostRoundOwed) return;
+    if (botHostSaltHave &&
+        udpServer.tickCount - botHostSaltTick < BOT_HOST_SALT_ROUND_GAP_TICKS) {
+        return;
+    }
+    botHostRoundOwed = false;
+    botHostMachineRoundNow(botHostRoundOwedWhy);
 }
 
 static void botHostMachineName(int h, char *out, size_t sz) {
@@ -997,9 +1029,13 @@ static void botHostMachineUpdate(void) {
         if (!hc->connected || hc->localChild) continue;
         if (!hc->machineHave || hc->machineSeq != botHostSaltSeq) all = false;
     }
+    /* An owed round counts as waiting: a host that joined after the last
+     * round has had no salt yet, and the wait for answers starts again when
+     * the owed round goes out. */
     waiting = !all && botHostSaltHave &&
-              udpServer.tickCount - botHostSaltTick <
-                  BOT_HOST_MACHINE_WAIT_TICKS;
+              (botHostRoundOwed ||
+               udpServer.tickCount - botHostSaltTick <
+                   BOT_HOST_MACHINE_WAIT_TICKS);
     memset(in, 0, sizeof(in));
     otherComputer = botHostTestOtherComputer;
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
@@ -4017,11 +4053,32 @@ void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
         }
         udpServer.compressedMapSize = (uint32_t)mapLen;
     }
-    serverSendJoinAccept(s, sim, fromAddr);
 
+    /* Registered before the accept goes out, so a full subscriber table
+     * refuses the connection instead of accepting one that would get no
+     * control event. The replay is queued on the channel and not flushed
+     * while controlSyncInProgress is set, so it still follows the accept. */
     udpServer.controlSyncInProgress[s] = true;
     c->controlSub = serverSimRegisterSubscriber(sim, udpClientDeliverControl, c);
     udpServer.controlSyncInProgress[s] = false;
+    if (c->controlSub == SUBSCRIBER_HANDLE_INVALID) {
+        c->connected = false;
+        c->botSlot = false;
+        c->connId = 0;
+        channelMuxInit(&udpServer.channelMux[s]);
+        serverSimSetShadowCulled(sim, (BYTE)s, false);
+        serverSimShadowSeed(sim, (BYTE)s);
+        serverSendJoinReject(fromAddr, STR_REJECT_SERVER_FULL, 0, NULL);
+        fprintf(stderr, "[bothost] bot %d \"%s\" connection refused: the "
+                        "control subscriber table is full\n",
+                s, botSeatName(sim, s));
+        WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] bot %d connection refused: "
+                    "subscriber table full", s);
+        botSeatFallBack(sim, s, "its connection could not be registered",
+                        true);
+        return;
+    }
+    serverSendJoinAccept(s, sim, fromAddr);
     botSlotSendAlliances(sim, s);
     if (serverSimGetState(sim) != serverStateRunning) {
         transportUdpServerFlushChannel(s);
@@ -4623,8 +4680,13 @@ void transportUdpServerLockstepArm(ServerSim *sim) {
     uint32_t cnt[MAX_TANKS];
     int s;
     dsLockArmed = false;
+    /* A whole-game pause: the state stays running and the server keeps
+     * sending, but the child's bots send no move, so the server does not
+     * wait for one. (While only the bots are paused the child sends a
+     * brake move for each snapshot, as for a think.) */
     if (sim == NULL || dsLockWaitMs <= 0 || !udpServer.botHostEnabled ||
-        serverSimGetState(sim) != serverStateRunning) {
+        serverSimGetState(sim) != serverStateRunning ||
+        serverSimIsGamePaused(sim)) {
         return;
     }
     for (s = 0; s < MAX_TANKS; s++) {
@@ -4737,8 +4799,10 @@ void transportUdpServerSetBotHostPlacement(int smallSlots, double bias) {
 /* Each player gets a ticket for the host inside its client: once a second
  * after its connection is made (so the join's own events are done), again
  * at each game start and in the lobby, since a client may begin a new
- * session for a round. The ticket is the same for the whole connection;
- * a new connection (a rejoin) gets a new one. */
+ * session for a round, and again when the bots' brain it names changes
+ * (the lobby's first bot, or another brain), at most once a second. The
+ * ticket is the same for the whole connection; a new connection (a
+ * rejoin) gets a new one. */
 #define BOT_HOST_TICKET_DELAY_TICKS 50
 
 static void botHostServiceTickets(ServerSim *sim) {
@@ -4773,7 +4837,10 @@ static void botHostServiceTickets(ServerSim *sim) {
             udpServer.playerTicketStarts[s] = 0xFFFFFFFFu;
             continue;
         }
-        if (udpServer.playerTicketStarts[s] == starts) continue;
+        if (udpServer.playerTicketStarts[s] == starts &&
+            strcmp(udpServer.playerTicketBrain[s], brain) == 0) {
+            continue;
+        }
         if (udpServer.tickCount - udpServer.playerTicketTick[s] <
             BOT_HOST_TICKET_DELAY_TICKS) {
             continue;
@@ -4789,7 +4856,13 @@ static void botHostServiceTickets(ServerSim *sim) {
         if (udpServer.playerTicketStarts[s] == 0xFFFFFFFFu) {
             fprintf(stderr, "[bothost] player %d \"%s\" sent a Bot Host "
                             "ticket\n", s, c->playerName);
+        } else if (udpServer.playerTicketStarts[s] == starts) {
+            fprintf(stderr, "[bothost] player %d \"%s\" sent its Bot Host "
+                            "ticket again: the bots' brain is now \"%s\"\n",
+                    s, c->playerName, brain);
         }
+        SDL_strlcpy(udpServer.playerTicketBrain[s], brain,
+                    sizeof(udpServer.playerTicketBrain[s]));
         udpServer.playerTicketStarts[s] = starts;
         udpServer.playerTicketTick[s] = udpServer.tickCount;
     }
@@ -4857,6 +4930,8 @@ void serverBotHostsReset(void) {
     memset(botHostMachineKnown, 0, sizeof(botHostMachineKnown));
     botHostMachineLogged[0] = '\0';
     botHostSaltHave = false;
+    botHostRoundOwed = false;
+    botHostRoundOwedWhy = "";
     botHostLimitLogged = -100;
     botHostServerCpuInit = false;
     botHostServerCpuValue = (uint8_t)BOT_HOST_CPU_UNKNOWN;
@@ -6848,6 +6923,25 @@ static void botHostUpdateFloors(ServerSim *sim) {
         botHostFloor[h] = botHostPlaceSlotFloor(hosts, 1 + MAX_BOT_HOSTS, h);
         botHostFloorBots[h] = bots;
     }
+    /* The server and its own child are one place for the server's floor:
+     * the server's Server max bots covers the bots of both, and the child's
+     * room is not room elsewhere. The child's own row keeps its floor
+     * from the table above. */
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        if (udpServer.botHosts[h].connected &&
+            udpServer.botHosts[h].localChild) {
+            BotHostPlaceHost one[1 + MAX_BOT_HOSTS];
+            int bots;
+            memcpy(one, hosts, sizeof(one));
+            one[0].bots += one[h + 1].bots;
+            one[h + 1].bots = 0;
+            one[h + 1].open = false;
+            bots = one[0].bots > MAX_TANKS ? MAX_TANKS : one[0].bots;
+            botHostFloor[0] = botHostPlaceSlotFloor(one, 1 + MAX_BOT_HOSTS, 0);
+            botHostFloorBots[0] = bots;
+            break;
+        }
+    }
     serverSimSetServerBotSlotsFloor(sim, botHostFloor[0], botHostFloorBots[0]);
 }
 
@@ -6857,6 +6951,32 @@ void serverBotHostPlaceStepForTest(ServerSim *sim, int st) {
 
 void serverBotHostHooksForTest(ServerSim *sim) {
     botHostSetHooks(sim);
+}
+
+void serverBotHostUpdateFloorsForTest(ServerSim *sim) {
+    botHostUpdateFloors(sim);
+}
+
+void serverBotHostServiceTicketsForTest(ServerSim *sim) {
+    botHostServiceTickets(sim);
+}
+
+uint32_t serverBotHostSaltRoundsForTest(void) {
+    return botHostSaltSeq;
+}
+
+void serverBotHostMachineRoundForTest(const char *why) {
+    botHostMachineRound(why);
+}
+
+void serverBotHostMachineTickForTest(void) {
+    botHostMachineRoundDue();
+    botHostMachineUpdate();
+}
+
+bool serverBotHostMachineKnownGetForTest(int h) {
+    if (h < 0 || h >= MAX_BOT_HOSTS) return false;
+    return botHostMachineKnown[h];
 }
 
 void serverBotHostMachineKnownForTest(int h) {
@@ -6981,6 +7101,7 @@ void serverServiceBotHosts(ServerSim *sim) {
      * connect, leaves the game too; so does one that waited too long. */
     botHostRemoveWaitingSeats(sim);
     botHostServiceTickets(sim);
+    botHostMachineRoundDue();
     botHostMachineUpdate();
     botHostTellSameServer();
     botHostUpdateGameBotLimit(sim);

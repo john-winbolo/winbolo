@@ -1069,8 +1069,9 @@ option(WINBOLO_BOTHOST_ALLOW_FULL_MAP
 option(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
     "Hide the lobby line and newswire message of the client's own Bot Host" OFF)
 # The whole Bot Hosts list in the lobby: every host's row, its slot box and
-# this computer's "runs bots" line. ON hides it; the opt-out box stays, and
-# System Info still shows each bot's host.
+# this computer's "runs bots" line. ON hides it; the Max bots setting in
+# Settings stays (0 runs no Bot Host on this computer), and System Info
+# still shows each bot's host.
 option(WINBOLO_HIDE_LOBBY_BOT_HOSTS
     "Hide the Bot Hosts list in the lobby (System Info keeps it)" OFF)
 
@@ -6844,6 +6845,13 @@ set(_unit_test_names
     bot_host_fit_info_kept_while_nothing_changes
     bot_host_fit_info_none_without_host
     bot_host_fit_info_built_again_on_each_change
+    bot_host_bind_refused_when_subscribers_full
+    bot_host_floor_counts_child_with_server
+    bot_host_salt_rounds_spaced
+    bot_host_seat_quit_then_host_quit
+    bot_host_ticket_again_on_brain_change
+    bot_host_paused_bot_commands_dropped
+    bot_host_lockstep_not_armed_in_game_pause
     bot_host_info_host_name
     bot_host_target_ms
     bot_host_embed_budget
@@ -7011,6 +7019,7 @@ set(_unit_test_names
     bot_host_rec_eta
     bot_host_brain_note_codec
     bot_host_release_brain_pick
+    bot_host_install_only_offer
     bot_host_release_placement
     bot_host_release_default_brain_only
     bot_timing_codec
@@ -7226,6 +7235,8 @@ set(_unit_test_names
     brain_limit_jit_state_restored
     bothost_child_status_limits
     bothost_child_hello_limits
+    bothost_child_frame_line
+    bothost_child_brain_line
     bothost_child_relay_rate
     bothost_child_ipv4_only
     bothost_child_two_relays_frames

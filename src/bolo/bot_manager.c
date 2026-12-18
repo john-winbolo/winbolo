@@ -2689,29 +2689,37 @@ double botRunnerEwma(double prev, double sample) {
  * held buttons and keep the tank driving and turning. A brake never fires,
  * lays a mine or builds, and the builder does what the engine does with no
  * orders. */
-static void runBotPausedJob(BotJobCtx *j, BotContext *bot) {
-    ServerSim *sim = j->sim;
+void botRunnerBrakeInput(BotJobCtx *j, uint32_t tick) {
+    BotContext *bot = j->bot;
     /* A dead tank gets no input, as in the normal job: it cannot act. The
      * normal job clears newTank after a think, so the brain sees a respawn
      * once. No think runs here, so newTank is left for the first think
      * after the resume to see. */
-    if (MY_TANK(bot->cs) == NULL ||
+    if (bot == NULL || bot->cs == NULL || MY_TANK(bot->cs) == NULL ||
         tankGetDeathWait(&MY_TANK(bot->cs)) > 0) {
         return;
+    }
+    {
+        /* No build order the brain gave last frame carries over. */
+        BuildInfo **bi = clientSimGetBrainBuildInfo(bot->cs);
+        if (*bi != NULL) (*bi)->action = 0;
     }
     unsigned long hold = 0;
     setkey(hold, KEY_slower);
     *clientSimGetBrainHoldKeys(bot->cs) = (uint32_t)hold;
     *clientSimGetBrainTapKeys(bot->cs) = 0;
-    bool firstIsGame = (serverSimGetTick(sim) % 2) == 0;
+    bool firstIsGame = (tick % 2) == 0;
     clientBuildInputPacket(bot->cs, &j->pkt1, 0, FALSE, FALSE,
-                             TRUE, firstIsGame, bot->playerNum,
-                             serverSimGetTick(sim));
+                             TRUE, firstIsGame, bot->playerNum, tick);
     clientBuildInputPacket(bot->cs, &j->pkt2, 0, FALSE, FALSE,
-                             TRUE, !firstIsGame, bot->playerNum,
-                             serverSimGetTick(sim) + 1);
+                             TRUE, !firstIsGame, bot->playerNum, tick + 1);
     *clientSimGetBrainHoldKeys(bot->cs) = 0;
     j->hasInput = true;
+}
+
+static void runBotPausedJob(BotJobCtx *j, BotContext *bot) {
+    (void)bot;
+    botRunnerBrakeInput(j, serverSimGetTick(j->sim));
 }
 
 static void runBotThinkJob(int botIndex, void *userData) {

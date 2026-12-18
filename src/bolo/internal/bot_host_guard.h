@@ -143,6 +143,16 @@ int botHostReleaseBrainPick(const char *serverBrain, bool same,
  * install with no brain at all offers none. */
 bool botHostReleaseOffersSlots(int status);
 
+/* True when a host that runs only its install's brains, with the server's
+ * code, offers the server its slots. brain is the index in the server's
+ * list of the brain the server's bots run, -1 when no bot named one yet
+ * or the name is not on the list; inPlace[b] says the install holds
+ * brain b file for file. A named brain offers when it is in place. With
+ * no named brain any brain in place offers: the server matches each bot
+ * against the brains in place. */
+bool botHostInstallOnlyOffersSlots(int brain, const bool *inPlace,
+                                   int count);
+
 /* ---- Brain files from a server ----------------------------------------- */
 
 /* The kinds of brain file data a server sends a host. */
@@ -184,8 +194,9 @@ bool botHostManifestMustWait(bool haveLast, uint32_t lastMs, uint32_t nowMs);
 /* ---- Same-computer salts ----------------------------------------------- */
 
 /* The most salts one connection is answered, and the least time between
- * two answers. A server sends one at the join, each lobby and each game
- * start: about two a game, never two in one second. */
+ * two answers. A server sends one at each host's join, each lobby and each
+ * game start, about two a game, and keeps two rounds at least 1.5 s apart
+ * (a round asked for sooner waits), so a host can answer every round. */
 #define BOT_HOST_SALT_MAX_PER_CONN 32
 #define BOT_HOST_SALT_MIN_GAP_MS   1000u
 

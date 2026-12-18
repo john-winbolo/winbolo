@@ -1458,6 +1458,8 @@ int botHostChildMain(int argc, char **argv) {
     BotHostChildStall stall;
     char line[BOT_HOST_CHILD_LINE_MAX];
     int exitCode = BOT_HOST_CHILD_EXIT_OK, testCode;
+    int frameUs;
+    char brainName[BOT_HOST_BRAIN_NAME_LEN];
 
 #ifdef _WIN32
     /* A crash ends the child; no Windows dialog keeps it alive. */
@@ -1572,6 +1574,8 @@ int botHostChildMain(int argc, char **argv) {
                 botHostInprocSetMax(atoi(line + 4));
             } else if (strncmp(line, "reserve ", 8) == 0) {
                 botHostInprocSetReserve(atoi(line + 8));
+            } else if (botHostChildParseFrameLine(line, &frameUs)) {
+                botHostInprocSetClientFrameUs(frameUs);
             } else if (strcmp(line, "quit") == 0) {
                 return BOT_HOST_CHILD_EXIT_OK;
             }
@@ -1632,6 +1636,11 @@ int botHostChildMain(int argc, char **argv) {
                 botHostInprocSetMax(atoi(line + 4));
             } else if (strncmp(line, "reserve ", 8) == 0) {
                 botHostInprocSetReserve(atoi(line + 8));
+            } else if (botHostChildParseFrameLine(line, &frameUs)) {
+                botHostInprocSetClientFrameUs(frameUs);
+            } else if (botHostChildParseBrainLine(line, brainName,
+                                                  sizeof(brainName))) {
+                (void)botHostInprocSetBrain(brainName);
             } else if (strcmp(line, "consent 1") == 0) {
                 botHostInprocConsentAnswer(true);
             } else if (strcmp(line, "consent 0") == 0) {

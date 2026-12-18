@@ -1984,3 +1984,463 @@ int run_bot_host_wait_host_time_limit(void) {
     if (fail != NULL) UT_FAIL("%s", fail);
     return 0;
 }
+
+static void bh_noop_deliver(void *ctx, const struct ControlEvent *evt) {
+    (void)ctx;
+    (void)evt;
+}
+
+/* A bot's connection that cannot be registered on the control bus is
+ * refused before the accept goes out, and the bot stays on the server:
+ * the client slot is free again and the seat is back in-process. */
+int run_bot_host_bind_refused_when_subscribers_full(void) {
+    BhFixture f;
+    BotHostConn *hc = &udpServer.botHosts[0];
+    SubscriberHandle held[SUBSCRIBER_SLOT_COUNT + 1];
+    uint8_t token[JOIN_BOT_SLOT_TOKEN_LEN];
+    BoloAddr from;
+    int n = 0, i;
+    bool connected, botSlot;
+    uint8_t state;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    UT_ASSERT(boloAddrParse("127.0.0.1:27500", 1, &from));
+    hc->addr = from;
+    memset(&udpServer.clients[2], 0, sizeof(udpServer.clients[2]));
+    udpServer.clients[2].controlSub = SUBSCRIBER_HANDLE_INVALID;
+    for (i = 0; i < JOIN_BOT_SLOT_TOKEN_LEN; i++) token[i] = (uint8_t)(i + 1);
+    udpServer.botSeats[2].state = BOT_SEAT_PENDING;
+    udpServer.botSeats[2].host = 0;
+    memcpy(udpServer.botSeats[2].token, token, sizeof(token));
+    while (n < (int)(sizeof(held) / sizeof(held[0]))) {
+        SubscriberHandle hh =
+            serverSimRegisterSubscriber(f.sim, bh_noop_deliver, NULL);
+        if (hh == SUBSCRIBER_HANDLE_INVALID) break;
+        held[n++] = hh;
+    }
+
+    serverBindBotSlot(f.sim, &from, token, (int)sizeof(token), 0);
+    connected = udpServer.clients[2].connected;
+    botSlot = udpServer.clients[2].botSlot;
+    state = udpServer.botSeats[2].state;
+
+    for (i = 0; i < n; i++) serverSimUnregisterSubscriber(f.sim, held[i]);
+    udpServer.clients[2].connected = false;
+    udpServer.clients[2].botSlot = false;
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(!connected && !botSlot,
+                  "a bot connection with no control subscription was "
+                  "accepted (connected=%d botSlot=%d)", (int)connected,
+                  (int)botSlot);
+    UT_ASSERT_MSG(state == BOT_SEAT_LOCAL,
+                  "the refused bot's seat is in state %d, not back on the "
+                  "server", (int)state);
+    return 0;
+}
+
+/* The server and its own child Bot Host are one place for the server's
+ * slot floor: with every bot on the child and no other host, Server max
+ * bots may not go below the bots. */
+int run_bot_host_floor_counts_child_with_server(void) {
+    BhFixture f;
+    BotHostConn *hc = &udpServer.botHosts[0];
+    int floor, bots;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 8);
+    hc->playerHost = false;
+    hc->localChild = true;
+    for (b = 1; b <= 4; b++) {
+        udpServer.botSeats[b].state = BOT_SEAT_BOUND;
+        udpServer.botSeats[b].host = 0;
+    }
+    serverBotHostUpdateFloorsForTest(f.sim);
+    floor = serverSimGetServerBotSlotsFloor(f.sim);
+    bots = f.sim->serverBotSlotsBots;
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(floor == 4 && bots == 4,
+                  "4 bots on the server's child and no other host: the "
+                  "server's floor is %d with %d bots (want 4 and 4)", floor,
+                  bots);
+    return 0;
+}
+
+/* Two Bot Hosts that join within a second: the second join's salt round
+ * waits until 1.5 s after the first, so each host can answer it (a host
+ * answers at most one salt a second, and only the newest round counts).
+ * While that round is owed the new host's group is not known, so it gets
+ * no bot. A server reset forgets an owed round. */
+int run_bot_host_salt_rounds_spaced(void) {
+    BhFixture f;
+    uint32_t savedTick = udpServer.tickCount;
+    uint32_t r0;
+    const char *fail = NULL;
+    char why[160];
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.botHostEnabled = true;
+    udpServer.tickCount = 1000;
+    udpServer.botHosts[0].connected = true;
+    udpServer.botHosts[0].playerHost = true;
+    channelMuxInit(&udpServer.botHosts[0].channelMux);
+    (void)boloAddrParse("10.1.2.3:27500", 1, &udpServer.botHosts[0].addr);
+    serverBotHostMachineRoundForTest("a Bot Host joined");
+    r0 = serverBotHostSaltRoundsForTest();
+
+    udpServer.tickCount += 10;
+    udpServer.botHosts[1].connected = true;
+    udpServer.botHosts[1].playerHost = true;
+    channelMuxInit(&udpServer.botHosts[1].channelMux);
+    (void)boloAddrParse("10.1.2.4:27500", 1, &udpServer.botHosts[1].addr);
+    serverBotHostMachineRoundForTest("a Bot Host joined");
+    serverBotHostMachineTickForTest();
+    if (serverBotHostSaltRoundsForTest() != r0) {
+        fail = "a second round went out 10 ticks after the first";
+        goto done;
+    }
+    if (serverBotHostMachineKnownGetForTest(1)) {
+        fail = "the new host's group was known while its round was owed";
+        goto done;
+    }
+    udpServer.tickCount += 64;
+    serverBotHostMachineTickForTest();
+    if (serverBotHostSaltRoundsForTest() != r0) {
+        fail = "the owed round went out before 75 ticks";
+        goto done;
+    }
+    udpServer.tickCount += 1;
+    serverBotHostMachineTickForTest();
+    if (serverBotHostSaltRoundsForTest() != r0 + 1) {
+        SDL_snprintf(why, sizeof(why), "75 ticks after the first round: %u "
+                     "rounds since it, want 1",
+                     (unsigned)(serverBotHostSaltRoundsForTest() - r0));
+        fail = why;
+        goto done;
+    }
+    /* Sent once only. */
+    udpServer.tickCount += 200;
+    serverBotHostMachineTickForTest();
+    if (serverBotHostSaltRoundsForTest() != r0 + 1) {
+        fail = "the owed round went out twice";
+        goto done;
+    }
+    /* Past the gap a round goes at once. */
+    serverBotHostMachineRoundForTest("lobby");
+    if (serverBotHostSaltRoundsForTest() != r0 + 2) {
+        fail = "a round past the gap did not go out at once";
+        goto done;
+    }
+    /* An owed round is forgotten by a reset. */
+    udpServer.tickCount += 1;
+    serverBotHostMachineRoundForTest("game");
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.tickCount += 200;
+    serverBotHostMachineTickForTest();
+    if (serverBotHostSaltRoundsForTest() != r0 + 2) {
+        fail = "a round owed before a reset went out after it";
+    }
+done:
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.botHostEnabled = false;
+    udpServer.tickCount = savedTick;
+    bh_fixture_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A host that stops sends its bots' quits and then its own. Either order
+ * leaves the bot free to go to a host again; and the give-back limit still
+ * holds: past BOT_HOST_GIVE_BACK_MAX in one game the bot stays in-process. */
+static void bh_quit_place(int conn, BoloAddr *addr) {
+    BotHostConn *hc = &udpServer.botHosts[0];
+    UdpServerClient *c = &udpServer.clients[2];
+    hc->connected = true;
+    hc->playerHost = true;
+    hc->connId = (uint64_t)conn;
+    hc->addr = *addr;
+    channelMuxInit(&hc->channelMux);
+    memset(c, 0, sizeof(*c));
+    c->connected = true;
+    c->botSlot = true;
+    c->controlSub = SUBSCRIBER_HANDLE_INVALID;
+    udpServer.botSeats[2].state = BOT_SEAT_REMOTE;
+    udpServer.botSeats[2].host = 0;
+}
+
+int run_bot_host_seat_quit_then_host_quit(void) {
+    BhFixture f;
+    BoloAddr addr;
+    const char *fail = NULL;
+    char why[160];
+    int i;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    /* No ClientSim and no brain: a bot taken back is held, not built. */
+    f.sim->botMgr.bots[2].cs = NULL;
+    f.sim->botMgr.bots[2].brainPath[0] = '\0';
+    (void)boloAddrParse("10.9.8.7:27500", 1, &addr);
+
+    /* The bot's quit first, then the host's. */
+    bh_quit_place(101, &addr);
+    serverBotSlotLost(f.sim, 2, "quit");
+    if (!udpServer.botSeats[2].noReturn) {
+        fail = "a bot's own quit did not keep it in-process for now";
+        goto done;
+    }
+    (void)serverBotHostHandleQuit(f.sim, &addr);
+    if (udpServer.botSeats[2].state != BOT_SEAT_LOCAL ||
+        udpServer.botSeats[2].noReturn) {
+        fail = "bot quit, then host quit: the bot may not go to a host again";
+        goto done;
+    }
+
+    /* The host's quit first, then the bot's. */
+    bh_quit_place(102, &addr);
+    (void)serverBotHostHandleQuit(f.sim, &addr);
+    serverBotSlotLost(f.sim, 2, "quit");
+    if (udpServer.botSeats[2].state != BOT_SEAT_LOCAL ||
+        udpServer.botSeats[2].noReturn) {
+        fail = "host quit, then bot quit: the bot may not go to a host again";
+        goto done;
+    }
+
+    /* Two give-backs so far this game. The limit is reached on the next
+     * ones; one past it keeps the bot in-process. */
+    for (i = 2; i < BOT_HOST_GIVE_BACK_MAX; i++) {
+        bh_quit_place(103 + i, &addr);
+        serverBotSlotLost(f.sim, 2, "quit");
+        (void)serverBotHostHandleQuit(f.sim, &addr);
+        if (udpServer.botSeats[2].noReturn) {
+            SDL_snprintf(why, sizeof(why), "give-back %d of %d kept the bot "
+                         "in-process", i + 1, BOT_HOST_GIVE_BACK_MAX);
+            fail = why;
+            goto done;
+        }
+    }
+    bh_quit_place(200, &addr);
+    serverBotSlotLost(f.sim, 2, "quit");
+    (void)serverBotHostHandleQuit(f.sim, &addr);
+    if (!udpServer.botSeats[2].noReturn) {
+        fail = "a give-back past the limit let the bot go to a host again";
+    }
+done:
+    udpServer.clients[2].connected = false;
+    udpServer.clients[2].botSlot = false;
+    f.sim->botMgr.bots[2].held = false;
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* A player who joined a lobby with no bot got a ticket naming no brain.
+ * When the first bot is added the same ticket goes again with its brain,
+ * once, a second after the last ticket; with nothing changed it does not
+ * go again. */
+int run_bot_host_ticket_again_on_brain_change(void) {
+    BhFixture f;
+    UdpServerClient saved = udpServer.clients[0];
+    uint32_t savedTick = udpServer.tickCount;
+    bool noPlayerBefore = udpServer.noPlayerBotHosts;
+    uint32_t sent;
+    int i;
+    const char *fail = NULL;
+    BYTE b;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.botHostEnabled = true;
+    udpServer.noPlayerBotHosts = false;
+    for (b = 1; b <= 4; b++) f.sim->botMgr.bots[b].brainPath[0] = '\0';
+    memset(&udpServer.clients[0], 0, sizeof(udpServer.clients[0]));
+    udpServer.clients[0].connected = true;
+    udpServer.clients[0].connId = 0x1234;
+    udpServer.clients[0].controlSub = SUBSCRIBER_HANDLE_INVALID;
+    channelMuxInit(&udpServer.channelMux[0]);
+    udpServer.tickCount = 1000;
+    udpServer.playerTicketConnId[0] = 0;
+    for (i = 0; i < 60; i++) {
+        udpServer.tickCount++;
+        serverBotHostServiceTicketsForTest(f.sim);
+    }
+    if (udpServer.playerTicketStarts[0] == 0xFFFFFFFFu ||
+        udpServer.playerTicketBrain[0][0] != '\0') {
+        fail = "no first ticket, or it named a brain with no bot";
+        goto done;
+    }
+    sent = udpServer.playerTicketTick[0];
+    SDL_strlcpy(f.sim->botMgr.bots[1].brainPath, "brains/GoalHunter/init.lua",
+                sizeof(f.sim->botMgr.bots[1].brainPath));
+    for (i = 0; i < 100; i++) {
+        udpServer.tickCount++;
+        serverBotHostServiceTicketsForTest(f.sim);
+        if (udpServer.playerTicketTick[0] != sent) break;
+    }
+    if (strcmp(udpServer.playerTicketBrain[0], "GoalHunter") != 0) {
+        fail = "the ticket did not go again with the first bot's brain";
+        goto done;
+    }
+    if (udpServer.playerTicketTick[0] - sent < 50) {
+        fail = "the ticket went again less than a second after the last";
+        goto done;
+    }
+    sent = udpServer.playerTicketTick[0];
+    for (i = 0; i < 300; i++) {
+        udpServer.tickCount++;
+        serverBotHostServiceTicketsForTest(f.sim);
+    }
+    if (udpServer.playerTicketTick[0] != sent) {
+        fail = "the ticket went again with nothing changed";
+    }
+done:
+    udpServer.clients[0] = saved;
+    udpServer.tickCount = savedTick;
+    udpServer.noPlayerBotHosts = noPlayerBefore;
+    udpServer.playerTicketConnId[0] = 0;
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.botHostEnabled = false;
+    bh_fixture_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}
+
+/* While the bots are paused no brain thinks: a hosted bot's team message
+ * (sent before its host saw the pause) is dropped but acked, so the next
+ * command is taken; after the resume one is delivered again. */
+static void bh_send_team_msg(ServerSim *sim, BoloAddr *from, uint32_t seq,
+                             const char *text) {
+    ClientCommand cmd;
+    uint8_t enc[COMMAND_MAX_WIRE_BYTES];
+    uint8_t pkt[PACKET_HEADER_SIZE + 3 + COMMAND_MAX_WIRE_BYTES];
+    size_t len = 0;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = CMD_BOT_TEAM_MSG;
+    cmd.cmdSeq = seq;
+    SDL_strlcpy(cmd.u.botTeamMsg.text, text, sizeof(cmd.u.botTeamMsg.text));
+    if (!commandCodecEncode(&cmd, enc, sizeof(enc), &len)) return;
+    packHeader(pkt, PACKET_COMMAND_TICK, seq);
+    pkt[PACKET_HEADER_SIZE] = 1;
+    packU16(pkt + PACKET_HEADER_SIZE + 1, (uint16_t)len);
+    memcpy(pkt + PACKET_HEADER_SIZE + 3, enc, len);
+    serverProcessPacket(sim, pkt, (int)(PACKET_HEADER_SIZE + 3 + len), from);
+}
+
+int run_bot_host_paused_bot_commands_dropped(void) {
+    BhFixture f;
+    UdpServerClient saved = udpServer.clients[2];
+    BoloAddr from;
+    int inPaused, afterResume;
+    uint32_t seqPaused;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    (void)boloAddrParse("10.7.7.7:27501", 1, &from);
+    f.sim->botMgr.bots[2].remote = true;
+    memset(&udpServer.clients[2], 0, sizeof(udpServer.clients[2]));
+    udpServer.clients[2].connected = true;
+    udpServer.clients[2].botSlot = true;
+    udpServer.clients[2].addr = from;
+    udpServer.clients[2].controlSub = SUBSCRIBER_HANDLE_INVALID;
+
+    UT_ASSERT(serverSimSetManualPause(f.sim, SIM_PAUSE_BOTS, true,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    bh_send_team_msg(f.sim, &from, 1, "/info state goal=attack");
+    inPaused = messageInboxCount(clientSimGetMessages(f.cs[3]));
+    seqPaused = udpServer.clients[2].inboundCmdSeq;
+    UT_ASSERT(serverSimSetManualPause(f.sim, SIM_PAUSE_BOTS, false,
+                                      SIM_PAUSE_WHO_CONSOLE));
+    bh_send_team_msg(f.sim, &from, 2, "/info state goal=defend");
+    afterResume = messageInboxCount(clientSimGetMessages(f.cs[3]));
+
+    udpServer.clients[2] = saved;
+    bh_fixture_teardown(&f);
+    UT_ASSERT_MSG(inPaused == 0, "a hosted bot's team message reached an "
+                  "ally while the bots were paused");
+    UT_ASSERT_MSG(seqPaused == 1, "the dropped command was not taken "
+                  "(inboundCmdSeq %u)", (unsigned)seqPaused);
+    UT_ASSERT_MSG(afterResume == 1, "after the resume the team message "
+                  "reached %d allies' inboxes, want 1", afterResume);
+    return 0;
+}
+
+/* A whole-game pause: the server's child sends no move, so the server does
+ * not wait for one each tick. While only the bots are paused it still waits
+ * (the child sends a brake move for each snapshot). */
+int run_bot_host_lockstep_not_armed_in_game_pause(void) {
+    BhFixture f;
+    BotHostConn *hc = &udpServer.botHosts[0];
+    UdpServerClient saved = udpServer.clients[2];
+    int savedWait = transportUdpServerGetLockstepWaitMs();
+    uint32_t a0, a1, a2;
+    const char *fail = NULL;
+    if (bh_fixture_setup(&f) != 0) {
+        bh_fixture_teardown(&f);
+        return 1;
+    }
+    bh_place_setup(&f, 4);
+    hc->playerHost = false;
+    hc->localChild = true;
+    memset(&udpServer.clients[2], 0, sizeof(udpServer.clients[2]));
+    udpServer.clients[2].connected = true;
+    udpServer.clients[2].botSlot = true;
+    udpServer.clients[2].controlSub = SUBSCRIBER_HANDLE_INVALID;
+    udpServer.botSeats[2].state = BOT_SEAT_REMOTE;
+    udpServer.botSeats[2].host = 0;
+    transportUdpServerSetLockstepWaitMs(2);
+    /* The seat is waited for once its first new input came. */
+    transportUdpServerLockstepArm(f.sim);
+    (void)transportUdpServerLockstepWait(f.sim);
+    udpServer.clients[2].inputNewCount++;
+    transportUdpServerLockstepArm(f.sim);
+    (void)transportUdpServerLockstepWait(f.sim);
+    udpServer.clients[2].inputNewCount++;
+
+    transportUdpServerLockstepStats(&a0, NULL, NULL, NULL);
+    transportUdpServerLockstepArm(f.sim);
+    (void)transportUdpServerLockstepWait(f.sim);
+    transportUdpServerLockstepStats(&a1, NULL, NULL, NULL);
+    if (a1 != a0 + 1) {
+        fail = "a running game did not wait for the child's move";
+        goto done;
+    }
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, true,
+                                  SIM_PAUSE_WHO_CONSOLE);
+    udpServer.clients[2].inputNewCount++;
+    transportUdpServerLockstepArm(f.sim);
+    (void)transportUdpServerLockstepWait(f.sim);
+    transportUdpServerLockstepStats(&a2, NULL, NULL, NULL);
+    if (a2 != a1) {
+        fail = "the server waited for the child's move in a game pause";
+    }
+    (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, false,
+                                  SIM_PAUSE_WHO_CONSOLE);
+done:
+    transportUdpServerSetLockstepWaitMs(savedWait);
+    udpServer.clients[2] = saved;
+    bh_place_teardown();
+    bh_fixture_teardown(&f);
+    if (fail != NULL) UT_FAIL("%s", fail);
+    return 0;
+}

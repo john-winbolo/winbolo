@@ -199,6 +199,12 @@ static volatile sig_atomic_t hostQuit = 0;
 static uint8_t  embedPlayer;
 static uint8_t  embedTicket[BOT_HOST_TICKET_LEN];
 static char     embedBrain[BOT_HOST_BRAIN_NAME_LEN];
+/* A new name for embedBrain from the client's main thread (or the child's
+ * "brain" line), taken by the host's thread (embedBrainTake). Guarded by
+ * embedBrainLock. */
+static SDL_SpinLock embedBrainLock;
+static char     embedBrainNext[BOT_HOST_BRAIN_NAME_LEN];
+static bool     embedBrainNextHave;
 /* A fixed slot count (a test option); 0: the brain's capacity answer. */
 static int      embedSlotsFixed;
 /* The capacity answer was read for this manifest generation. */
@@ -750,8 +756,11 @@ static bool syncOffersNone(const HostSync *hs) {
      * (seat by seat): its -brain is only the default brain, and -bot-init
      * may give the bots others. */
     if (hs->haveManifest && hs->installOnly && !embedDsChild) {
+        /* With no bot's brain named yet (the lobby had no bot when the
+         * ticket was sent), any brain in place offers. */
         b = syncBrainIndex(hs, embedBrain);
-        if (b < 0 || !hs->inPlace[b]) return true;
+        return !botHostInstallOnlyOffersSlots(b, hs->inPlace,
+                                              hs->man.brainCount);
     }
     return false;
 }
@@ -3598,7 +3607,8 @@ static HostTickStats tickStats;
 static int    jobIndices[BOT_HOST_MAX_SLOTS];
 
 /* The client's main-thread game and drawing time a frame, in us: the
- * average botHostEmbedSetClientFrameMs keeps. Only the Bot Host inside a
+ * average botHostEmbedSetClientFrameMs keeps, set here directly or, in the
+ * client's child process, from its "frame" lines. Only the Bot Host of a
  * client sets it. */
 static SDL_AtomicInt hostClientFrameUs;
 
@@ -3748,9 +3758,13 @@ static bool seatsService(void) {
     return built;
 }
 
+/* Seats whose bots are paused this tick (SIM_PAUSE_FLAG_BOTS from their
+ * server): a brake input in place of the think. */
+static int pausedIndices[BOT_HOST_MAX_SLOTS];
+
 /* startLate is how late the loop started this tick (ms). */
 static void hostTick(uint32_t startLate) {
-    int i, active = 0, runners;
+    int i, active = 0, runners, pausedCount = 0;
     bool anyFirst = false;
     bool built;
     Uint64 setupStart, brainStart, brainEnd, sendEnd;
@@ -3776,6 +3790,12 @@ static void hostTick(uint32_t startLate) {
         if (ns == netLobby || ns == netLobbyCountdown) continue;
         if (clientSimIsInLobby(hs->cs)) continue;
         if (MY_TANK(hs->cs) == NULL) continue;
+        /* The whole game is paused: no think and no input (the server's
+         * game does not tick); the connection stays alive in
+         * seatsService. */
+        if (clientSimGetServerPauseFlags(hs->cs) & SIM_PAUSE_FLAG_GAME) {
+            continue;
+        }
 
         hs->job.bot = &hs->bot;
         hs->job.sim = NULL;
@@ -3786,7 +3806,23 @@ static void hostTick(uint32_t startLate) {
         hs->job.pendingInternalMsgCount = 0;
         hs->pingCount = 0;
         hs->inputTick += 2;
+        /* The bots are paused: no think, but a brake input, so the server
+         * keeps getting this bot's input (and the server's child keeps its
+         * lockstep fed), as a paused bot on the server does. */
+        if (clientSimGetServerPauseFlags(hs->cs) & SIM_PAUSE_FLAG_BOTS) {
+            pausedIndices[pausedCount++] = i;
+            continue;
+        }
         jobIndices[active++] = i;
+    }
+    for (i = 0; i < pausedCount; i++) {
+        HostSeat *hs = &seats[pausedIndices[i]];
+        botRunnerBrakeInput(&hs->job, hs->inputTick);
+        if (hs->job.hasInput) {
+            hs->recSeqOffset = hs->job.pkt1.tick - hs->inputTick;
+            clientSimNetRecordInput(hs->cs, &hs->job.pkt1);
+            clientSimNetSendInput(hs->cs, &hs->job.pkt2);
+        }
     }
     botManagerSetHostActiveBots(poolUsed());
 
@@ -4592,6 +4628,35 @@ static bool lockstepDue(uint32_t sinceLastMs) {
     return sinceLastMs >= LOCKSTEP_MAX_WAIT_MS;
 }
 
+/* The host's thread: a new brain name for the server's bots
+ * (botHostInprocSetBrain). The offer, the capacity answer and, in release
+ * mode, the brain this host runs for them are worked out again; the host
+ * is not restarted. */
+static void embedBrainTake(void) {
+    char name[BOT_HOST_BRAIN_NAME_LEN];
+    bool have;
+    int i;
+    SDL_LockSpinlock(&embedBrainLock);
+    have = embedBrainNextHave;
+    if (have) SDL_strlcpy(name, embedBrainNext, sizeof(name));
+    embedBrainNextHave = false;
+    SDL_UnlockSpinlock(&embedBrainLock);
+    if (!have || strcmp(name, embedBrain) == 0) return;
+    HOST_EVENT("[bothost] Bot Host \"%s\": the server's bots now run brain "
+               "\"%s\" (was \"%s\")", optName, name, embedBrain);
+    SDL_strlcpy(embedBrain, name, sizeof(embedBrain));
+    embedCapacityGen = 0;
+    for (i = 0; i < serverCount; i++) {
+        HostServer *sv = &servers[i];
+        HostSync *hs = &sv->sync;
+        if (hs->haveManifest && hs->release) {
+            hs->brainStatus = (uint8_t)syncReleasePick(
+                hs, syncServerBrain(hs), hs->runBrain, sizeof(hs->runBrain));
+            if (sv->state == CTL_CONNECTED) syncSendBrainNotes(sv);
+        }
+    }
+}
+
 static int SDLCALL embedThreadFn(void *arg) {
     uint32_t nextTick = nowMs();
     uint32_t lastTickMs = nextTick;
@@ -4603,6 +4668,7 @@ static int SDLCALL embedThreadFn(void *arg) {
         uint32_t t;
         bool anyUsable = false;
         hostProgressNote();
+        embedBrainTake();
         for (i = 0; i < serverCount; i++) {
             ctlReceive(&servers[i]);
             ctlService(&servers[i]);
@@ -4698,6 +4764,9 @@ bool botHostInprocStart(const BotHostEmbedConfig *cfg) {
     memcpy(embedTicket, cfg->ticket, sizeof(embedTicket));
     SDL_strlcpy(embedBrain, cfg->brain != NULL ? cfg->brain : "",
                 sizeof(embedBrain));
+    SDL_LockSpinlock(&embedBrainLock);
+    embedBrainNextHave = false;
+    SDL_UnlockSpinlock(&embedBrainLock);
     embedSlotsFixed = cfg->slots > 0 ? cfg->slots : 0;
     if (embedSlotsFixed > BOT_HOST_MAX_SLOTS) embedSlotsFixed = BOT_HOST_MAX_SLOTS;
     embedCapacityGen = 0;
@@ -4863,6 +4932,19 @@ int botHostEmbedGetMax(void) {
     return SDL_GetAtomicInt(&embedMaxPlus1) - 1;
 }
 
+bool botHostInprocSetBrain(const char *name) {
+    if (name == NULL ||
+        SDL_strlen(name) >= BOT_HOST_BRAIN_NAME_LEN ||
+        (name[0] != '\0' && !brainSyncNameSafe(name))) {
+        return false;
+    }
+    SDL_LockSpinlock(&embedBrainLock);
+    SDL_strlcpy(embedBrainNext, name, sizeof(embedBrainNext));
+    embedBrainNextHave = true;
+    SDL_UnlockSpinlock(&embedBrainLock);
+    return true;
+}
+
 void botHostInprocSetReserve(int pct) {
     if (pct > 0) pct = botHostReserveClamp(pct);
     if (pct < 0) pct = 0;
@@ -4875,11 +4957,21 @@ void botHostInprocSetReserve(int pct) {
                "to %d%%", optName, pct);
 }
 
-void botHostEmbedSetClientFrameMs(double ms) {
+int botHostInprocAddClientFrameMs(double ms) {
     static double ewma = 0.0;   /* main thread only */
+    double us;
     if (ms < 0.0) ms = 0.0;
     ewma = botRunnerEwma(ewma, ms);
-    SDL_SetAtomicInt(&hostClientFrameUs, (int)(ewma * 1000.0 + 0.5));
+    us = ewma * 1000.0 + 0.5;
+    botHostInprocSetClientFrameUs(us > 1000000.0 ? 1000000 : (int)us);
+    return SDL_GetAtomicInt(&hostClientFrameUs);
+}
+
+void botHostInprocSetClientFrameUs(int us) {
+    /* At most 1 s, as BOT_HOST_CHILD_FRAME_US_MAX for the child's line. */
+    if (us < 0) us = 0;
+    if (us > 1000000) us = 1000000;
+    SDL_SetAtomicInt(&hostClientFrameUs, us);
 }
 
 void botHostInprocGetStatus(BotHostEmbedStatus *out) {

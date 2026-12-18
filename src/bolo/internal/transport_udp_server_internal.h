@@ -835,6 +835,9 @@ typedef struct UdpServerState {
     uint64_t    playerTicketConnId[MAX_TANKS];
     uint32_t    playerTicketTick[MAX_TANKS];
     uint32_t    playerTicketStarts[MAX_TANKS];
+    /* The bots' brain the player's last ticket named: the same ticket goes
+     * again when it changes. */
+    char        playerTicketBrain[MAX_TANKS][BOT_HOST_BRAIN_NAME_LEN];
     char        botHostKey[JOIN_BOT_HOST_KEY_LEN + 1];
     int          botHostAllowCount;
     BotHostAllow botHostAllow[BOT_HOST_LINK_MAX_ADDRS];
@@ -1196,6 +1199,19 @@ void serverBotHostPlaceStepForTest(struct ServerSim *sim, int st);
 /* Tests only: the bot manager's Bot Host hooks, as turning Bot Hosts on
  * sets them. */
 void serverBotHostHooksForTest(struct ServerSim *sim);
+/* Tests only: the slot floors of the server and every Bot Host, worked out
+ * as serverServiceBotHosts does each tick. */
+void serverBotHostUpdateFloorsForTest(struct ServerSim *sim);
+/* Tests only: one tick of the players' Bot Host tickets. */
+void serverBotHostServiceTicketsForTest(struct ServerSim *sim);
+/* Tests only: the same-computer salt rounds sent so far; ask for a round
+ * (as a join, lobby or game start does); one tick of the rounds and the
+ * groups, as serverServiceBotHosts runs it; whether Bot Host h's group is
+ * known. */
+uint32_t serverBotHostSaltRoundsForTest(void);
+void serverBotHostMachineRoundForTest(const char *why);
+void serverBotHostMachineTickForTest(void);
+bool serverBotHostMachineKnownGetForTest(int h);
 /* Tests only: Bot Host h's computer is known and has no other host or the
  * server on it, so its slots count (the same-computer groups). */
 void serverBotHostMachineKnownForTest(int h);
