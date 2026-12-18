@@ -3119,6 +3119,15 @@ int run_stall_recovery_no_gap_fill(void);
  * cadence, and stops where a step refuses — the shutdown handshake's shape. */
 int run_hitch_logged(void);
 
+/* wb_log_console (test_wb_log_console.c): the line is on stderr exactly once
+ * with or without wb_log_init, in the log file with its category and
+ * priority when the category is enabled, absent from the file when it is
+ * silent; with the console off only ERROR prints; a long line is whole. */
+int run_wb_log_console_no_init(void);
+int run_wb_log_console_file(void);
+int run_wb_log_console_off(void);
+int run_wb_log_console_long(void);
+
 /* Backlog catch-up (test_input_catchup.c): a standing input queue above the
  * jitter target bleeds at +1 input per sub-tick (cap 2 applies/sub-tick) so a
  * jitter-spike backlog drains in ~1s instead of ratcheting input latency;

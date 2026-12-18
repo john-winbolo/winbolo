@@ -158,8 +158,11 @@ or `*` / `all` to apply to every category. Later entries override
 earlier ones, so `*=info,net=trace` sets everything to INFO except
 NET, which gets TRACE.
 
-Categories not mentioned in `WINBOLO_LOG` keep SDL's default priority
-(typically `INFO` on `APPLICATION`, varies on built-in subsystems).
+`wb_log_init` first silences every category, SDL's own included, and
+then applies `WINBOLO_LOG`. A category the spec does not name stays
+silent: `WINBOLO_LOG=net=trace` writes NET lines and nothing else.
+With `WINBOLO_LOG` unset or empty every category stays silent and no
+file is opened.
 
 You can also call `SDL_SetLogPriority(WB_LOG_CAT_NET, SDL_LOG_PRIORITY_TRACE)`
 at runtime — useful for an ImGui debug panel toggle.
@@ -248,12 +251,14 @@ before including `wb_log.h`.
 
 `wb_log_init` writes to a file under SDL's pref path:
 
-| Target            | File name              |
-|-------------------|------------------------|
-| WinBolo (client)  | `winbolo.log`          |
-| WinBoloDS         | `winbolods.log`        |
-| WinBoloHeadless   | `winbolo-headless.log` |
-| LogViewer         | `logviewer.log`        |
+| Target                          | File name                   |
+|---------------------------------|-----------------------------|
+| WinBolo (client)                | `winbolo.log`               |
+| WinBoloDS                       | `winbolods.log`             |
+| WinBoloHeadless                 | `winbolo-headless.log`      |
+| WinBoloBotHost                  | `winbolo-bothost.log`       |
+| The game's Bot Host child       | `winbolo-bothost-child.log` |
+| LogViewer                       | `logviewer.log`             |
 
 Pref-path location:
 - Linux: `~/.local/share/WinBolo/<App>/`
@@ -285,6 +290,37 @@ winbolo.log.2  -> winbolo.log.3   (oldest, dropped on next init)
 Only the most recent four sessions are kept. Rotation is best-effort —
 failures (e.g. file in use) are silent.
 
+## Console lines (`wb_log_console`)
+
+Console programs (WinBoloDS, WinBoloBotHost) print operator lines that
+must show on stderr whether or not `WINBOLO_LOG` is set. `WB_LOG_*`
+cannot do that, because logging is silent without `WINBOLO_LOG`. For
+those lines use:
+
+```c
+WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[bothost] connected to %s", addr);
+WB_CONSOLE_WARN(WB_LOG_CAT_LUA, "[bothost] brain file %s is damaged", name);
+WB_CONSOLE_ERROR(WB_LOG_CAT_NET, "Error: cannot listen on UDP port %u", port);
+```
+
+These call `wb_log_console(category, priority, fmt, ...)`, which:
+
+- always writes the message and one newline to stderr, exactly the text
+  given with no prefix, even when `wb_log_init` was never called;
+- also writes the line to the log file, in the usual file format, when
+  a file is open and `WINBOLO_LOG` lets that category and priority
+  through;
+- does not go through SDL's output, so the line is on the console once
+  even with `WINBOLO_LOG` set.
+
+`WB_CONSOLE_*` are not removed by `WB_LOG_LEVEL`; the arguments are
+always evaluated. `wb_log_set_console(false)` stops the stderr half for
+INFO and WARN; ERROR still prints, and the file half does not change.
+
+Use `WB_LOG_*` for diagnostics that only matter when someone has turned
+logging on. Use `WB_CONSOLE_*` for a line the operator of a console
+program should see every time.
+
 ## Existing `SDL_Log` calls
 
 A migration is in progress. Existing `SDL_Log("...")` calls keep
@@ -311,8 +347,9 @@ Avoid this unless you have a real new subsystem. To add one:
   Restores the previous SDL sink before closing the file so any late
   teardown logs go somewhere sensible.
 
-The macros are safe to call from any thread; SDL serializes the sink
-internally.
+The macros are safe to call from any thread. SDL calls the sink one
+message at a time, and the file writes from the sink and from
+`wb_log_console` share one mutex in `wb_log.c`.
 
 ## Quick recipe: chasing a network bug
 

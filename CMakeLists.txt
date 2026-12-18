@@ -5225,6 +5225,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The catch-up loop behind a hitch, driven without a sim through
     # serverTickCatchUp (server_lifecycle.c, in with server_static).
     tests/unit/test_hitch_logged.c
+    # wb_log_console: one operator line on stderr and in the log file.
+    tests/unit/test_wb_log_console.c
+    src/common/wb_log.c
     tests/unit/test_input_catchup.c
     tests/unit/test_input_tick_offset.c
     tests/unit/test_build_harvest_stale.c
@@ -7720,6 +7723,10 @@ set(_unit_test_names
     stall_lockout_rebase_once_per_tick
     stall_recovery_no_gap_fill
     hitch_logged
+    wb_log_console_no_init
+    wb_log_console_file
+    wb_log_console_off
+    wb_log_console_long
     input_catchup
     catchup_ignores_redundant_duplicates
     input_tick_offset_adopts_jump
