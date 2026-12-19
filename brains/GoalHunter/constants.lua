@@ -7121,6 +7121,15 @@ M.TEST_SHOT_SOURCE_SAY    = false
 -- cfg=TEST_FORCE_GOAL=attack_pill:122:131 (':' not ',' --
 -- the token parser splits on ',').  "" = off, in every preset.
 M.TEST_FORCE_GOAL         = ""
+-- TEST_CLEAR_PATH / TEST_TRIP_MEET (test only, 2026-12-19): one-shot state
+-- requests a scenario sends with game.bot_init({ cfg = ... }) (test_staging.lua).
+-- TEST_CLEAR_PATH="<id>" clears the tank's route memory (a teleported tank
+-- keeps the old square's route). TEST_TRIP_MEET="<mx>:<my>:<reason>[:<id>]"
+-- puts a builder trip record on the meet plan in place while he is out (a
+-- scenario builder_order makes none). Each acts once per new value. "" = off,
+-- in every preset.
+M.TEST_CLEAR_PATH         = ""
+M.TEST_TRIP_MEET          = ""
 -- TEST_FORCE_PT2_DEG (test only): "mx:my:deg" pins the pill-take plan to
 -- start pill (mx,my) and the ring point at deg (+-2.5), until the brain bans
 -- an angle (then it plans by itself). See pt2_attack bind().
@@ -10648,6 +10657,29 @@ M.LGM_NEARBY_NEEDS_OUT = true
 -- square his straight walk reaches (steering.rescue_round_step), within
 -- TANK_COMBAT_ENGAGE_RANGE squares of him. KEEL and MAST: off.
 M.LGM_RESCUE_ROUND_OWN_PILL = true
+-- LGM_RESCUE_REAL_SQUARE (2026-12-19, hvm21 g45 bcb p1, 36 min): the brain
+-- reads the builder's place as the engine sends it (lgm.c lgmGetMX/PX,
+-- lgmGetMY/PY): x - 1 and y - 2, rounded down to a 16-WU game pixel. A
+-- builder stopped right at the top edge of a square (true y 32768 or
+-- 32769) reads one square up; at the left edge (true x = square * 256)
+-- one square left. In g45 he stood on grass (114,128) under the building
+-- (114,127) and read (114,127): every rescue_lgm target and the steering
+-- used the building square, the path search failed every tick, and
+-- PF_FAIL_BLOCK cleared the goal only for rescue_lgm to come back at
+-- once. The tank sat still with the builder out until the game was lost.
+-- With this on (lgm_bless.real_place / rescue_target): when the reported
+-- square is not one he can stand on, the rescue uses the square his true
+-- place can be in (the reported place + 1..16 WU right, + 2..17 WU down)
+-- that he can stand on. When that square is not one the tank can drive
+-- to, the rescue drives to the nearest square next to him that it can
+-- reach and that his straight walk reaches. The walled check and the
+-- stranded walk use the same square. And when the rescue path still
+-- fails LGM_RESCUE_FAIL_HOLD_N PF_FAIL_BLOCKs in a row, rescue_lgm is
+-- held off for LGM_RESCUE_FAIL_HOLD_TICKS brain ticks so the other goals
+-- (refuel and the rest) can run. KEEL and MAST: off.
+M.LGM_RESCUE_REAL_SQUARE = true
+M.LGM_RESCUE_FAIL_HOLD_N = 2          -- PF_FAIL_BLOCKs in a row (3 failed searches each); approved Dec 19 (Andrew)
+M.LGM_RESCUE_FAIL_HOLD_TICKS = 250    -- brain ticks (5 s) of no rescue_lgm after that; approved Dec 19 (Andrew)
 -- LGM_STRANDED_BLESS_DISPATCH (Nov 21, Andrew: "Yes"): the stranded check
 -- and loaded_no_lgm_eval give the walk-home sim the builder's job square as
 -- the blessed square while he stands on it, with the engine's rule for which
@@ -13849,6 +13881,9 @@ M.PRESETS = {
     --   2026-12-13: a rescue drives round our own pill that blocks the
     --   builder's walk in. KEEL pushed at the pill.
     LGM_RESCUE_ROUND_OWN_PILL = false,
+    --   2026-12-19: the rescue uses the builder's true square, not the
+    --   reported one (x - 1, y - 2). KEEL drove at the reported square.
+    LGM_RESCUE_REAL_SQUARE = false,
     --   2026-12-05: a builder who has not moved for 3 s is fetched by the
     --   tank. KEEL waited for him.
     LGM_FROZEN_FETCH = false,
@@ -14827,6 +14862,7 @@ M.PRESETS.mast = {
   LGM_SEA_KILL                      = false,  -- 2026-12-13: 2.2.1 waited for a builder on deep sea
   LGM_NEARBY_NEEDS_OUT              = false,  -- 2026-12-13: 2.2.1 stopped the boat on a stale nearby flag
   LGM_RESCUE_ROUND_OWN_PILL         = false,  -- 2026-12-13: 2.2.1 pushed at our own pill between it and the builder
+  LGM_RESCUE_REAL_SQUARE            = false,  -- 2026-12-19: 2.2.1 drove at the builder's reported square (x - 1, y - 2)
   TANK_COMBAT_CLOSE_NO_PARK         = false,  -- 2026-12-13: 2.2.1 parked on a standoff out of engage range
   ATTACK_BASE_MIN_SHELLS_GATE       = false,  -- 2026-12-13: 2.2.1 started base takes with any shells
   PLACE_DEAD_PILL_SPOTS             = false,  -- 2026-12-13: 2.2.1 never scanned squares by a dead pill

@@ -23537,6 +23537,11 @@ end
 function M.lgm_walled_kind(state, info, tmx, tmy, world)
   local mx = bit.rshift(info.man_x or 0, 8)
   local my = bit.rshift(info.man_y or 0, 8)
+  -- C.LGM_RESCUE_REAL_SQUARE: the square he really stands on, not the one
+  -- the reported place (x - 1, y - 2) falls in (lgm_bless.real_place).
+  if C.LGM_RESCUE_REAL_SQUARE then
+    mx, my = require("lgm_bless").real_place(state, info, world)
+  end
   if mx == 0 and my == 0 then return nil end
   local disp = state._lgm_dispatch
   local function blessed(x, y)
@@ -23936,6 +23941,10 @@ local function goal_selection(state, world, info, quiet)
   if not result then
     local lgm_mx = bit.rshift(info.man_x, 8)
     local lgm_my = bit.rshift(info.man_y, 8)
+    -- C.LGM_RESCUE_REAL_SQUARE: his real square (lgm_bless.real_place).
+    if C.LGM_RESCUE_REAL_SQUARE and info.man_status == C.LGM_MOVING then
+      lgm_mx, lgm_my = require("lgm_bless").real_place(state, info, world)
+    end
 
     if info.man_status == C.LGM_MOVING then
       -- Alive but possibly stranded: check every 50 ticks
@@ -24162,15 +24171,27 @@ local function goal_selection(state, world, info, quiet)
             kind = "rescue_lgm", mx = lgm_mx, my = lgm_my,
             wx = info.man_x, wy = info.man_y,
           }
-          if state.lgm_walled then result.walled = state.lgm_walled end
-          desc = string.format("rescue_lgm@(%d,%d) wpos=(%d,%d) [%s]",
-                               lgm_mx, lgm_my, info.man_x, info.man_y,
-                               state.lgm_walled and ("walled " .. state.lgm_walled)
-                               or "stranded")
-          log.reason("goal", {
-            pick = "rescue_lgm", why = "LGM stranded (cannot reach tank)",
-            mx = lgm_mx, my = lgm_my, wx = info.man_x, wy = info.man_y,
-          })
+          if C.LGM_RESCUE_REAL_SQUARE then
+            local LB = require("lgm_bless")
+            if LB.rescue_held(state, now) then
+              log.reason("goal", { pick = "rescue_lgm-fail_hold", why = "rescue path failed: held",
+                                   mx = lgm_mx, my = lgm_my })
+              result = nil
+            elseif not state.lgm_walled then
+              result.mx, result.my, result.wx, result.wy = LB.rescue_target(state, info, world)
+            end
+          end
+          if result and state.lgm_walled then result.walled = state.lgm_walled end
+          if result then
+            desc = string.format("rescue_lgm@(%d,%d) wpos=(%d,%d) [%s]",
+                                 lgm_mx, lgm_my, info.man_x, info.man_y,
+                                 state.lgm_walled and ("walled " .. state.lgm_walled)
+                                 or "stranded")
+            log.reason("goal", {
+              pick = "rescue_lgm", why = "LGM stranded (cannot reach tank)",
+              mx = lgm_mx, my = lgm_my, wx = info.man_x, wy = info.man_y,
+            })
+          end
         end
       end
     else
@@ -24209,10 +24230,13 @@ local function goal_selection(state, world, info, quiet)
             tostring(fire_age), tostring(fire_why), tostring(state._shot_by_tank or false))
         end
       end
+      if not hold and require("lgm_bless").rescue_held(state, now) then
+        hold = "rescue path failed: fail hold"
+      end
       if hold then
         log.reason("goal", { pick = "rescue_lgm-as_if-held", why = hold, mx = rq.mx, my = rq.my })
       else
-        result = M.as_if_rescue_goal(state, info, { mx = rq.mx, my = rq.my, id = rq.id }, "bg")
+        result = M.as_if_rescue_goal(state, info, { mx = rq.mx, my = rq.my, id = rq.id }, "bg", world)
         desc = string.format("rescue_lgm@(%d,%d) [as_if_builder: alarm support place (%d,%d) pill#%s]",
                              result.mx, result.my, rq.mx, rq.my, tostring(rq.id))
         log.reason("goal", { pick = "rescue_lgm", why = "as_if_builder alarm support place",
@@ -24249,10 +24273,18 @@ local function goal_selection(state, world, info, quiet)
       hold = string.format("critical armour %d", info.armour or -1)
     end
     local lmx, lmy = bit.rshift(info.man_x, 8), bit.rshift(info.man_y, 8)
+    local lwx, lwy = info.man_x, info.man_y
+    -- C.LGM_RESCUE_REAL_SQUARE: drive to his real square, and give way to
+    -- the other goals while the rescue fail hold runs (lgm_bless).
+    if C.LGM_RESCUE_REAL_SQUARE then
+      local LB = require("lgm_bless")
+      if not hold and LB.rescue_held(state, now) then hold = "rescue path failed: fail hold" end
+      lmx, lmy, lwx, lwy = LB.rescue_target(state, info, world)
+    end
     if hold then
       log.reason("goal", { pick = "rescue_lgm-trip_meet-held", why = hold, mx = lmx, my = lmy })
     else
-      result = { kind = "rescue_lgm", mx = lmx, my = lmy, wx = info.man_x, wy = info.man_y,
+      result = { kind = "rescue_lgm", mx = lmx, my = lmy, wx = lwx, wy = lwy,
                  _trip_meet = tr.meet }
       desc = string.format("rescue_lgm@(%d,%d) [trip_project_nav meet: %s, dest (%d,%d)]",
                            lmx, lmy, tostring(tr.meet), tr.mx, tr.my)
@@ -26905,14 +26937,19 @@ end
 -- meet the builder (his world position, as the stranded rescue). src =
 -- "bg" (alarm_support_bg) or "place" (a won place row). _as_if_place =
 -- the place tile, for the log and for the place row's hysteresis waiver.
-function M.as_if_rescue_goal(state, info, place, src)
-  return {
+function M.as_if_rescue_goal(state, info, place, src, world)
+  local g = {
     kind = "rescue_lgm",
     mx = bit.rshift(info.man_x, 8), my = bit.rshift(info.man_y, 8),
     wx = info.man_x, wy = info.man_y,
     _as_if = src,
     _as_if_place = { mx = place.mx, my = place.my, id = place.id or place._asp_id },
   }
+  -- C.LGM_RESCUE_REAL_SQUARE: drive to his real square (lgm_bless).
+  if C.LGM_RESCUE_REAL_SQUARE and info.man_status == C.LGM_MOVING then
+    g.mx, g.my, g.wx, g.wy = require("lgm_bless").rescue_target(state, info, world)
+  end
+  return g
 end
 
 -- Main goal picker: commands > strategic > exploration
