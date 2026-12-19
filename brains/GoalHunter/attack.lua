@@ -10977,6 +10977,21 @@ local function update_attack_substate_body(goal, state, world, info)
                                        target_for_build.score or 0,
                                        info.trees or 0, trees_needed)
         else
+          -- PT2_DBL_NEED_BLOCKER (Andrew 2026-12-18): no build (e.g. too few
+          -- trees) and a double take with no blocker standing: abort as at
+          -- the end of build_walls. A person's near or decoy take keeps its
+          -- own rule (no blockers by design).
+          if goal._is_ppt and not M.hd_no_blockers(state, goal)
+             and require("pt2_attack").dbl_no_blocker(goal, world, now, "skip_build_walls",
+                                                      "abort: ban angle, plan again", state, info) then
+            local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+            print2(string.format("PT2_DBL_NO_BLOCKER_REPLAN t=%d ban=%s replans=%d why_no_build=%s -> %s",
+              now, tostring(bucket), tries, tostring(why_no_build), abandon and "give up" or "plan again"))
+            if abandon then
+              clear_attack_goal(state, "pill take v2: double take with no blocker")
+            end
+            return
+          end
           goal.substate = "aim"
           goal.aim_tick = now
           goal._aim_locked = nil
@@ -11471,7 +11486,7 @@ local function update_attack_substate_body(goal, state, world, info)
           print2(string.format("PT2_WALLS_UP t=%d walls=%d idx=%d/%d", now, #list, idx, #list))
         end
         idx = #list + 1
-      elseif PA.start_now_check(goal, world, info, now, live) then
+      elseif PA.start_now_check(goal, world, info, now, live, state) then
         -- PT2_START_WHILE_BUILDING: the armour holds the shells that get
         -- through; the builder builds the rest while the take goes on
         idx = #list + 1
@@ -11481,6 +11496,20 @@ local function update_attack_substate_body(goal, state, world, info)
           now, missing, #list, tostring(stalled), tries, abandon and "give up" or "plan again"))
         if abandon then
           clear_attack_goal(state, "pill take v2: planned walls could not be built")
+        end
+        return
+      end
+      -- PT2_DBL_NEED_BLOCKER (Andrew 2026-12-18): the queue is done (every
+      -- build up, or dropped for the builder's safety) and a double take
+      -- has no blocker standing: abort as PT2_WALLS_MISSING does (ban this
+      -- angle, plan again with the map as it is now)
+      if idx > #list and PA.dbl_no_blocker(goal, world, now, "build_walls_end",
+                                            "abort: ban angle, plan again", state, info) then
+        local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+        print2(string.format("PT2_DBL_NO_BLOCKER_REPLAN t=%d ban=%s replans=%d -> %s",
+          now, tostring(bucket), tries, abandon and "give up" or "plan again"))
+        if abandon then
+          clear_attack_goal(state, "pill take v2: double take with no blocker")
         end
         return
       end

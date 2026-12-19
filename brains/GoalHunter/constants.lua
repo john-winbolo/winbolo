@@ -3302,6 +3302,37 @@ M.PT2_DBL_CROSS_AT_STANDOFF = true
 -- PT2_DBL_SKIP why=cross_influence_base_phase. Needs
 -- PT2_DBL_NO_CROSS_INFLUENCE. PRESETS.mast and PRESETS.keel = false.
 M.PT2_DBL_NO_CROSS_BASE_PHASE = true
+-- PT2_DBL_NEED_BLOCKER (Andrew 2026-12-18, hvm20 g29 part 4, HELM bot1,
+-- chain 8-9 at t=17281: both planned builds dropped for the builder's
+-- safety, then the double take fired with no blocker). His words: "A double
+-- take needs a blocker. If there's no blocker built, or no blocker used from
+-- a wall or ally pill already placed, it should abort." And: "Dropping the
+-- build was the right call. The wrong call is doing a double take with no
+-- blocker." Per pill (same day): the firing spot was also in range of
+-- pill #7 (113,127), off the chain, and the plan's wall (116,126) was #7's
+-- blocker. So: when a v2 double take (goal._pt2.kills >= 2) is about to
+-- fire, each pill that can hit the firing spot needs its own blocker: each
+-- chain pill still alive and each other pill in range. The test is v2's own
+-- judge at the plan's point, on the map as it is now (no planned squares).
+-- A pill's ray is blocked when a wall, half wall or ally pill stands on it
+-- (cover > 0), its shot dies short, or it is a chain pill whose next chain
+-- pill takes its shells (v2's link cover: killed first, it cannot fire
+-- past its link). When v2 cannot judge the spot: one planned square with
+-- cover, or one wall / ally pill the plan uses, still standing. A pill left
+-- with no blocker:
+--   * end of build_walls (the queue is done or every build was dropped):
+--     abort as PT2_WALLS_MISSING does: ban this angle and plan again with
+--     the map as it is now (blocked_line_replan; SANITY_PILL_REPLANS_MAX
+--     gives the take up and holds the pill off the pool);
+--   * skip build_walls (e.g. too few trees) straight to aim: the same abort;
+--   * start while building (PT2_START_WHILE_BUILDING): no early start, the
+--     builder keeps building.
+-- Not for a blitz, CHARGE NOW, a human ally near or a decoy (their own
+-- rules). Single takes are not touched. No new number. pt2_attack.lua
+-- (M.dbl_no_blocker, M.dbl_judge); log PT2_DBL_NO_BLOCKER (+ _REPLAN in
+-- attack.lua). false = the old rule.
+-- PRESETS.mast and PRESETS.keel = false.
+M.PT2_DBL_NEED_BLOCKER = true
 -- PT2_DBL_NEED_BUILDER (Dec 9, Andrew's bug report: a bot went for double
 -- takes with no builder): when our builder is dead (man_status = LGM_DEAD,
 -- the same test pt2_attack.build_inp uses for no_builder), a double take
@@ -7090,6 +7121,10 @@ M.TEST_SHOT_SOURCE_SAY    = false
 -- cfg=TEST_FORCE_GOAL=attack_pill:122:131 (':' not ',' --
 -- the token parser splits on ',').  "" = off, in every preset.
 M.TEST_FORCE_GOAL         = ""
+-- TEST_FORCE_PT2_DEG (test only): "mx:my:deg" pins the pill-take plan to
+-- start pill (mx,my) and the ring point at deg (+-2.5), until the brain bans
+-- an angle (then it plans by itself). See pt2_attack bind().
+M.TEST_FORCE_PT2_DEG = ""
 -- TEST_GOAL_SAY (test only, 2026-12-10): the brain tells the arena in chat
 -- each goal change ("goalsay <tick>:<kind>:<target> ...",
 -- force_goal.say_goal). It reports only and changes no goal. The value
@@ -14348,6 +14383,8 @@ M.PRESETS = {
     NAV_PISS_ENEMY_IN_PILL_RANGE  = false,
     -- 2026-12-18: a grant for a pill outlived our own yield of it.
     STEAL_YIELD_DROPS_GRANT       = false,
+    -- 2026-12-18: a double take fired with no blocker standing (old rule).
+    PT2_DBL_NEED_BLOCKER          = false,
   },
   -- nolgm_off: RUDDER as it stood BEFORE the loaded, builder-less work
   -- (2026-09-08) -- every knob that work added, at its pre-change value, and
@@ -15149,6 +15186,7 @@ M.PRESETS.mast = {
   STEAL_YIELD_DROPS_GRANT           = false,  -- 2026-12-18: 2.2.1 kept a grant after yielding that pill
   BOAT_HOLD_FIRE_OUT_OF_RANGE       = false,  -- 2026-12-18: 2.2.1 fired at a boat at any range
   TANK_COMBAT_AIM_KEY_DELAY         = false,  -- 2026-12-18: 2.2.1 aimed from the snapshot's gun
+  PT2_DBL_NEED_BLOCKER              = false,  -- 2026-12-18: 2.2.1 had no pill take v2 (no double take blocker check)
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────
