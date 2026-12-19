@@ -876,14 +876,18 @@ local row = { _p = 6, cost = 100, raw = 12, _mx = 100, _my = 100, _id = 1, _spot
   _dbl = { mult = 0.6, ids = { 1, 2 }, kills = 2, have = 10, need = 10, pills = 1, walls = 2, age = 7,
            diff1 = 130, xfire_ex = 25, spot_ex = 18, travel_ex = 0 } }
 local f = PR.get_formula(row) or ""
-check("chip", f:find("x dbl{0.60 chain=1-2 kills=2 safe plan=1P+2W have=10/need=10 age=7t}", 1, true) ~= nil, f)
+-- the chip value stays under 32 chars (pool_grid.cpp drops a longer one
+-- from its term table); the plan details moved to the dbl: line
+check("chip", f:find("x dbl{0.60 chain 1-2}", 1, true) ~= nil, f)
+check("plan details in dbl: line", f:find("safe chain 1-2 that kills 2 once its plan stands (1 carried pill(s) dropped, 2 wall(s)", 1, true) ~= nil
+  and f:find("cached 7 ticks", 1, true) ~= nil and f:find("have=10 need=10", 1, true) ~= nil, f)
 check("spot -chain", f:find("spot{40 -chain 18}", 1, true) ~= nil, f)
 check("diff single", f:find("diff{30 single=130}", 1, true) ~= nil, f)
 check("xfire -chain", f:find("xfire{0 -chain 25}", 1, true) ~= nil, f)
 check("pickup -chain", f:find("pickup{12 -chain 0}", 1, true) ~= nil, f)
 row._dbl.skip = "blitz"; row.formula = nil
 f = PR.get_formula(row) or ""
-check("blitz skip chip", f:find("x dbl{skip: blitz chain=1-2}", 1, true) ~= nil, f)
+check("blitz skip chip", f:find("x dbl{skip: blitz 1-2}", 1, true) ~= nil, f)
 row._dbl = nil; row.formula = nil
 f = PR.get_formula(row) or ""
 check("no dbl: no chip", f:find("dbl{", 1, true) == nil and f:find("-chain", 1, true) == nil, f)
