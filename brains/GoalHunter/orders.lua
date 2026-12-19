@@ -2250,7 +2250,14 @@ function M.goto_reachable_near(info, mx, my, after)
     end
   end
   if #slates == 0 then return nil, nil, false end
+  -- C.ORDER_GOTO_DRY_LAND: a tank with no boat cannot hold on water (a
+  -- river drains its shells), so no river or deep-sea square counts.
+  local dry = C.ORDER_GOTO_DRY_LAND and boat == 0
   local function cost(x, y)
+    if dry then
+      local tt = U.ttype(x, y)
+      if tt == C.T_RIVER or tt == C.T_DEEPSEA then return COST_UNREACHED end
+    end
     local best = COST_UNREACHED
     for k = 1, #slates do
       if srcs[k][1] == x and srcs[k][2] == y then return 0 end
@@ -5298,6 +5305,10 @@ function M.update(state, world, info, now)
         if nmx then
           print2(string.format("ORDER_GOTO_RETARGET t=%d oid=%d tile=(%d,%d) -> (%d,%d) no route",
                  now, h.oid or 0, h.mx, h.my, nmx, nmy))
+          if C.ORDER_GOTO_DRY_LAND and not info.inboat then
+            print2(string.format("ORDER_GOTO_DRY_LAND t=%d oid=%d tile=(%d,%d) tt=%d -> (%d,%d) tt=%d",
+                   now, h.oid or 0, h.mx, h.my, U.ttype(h.mx, h.my), nmx, nmy, U.ttype(nmx, nmy)))
+          end
           h.asked_mx, h.asked_my = h.mx, h.my
           h.mx, h.my = nmx, nmy
           h.near_since, h.near_best = nil, nil
