@@ -4028,6 +4028,18 @@ M.SWERVE_DEFENSIVE_TURN_TICKS  = 40
 M.SWERVE_SHELL_NEAR_WU         = 400
 M.SWERVE_HIT_RADIUS_WU         = 160
 M.SWERVE_ARM_TIMEOUT_TICKS     = 50
+-- SWERVE_KILL_SKIP (2026-12-18, bug fix, HELM; Andrew): no "kill" swerve
+-- when no shell is coming. When the pill dies (charge, engage or PPT
+-- shoot_pill), count the hostile/neutral shells that will hit the tank (the
+-- danger.shells_incoming_near test that ARMS the swerve). If that count is
+-- <= SWERVE_KILL_SKIP_MAX_SHELLS, do not swerve: go straight to capture_pill
+-- on the dead pill, the same handoff a swerve finish runs (attack.lua
+-- kill_swerve_skip). Defensive swerves (pill alive) are not changed.
+-- hvm20 g29 bot0 brain t=30368: p0 killed #14 at (117,121), the swerve never
+-- armed and timed out at t=30418 (50 ticks) while the enemy builder at
+-- (117,122) came to rebuild it. Off (MAST, KEEL): every kill swerves.
+M.SWERVE_KILL_SKIP             = true  -- 2026-12-18
+M.SWERVE_KILL_SKIP_MAX_SHELLS  = 2     -- 2026-12-18 Andrew
 
 -- Pill placement attack tactic
 -- Place a friendly pill 1-5 tiles from a hostile pill.  The placed pill
@@ -12849,6 +12861,8 @@ M.PRESETS = {
     CHARGE_SHOT_PILL_STOP = false,
     -- 2026-12-16: the old charge (STANDOFF_CONVERGE_CHARGE comment).
     STANDOFF_CONVERGE_CHARGE = false,
+    -- 2026-12-18: every kill swerves (SWERVE_KILL_SKIP comment).
+    SWERVE_KILL_SKIP = false,
     -- 2026-12-08: arrival at the centre (QUICK_REPAIR_LIVE_ENTRY comment).
     QUICK_REPAIR_LIVE_ENTRY = false,
     -- 2026-12-08: the entry tick (QUICK_REPAIR_SHELL_TILE_EXIT comment).
@@ -14563,6 +14577,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-16, Andrew): 2.2.1's charge drove toward the
   -- pill, not onto the standoff point (STANDOFF_CONVERGE_CHARGE comment).
   STANDOFF_CONVERGE_CHARGE          = false,
+  -- Added after 2.2.1 (2026-12-18, Andrew): 2.2.1 swerved on every kill
+  -- (SWERVE_KILL_SKIP comment).
+  SWERVE_KILL_SKIP                  = false,
   -- Added after 2.2.1 (2026-12-08): 2.2.1 had no quick repair
   -- (QUICK_REPAIR_LIVE_ENTRY comment).
   QUICK_REPAIR_LIVE_ENTRY           = false,
