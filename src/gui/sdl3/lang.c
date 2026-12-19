@@ -2538,7 +2538,6 @@ static const LangEntry langTable[] = {
     {4722, "Default 25%. Bots are added only while this much CPU is free. Higher: smoother game, fewer bots. Lower: more bots."},
     {4723, "Computers that run this game's bots."},
     {4760, "Total max bots: {number}"},
-    {3600, "This computer runs {number} of the server's bots (room for {number2})"},
     {3601, "This computer now runs {number} of the server's bots for this game"},
     {3927, "Run this server's own bot code?"},
     {3928, "This server can send its own bot code to this computer and run some of its bots here. This code is not part of WinBolo. It runs in a sandbox, but the sandbox cannot stop every attack. Click Yes only if you trust this server. If you click No, this computer runs none of the server's bots and you play as usual. You are asked each time you join this server."},

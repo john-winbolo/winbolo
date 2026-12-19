@@ -3785,7 +3785,6 @@ STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP=남은 CPU에 따라 봇 수가 바뀌어�
 STR_DLGLOBBY_BOTHOST_RESERVE_LABEL=CPU 여유 확보
 STR_DLGLOBBY_BOTHOST_RESERVE_TIP=기본값은 25%예요. 이만큼의 CPU가 비어 있는 동안에만 봇을 추가해요. 높이면 게임이 더 부드럽고 봇이 줄어요. 낮추면 봇이 늘어요.
 STR_DLGLOBBY_BOTHOSTS_INTRO=이 게임의 봇을 실행하는 컴퓨터예요.
-STR_DLGLOBBY_CLIENT_BOTHOST_FMT=이 컴퓨터가 서버의 봇 {number}개를 실행 중이에요 (최대 {number2}개)
 STR_CLIENT_BOTHOST_NEWS_FMT=이제 이 컴퓨터가 이번 게임에서 서버의 봇 {number}개를 실행해요
 STR_DLGLOBBY_SERVER_BOT_SLOTS=서버 최대 봇
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=서버의 -botcapacity로 설정됨

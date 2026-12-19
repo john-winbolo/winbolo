@@ -3786,7 +3786,6 @@ STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP=Bot sayısı boştaki CPU'ya göre değişi
 STR_DLGLOBBY_BOTHOST_RESERVE_LABEL=CPU'yu boş tut
 STR_DLGLOBBY_BOTHOST_RESERVE_TIP=Varsayılan %25. Botlar yalnızca bu kadar CPU boştayken eklenir. Yüksek: oyun daha akıcı, bot daha az. Düşük: daha çok bot.
 STR_DLGLOBBY_BOTHOSTS_INTRO=Bu oyunun botlarını çalıştıran bilgisayarlar.
-STR_DLGLOBBY_CLIENT_BOTHOST_FMT=Bu bilgisayar sunucunun {number} botunu çalıştırıyor ({number2} için yer var)
 STR_CLIENT_BOTHOST_NEWS_FMT=Bu bilgisayar artık bu oyunda sunucunun {number} botunu çalıştırıyor
 STR_DLGLOBBY_SERVER_BOT_SLOTS=Sunucu maks. bot
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=Sunucuda -botcapacity ile ayarlandı

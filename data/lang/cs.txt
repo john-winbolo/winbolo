@@ -3784,7 +3784,6 @@ STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP=Počet botů se mění podle volného CPU
 STR_DLGLOBBY_BOTHOST_RESERVE_LABEL=Nechat CPU volné
 STR_DLGLOBBY_BOTHOST_RESERVE_TIP=Výchozí 25%. Boty se přidávají, jen dokud je volné takto velké CPU. Vyšší hodnota: plynulejší hra, méně botů. Nižší hodnota: více botů.
 STR_DLGLOBBY_BOTHOSTS_INTRO=Počítače, které provozují boty této hry.
-STR_DLGLOBBY_CLIENT_BOTHOST_FMT=Tento počítač provozuje {number} botů serveru (místo pro {number2})
 STR_CLIENT_BOTHOST_NEWS_FMT=Tento počítač nyní v této hře provozuje {number} botů serveru
 STR_DLGLOBBY_SERVER_BOT_SLOTS=Max. botů na serveru
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=Nastaveno parametrem -botcapacity na serveru

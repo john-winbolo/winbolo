@@ -3788,7 +3788,6 @@ STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP=Antalet bottar ändras med ledig CPU
 STR_DLGLOBBY_BOTHOST_RESERVE_LABEL=Håll CPU ledig
 STR_DLGLOBBY_BOTHOST_RESERVE_TIP=Standard 25 %. Bottar läggs bara till så länge så här mycket CPU är ledig. Högre: jämnare spel, färre bottar. Lägre: fler bottar.
 STR_DLGLOBBY_BOTHOSTS_INTRO=Datorer som kör bottarna i det här spelet.
-STR_DLGLOBBY_CLIENT_BOTHOST_FMT=Den här datorn kör {number} av serverns bottar (plats för {number2})
 STR_CLIENT_BOTHOST_NEWS_FMT=Den här datorn kör nu {number} av serverns bottar i det här spelet
 STR_DLGLOBBY_SERVER_BOT_SLOTS=Serverns max bottar
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=Satt med -botcapacity på servern

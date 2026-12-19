@@ -1080,13 +1080,13 @@ option(WINBOLO_BOTHOST_OFFICIAL_ONLY
 option(WINBOLO_BOTHOST_ALLOW_FULL_MAP
     "Bot Hosts (also a player's built-in host) take bots that see the whole map" ON)
 
-# The lobby line and newswire message that say how many of the server's bots
-# this computer runs (the Bot Host inside each client, bothost_embed.h).
-# ON hides both; the host itself still runs.
+# The newswire message that says how many of the server's bots this computer
+# runs (the Bot Host inside each client, bothost_embed.h). ON hides it; the
+# host itself still runs.
 option(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
-    "Hide the lobby line and newswire message of the client's own Bot Host" OFF)
-# The whole Bot Hosts list in the lobby: every host's row, its slot box and
-# this computer's "runs bots" line. ON hides it; the Max bots setting in
+    "Hide the newswire message of the client's own Bot Host" OFF)
+# The whole Bot Hosts list in the lobby: every host's row and its slot
+# box. ON hides it; the Max bots setting in
 # Settings stays (0 runs no Bot Host on this computer), and System Info
 # still shows each bot's host.
 option(WINBOLO_HIDE_LOBBY_BOT_HOSTS

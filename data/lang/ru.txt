@@ -3787,7 +3787,6 @@ STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP=Число ботов меняется в �
 STR_DLGLOBBY_BOTHOST_RESERVE_LABEL=Оставлять ЦП свободным
 STR_DLGLOBBY_BOTHOST_RESERVE_TIP=По умолчанию 25%. Боты добавляются, только пока свободно столько ЦП. Выше: игра плавнее, ботов меньше. Ниже: ботов больше.
 STR_DLGLOBBY_BOTHOSTS_INTRO=Компьютеры, которые запускают ботов этой игры.
-STR_DLGLOBBY_CLIENT_BOTHOST_FMT=Этот компьютер запускает {number} ботов сервера (есть место для {number2})
 STR_CLIENT_BOTHOST_NEWS_FMT=Теперь этот компьютер запускает {number} ботов сервера в этой игре
 STR_DLGLOBBY_SERVER_BOT_SLOTS=Макс. ботов сервера
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=Задано через -botcapacity на сервере

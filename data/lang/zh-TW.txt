@@ -3784,7 +3784,6 @@ STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP=機器人數量會隨可用 CPU 變化
 STR_DLGLOBBY_BOTHOST_RESERVE_LABEL=保留閒置 CPU
 STR_DLGLOBBY_BOTHOST_RESERVE_TIP=預設 25%。只有在仍有這麼多 CPU 閒置時才會增加機器人。設得越高，遊戲越流暢，機器人越少；設得越低，機器人越多。
 STR_DLGLOBBY_BOTHOSTS_INTRO=執行此遊戲機器人的電腦。
-STR_DLGLOBBY_CLIENT_BOTHOST_FMT=本電腦執行伺服器的 {number} 個機器人（可容納 {number2} 個）
 STR_CLIENT_BOTHOST_NEWS_FMT=本電腦現在為本局遊戲執行伺服器的 {number} 個機器人
 STR_DLGLOBBY_SERVER_BOT_SLOTS=伺服器最大機器人數
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=由伺服器上的 -botcapacity 設定

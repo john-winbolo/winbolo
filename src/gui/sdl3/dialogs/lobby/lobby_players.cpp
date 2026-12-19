@@ -678,7 +678,7 @@ static void renderSpectatorGroup(ClientSim *cs, int myPlayerNum, float s) {
  * bots. Nothing is drawn when the server sends no
  * rows (a local game, or a server with Bot Hosts off). */
 /* WINBOLO_HIDE_LOBBY_BOT_HOSTS hides the whole Bot Hosts list below (rows,
- * Max bots boxes and the "this computer runs bots" line). The saved Max
+ * and Max bots boxes). The saved Max
  * bots still holds. System Info still shows every bot's host. */
 #ifndef WINBOLO_HIDE_LOBBY_BOT_HOSTS
 /* The text of a Max bots of Dynamic: "Dynamic (4)", with the number of
@@ -1269,22 +1269,6 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         /* An ID past every row index. */
         renderBotHostLimits(CLIENT_BOT_HOST_ROWS, &offRow, true);
     }
-#ifndef WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
-    /* This computer's own Bot Host, under the rows. */
-    {
-        BotHostEmbedStatus st;
-        botHostEmbedGetStatus(&st);
-        /* None while the host is stopped: the server is on this computer,
-         * and its row says so. */
-        if (st.running && st.connected && !st.sameServer) {
-            MessageArgs args = {};
-            args.number = st.bots;
-            args.number2 = st.slots;
-            ImGui::TextDisabled("%s",
-                langGetTextFmt(STR_DLGLOBBY_CLIENT_BOTHOST_FMT, &args));
-        }
-    }
-#endif
     ImGui::TreePop();
     ImGui::PopID();
 }

@@ -3787,7 +3787,6 @@ STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP=ボットの数は空き CPU に応じて�
 STR_DLGLOBBY_BOTHOST_RESERVE_LABEL=CPU の空きを確保
 STR_DLGLOBBY_BOTHOST_RESERVE_TIP=初期値は 25%。この割合の CPU が空いている間だけボットを追加します。高い：ゲームが滑らかになり、ボットは減ります。低い：ボットが増えます。
 STR_DLGLOBBY_BOTHOSTS_INTRO=このゲームのボットを実行するコンピューターです。
-STR_DLGLOBBY_CLIENT_BOTHOST_FMT=このコンピューターはサーバーのボットを {number} 体実行中（最大 {number2} 体）
 STR_CLIENT_BOTHOST_NEWS_FMT=このコンピューターは、このゲームでサーバーのボットを {number} 体実行するようになりました
 STR_DLGLOBBY_SERVER_BOT_SLOTS=サーバーの最大ボット数
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=サーバーの -botcapacity で設定済み

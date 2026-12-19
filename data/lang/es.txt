@@ -3787,7 +3787,6 @@ STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP=El número de bots cambia según la CPU lib
 STR_DLGLOBBY_BOTHOST_RESERVE_LABEL=Mantener CPU libre
 STR_DLGLOBBY_BOTHOST_RESERVE_TIP=Por defecto 25%. Se añaden bots solo mientras quede libre tanta CPU. Más alto: partida más fluida, menos bots. Más bajo: más bots.
 STR_DLGLOBBY_BOTHOSTS_INTRO=Ordenadores que ejecutan los bots de esta partida.
-STR_DLGLOBBY_CLIENT_BOTHOST_FMT=Este ordenador ejecuta {number} de los bots del servidor (caben {number2})
 STR_CLIENT_BOTHOST_NEWS_FMT=Este ordenador ahora ejecuta {number} de los bots del servidor en esta partida
 STR_DLGLOBBY_SERVER_BOT_SLOTS=Bots máx. del servidor
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=Fijado por -botcapacity en el servidor

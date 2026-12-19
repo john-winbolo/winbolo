@@ -448,7 +448,6 @@ STR_DLGLOBBY_BOTHOSTS_INTRO=Computers that run this game's bots.
 
 # The Bot Hosts group's first line: the bots all places may run
 STR_DLGLOBBY_BOTHOSTS_TOTAL_FMT=Total max bots: {number}
-STR_DLGLOBBY_CLIENT_BOTHOST_FMT=This computer runs {number} of the server's bots (room for {number2})
 STR_CLIENT_BOTHOST_NEWS_FMT=This computer now runs {number} of the server's bots for this game
 STR_DLGLOBBY_SERVER_BOT_SLOTS=Server max bots
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=Set by -botcapacity on the server
