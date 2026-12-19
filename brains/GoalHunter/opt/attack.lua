@@ -614,6 +614,37 @@ local function suicider_kill_handoff(goal, state, world, info, now, site, reason
       " ATTACK: pill dead, %s: straight to capture (site=%s) — releasing to capture_pill", reason, site))
   end
 end
+M.suicider_kill_handoff = suicider_kill_handoff   -- exported for tests
+
+-- C.SWERVE_KILL_SKIP (Andrew, 2026-12-18): no "kill" swerve when nothing is
+-- coming. At a pill-dead kill swerve entry, count the hostile/neutral shells
+-- that WILL hit the tank: the same danger.shells_incoming_near test the
+-- swerve lifecycle uses to ARM (threat = true). If the count is
+-- <= C.SWERVE_KILL_SKIP_MAX_SHELLS, skip the swerve and run the same
+-- pill-dead handoff a swerve finish runs (suicider_kill_handoff: mark_kill_
+-- pickup -> clear_attack_goal -> handoff_to_capture_pill), so capture_pill
+-- starts this tick and can shoot a builder that comes to rebuild the pill.
+-- Defensive swerves (pill alive) never come here.
+-- hvm20 g29 bot0 brain t=30368: p0 killed #14 at (117,121) from (122,116);
+-- the kill swerve never armed (no shell came) and ran out at t=30418 (50
+-- ticks) while the enemy builder at (117,122) rebuilt it.
+-- Returns true when it took the handoff; the caller must `return` then
+-- (clear_attack_goal wiped the goal).
+local function kill_swerve_skip(goal, state, world, info, now, site)
+  if not C.SWERVE_KILL_SKIP then return false end
+  local max = C.SWERVE_KILL_SKIP_MAX_SHELLS or 2
+  local _, detail = danger.shells_incoming_near(info, info.tankx, info.tanky)
+  local n = 0
+  for i = 1, #detail do
+    if detail[i].threat then n = n + 1 end
+  end
+  if n > max then
+    return false
+  end
+  suicider_kill_handoff(goal, state, world, info, now, site, "no_threat")
+  return true
+end
+M.kill_swerve_skip = kill_swerve_skip   -- exported for tests
 
 -- =========================================================================
 -- GET_PILL_BLOCKERS (Andrew, 2026-12-04, experiment; C.GET_PILL_BLOCKERS).
@@ -10135,6 +10166,19 @@ local function update_attack_substate_body(goal, state, world, info)
                                        target_for_build.score or 0,
                                        info.trees or 0, trees_needed)
         else
+          -- PT2_DBL_NEED_BLOCKER (Andrew 2026-12-18): no build (e.g. too few
+          -- trees) and a double take with no blocker standing: abort as at
+          -- the end of build_walls. A person's near or decoy take keeps its
+          -- own rule (no blockers by design).
+          if goal._is_ppt and not M.hd_no_blockers(state, goal)
+             and require("pt2_attack").dbl_no_blocker(goal, world, now, "skip_build_walls",
+                                                      "abort: ban angle, plan again", state, info) then
+            local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+            if abandon then
+              clear_attack_goal(state, "pill take v2: double take with no blocker")
+            end
+            return
+          end
           goal.substate = "aim"
           goal.aim_tick = now
           goal._aim_locked = nil
@@ -10572,7 +10616,7 @@ local function update_attack_substate_body(goal, state, world, info)
         if idx <= #list then
         end
         idx = #list + 1
-      elseif PA.start_now_check(goal, world, info, now, live) then
+      elseif PA.start_now_check(goal, world, info, now, live, state) then
         -- PT2_START_WHILE_BUILDING: the armour holds the shells that get
         -- through; the builder builds the rest while the take goes on
         idx = #list + 1
@@ -10580,6 +10624,18 @@ local function update_attack_substate_body(goal, state, world, info)
         local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
         if abandon then
           clear_attack_goal(state, "pill take v2: planned walls could not be built")
+        end
+        return
+      end
+      -- PT2_DBL_NEED_BLOCKER (Andrew 2026-12-18): the queue is done (every
+      -- build up, or dropped for the builder's safety) and a double take
+      -- has no blocker standing: abort as PT2_WALLS_MISSING does (ban this
+      -- angle, plan again with the map as it is now)
+      if idx > #list and PA.dbl_no_blocker(goal, world, now, "build_walls_end",
+                                            "abort: ban angle, plan again", state, info) then
+        local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
+        if abandon then
+          clear_attack_goal(state, "pill take v2: double take with no blocker")
         end
         return
       end
@@ -10841,6 +10897,8 @@ local function update_attack_substate_body(goal, state, world, info)
         suicider_kill_handoff(goal, state, world, info, now, "charge", "blitz_hold")
         return
       end
+      -- SWERVE_KILL_SKIP: no shell coming (<= max) -> straight to capture.
+      if kill_swerve_skip(goal, state, world, info, now, "charge") then return end
       enter_swerve(goal, world, state, info, pmx, pmy, "kill")
       goal._swerve_pill_dead = (pill_hp <= 0)
       print(string.format(TAG .. " ATTACK: immediate swerve from charge (fired=%d in_flight=%d hp=%d kill_attempt=%s start_hp=%s)",
@@ -11601,6 +11659,8 @@ local function update_attack_substate_body(goal, state, world, info)
         suicider_kill_handoff(goal, state, world, info, now, "shoot_pill_ppt", "blitz_hold")
         return
       end
+      -- SWERVE_KILL_SKIP: no shell coming (<= max) -> straight to capture.
+      if kill_swerve_skip(goal, state, world, info, now, "shoot_pill_ppt") then return end
       should_swerve = true
       pill_dead     = true
     elseif goal._kill_attempt and on_target_in_flight >= pill_hp and not _commit_hold then
@@ -11669,6 +11729,8 @@ local function update_attack_substate_body(goal, state, world, info)
         suicider_kill_handoff(goal, state, world, info, now, "engage", "blitz_hold")
         return
       end
+      -- SWERVE_KILL_SKIP: no shell coming (<= max) -> straight to capture.
+      if kill_swerve_skip(goal, state, world, info, now, "engage") then return end
       enter_swerve(goal, world, state, info, pmx, pmy, "kill")
       goal._swerve_pill_dead = (pill_hp <= 0)
       print(string.format(TAG .. " ATTACK: immediate swerve (fired=%d in_flight=%d hp=%d kill_attempt=%s start_hp=%s)",

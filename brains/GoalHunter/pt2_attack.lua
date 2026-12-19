@@ -331,6 +331,21 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
   local function bind(inp)
     local curA = goalA
     inp.banned = function(deg)
+      -- C.TEST_FORCE_PT2_DEG (test only, default ""): "mx:my:deg" pins the
+      -- plan: only start pill (mx,my), only ring points within 2.5 deg of
+      -- deg. refit_dbl_no_blocker uses it to replay hvm20 g29's plan.
+      -- Once the brain bans an angle of A (a dropped plan), the pin lets
+      -- go and the brain plans by itself.
+      local pin = C.TEST_FORCE_PT2_DEG
+      local any_ban = state.banned_pill_angles and next(state.banned_pill_angles) ~= nil
+      if pin and pin ~= "" and not any_ban then
+        local px, py, pd = pin:match("^(%d+):(%d+):([%d%.]+)$")
+        if px then
+          if curA.mx ~= tonumber(px) or curA.my ~= tonumber(py) then return true end
+          local d = math.abs(((deg - tonumber(pd)) + 180) % 360 - 180)
+          if d > 2.5 then return true end
+        end
+      end
       local bans = state.banned_pill_angles and state.banned_pill_angles[curA.my * 256 + curA.mx]
       if not bans then return false end
       local exp = bans[floor((deg % 360) / 5) * 5]
@@ -1522,12 +1537,149 @@ function M.shield_wall_skipped(goal, mx, my)
   return (sk and sk.list == goal._wall_build_list and sk.sq[my * 256 + mx]) and true or false
 end
 
-function M.start_now_check(goal, world, info, now, list)
+-- ── PT2_DBL_NEED_BLOCKER (Andrew 2026-12-18) ─────────────────────────────
+-- "A double take needs a blocker. If there's no blocker built, or no blocker
+-- used from a wall or ally pill already placed, it should abort."
+-- Per pill (Andrew 2026-12-18, the g29 case: pill #7 off the chain also
+-- reached the firing spot): at fire time each pill that can hit the firing
+-- spot needs its own blocker. That is each chain pill still alive and each
+-- other pill in range. The test is v2's own (judge, on the map as it is now,
+-- with no planned squares): its rays from each pill in range to the spot.
+-- A pill's ray is blocked when:
+--   * its shot dies before the spot (hit "reach"), or
+--   * it is a chain pill whose next chain pill takes its shells (v2's link
+--     cover: the plan kills it first, it cannot fire past its link), or
+--   * a wall, half wall or ally pill stands on it (cover > 0), or
+--   * v2 says it is covered (ok).
+-- One pill with no blocker: abort.
+-- When v2 cannot judge the spot (no aim, A out of range), the plain rule
+-- below: one planned square up, or one existing wall / ally pill the plan
+-- uses still up. The scan's existing blocker kinds (to_scan_result KIND_V1)
+-- that count: a wall, a half wall, an ally pill. A boat or a forest is no
+-- blocker in the plain rule.
+local DBL_BLOCKER_KIND = { wall_full = true, wall_half = true, friendly_pill = true }
+
+-- The take's planned squares (the build queue, else the scan's plan) and
+-- the existing blockers the plan uses (the scan's blockers on a pill's ray
+-- to the tank), from goal._shield_scan.
+local function dbl_squares(goal)
+  local sc = goal._shield_scan
+  local w = sc and sc.best
+  local aim = w and w.best_aim_idx and w.aims and w.aims[w.best_aim_idx]
+  local planned = goal._wall_build_list or (aim and aim.potential_blockers) or {}
+  return planned, (aim and aim.blockers) or {}, w and w.best_aim_idx
+end
+
+-- v2's rays at the take's firing spot, on the map as it is now (no planned
+-- squares). The spot: this plan's point (goal._pt2.pt), else the standoff.
+-- Returns the judge's record and the inp, or nil and why. Tests replace it.
+function M.dbl_judge(state, goal, info, world, now)
+  local pt = goal._pt2 and goal._pt2.pt
+  local px, py
+  if pt and pt.px then
+    px, py = floor(pt.px), floor(pt.py)
+  elseif goal.standoff_fx and goal.standoff_fy then
+    px, py = floor(goal.standoff_fx * 256 + 0.5), floor(goal.standoff_fy * 256 + 0.5)
+  end
+  if not px then return nil, "no_spot" end
+  if not (world and info) then return nil, "no_world" end
+  local pill = (goal.target_id and world.pills and world.pills[goal.target_id])
+               or { mx = goal.mx, my = goal.my }
+  local inp = M.build_inp(state or {}, goal, info, world, pill,
+                          info.man_status == C.LGM_DEAD, 0, nil, now)
+  if not inp then return nil, "no_target" end
+  local ev = inp._pt2_ev or V2
+  local _, _, aim = dbl_squares(goal)
+  local why, rec = ev.judge(inp, px, py, nil, aim)
+  if not rec and aim then why, rec = ev.judge(inp, px, py, nil, nil) end
+  if not rec then return nil, tostring(why) end
+  return rec, inp
+end
+
+-- One ray of v2's record: blocked (see above)? The link cover is the
+-- judge's own, or the plan's: the ray's link is the next pill of the plan's
+-- chain (goal._pt2.ids), in case the judge's chain is shorter now (a knob
+-- that cuts chains in build_inp). Returns the reason, or nil.
+local function dbl_ray_blocked(r, inp, at)
+  if r.hit == "reach" then return "reach" end
+  if r.link_cover then return "link" end
+  local ids = inp and inp.ids
+  local i = ids and r.X and at[ids[r.X]]
+  local j = ids and r.link and at[ids[r.link]]
+  if i and j and j == i + 1 then return "link" end
+  if (r.cover or 0) > 0 then return string.format("cover=%d", r.cover) end
+  if r.ok then return "ok" end
+  return nil
+end
+
+-- Is this a v2 double take about to fire with a pill left unblocked?
+-- Returns nil when the take may go on (knob off, not a v2 double take, a
+-- blitz or CHARGE NOW, or each pill in range is blocked), else a table
+-- { unblocked, blocked, chain, mode } and one PT2_DBL_NO_BLOCKER line
+-- (print2) with `act` (what the caller does). state and info may be nil
+-- (then the plain rule).
+function M.dbl_no_blocker(goal, world, now, where, act, state, info)
+  if not C.PT2_DBL_NEED_BLOCKER then return nil end
+  local ch = goal and goal._pt2
+  if not ch or (ch.kills or 0) < 2 then return nil end
+  -- a chain past its first pill shoots on from its spot (chain_next)
+  if (ch.step or 1) > 1 then return nil end
+  if goal._blitz or goal._charge_now then return nil end
+  local chain = table.concat(ch.pills or {}, "-")
+  local rec, inp
+  if info then rec, inp = M.dbl_judge(state, goal, info, world, now) end
+  if rec then
+    local OLD = require("pilltake_v2_old")   -- pill_name (v2 uses it too)
+    local at = {}
+    for i, id in ipairs(ch.ids or {}) do at[id] = i end
+    local un, ok = {}, {}
+    for _, r in ipairs(rec.rays or {}) do
+      local name = "#" .. OLD.pill_name(inp, r.X or {})
+      local why = dbl_ray_blocked(r, inp, at)
+      if why then
+        ok[#ok + 1] = name .. "(" .. why .. ")"
+      else
+        un[#un + 1] = name
+      end
+    end
+    if #un == 0 then return nil end
+    if BRAIN_DEBUG_MODE then
+      print2(string.format("PT2_DBL_NO_BLOCKER t=%d chain=%s kills=%d unblocked=%s blocked=%s where=%s -> %s",
+        now, chain, ch.kills or 0, table.concat(un, ","), #ok > 0 and table.concat(ok, ",") or "-",
+        tostring(where), tostring(act)))
+    end
+    return { unblocked = un, blocked = ok, chain = chain, mode = "per_pill" }
+  end
+  -- the plain rule: v2 could not judge the spot (inp = why)
+  local planned, existing = dbl_squares(goal)
+  local built = 0
+  for _, p in ipairs(planned) do
+    if wall_up(world, p.mx, p.my) then built = built + 1 end
+  end
+  local ex = 0
+  for _, b in ipairs(existing) do
+    if DBL_BLOCKER_KIND[b.kind] and wall_up(world, b.mx, b.my) then ex = ex + 1 end
+  end
+  if built > 0 or ex > 0 then return nil end
+  if BRAIN_DEBUG_MODE then
+    print2(string.format("PT2_DBL_NO_BLOCKER t=%d chain=%s kills=%d plain(%s) built=%d/%d existing=0/%d where=%s -> %s",
+      now, chain, ch.kills or 0, tostring(inp or "no_info"), built, #planned, #existing,
+      tostring(where), tostring(act)))
+  end
+  return { built = built, n = #planned, existing = ex, chain = chain, mode = "plain" }
+end
+
+function M.start_now_check(goal, world, info, now, list, state)
   if C.PT2_START_WHILE_BUILDING == false then return false end
   local st = goal._pt2 and goal._pt2.start
   if not st or not st.ok then return false end
   if goal._pt2_start_tick and now - goal._pt2_start_tick < M.START_CHECK_TICKS then return false end
   goal._pt2_start_tick = now
+  -- PT2_DBL_NEED_BLOCKER: a double take starts only once a blocker stands;
+  -- until then the builder keeps building (no early start)
+  if M.dbl_no_blocker(goal, world, now, "start_while_building", "wait (no early start)", state, info) then
+    return false
+  end
   local walls = {}
   for _, p in ipairs(list) do
     if not wall_up(world, p.mx, p.my) then
