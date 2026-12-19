@@ -291,11 +291,6 @@ void simRulesClassic(SimRules *out) {
      * a map whose author means it. This rule has no constant of its own. */
     out->pill_start_from_map = 0;
 
-    /* ---- Steering ---- */
-    /* 0: a tank drives along the nearest of the 16 directions to the way it
-     * faces. This rule has no constant of its own. */
-    out->tank_free_steering = 0;
-
 #ifdef WINBOLO_HEIGHTS
     /* ---- Ground height ---- */
     /* 0: a slope costs no speed and no step is too tall, so a map with
@@ -715,8 +710,6 @@ static void simRulesWhyFloat(char *why, size_t whyLen, const char *field,
     X(lgm_blast_shape,           INT,    0,      2)                          \
     /* Starting pillbox speed */                                            \
     X(pill_start_from_map,       INT,    0,      1)                          \
-    /* Steering */                                                          \
-    X(tank_free_steering,        INT,    0,      1)                          \
     SIM_RULE_HEIGHT_BOUND_LIST(X)
 
 /* The rules a single other rule also caps, as the pairs below hold them.

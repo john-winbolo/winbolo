@@ -89,8 +89,6 @@ typedef struct LvSceneFeed {
   uint8_t      under[LV_SCENE_MAP][LV_SCENE_MAP];
   bool         teamColours;  /* tanks, pillboxes and bases are drawn in
                                 their team's colour */
-  bool         freeSteering; /* the tank_free_steering rule is on at the
-                                playhead (LvRules::tankFreeSteering) */
   /* With teamColours, every pillbox and base on the map. None without. */
   int          itemCount;
   LvSceneItem  items[LV_SCENE_MAX_ITEMS];

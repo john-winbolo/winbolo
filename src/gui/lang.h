@@ -3657,7 +3657,6 @@
 #define STR_RULE_DESC_man_dead_pill_terrain_speed 3428
 #define STR_RULE_DESC_lgm_blast_shape            3478
 #define STR_RULE_DESC_pill_start_from_map        4004
-#define STR_RULE_DESC_tank_free_steering         3954
 /* The three ground height rules, which only a build with WINBOLO_HEIGHTS
  * has. Their English text is the row each has in lang.c, under the same
  * switch. tools/dump_lang_en.py leaves what is under the switch out of

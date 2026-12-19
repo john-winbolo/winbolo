@@ -2023,8 +2023,6 @@ static void lv_rulesRefresh(void) {
   }
   g_lv->rules.baseStatusRange = lv_rulesClampInt(
       lv_screenRuleValueAt(SIM_RULE_base_status_range, t), 0, 65535);
-  g_lv->rules.tankFreeSteering =
-      lv_screenRuleValueAt(SIM_RULE_tank_free_steering, t) != 0.0;
   /* The tank's hit zone: the circle, or the square of games from before it
      (1.91 and earlier), from the header's version and whether the file has
      rule records. */
@@ -3030,7 +3028,6 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
   }
 
   out->teamColours = g_lv->useTeamColours && lv_playersHasPerspective() == FALSE;
-  out->freeSteering = g_lv->rules.tankFreeSteering;
   lvSceneItems(out);
   lvSceneDeadBases(out);
   s_viewPb = NULL;

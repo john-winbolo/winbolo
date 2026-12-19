@@ -2344,14 +2344,6 @@ static const UnitTestEntry s_tests[] = {
     { "height_sight_valley", run_height_sight_valley },
     { "height_sight_plateau", run_height_sight_plateau },
 #endif
-    { "free_steering_classic_drive", run_free_steering_classic_drive },
-    { "free_steering_follows_facing", run_free_steering_follows_facing },
-    { "free_steering_wall_slide", run_free_steering_wall_slide },
-    { "free_steering_gap", run_free_steering_gap },
-    { "free_steering_boat", run_free_steering_boat },
-    { "free_steering_reaches_client", run_free_steering_reaches_client },
-    { "free_steering_mod_round", run_free_steering_mod_round },
-    { "prediction_free_steering_no_corrections", run_prediction_free_steering_no_corrections },
 #ifdef WINBOLO_HEIGHTS
     { "height_round_change_udp", run_height_round_change_udp },
     { "height_round_change_udp_lossy", run_height_round_change_udp_lossy },
@@ -3699,7 +3691,6 @@ static const UnitTestEntry s_tests[] = {
     { "lv_rule_changes_armour_levels",                   run_lv_rule_changes_armour_levels                   },
     { "lv_rule_changes_live_same_tick",                  run_lv_rule_changes_live_same_tick                  },
     { "lv_rule_changes_lgm_blast_shape_outside",         run_lv_rule_changes_lgm_blast_shape_outside         },
-    { "lv_rule_changes_free_steering",                   run_lv_rule_changes_free_steering                   },
     { "lv_presentation_seek",                            run_lv_presentation_seek                            },
     { "lv_presentation_hostile",                         run_lv_presentation_hostile                         },
     { "lv_presentation_scripted_round",                  run_lv_presentation_scripted_round                  },

@@ -14,7 +14,7 @@
  *   heights_off_wire_reads_flat    - a compressed map with heights, as a
  *     server built with them sends one, loads flat; one that is cut short is
  *     still refused; a compressed map made here carries none; and a rules
- *     event with the three height bytes set after tank_free_steering reads
+ *     event with the three height bytes set after lgm_blast_shape reads
  *     back with that rule as sent.
  *   heights_off_seed_reads_flat    - a random map seed that asks for hills
  *     reads as the flat map of the same seed, a seed written here asks for
@@ -230,13 +230,13 @@ int run_heights_off_wire_reads_flat(void) {
     free(raw);
     free(blob);
 
-    /* The rules event. tank_free_steering is the first byte of the last
-       list of the tail and the three height bytes follow it, so a body from
+    /* The rules event. lgm_blast_shape is the last rule of the tail in this
+       build and the three height bytes follow it, so a body from
        this build stops at it, and the full body a server with the height
        rules on sends decodes with the rule this build has in its place. */
     UT_ASSERT(enc != NULL && dec != NULL);
     simRulesClassic(&rules);
-    rules.tank_free_steering = 1;
+    rules.lgm_blast_shape = 1;
     memset(&evt, 0, sizeof(evt));
     evt.type = CTRL_SIM_RULES;
 #define HO_FILL(name) evt.u.simRules.name = rules.name;
@@ -244,32 +244,31 @@ int run_heights_off_wire_reads_flat(void) {
 #undef HO_FILL
     UT_ASSERT(enc(&evt, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
     UT_ASSERT_MSG(len == CTRL_SIM_RULES_EXT4_BODY_LEN - 3,
-                  "a rules event with tank_free_steering on is %lu bytes, "
+                  "a rules event with lgm_blast_shape changed is %lu bytes, "
                   "not %lu", (unsigned long) len,
                   (unsigned long) (CTRL_SIM_RULES_EXT4_BODY_LEN - 3));
     UT_ASSERT_MSG(buf[len - 1] == 1, "the tail ends %u, not 1", buf[len - 1]);
     UT_ASSERT(dec(buf, len, &back));
-    UT_ASSERT(back.u.simRules.tank_free_steering == 1);
+    UT_ASSERT(back.u.simRules.lgm_blast_shape == 1);
     /* As a server with the height rules on sends it. */
     buf[len] = 10;
     buf[len + 1] = 6;
     buf[len + 2] = 1;
     UT_ASSERT(dec(buf, len + 3, &back));
-    UT_ASSERT(back.u.simRules.tank_free_steering == 1);
-    /* A body that stops before it: free steering stays classic. */
+    UT_ASSERT(back.u.simRules.lgm_blast_shape == 1);
+    /* A body that stops before it: the rule stays classic. */
     UT_ASSERT(dec(buf, len - 1, &back));
-    UT_ASSERT(back.u.simRules.tank_free_steering == 0);
+    UT_ASSERT(back.u.simRules.lgm_blast_shape ==
+              CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC);
     /* One byte past the tail is refused, as it always is. */
     buf[len + 3] = 0;
     UT_ASSERT(!dec(buf, len + 4, &back));
     /* A rule number means the same rule in a build with heights. */
-    UT_ASSERT(SIM_RULE_tank_free_steering == SIM_RULE_COUNT - 1);
-    UT_ASSERT(SIM_RULE_tank_free_steering == SIM_RULE_pill_start_from_map + 1);
+    UT_ASSERT(SIM_RULE_pill_start_from_map == SIM_RULE_COUNT - 1);
     /* No such rules are in the table a scenario or the lobby names. */
     UT_ASSERT(simRulesRuleIndex("height_slope_speed") < 0);
     UT_ASSERT(simRulesRuleIndex("height_step_block") < 0);
     UT_ASSERT(simRulesRuleIndex("height_sight") < 0);
-    UT_ASSERT(simRulesRuleIndex("tank_free_steering") >= 0);
     return 0;
 }
 

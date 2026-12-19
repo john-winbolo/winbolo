@@ -277,14 +277,6 @@ typedef struct SimRules {
                                         speed the map file holds; 0 starts
                                         every one at pill_attack_ticks */
 
-    /* ---- Steering ---- appended to preserve rule indices.
-     * It stands ahead of the ground height rules so that its index is the
-     * same in a build without them. */
-    int32_t tank_free_steering;  /* whether a tank drives along the exact
-                                    way it faces rather than the nearest of
-                                    the 16 compass directions; 0 in the
-                                    classic table */
-
 #ifdef WINBOLO_HEIGHTS
     /* ---- Ground height ---- last, so that a build without them has
      * every other rule at the index it has in a build with them.

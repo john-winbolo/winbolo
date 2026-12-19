@@ -1130,9 +1130,8 @@ static SDL_Texture *renderScene(int width, int height, float dt, float world) {
   scene3dViewSetCloudsOverhead(s_view, s_hostOn || s_cloudsOverhead);
   scene3dViewSetWind(s_view, s_hostOn || s_wind);
   /* As in the game: the hull faces the sixteenth of a turn the tank travels
-     along and the turret the exact aim; under free steering, as the
-     recording's rule stands at the playhead, it travels along the aim. */
-  scene3dViewSetHullFollows(s_view, !s_feed->freeSteering);
+     along and the turret the exact aim. */
+  scene3dViewSetHullFollows(s_view, true);
   scene3dViewSetFocus(s_view, s_cam.x, s_cam.y, s_cam.heading);
   /* Turned down over the 2D map's middle, at its square size, through the
      change to it (lv_view3dHandoverFrame). */

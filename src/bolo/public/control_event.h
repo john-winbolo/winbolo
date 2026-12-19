@@ -1086,28 +1086,23 @@ typedef struct LobbyScriptEntry {
  * it from the table. */
 #define CTRL_SIM_RULES_EXT3_U8_FIELDS(F) F(lgm_blast_shape)
 #define CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC 2
-/* The fourth list, after lgm_blast_shape on the wire: classic at zero
- * again, and in the order of the rule list. tank_free_steering changes
- * which way a tank drives, and the client predicts its own tank, so the
- * client has to hold the server's value. height_slope_speed and
- * height_step_block change where a tank may drive and how fast, so it holds
- * those too. height_sight is read only by the client: it is the client that
- * works out which squares its player can see. */
-#define CTRL_SIM_RULES_HEIGHT_U8_FIELDS(F)                                   \
-    F(height_slope_speed) F(height_step_block) F(height_sight)
+/* The fourth list, after lgm_blast_shape on the wire: the ground height
+ * rules, classic at zero again, and in the order of the rule list.
+ * height_slope_speed and height_step_block change where a tank may drive and
+ * how fast, and the client predicts its own tank, so the client has to hold
+ * the server's values. height_sight is read only by the client: it is the
+ * client that works out which squares its player can see.
+ * The three bytes are members of the event in every build. A build without
+ * WINBOLO_HEIGHTS has no rule behind them: it leaves them at zero, their
+ * classic value, so its tail stops before them, and it reads past the ones a
+ * build with heights sent. CTRL_SIM_RULES_ALL_FIELDS, which is the rules the
+ * event and the rule table share, leaves them out there. */
 #define CTRL_SIM_RULES_EXT4_U8_FIELDS(F)                                     \
-    F(tank_free_steering)                                                    \
-    CTRL_SIM_RULES_HEIGHT_U8_FIELDS(F)
-/* The three height bytes are the end of the tail, and members of the event,
- * in every build. A build without WINBOLO_HEIGHTS has no rule behind them:
- * it leaves them at zero, their classic value, so its tail stops before
- * them, and it reads past the ones a build with heights sent.
- * CTRL_SIM_RULES_ALL_FIELDS, which is the rules the event and the rule table
- * share, leaves them out there. */
+    F(height_slope_speed) F(height_step_block) F(height_sight)
 #ifdef WINBOLO_HEIGHTS
 #define CTRL_SIM_RULES_EXT4_RULE_FIELDS(F) CTRL_SIM_RULES_EXT4_U8_FIELDS(F)
 #else
-#define CTRL_SIM_RULES_EXT4_RULE_FIELDS(F) F(tank_free_steering)
+#define CTRL_SIM_RULES_EXT4_RULE_FIELDS(F)
 #endif
 
 /* Every carried rule, whatever its width, for the callers that do not care

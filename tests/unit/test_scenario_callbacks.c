@@ -829,7 +829,7 @@ int run_scenario_details_fetch_respawn_loadout(void) {
  * removes the directory. */
 static int scFetchModsBody(LoopbackHarness *h, ScenarioHost **slot, bool *up) {
     static const char *const kMods[] = {
-        "BaseRestockingRate", "FasterTreeGrowth", "FreeSteering",
+        "BaseRestockingRate", "FasterTreeGrowth",
         "MacBoloRules",       "PillboxTag",
         "RuleRoulette",       "Virus",
     };

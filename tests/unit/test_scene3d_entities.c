@@ -370,7 +370,7 @@ int run_scene3d_entities_lists(void) {
     UT_ASSERT(out[2].kind == SCENE3D_MODEL_EXPLOSION && out[2].param == 7);
     UT_ASSERT(out[2].param < SCENE3D_EXPLOSION_STAGES);
 
-    /* With free steering a shell flies at any of 256 angles, and the frame
+    /* A shell's listed angle is one of 256, and the frame
      * is only the nearest sixteenth of a turn. A shell listed with its full
      * angle faces that angle, anywhere in the frame's sixteenth (57..72 for
      * SHELL_DIR4, as utilGetDir rounds); an angle outside it is a list that

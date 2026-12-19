@@ -144,28 +144,19 @@ int run_sim_rules_describe_names(void) {
                   (double)classic.turn_road);
 
     /* The last row, which is where a list one short of the struct shows:
-       height_sight in a build with ground heights, tank_free_steering in
+       height_sight in a build with ground heights, pill_start_from_map in
        one without. */
 #ifdef WINBOLO_HEIGHTS
     UT_ASSERT(SIM_RULE_height_sight == SIM_RULE_COUNT - 1);
-    UT_ASSERT(SIM_RULE_tank_free_steering == SIM_RULE_COUNT - 4);
+    UT_ASSERT(SIM_RULE_pill_start_from_map == SIM_RULE_COUNT - 4);
     UT_ASSERT_MSG(srdSame(simRulesClassicValue((int)SIM_RULE_COUNT - 1),
                           (double)classic.height_sight),
                   "the last rule reads %.4f and height_sight holds %ld",
                   simRulesClassicValue((int)SIM_RULE_COUNT - 1),
                   (long)classic.height_sight);
 #else
-    UT_ASSERT(SIM_RULE_tank_free_steering == SIM_RULE_COUNT - 1);
+    UT_ASSERT(SIM_RULE_pill_start_from_map == SIM_RULE_COUNT - 1);
 #endif
-    /* tank_free_steering follows pill_start_from_map in every build, so a
-       rule number means the same rule with or without ground heights. */
-    UT_ASSERT(SIM_RULE_tank_free_steering == SIM_RULE_pill_start_from_map + 1);
-    UT_ASSERT_MSG(srdSame(simRulesClassicValue((int)SIM_RULE_tank_free_steering),
-                          (double)classic.tank_free_steering),
-                  "tank_free_steering reads %.4f and the table holds %ld",
-                  simRulesClassicValue((int)SIM_RULE_tank_free_steering),
-                  (long)classic.tank_free_steering);
-
     /* The tags and widths the list carries, on one row of each width. */
     UT_ASSERT_MSG(simRulesRuleValueKind(SIM_RULE_tank_reload_ticks) ==
                       SIM_RULE_VALUE_INT,

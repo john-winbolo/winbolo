@@ -53,11 +53,11 @@ static const langid srdDescIds[] = {
 #undef SRD_ID_ROW
 
 /* The stretches of ids the descriptions were given, either end of each
- * included. They are ten rather than one because other strings' numbers lie
+ * included. They are more than one because other strings' numbers lie
  * between them: a rule added to the table takes a free number at the end of
- * lang.h, not one beside the other rules. The ninth stretch holds
- * tank_free_steering (3954) and, only in a build with WINBOLO_HEIGHTS, the
- * three height rules (3955 to 3957). See the block comment in lang.h. */
+ * lang.h, not one beside the other rules. The ninth stretch is the three
+ * height rules (3955 to 3957), which only a build with WINBOLO_HEIGHTS has;
+ * without them it is empty. See the block comment in lang.h. */
 #define SRD_FIRST_ID  2345u
 #define SRD_LAST_ID   2425u
 #define SRD_FIRST_ID2 2486u
@@ -74,11 +74,11 @@ static const langid srdDescIds[] = {
 #define SRD_LAST_ID7  3428u
 #define SRD_FIRST_ID8 3478u
 #define SRD_LAST_ID8  3478u
-#define SRD_FIRST_ID9 3954u
+#define SRD_FIRST_ID9 3955u
 #ifdef WINBOLO_HEIGHTS
 #define SRD_LAST_ID9  3957u
 #else
-#define SRD_LAST_ID9  3954u
+#define SRD_LAST_ID9  3954u /* empty */
 #endif
 #define SRD_FIRST_ID10 4004u
 #define SRD_LAST_ID10  4004u

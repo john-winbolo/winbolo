@@ -4161,15 +4161,6 @@ int run_height_sight_valley(void);
 int run_height_sight_plateau(void);
 #endif /* WINBOLO_HEIGHTS */
 
-/* tank_free_steering: driving along the exact facing (test_free_steering.c). */
-int run_free_steering_classic_drive(void);
-int run_free_steering_follows_facing(void);
-int run_free_steering_wall_slide(void);
-int run_free_steering_gap(void);
-int run_free_steering_boat(void);
-int run_free_steering_reaches_client(void);
-int run_free_steering_mod_round(void);
-int run_prediction_free_steering_no_corrections(void);
 #ifdef WINBOLO_HEIGHTS
 /* Ground heights in a recording (test_height_recording.c). */
 int run_height_recording_hilly(void);
@@ -5978,7 +5969,6 @@ int run_lv_rule_changes_live_feed(void);
 int run_lv_rule_changes_armour_levels(void);
 int run_lv_rule_changes_live_same_tick(void);
 int run_lv_rule_changes_lgm_blast_shape_outside(void);
-int run_lv_rule_changes_free_steering(void);
 /* The log viewer's scenario panels, scores, announcement and markers at the
  * playhead (test_lv_presentation.c, with the presentation round recorded by
  * lv_scripts_fixture.c): a hand-written log played through and seeked both

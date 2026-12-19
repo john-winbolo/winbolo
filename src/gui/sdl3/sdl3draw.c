@@ -241,10 +241,6 @@ static OverviewView *gOverviewView     = NULL;
    lost GPU device. */
 static Scene3dView  *gScene3dView       = NULL;
 static bool          gScene3dOn         = FALSE;
-/* The game's tank_free_steering rule, as the last frame read it: a tank
-   then travels along its exact facing, so its hull and its turret
-   are not turned apart. */
-static bool          gScene3dFreeSteering = FALSE;
 /* The scene goes in the classic window's play field rather than in the full
    screen frame (sdl3DrawSetScene3dInClassic). */
 static bool          gScene3dClassic    = FALSE;
@@ -3703,8 +3699,8 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dViewSetDetail(gScene3dView, &detail);
   scene3dViewSetWind(gScene3dView, gameFrontView3dWind);
   /* A tank's hull faces the sixteenth of a turn it travels along and its
-     turret the exact aim; under free steering it travels along the aim. */
-  scene3dViewSetHullFollows(gScene3dView, !gScene3dFreeSteering);
+     turret the exact aim. */
+  scene3dViewSetHullFollows(gScene3dView, true);
   const bool markers = !gScene3dPhoto.on || gScene3dPhoto.markers;
   scene3dViewSetBaseBeams(gScene3dView,
                           gameFrontView3dHudBaseBeams && markers);
@@ -5573,7 +5569,6 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   clientSimFillOverviewSnapshot(cs, gOverviewSnapshot);
 #if defined(WINBOLO_SCENE3D)
   scene3dTakeDeath(cs);
-  gScene3dFreeSteering = clientSimGetFreeSteering(cs);
   scene3dTakeWindow(cs);
 #endif
 

@@ -86,7 +86,7 @@ float scene3dEntityHeadingFromAngle(uint8_t angle) {
 }
 
 /* Which way a listed shell faces. The frame says only which sixteenth of a
- * turn, and with free steering a shell flies at any of 256 angles, so the
+ * turn, and a shell's listed angle is one of 256, so the
  * full angle it is listed with is used when it lies in the frame's
  * sixteenth (as utilGetDir rounds, from 7 below a step to 8 above it), and
  * the frame alone when it does not, for a list that gives no angle. */

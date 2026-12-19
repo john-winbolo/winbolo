@@ -65,15 +65,6 @@ typedef struct {
                                      * outgoing inputs as viewTick for exact lag
                                      * compensation. Zeroed with the rest of the
                                      * connection state by clientStateCreate. */
-    /* The part of a world unit a tank under tank_free_steering holds on
-     * each axis (tankGetTravelFrac) after each input in history was
-     * applied, in the same slots. No snapshot carries it, so a replay
-     * starts from what this client held after the input the snapshot
-     * acknowledges. Without it a replay would start the tank's travel along
-     * its facing a fraction of a unit away from the server's, and the two
-     * would move their odd unit on different ticks. */
-    int16_t travelFracXAfter[CLIENT_INPUT_HISTORY_SIZE];
-    int16_t travelFracYAfter[CLIENT_INPUT_HISTORY_SIZE];
     bool initialized;
     bool hasPredictedTank;    /* TRUE once we own a separate predicted tank */
 } ClientState;
@@ -145,28 +136,5 @@ void clientStateTankUpdate(struct GameSim *sim, tank *predictedTank, tankButton 
 void clientStatePredictTick(struct ClientSim *csim, ClientState *cs, const InputPacket *pkt,
                             tank *predictedTank, struct GameSim *sim,
                             bool isKeysTick, bool inBrain);
-
-/*********************************************************
- *NAME:          clientStateNoteTravelFrac
- *PURPOSE:
- *  Records the part of a unit the predicted tank holds
- *  under tank_free_steering as it stands after the input
- *  with this tick was applied, predicted or replayed.
- *  Nothing is recorded for a tick history does not hold.
- *
- *NAME:          clientStateRestoreTravelFrac
- *PURPOSE:
- *  Puts the predicted tank's part of a unit back to what
- *  was recorded for this tick, before inputs after it are
- *  replayed. Leaves the tank alone when history no longer
- *  holds the tick.
- *
- *ARGUMENTS:
- *  cs            - Pointer to ClientState
- *  tick          - The input's tick
- *  predictedTank - Pointer to the predicted tank
- *********************************************************/
-void clientStateNoteTravelFrac(ClientState *cs, uint32_t tick, tank *predictedTank);
-void clientStateRestoreTravelFrac(const ClientState *cs, uint32_t tick, tank *predictedTank);
 
 #endif /* CLIENT_STATE_H */

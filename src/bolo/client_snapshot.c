@@ -1307,12 +1307,6 @@ void clientApplySnapshot(ClientSim *csPtr,
              * other ticks than the server's and every snapshot shifts it a
              * tick's travel one way and then back. */
             tankSetResidualSpeed(&MY_TANK(csPtr), tanks[i].residualSpeed);
-            /* No snapshot carries the part of a unit held under
-             * tank_free_steering, so the replay starts from what this
-             * client held after the acknowledged input. */
-            clientStateRestoreTravelFrac(&csPtr->clientState,
-                                         hdr->lastProcessedInput,
-                                         &MY_TANK(csPtr));
 
             /* Replay unacknowledged inputs (suppress sounds/side effects).
              * While the server's last CTRL_PAUSE_STATE says the whole game
@@ -1374,8 +1368,6 @@ void clientApplySnapshot(ClientSim *csPtr,
                     tankSetShells(&csPtr->sim, &MY_TANK(csPtr), tankGetShells(&MY_TANK(csPtr)) - 1);
                   }
                 }
-                clientStateNoteTravelFrac(&csPtr->clientState, tick,
-                                          &MY_TANK(csPtr));
               }
             }
             csPtr->sim.replayTick = 0;

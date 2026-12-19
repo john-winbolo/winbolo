@@ -348,10 +348,6 @@ typedef enum {
     /* Whether pillboxes start the game at the speed the map file holds.     \
        Down here for the same reason. */                                     \
     X(pill_start_from_map, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)           \
-    /* Whether a tank drives along the exact way it faces. After every rule  \
-       but the height rules, so its index is the same in a build without     \
-       them. */                                                              \
-    X(tank_free_steering, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)            \
     SIM_RULE_HEIGHT_LIST(X)
 
 /* One member per rule, in the struct's own field order. SIM_RULE_COUNT is

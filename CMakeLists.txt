@@ -5855,8 +5855,6 @@ set(WINBOLO_UNITTESTS_SOURCES
     # status_base_pick: the base whose stock the status panel and the 3D
     # view's stock bars show (test_status_base.c).
     tests/unit/test_status_base.c
-    # tank_free_steering: driving along the exact facing.
-    tests/unit/test_free_steering.c
     # The map editor's undo stack and symmetry operations, plain C over the
     # map struct, so they compile in here as they stand. The ground heights
     # cases (test_mapeditor_height.c, with WINBOLO_HEIGHTS) and the case for a
@@ -8410,14 +8408,6 @@ set(_unit_test_names
     man_dead_pill_walk_across_water
     man_dead_pill_lifted_waits_for_tank
     man_dead_pill_brain_walk
-    free_steering_classic_drive
-    free_steering_follows_facing
-    free_steering_wall_slide
-    free_steering_gap
-    free_steering_boat
-    free_steering_reaches_client
-    free_steering_mod_round
-    prediction_free_steering_no_corrections
     mapedit_brush_footprint
     mapedit_brush_3d_tools
     mapedit_view3d_selection
@@ -10037,7 +10027,6 @@ set(_unit_test_names
     lv_rule_changes_armour_levels
     lv_rule_changes_live_same_tick
     lv_rule_changes_lgm_blast_shape_outside
-    lv_rule_changes_free_steering
     lv_presentation_seek
     lv_presentation_hostile
     lv_presentation_scripted_round

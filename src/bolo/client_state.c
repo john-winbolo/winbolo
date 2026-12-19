@@ -78,27 +78,6 @@ void clientStateRecordInput(ClientState *cs, const InputPacket *pkt) {
     cs->newestInput = pkt->tick;
 }
 
-void clientStateNoteTravelFrac(ClientState *cs, uint32_t tick, tank *predictedTank) {
-    uint8_t idx = tick & (CLIENT_INPUT_HISTORY_SIZE - 1);
-    int16_t fracX = 0;
-    int16_t fracY = 0;
-    if (*predictedTank == NULL || cs->history[idx].tick != tick) {
-        return;
-    }
-    tankGetTravelFrac(predictedTank, &fracX, &fracY);
-    cs->travelFracXAfter[idx] = fracX;
-    cs->travelFracYAfter[idx] = fracY;
-}
-
-void clientStateRestoreTravelFrac(const ClientState *cs, uint32_t tick, tank *predictedTank) {
-    uint8_t idx = tick & (CLIENT_INPUT_HISTORY_SIZE - 1);
-    if (*predictedTank == NULL || cs->history[idx].tick != tick) {
-        return;
-    }
-    tankSetTravelFrac(predictedTank, cs->travelFracXAfter[idx],
-                      cs->travelFracYAfter[idx]);
-}
-
 void clientStateTankUpdate(struct GameSim *sim, tank *predictedTank, tankButton tb,
                            bool inBrain, const InputPacket *pkt) {
     /* The server applies each input's INPUT_FLAG_AUTOSLOW before stepping
@@ -126,7 +105,6 @@ void clientStatePredictTick(ClientSim *csim, ClientState *cs, const InputPacket 
      * tankUpdate during death would trigger tankDeath on the client
      * side, picking a different start position than the server. */
     if (tankIsDestroyed(predictedTank) || tankGetDeathWait(predictedTank) > 0) {
-        clientStateNoteTravelFrac(cs, pkt->tick, predictedTank);
         return;
     }
 
@@ -156,5 +134,4 @@ void clientStatePredictTick(ClientSim *csim, ClientState *cs, const InputPacket 
         clientStateTankUpdate(sim, predictedTank, tb, inBrain, pkt);
     }
     sim->isPredicting = FALSE;
-    clientStateNoteTravelFrac(cs, pkt->tick, predictedTank);
 }
