@@ -5079,7 +5079,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # CTRL_BOT_HOST_CPU and the client's row.
     tests/unit/test_bot_host_cpu.c
     tests/unit/test_bot_host_machine.c
-    # -nolocalbots: the room, the Add Bot refusal, the wait option and the
+    # -bothostsonly: the room, the Add Bot refusal, the wait option and the
     # bot manager building no brain.
     tests/unit/test_no_local_bots.c
     tests/unit/test_brain_code_limit.c

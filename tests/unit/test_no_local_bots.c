@@ -16,7 +16,7 @@
  */
 
 /*
- * WinBoloDS -nolocalbots: the server never runs bots itself. They run on
+ * WinBoloDS -bothostsonly: the server never runs bots itself. They run on
  * players' computers or in WinBoloBotHost programs, which can be on the
  * server's computer.
  *
@@ -24,7 +24,7 @@
  *                                      bots that wait (botHostNoLocalRoom)
  * run_no_local_bots_capacity         — -botcapacity 0 or none goes with
  *                                      it, above 0 is refused
- * run_no_local_bots_wait_option      — -nolocalbots-wait: the values it
+ * run_no_local_bots_wait_option      — -bothostsonly-wait: the values it
  *                                      takes, 0 included, and the frames a
  *                                      seat waits for each
  * run_no_local_bots_same_computer    — a WinBoloBotHost on the server's
@@ -69,7 +69,7 @@
 #include "server_args.h"           /* serverArgsNoLocalBots* */
 #include "test_harness.h"
 
-/* Turns -nolocalbots off: the transport's and the bot manager's switches,
+/* Turns -bothostsonly off: the transport's and the bot manager's switches,
  * the wait back to its default, and the brain stub back to failing. */
 static void nlbOptionOff(void) {
     transportUdpServerSetNoLocalBots(false);
@@ -125,7 +125,7 @@ static int nlb_capacity_body(void) {
     return 0;
 }
 
-/* ── -nolocalbots-wait ────────────────────────────────────────────── */
+/* ── -bothostsonly-wait ────────────────────────────────────────────── */
 
 static int nlb_wait_option_body(void) {
     static const char *const bad[] = {"", "-1", "abc", "3601", "10s", "1.5",
@@ -138,12 +138,12 @@ static int nlb_wait_option_body(void) {
 
     UT_ASSERT(serverArgsNoLocalBotsWait("30", &ms) && ms == 30000u);
     UT_ASSERT_MSG(serverArgsNoLocalBotsWait("0", &ms) && ms == 0u,
-                  "-nolocalbots-wait 0 gave %u ms", (unsigned)ms);
+                  "-bothostsonly-wait 0 gave %u ms", (unsigned)ms);
     UT_ASSERT(serverArgsNoLocalBotsWait("3600", &ms) && ms == 3600000u);
     for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         ms = 7u;
         UT_ASSERT_MSG(!serverArgsNoLocalBotsWait(bad[i], &ms) && ms == 7u,
-                      "-nolocalbots-wait \"%s\" was taken", bad[i]);
+                      "-bothostsonly-wait \"%s\" was taken", bad[i]);
     }
     UT_ASSERT(!serverArgsNoLocalBotsWait(NULL, &ms));
     UT_ASSERT(botManagerNoLocalWaitMs() == BOT_NO_LOCAL_WAIT_DEFAULT_MS);
@@ -167,7 +167,7 @@ static int nlb_wait_option_body(void) {
     botManagerSetNoLocalWaitMs(0u);
     bot->waitHostFrames = 0u;
     UT_ASSERT_MSG(botManagerNoLocalWaitedTooLong(sim, 3),
-                  "with -nolocalbots-wait 0 a waiting seat must go at once");
+                  "with -bothostsonly-wait 0 a waiting seat must go at once");
     /* Only a seat that waits counts. */
     bot->waitHost = false;
     UT_ASSERT(!botManagerNoLocalWaitedTooLong(sim, 3));
@@ -278,7 +278,7 @@ static int nlb_same_computer_body(void) {
         } else if (room != join[i].room) {
             SDL_snprintf(fail, sizeof(fail),
                          "%s on the server's computer has room for %d bots "
-                         "with -nolocalbots, expected %d", join[i].what, room,
+                         "with -bothostsonly, expected %d", join[i].what, room,
                          join[i].room);
         }
     }
@@ -320,7 +320,7 @@ static int nlb_add_bot_refused_body(void) {
     } else if (transportUdpServerNoLocalBotsRoom(sim, 0) != 0) {
         fail = "no Bot Host, yet room counted";
     } else if ((r = nlbAddBot(sim)) != CMD_REJECT_NO_BOT_HOST) {
-        fail = "Add Bot with -nolocalbots and no Bot Host was not refused "
+        fail = "Add Bot with -bothostsonly and no Bot Host was not refused "
                "with CMD_REJECT_NO_BOT_HOST";
     } else if (serverSimGetLobbyBotCount(sim) != 0) {
         fail = "a refused Add Bot took a seat";
@@ -367,7 +367,7 @@ static int nlb_add_bot_refused_body(void) {
                 serverBotHostMachineTickForTest();
                 if (transportUdpServerNoLocalBotsRoom(sim, 0) != 3) {
                     fail = "a WinBoloBotHost on the server's computer lost "
-                           "its room with -nolocalbots";
+                           "its room with -bothostsonly";
                 }
             }
         }
@@ -380,7 +380,7 @@ static int nlb_add_bot_refused_body(void) {
         memset(&udpServer.botHosts[0], 0, sizeof(udpServer.botHosts[0]));
         r = nlbAddBot(sim);
         if (r == CMD_REJECT_NO_BOT_HOST) {
-            fail = "Add Bot without -nolocalbots gave CMD_REJECT_NO_BOT_HOST";
+            fail = "Add Bot without -bothostsonly gave CMD_REJECT_NO_BOT_HOST";
         }
     }
 
@@ -479,7 +479,7 @@ static int nlb_runner_no_brain_body(void) {
     return 0;
 }
 
-/* Each -nolocalbots case turns the option off whatever its end, a failed
+/* Each -bothostsonly case turns the option off whatever its end, a failed
  * assertion included, so a failure leaves it on for no later test. */
 int run_no_local_bots_room(void) {
     int rc = nlb_room_body();

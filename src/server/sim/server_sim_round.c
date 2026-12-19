@@ -281,7 +281,7 @@ static void serverSimPrintBotTiming(const BotInfo *bi) {
     }
     if (bi->held && bi->waitHost && botManagerNoLocalBrains()) {
         fprintf(stdout,
-                "    [BOT] waits for a Bot Host (-nolocalbots): no brain until one takes it\n");
+                "    [BOT] waits for a Bot Host (-bothostsonly): no brain until one takes it\n");
         return;
     }
     if (bi->held && bi->waitHost) {

@@ -931,9 +931,9 @@ void botHostOverCount(const BotHostPlaceHost *raw, int n, int serverSlots,
  * 11: 4). serverSlots < 0 (not known yet): what it offers. */
 int botHostChildSlots(int offered, int serverSlots);
 
-/* ---- -nolocalbots ------------------------------------------------------
+/* ---- -bothostsonly ------------------------------------------------------
  *
- * With -nolocalbots the server never runs bots itself: a bot runs on a
+ * With -bothostsonly the server never runs bots itself: a bot runs on a
  * player's computer or in a WinBoloBotHost program, which can be on the
  * server's computer, or waits with no brain for one of them to take it
  * (botManagerIsWaitingHost).

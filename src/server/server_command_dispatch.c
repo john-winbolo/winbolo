@@ -995,14 +995,14 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
                     (int)p->teamNumber);
             return CMD_REJECT_SCENARIO_TEAM;
         }
-        /* -nolocalbots: the server runs no bot itself, so the bot needs a
+        /* -bothostsonly: the server runs no bot itself, so the bot needs a
          * Bot Host that would take it. With none the add is refused, not
          * left to wait. */
         if (transportUdpServerNoLocalBots() &&
             transportUdpServerNoLocalBotsRoom(
                 sim, p->teamNumber < MAX_TANKS ? (int)p->teamNumber : 0) <= 0) {
             fprintf(stderr, "ADD_BOT reject NO_BOT_HOST: no Bot Host would "
-                    "take the bot and -nolocalbots is set\n");
+                    "take the bot and -bothostsonly is set\n");
             return CMD_REJECT_NO_BOT_HOST;
         }
         BYTE slot;
