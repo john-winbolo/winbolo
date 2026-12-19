@@ -51,10 +51,8 @@ bool  gameFrontView3dHudBaseBeams = TRUE;
 bool  gameFrontView3dGrid = TRUE;
 bool  gameFrontView3dShake = TRUE;
 bool  gameFrontView3dWind = TRUE;
-bool  gameFrontView3dTopDown = FALSE;
 bool  gameFrontView3dStraightDown = FALSE;
 int   gameFrontView3dCamHeading = VIEW3D_CAM_HEADING_FOLLOW;
-bool  gameFrontView3dHullFollows = TRUE;
 float gameFrontView3dTopAngle = VIEW3D_TOP_ANGLE_MAX;
 float gameFrontView3dTurnTime = VIEW3D_TURN_TIME_DEFAULT;
 bool  gameFrontView3dClouds = TRUE;
@@ -204,8 +202,6 @@ static void gameFrontView3dPrefsRead(void) {
   gameFrontView3dGrid = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Camera Shake", "Yes", buff, FILENAME_MAX);
   gameFrontView3dShake = YESNO_TO_TRUEFALSE(buff[0]);
-  prefsGetString("WINDOW", "3D View Top Down", "No", buff, FILENAME_MAX);
-  gameFrontView3dTopDown = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Straight Down", "No", buff, FILENAME_MAX);
   gameFrontView3dStraightDown = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Camera Heading", "0", buff, FILENAME_MAX);
@@ -214,9 +210,6 @@ static void gameFrontView3dPrefsRead(void) {
       gameFrontView3dCamHeading >= VIEW3D_CAM_HEADING_COUNT) {
     gameFrontView3dCamHeading = VIEW3D_CAM_HEADING_FOLLOW;
   }
-  prefsGetString("WINDOW", "3D View Hull Follows Travel", "Yes", buff,
-                 FILENAME_MAX);
-  gameFrontView3dHullFollows = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Top Angle", "90", buff, FILENAME_MAX);
   gameFrontView3dTopAngle = (float)atof(buff);
   if (!(gameFrontView3dTopAngle >= VIEW3D_TOP_ANGLE_MIN) ||
@@ -351,14 +344,10 @@ static void gameFrontView3dPrefsWrite(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dGrid));
   prefsSetString("WINDOW", "3D View Camera Shake",
                  TRUEFALSE_TO_STR(gameFrontView3dShake));
-  prefsSetString("WINDOW", "3D View Top Down",
-                 TRUEFALSE_TO_STR(gameFrontView3dTopDown));
   prefsSetString("WINDOW", "3D View Straight Down",
                  TRUEFALSE_TO_STR(gameFrontView3dStraightDown));
   view3dPrefsIntToStr(gameFrontView3dCamHeading, buff, sizeof(buff));
   prefsSetString("WINDOW", "3D View Camera Heading", buff);
-  prefsSetString("WINDOW", "3D View Hull Follows Travel",
-                 TRUEFALSE_TO_STR(gameFrontView3dHullFollows));
   SDL_snprintf(buff, sizeof(buff), "%.0f", (double)gameFrontView3dTopAngle);
   prefsSetString("WINDOW", "3D View Top Angle", buff);
   SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dTurnTime);

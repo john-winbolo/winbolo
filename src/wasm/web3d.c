@@ -424,7 +424,7 @@ static bool s_filtering;
 static int s_ownArmour;
 static bool s_alive, s_black;
 /* Whether the game steers by free steering, where a tank's hull and aim
-   agree, so Hull Follows Travel has nothing to separate. */
+   agree, so the two are not turned apart. */
 static bool s_freeSteering;
 static Scene3dDeathHold s_deathHold;
 static unsigned int s_tilesGen;
@@ -1027,16 +1027,15 @@ static void applySettings(void) {
     scene3dViewSetDetail(s_view, &detail);
   }
   scene3dViewSetWind(s_view, gameFrontView3dWind);
-  /* Hull Follows Travel: a tank travels along its sixteenth of a turn, but
-     along its exact facing under free steering, where hull and aim agree. */
-  scene3dViewSetHullFollows(s_view, gameFrontView3dHullFollows && !s_freeSteering);
+  /* A tank's hull faces the sixteenth of a turn it travels along and its
+     turret the exact aim; under free steering it travels along the aim. */
+  scene3dViewSetHullFollows(s_view, !s_freeSteering);
   scene3dViewSetBaseBeams(s_view, gameFrontView3dHudBaseBeams);
   /* The skin's Grid=On or Off overrules the player's setting. */
   scene3dViewSetGrid(s_view, scene3dViewSkinGrid(s_view, gameFrontView3dGrid));
   scene3dViewSetGunsightShown(s_view, true);
   scene3dViewSetShake(s_view, gameFrontView3dShake);
-  scene3dViewSetCameraTopDown(s_view,
-                              scene3dOverheadStraightDown(&s_overhead, gameFrontView3dTopDown));
+  scene3dViewSetCameraTopDown(s_view, s_overhead.on);
   scene3dViewSetCameraTopPitch(s_view, gameFrontView3dTopAngle);
   scene3dViewSetCameraTurnTime(s_view, gameFrontView3dTurnTime);
   scene3dViewSetCameraHeadingMode(s_view, gameFrontView3dCamHeading);
@@ -1521,7 +1520,7 @@ void web3dFrame(void) {
         }
       } else if (s_overhead.on) {
         scene3dOverheadOff(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom,
-                           gameFrontView3dTopDown, NULL, s_showing);
+                           NULL, s_showing);
       } else {
         scene3dOverheadOn(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom, NULL,
                           s_showing);
@@ -1531,7 +1530,7 @@ void web3dFrame(void) {
   /* The view off, however it went, ends the straight down key's camera. */
   if (!s_want && s_overhead.on) {
     scene3dOverheadOff(&s_overhead, gameFrontView3dSlide, gameFrontView3dZoom,
-                       gameFrontView3dTopDown, NULL, false);
+                       NULL, false);
   }
   /* A device lost while the view had it: the classic view, and the next
      press asks the browser again. */

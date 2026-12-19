@@ -2627,7 +2627,7 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
   } else if (self != NULL) {
     x = self->pos[0];
     z = self->pos[2];
-    /* Where it aims, which its hull may not face (Hull Follows Travel). */
+    /* Where it aims, which its hull may not face (scene3dViewSetHullFollows). */
     heading = self->heading + self->turret;
     v->camera.fireFollowed = false;
   } else if (in->haveOwnFire) {

@@ -196,8 +196,6 @@ int run_prefs_view3d_roundtrip(void) {
         { "3D View Grid",                "No"   },
         { "3D View Corner Map Size",     "240"  },
         { "3D View Opens",               "1"    },
-        { "3D View Top Down",            "Yes"  },
-        { "3D View Hull Follows Travel", "No"   },
         { "3D View Turn Time",           "1.25" },
         { "3D View Top Angle",           "60"   },
         { "3D View Camera Shake",        "No"   },

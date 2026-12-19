@@ -129,7 +129,7 @@ typedef struct {
   int  tankHitZone;
   /* tank_free_steering: a tank travels along its exact facing rather than
      its sixteenth of a turn, so the 3D view keeps hull and turret together
-     (lv_view3dSetHullFollows). */
+     (scene3dViewSetHullFollows). */
   bool tankFreeSteering;
 } LvRules;
 

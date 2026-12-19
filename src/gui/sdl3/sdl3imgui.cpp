@@ -3055,11 +3055,9 @@ static void view3dPlaceWindow(ClientSim *cs) {
             at.y = s_view3dCam.y;
             scene3dFreeCamWindowSquare(&at, &midX, &midY);
         } else {
-            /* With straight down kept, or the straight down key's camera,
-               the camera looks north whichever way the tank faces, and that
+            /* With the straight down key's camera on, the camera looks north whichever way the tank faces, and that
                is the way the window goes. */
-            float angle = scene3dOverheadStraightDown(&s_view3dOverhead,
-                                                      gameFrontView3dTopDown)
+            float angle = s_view3dOverhead.on
                 ? 0.0f
                 : (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
             float lead  = VIEW3D_WINDOW_LEAD * (1.0f - view3dSlideShown());
@@ -4642,8 +4640,7 @@ static void view3dOverheadOn(bool eased, bool alive) {
 static void view3dOverheadOff(bool eased, bool alive) {
     Scene3dOverheadRig rig = {};
     if (!scene3dOverheadOff(&s_view3dOverhead, gameFrontView3dSlide,
-                            gameFrontView3dZoom,
-                            (bool)gameFrontView3dTopDown, &rig, eased)) {
+                            gameFrontView3dZoom, &rig, eased)) {
         return;
     }
     if (s_view3dCam.free) view3dCameraBack(eased && alive);
@@ -4670,8 +4667,7 @@ static void view3dOverheadOff(bool eased, bool alive) {
     Scene3dView *view = sdl3DrawScene3dView();
     if (view != nullptr) {
         if (scene3dViewLookHeld(view)) scene3dViewLookHold(view, false);
-        scene3dViewLookStay(view, !(bool)gameFrontView3dTopDown &&
-                                      !view3dKeptToWindow());
+        scene3dViewLookStay(view, !view3dKeptToWindow());
         scene3dViewSetLookAngles(view, rig.lookYaw, rig.lookPitch);
     }
     view3dOverheadTell();
@@ -5461,8 +5457,7 @@ static void view3dInput(ClientSim *cs, bool onMap, bool wheelOn, float rx,
     /* A look let go stays where it was left, as a turn from behind the tank
        (or from north), on the tank or off it: the player's rig. It goes back
        instead while Home or the follow key is taking the rig back to none,
-       until it is there, under Always look straight down, and while the
-       straight down key has the camera, which keeps the player's own look
+       until it is there, and while the straight down key has the camera, which keeps the player's own look
        for when it goes off. */
     if (s_view3dCam.lookBack) {
         const Scene3dCamera *cam = scene3dViewCamera(view);
@@ -5472,7 +5467,6 @@ static void view3dInput(ClientSim *cs, bool onMap, bool wheelOn, float rx,
         }
     }
     scene3dViewLookStay(view, !kept && !s_view3dCam.lookBack &&
-                                  !(bool)gameFrontView3dTopDown &&
                                   !s_view3dOverhead.on);
 
     /* A look round: the right button held on the scene and dragged turns

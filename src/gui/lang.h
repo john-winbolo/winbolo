@@ -4753,16 +4753,12 @@
 #define STR_DLG3D_TILES_TIP                      4662
 #define STR_DLG3D_GRID                           4663
 #define STR_DLG3D_GRID_TIP                       4664
-#define STR_DLG3D_HULL                           4665
-#define STR_DLG3D_HULL_TIP                       4666
 #define STR_DLG3D_INSET_SIZE                     4667
 #define STR_DLG3D_INSET_SIZE_TIP                 4668
 #define STR_DLG3D_OPENS                          4669
 #define STR_DLG3D_OPENS_LEFT                     4670
 #define STR_DLG3D_OPENS_BEHIND                   4671
 #define STR_DLG3D_OPENS_ABOVE                    4672
-#define STR_DLG3D_TOP_DOWN                       4673
-#define STR_DLG3D_TOP_DOWN_TIP                   4674
 #define STR_DLG3D_HEADING                        4675
 #define STR_DLG3D_HEADING_TIP                    4676
 #define STR_DLG3D_HEADING_FOLLOW                 4677

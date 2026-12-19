@@ -59,7 +59,7 @@ extern "C" {
 
 /* The slide the camera goes to: the top of the slide, as high as the rig
  * goes. Looking straight down whatever the "Angle from high up" setting says
- * (scene3dOverheadStraightDown). */
+ * (scene3dCameraSetTopDown, while it is on). */
 #define SCENE3D_OVERHEAD_SLIDE 1.0f
 
 /* How close the slide drawn, and the zoom drawn as a share of the zoom
@@ -108,11 +108,9 @@ void scene3dOverheadOn(Scene3dOverhead *o, float playerSlide, float playerZoom,
 /* Goes off: the camera's slide and zoom are the player's own again, eased
  * back from what was drawn with eased and at once without. The camera's own
  * zoom is kept for the next time on. rig (which may be NULL) gets the rig
- * kept when it went on. With the player's "Always look straight down"
- * setting on (settingDown) a look round does not stay, so the look given
- * back is none. False, with rig left alone, when it was off. */
+ * kept when it went on. False, with rig left alone, when it was off. */
 bool scene3dOverheadOff(Scene3dOverhead *o, float playerSlide, float playerZoom,
-                        bool settingDown, Scene3dOverheadRig *rig, bool eased);
+                        Scene3dOverheadRig *rig, bool eased);
 
 /* The slide and zoom the player's hands work on this frame: the camera's
  * own while on, the player's otherwise. */
@@ -136,11 +134,6 @@ void scene3dOverheadStep(Scene3dOverhead *o, float playerSlide,
  * the player's own slide and scene3dCameraZoomAllowed of their zoom. */
 void scene3dOverheadShown(const Scene3dOverhead *o, float playerSlide,
                           float playerZoom, float *slide, float *zoom);
-
-/* Whether the camera looks straight down at every slide
- * (scene3dCameraSetTopDown): while it is on, or with the player's setting
- * on. */
-bool scene3dOverheadStraightDown(const Scene3dOverhead *o, bool setting);
 
 #ifdef __cplusplus
 }

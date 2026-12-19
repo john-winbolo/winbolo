@@ -102,18 +102,12 @@ void scene3dOverheadOn(Scene3dOverhead *o, float playerSlide, float playerZoom,
 }
 
 bool scene3dOverheadOff(Scene3dOverhead *o, float playerSlide, float playerZoom,
-                        bool settingDown, Scene3dOverheadRig *rig, bool eased) {
+                        Scene3dOverheadRig *rig, bool eased) {
   float slide, zoom;
   if (!o->on) return false;
   scene3dOverheadShown(o, playerSlide, playerZoom, &slide, &zoom);
   o->on = false;
-  if (rig != NULL) {
-    *rig = o->kept;
-    if (settingDown) {
-      rig->lookYaw = 0.0f;
-      rig->lookPitch = 0.0f;
-    }
-  }
+  if (rig != NULL) *rig = o->kept;
   o->kept.panAcross = o->kept.panAhead = o->kept.panUp = 0.0f;
   o->kept.lookYaw = o->kept.lookPitch = 0.0f;
   overheadEaseFrom(o, slide, zoom, eased);
@@ -162,8 +156,4 @@ void scene3dOverheadShown(const Scene3dOverhead *o, float playerSlide,
     return;
   }
   overheadAsked(o, playerSlide, playerZoom, slide, zoom);
-}
-
-bool scene3dOverheadStraightDown(const Scene3dOverhead *o, bool setting) {
-  return setting || o->on;
 }

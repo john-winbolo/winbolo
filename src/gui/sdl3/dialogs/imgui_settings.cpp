@@ -2458,12 +2458,6 @@ static void view3dViewSection() {
         gameFrontView3dGrid = grid;
         gameFrontSaveCurrentPrefs();
     }
-    bool hull = (bool)gameFrontView3dHullFollows;
-    if (settingsRowCheckbox(langGetText(STR_DLG3D_HULL), &hull,
-                            langGetText(STR_DLG3D_HULL_TIP))) {
-        gameFrontView3dHullFollows = hull;
-        gameFrontSaveCurrentPrefs();
-    }
 #if !defined(__EMSCRIPTEN__)
     /* The same size the grip on the corner map's top right corner sets,
        shown as whichever of the three it is nearest. The web's 3D view has
@@ -2494,15 +2488,6 @@ static void view3dCameraSection() {
         gameFrontView3dOpen = open;
         gameFrontSaveCurrentPrefs();
     }
-    bool topDown = (bool)gameFrontView3dTopDown;
-    if (settingsRowCheckbox(langGetText(STR_DLG3D_TOP_DOWN), &topDown,
-                            langGetText(STR_DLG3D_TOP_DOWN_TIP))) {
-        gameFrontView3dTopDown = topDown;
-        gameFrontSaveCurrentPrefs();
-    }
-    /* Straight down keeps north up and never tilts, so the three below say
-       nothing while it is on: greyed, names and all. */
-    ImGui::BeginDisabled(topDown);
     /* How the camera behind the tank picks its facing: the first is
        straight behind the aim. */
     {
@@ -2553,7 +2538,6 @@ static void view3dCameraSection() {
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
     settingsRowTip(angleTip);
-    ImGui::EndDisabled();
     bool shake = (bool)gameFrontView3dShake;
     if (settingsRowCheckbox(langGetText(STR_DLG3D_SHAKE), &shake,
                             langGetText(STR_DLG3D_SHAKE_TIP))) {

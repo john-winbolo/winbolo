@@ -58,12 +58,11 @@ static int overheadOffIsThePlayers(void) {
     scene3dOverheadHands(&o, 0.3f, 0.75f, &slide, &zoom);
     UT_ASSERT(slide == 0.3f && zoom == 0.75f);
     UT_ASSERT(scene3dOverheadTakeHands(&o, 0.4f, 0.5f));
-    UT_ASSERT(!scene3dOverheadStraightDown(&o, false));
-    UT_ASSERT(scene3dOverheadStraightDown(&o, true));
+    UT_ASSERT(!o.on);
     /* Going off when off gives nothing back. */
     {
         Scene3dOverheadRig rig = { 9.0f, 9.0f, 9.0f, 9.0f, 9.0f };
-        UT_ASSERT(!scene3dOverheadOff(&o, 0.3f, 0.75f, false, &rig, true));
+        UT_ASSERT(!scene3dOverheadOff(&o, 0.3f, 0.75f, &rig, true));
         UT_ASSERT(rig.panAcross == 9.0f && rig.lookYaw == 9.0f);
         UT_ASSERT(!o.easing);
     }
@@ -80,7 +79,7 @@ static int overheadOnHasItsOwn(void) {
     scene3dOverheadInit(&o);
     scene3dOverheadOn(&o, playerSlide, playerZoom, NULL, false);
     UT_ASSERT(o.on && !o.easing);
-    UT_ASSERT(scene3dOverheadStraightDown(&o, false));
+    UT_ASSERT(o.on);
     scene3dOverheadShown(&o, playerSlide, playerZoom, &slide, &zoom);
     UT_ASSERT(slide == SCENE3D_OVERHEAD_SLIDE);
     UT_ASSERT(zoom == scene3dCameraZoomAllowed(furthest, SCENE3D_OVERHEAD_SLIDE));
@@ -109,11 +108,11 @@ static int overheadOnHasItsOwn(void) {
     UT_ASSERT(o.slide == slide && o.zoom == zoom && !o.easing);
 
     /* Off: the player's own again, as they were. */
-    UT_ASSERT(scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL, false));
+    UT_ASSERT(scene3dOverheadOff(&o, playerSlide, playerZoom, NULL, false));
     scene3dOverheadShown(&o, playerSlide, playerZoom, &slide, &zoom);
     UT_ASSERT(slide == playerSlide);
     UT_ASSERT(zoom == scene3dCameraZoomAllowed(playerZoom, playerSlide));
-    UT_ASSERT(!scene3dOverheadStraightDown(&o, false));
+    UT_ASSERT(!o.on);
     /* A zoom of the player's out of reach changes nothing: the camera's own
      * is the one it had. */
     scene3dOverheadOn(&o, 0.5f, -3.0f, NULL, false);
@@ -170,7 +169,7 @@ static int overheadZoomKept(void) {
     {
         const float had = zoom;
         /* Off, and the player zooms their own camera meanwhile. */
-        UT_ASSERT(scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL,
+        UT_ASSERT(scene3dOverheadOff(&o, playerSlide, playerZoom, NULL,
                                      true));
         scene3dOverheadHands(&o, playerSlide, playerZoom, &slide, &zoom);
         zoom = scene3dCameraZoomStep(zoom, -1, slide);
@@ -185,13 +184,13 @@ static int overheadZoomKept(void) {
         stepToEnd(&o, playerSlide, playerZoom);
         scene3dOverheadShown(&o, playerSlide, playerZoom, &slide, &zoom);
         UT_ASSERT(zoom == scene3dCameraZoomAllowed(had, SCENE3D_OVERHEAD_SLIDE));
-        scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL, false);
+        scene3dOverheadOff(&o, playerSlide, playerZoom, NULL, false);
         scene3dOverheadOn(&o, playerSlide, playerZoom, NULL, false);
         UT_ASSERT(o.zoom == had);
         /* Its own slide, never lowered here, is still the top. */
         UT_ASSERT(o.slide == SCENE3D_OVERHEAD_SLIDE);
         /* Off again, and the player's own zoom is as they left it. */
-        scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL, false);
+        scene3dOverheadOff(&o, playerSlide, playerZoom, NULL, false);
         scene3dOverheadShown(&o, playerSlide, playerZoom, &slide, &zoom);
         UT_ASSERT(zoom == scene3dCameraZoomAllowed(playerZoom, playerSlide));
     }
@@ -205,7 +204,7 @@ static int overheadZoomKept(void) {
             &o, slide, scene3dCameraZoomStep(zoom, -1, slide)));
     }
     UT_ASSERT(o.zoom == furthest);
-    scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL, false);
+    scene3dOverheadOff(&o, playerSlide, playerZoom, NULL, false);
     scene3dOverheadOn(&o, playerSlide, playerZoom, NULL, false);
     UT_ASSERT(o.zoom == furthest);
 
@@ -220,7 +219,7 @@ static int overheadZoomKept(void) {
     UT_ASSERT(!scene3dOverheadTakeHands(
         &o, SCENE3D_OVERHEAD_SLIDE,
         scene3dCameraZoomStep(furthest, 3, SCENE3D_OVERHEAD_SLIDE)));
-    scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL, false);
+    scene3dOverheadOff(&o, playerSlide, playerZoom, NULL, false);
     scene3dOverheadInit(&o);
     scene3dOverheadOn(&o, playerSlide, playerZoom, NULL, false);
     UT_ASSERT(o.zoom == furthest);
@@ -228,8 +227,7 @@ static int overheadZoomKept(void) {
 }
 
 /* The rig the player had is kept whatever is done while it is on, and given
- * back; under the "Always look straight down" setting a look does not stay,
- * so none is given back. */
+ * back. */
 static int overheadKeepsTheRig(void) {
     Scene3dOverhead o;
     Scene3dOverheadRig had = { 1.5f, -2.0f, 3.0f, 0.4f, -0.1f };
@@ -238,7 +236,7 @@ static int overheadKeepsTheRig(void) {
     scene3dOverheadOn(&o, 0.0f, 1.0f, &had, true);
     had.panAcross = 7.0f; /* the caller's copy is not the one kept */
     UT_ASSERT(scene3dOverheadTakeHands(&o, 0.6f, 0.5f) == false);
-    UT_ASSERT(scene3dOverheadOff(&o, 0.0f, 1.0f, false, &back, true));
+    UT_ASSERT(scene3dOverheadOff(&o, 0.0f, 1.0f, &back, true));
     UT_ASSERT(back.panAcross == 1.5f && back.panAhead == -2.0f);
     UT_ASSERT(back.panUp == 3.0f);
     UT_ASSERT(back.lookYaw == 0.4f && back.lookPitch == -0.1f);
@@ -248,24 +246,16 @@ static int overheadKeepsTheRig(void) {
         Scene3dOverheadRig none = { 0 };
         Scene3dOverheadRig again = { 5.0f, 5.0f, 5.0f, 5.0f, 5.0f };
         scene3dOverheadOn(&o, 0.0f, 1.0f, &none, true);
-        UT_ASSERT(scene3dOverheadOff(&o, 0.0f, 1.0f, false, &again, true));
+        UT_ASSERT(scene3dOverheadOff(&o, 0.0f, 1.0f, &again, true));
         UT_ASSERT(again.panAcross == 0.0f && again.panUp == 0.0f);
         UT_ASSERT(again.lookYaw == 0.0f && again.lookPitch == 0.0f);
     }
-
-    /* Under the setting the pan comes back and the look does not. */
-    had.panAcross = 1.5f;
-    scene3dOverheadOn(&o, 0.0f, 1.0f, &had, true);
-    UT_ASSERT(scene3dOverheadOff(&o, 0.0f, 1.0f, true, &back, true));
-    UT_ASSERT(back.panAcross == 1.5f && back.panAhead == -2.0f);
-    UT_ASSERT(back.panUp == 3.0f);
-    UT_ASSERT(back.lookYaw == 0.0f && back.lookPitch == 0.0f);
 
     /* A new game forgets it. */
     scene3dOverheadOn(&o, 0.0f, 1.0f, &had, false);
     scene3dOverheadInit(&o);
     UT_ASSERT(!o.on);
-    UT_ASSERT(!scene3dOverheadOff(&o, 0.0f, 1.0f, false, &back, false));
+    UT_ASSERT(!scene3dOverheadOff(&o, 0.0f, 1.0f, &back, false));
     return 0;
 }
 
@@ -319,7 +309,7 @@ static int overheadEases(void) {
         float lastZoom;
         UT_ASSERT(z < playerZoom);
         UT_ASSERT(!scene3dOverheadTakeHands(&o, SCENE3D_OVERHEAD_SLIDE, z));
-        UT_ASSERT(scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL, true));
+        UT_ASSERT(scene3dOverheadOff(&o, playerSlide, playerZoom, NULL, true));
         scene3dOverheadShown(&o, playerSlide, playerZoom, &slide, &zoom);
         UT_ASSERT(slide == SCENE3D_OVERHEAD_SLIDE);
         UT_ASSERT(zoom == scene3dCameraZoomAllowed(z, SCENE3D_OVERHEAD_SLIDE));
@@ -348,14 +338,14 @@ static int overheadEases(void) {
     }
     scene3dOverheadShown(&o, playerSlide, playerZoom, &lastSlide, &zoom);
     UT_ASSERT(lastSlide > playerSlide && lastSlide < SCENE3D_OVERHEAD_SLIDE);
-    scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL, true);
+    scene3dOverheadOff(&o, playerSlide, playerZoom, NULL, true);
     scene3dOverheadShown(&o, playerSlide, playerZoom, &slide, &zoom);
     UT_ASSERT(slide == lastSlide);
 
     /* Without the ease, at once. */
     scene3dOverheadInit(&o);
     scene3dOverheadOn(&o, playerSlide, playerZoom, NULL, false);
-    scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL, false);
+    scene3dOverheadOff(&o, playerSlide, playerZoom, NULL, false);
     UT_ASSERT(!o.easing);
     scene3dOverheadShown(&o, playerSlide, playerZoom, &slide, &zoom);
     UT_ASSERT(slide == playerSlide);
@@ -406,7 +396,7 @@ static int overheadSlideKept(void) {
         const float hadSlide = o.slide, hadZoom = o.zoom;
 
         /* Off and on, eased. */
-        UT_ASSERT(scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL,
+        UT_ASSERT(scene3dOverheadOff(&o, playerSlide, playerZoom, NULL,
                                      true));
         stepToEnd(&o, playerSlide, playerZoom);
         scene3dOverheadShown(&o, playerSlide, playerZoom, &slide, &zoom);
@@ -419,7 +409,7 @@ static int overheadSlideKept(void) {
         UT_ASSERT(zoom == scene3dCameraZoomAllowed(hadZoom, hadSlide));
 
         /* Off and on, at once. */
-        UT_ASSERT(scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL,
+        UT_ASSERT(scene3dOverheadOff(&o, playerSlide, playerZoom, NULL,
                                      false));
         scene3dOverheadOn(&o, playerSlide, playerZoom, NULL, false);
         UT_ASSERT(!o.easing);
@@ -433,11 +423,11 @@ static int overheadSlideKept(void) {
     UT_ASSERT(o.slide == 0.0f && o.zoom < furthest);
     {
         const float hadZoom = o.zoom;
-        scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL, false);
+        scene3dOverheadOff(&o, playerSlide, playerZoom, NULL, false);
         scene3dOverheadOn(&o, playerSlide, playerZoom, NULL, false);
         UT_ASSERT(o.slide == 0.0f && o.zoom == hadZoom);
         /* Still straight down at the bottom of the slide. */
-        UT_ASSERT(scene3dOverheadStraightDown(&o, false));
+        UT_ASSERT(o.on);
     }
 
     /* Out all the way: the top of the slide and the furthest again, which
@@ -456,7 +446,7 @@ static int overheadSlideKept(void) {
                   SCENE3D_FREECAM_ZOOM_PAST);
         UT_ASSERT(cam.slide == o.slide && cam.zoom == o.zoom);
     }
-    scene3dOverheadOff(&o, playerSlide, playerZoom, false, NULL, false);
+    scene3dOverheadOff(&o, playerSlide, playerZoom, NULL, false);
     scene3dOverheadOn(&o, playerSlide, playerZoom, NULL, false);
     UT_ASSERT(o.slide == SCENE3D_OVERHEAD_SLIDE && o.zoom == furthest);
 

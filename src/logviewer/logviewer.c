@@ -1358,12 +1358,6 @@ static bool s_view3dFromSetting = FALSE;
 static void lvHostReadGameSettings(void) {
     char line[16];
 
-    /* The 3D view's Hull Follows Travel, which the game takes up as soon as
-       it changes. */
-    lv_platform_config_get_string("WINDOW", "3D View Hull Follows Travel", "Yes",
-                                  line, sizeof(line));
-    lv_view3dSetHullFollows(tolower((unsigned char)line[0]) == 'y');
-
     /* The simplified view. Both read the same preferences document, and a
        player who has asked for a readable zoomed-out map has asked once.
 
@@ -3267,7 +3261,7 @@ void logViewerSetSettingsHandler(LogViewerSettingsFn fn) {
 
 /* Take up what the game's Settings window may have changed that the viewer
  * draws with: the skin and the Tile Detail (the tile atlas and the tank
- * sheets), the simplified view and the 3D view's Hull Follows Travel, with the whole map drawn again. The
+ * sheets) and the simplified view, with the whole map drawn again. The
  * language and the font come back with the viewer's ImGui context. */
 static void lvHostTakeUpSettings(void) {
     lv_clientMutexWaitFor();

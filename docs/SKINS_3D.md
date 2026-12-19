@@ -395,9 +395,8 @@ muzzle point, leaned with the tank. A tank on a boat never raises its gun.
 
 ### The turret
 
-With the player's 3D setting **Hull follows travel direction** on, a tank's
-hull faces the way it moves, one of 16 directions, and its turret turns on
-the hull to the exact way it aims. Only a tank whose model has a turret is
+A tank's hull faces the way it moves, one of 16 directions, and its turret
+turns on the hull to the exact way it aims. Only a tank whose model has a turret is
 drawn this way.
 
 - **A node named `turret`.** Everything in the node and under it turns,

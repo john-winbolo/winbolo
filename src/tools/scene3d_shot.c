@@ -71,8 +71,8 @@
  *  and ground cover still, as the view's wind setting off
  *  does; flags fly either way. --hull-follows draws each
  *  tank's hull facing its sixteenth of a turn and its turret
- *  and gun the exact facing, as the view's Hull Follows
- *  Travel setting does, for a tank model with a turret. --heading
+ *  and gun the exact facing, as the game does, for a tank
+ *  model with a turret. --heading
  *  turns the tank the camera follows (0..255, 0 is north).
  *  --scene pills stands pillboxes on each ground a pillbox
  *  can be put down on, drawn as that ground, round a tank
@@ -1632,7 +1632,7 @@ typedef struct Options {
                              view's wind setting off */
   bool        hullFollows; /* each tank's hull faces its sixteenth of a
                               turn and its turret the exact aim, as the
-                              view's Hull Follows Travel setting */
+                              game draws it */
   float       lightBearing; /* where the map scenes' light comes from, in
                                degrees clockwise from north */
   bool        noOverhead; /* none overhead, as the view's overhead clouds
