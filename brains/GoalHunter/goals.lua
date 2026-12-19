@@ -8567,8 +8567,7 @@ local function defend_alarm_sel_preview(state, tmx, tmy, mx, my, cost, db)
   end
   local im = 1.0
   if state.phase ~= "opening" then
-    local inf = cpf.influence_at(mx, my) or 0
-    if inf < -50 then im = 2.0 elseif inf > 50 then im = 0.5 end
+    im = M.influence_mult_at(mx, my)
   end
   return string.format(
     " ->sel{%.0f%s xph%.2f xinf%.1f} (+switch/commit at selection)",
@@ -9224,8 +9223,7 @@ local function eval_defend_pill(state, world, info, tmx, tmy, boat, ammo)
     end
     local im = 1.0
     if state.phase ~= "opening" then
-      local inf = cpf.influence_at(mx, my) or 0
-      if inf < -50 then im = 2.0 elseif inf > 50 then im = 0.5 end
+      im = M.influence_mult_at(mx, my)
     end
     -- ALWAYS rendered, even when both factors are neutral (xph1.00
     -- xinf1.0): the term breakdown has to compute the end score from
@@ -20488,11 +20486,11 @@ function M.phase_weight_at(phase_weights, pool_name, mx, my, info)
 end
 
 -- Territory-influence scale for a goal square: x2 where cpf.influence_at is
--- below -50 (their ground), x0.5 above 50 (our ground), else x1. Returns the
+-- at or below C.INF_HOSTILE_X2_AT (their ground), x0.5 above 50 (our ground), else x1. Returns the
 -- scale and the influence read. Callers skip it in the opening phase.
 function M.influence_mult_at(mx, my)
   local inf = cpf.influence_at(mx, my) or 0
-  if inf < -50 then return 2.0, inf end
+  if inf <= (C.INF_HOSTILE_X2_AT or -51) then return 2.0, inf end
   if inf > 50 then return 0.5, inf end
   return 1.0, inf
 end
