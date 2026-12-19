@@ -498,6 +498,8 @@ struct Scene3dView {
    * rig as it is. */
   float topDown;
   float topDownX, topDownZ, topDownDistance;
+  /* A look round turns the camera from there (scene3dViewStraightDown). */
+  bool topDownLooks;
   /* The following camera's pan (scene3dViewSetPan), in its own frame, and
    * how far it is raised (scene3dViewSetPanUp). */
   float panAcross, panAhead, panUp;
@@ -1033,6 +1035,7 @@ void scene3dViewKeep(const Scene3dView *v, Scene3dViewKept *out) {
   out->topDownX = v->topDownX;
   out->topDownZ = v->topDownZ;
   out->topDownDistance = v->topDownDistance;
+  out->topDownLooks = v->topDownLooks;
   out->world = v->world;
   out->paused = v->paused;
   out->clock = v->clock;
@@ -1057,6 +1060,7 @@ void scene3dViewCarryOn(Scene3dView *v, const Scene3dViewKept *kept) {
   v->topDownX = kept->topDownX;
   v->topDownZ = kept->topDownZ;
   v->topDownDistance = kept->topDownDistance;
+  v->topDownLooks = kept->topDownLooks;
   v->world = kept->world;
   v->paused = kept->paused;
   v->clock = kept->clock;
@@ -2695,6 +2699,9 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
                                                  v->camera.eye[2]));
   scene3dCameraTowardsTopDown(&v->camera, v->topDown, v->topDownX,
                               v->topDownZ, v->topDownDistance);
+  if (v->topDownLooks) {
+    scene3dCameraLookFromTopDown(&v->camera, v->topDown);
+  }
   viewLiftEye(v, &v->camera, heights);
 }
 
@@ -4910,6 +4917,7 @@ void scene3dViewSetTopDown(Scene3dView *v, float share, float mapX, float mapY,
   if (v == NULL) {
     return;
   }
+  v->topDownLooks = false;
   if (!(share > 0.0f) || !(distance > 0.0f) || !isfinite(mapX) ||
       !isfinite(mapY)) {
     v->topDown = 0.0f;
@@ -4929,6 +4937,22 @@ void scene3dViewHandover(Scene3dView *v, const Scene3dHandoverShow *show,
   } else {
     scene3dViewSetTopDown(v, 0.0f, 0.0f, 0.0f, 0.0f);
   }
+}
+
+void scene3dViewStraightDown(Scene3dView *v, float share,
+                             const Scene3dHandoverMap *map, float viewH) {
+  if (v == NULL) {
+    return;
+  }
+  if (map == NULL || !(share > 0.0f)) {
+    scene3dViewSetTopDown(v, 0.0f, 0.0f, 0.0f, 0.0f);
+    return;
+  }
+  scene3dViewSetTopDown(
+      v, share, map->centreX, map->centreY,
+      scene3dHandoverDistance(map->squarePx,
+                              SCENE3D_CAM_TOP_FOV * 0.017453292f, viewH));
+  v->topDownLooks = v->topDown > 0.0f;
 }
 
 void scene3dViewCrossFade(SDL_Renderer *renderer, SDL_Texture *over,

@@ -183,6 +183,10 @@ struct OverviewView {
     int            zoomStop;
     bool           zoomPast;
 
+    /* The camera drives a picture another view draws (overviewViewSetCameraOnly):
+     * the input moves and zooms the camera, and the rest is the other view's. */
+    bool           cameraOnly;
+
     /* The offscreen the host blits. Textures belong to the renderer that
      * made them, so the renderer is tracked alongside the size and all
      * three are what a reallocation tests. */
@@ -971,6 +975,10 @@ extern "C" void overviewViewSetZoomStop(OverviewView *v, int zoomIndex) {
     if (zoomIndex < 0) v->zoomPast = false;
 }
 
+extern "C" void overviewViewSetCameraOnly(OverviewView *v, bool on) {
+    if (v) v->cameraOnly = on;
+}
+
 extern "C" bool overviewViewTakeZoomPast(OverviewView *v) {
     if (!v || !v->zoomPast) return false;
     v->zoomPast = false;
@@ -1443,7 +1451,9 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
 
     /* The pan InvisibleButton the caller submitted immediately before this
      * owns the press, so a drag that wanders off the image keeps panning. */
-    if (ImGui::IsItemActive()) {
+    /* Not where the camera drives another view's picture: there the right
+     * drag is that view's own. */
+    if (ImGui::IsItemActive() && !v->cameraOnly) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         /* Only a press that actually moved pans — a plain click would
          * otherwise pan by nothing and switch follow off as a side effect.
@@ -1465,7 +1475,7 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
      * set lands the frame after, when the backend has already been through.
      * The restore is this view's own job: cursorMove only tracks the main
      * window's pointer and will not undo a crosshair set from here. */
-    bool dragging = ImGui::IsItemActive();
+    bool dragging = ImGui::IsItemActive() && !v->cameraOnly;
     if (dragging || v->dragWasActive) {
         v->crosshairOn = false;
     } else if (hovered) {
@@ -1515,7 +1525,14 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
      * keyboard/gamepad affordance; with a mouse it is off and the clamp is a
      * no-op. The click below dispatches from the pointer's square rather than
      * from the cursor, so building is unaffected either way. */
-    if (hovered && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+    /* Where the camera drives another view's picture the square under the
+     * pointer is the one that picture draws there, and that view sets the
+     * build cursor, marks the square and sends the click. */
+    if (v->cameraOnly) {
+        v->mouseOnMap = false;
+    }
+    if (!v->cameraOnly && hovered &&
+        (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
         int mx = 0, my = 0;
         if (overviewSquareUnderMouse(cam, viewW, viewH, &mx, &my)) {
             buildCursorSetTile((BYTE)mx, (BYTE)my);
@@ -1525,7 +1542,7 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
     /* Tested every frame, not just on movement: the flag has to drop the
      * instant the pointer leaves the map so the square fades back to the
      * locked-target rendering. */
-    {
+    if (!v->cameraOnly) {
         int mx = 0, my = 0;
         v->mouseOnMap = hovered &&
                         overviewSquareUnderMouse(cam, viewW, viewH, &mx, &my);
@@ -1536,7 +1553,8 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
      * terrain and cost are the server's to refuse, exactly as for a build
      * dispatched from the main view; clientSimManMoveToMap already drops the
      * request for a dead tank or a failed connection. */
-    if (hovered && cs && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hovered && cs && !v->cameraOnly &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         int mx = 0, my = 0;
         if (overviewSquareUnderMouse(cam, viewW, viewH, &mx, &my)) {
             clientMutexWaitFor();

@@ -184,9 +184,18 @@ void inputSwallowKeyUntilRelease(int scancode) {
    put back any move the classic scroll made. All but where its picture is
    kept to the classic view's squares (sdl3DrawIsScene3dWindowed): there the
    classic scroll places the window and the picture with it, and the keys
-   are the classic scroll's, as they are for the classic view. */
+   are the classic scroll's, as they are for the classic view.
+
+   With the 3D view's straight down key on, the 3D view is the 2D view of
+   its place drawn in 3D, and the keys go where they go for that 2D view: to
+   the classic scroll in the classic window, and in the full screen layout to
+   the full screen map on the terms above. */
 static bool overviewOwnsScrollKeys(ClientSim *cs) {
   if (sdl3DrawIsScene3dWindowed()) return false;
+  if (sdl3DrawIsScene3dStraightDown()) {
+    return !sdl3DrawIsScene3dInClassic() && sdl3DrawIsOverviewInWindow() &&
+           !clientSimOverviewWindowFollowsView(cs);
+  }
   return sdl3DrawIsScene3d() ||
          (sdl3DrawIsOverviewInWindow() && !clientSimOverviewWindowFollowsView(cs));
 }

@@ -66,7 +66,6 @@
 #include "scene3d/scene3d_entities.h" /* SCENE3D_DAMAGE_UNKNOWN */
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_handover.h"
-#include "scene3d/scene3d_overhead.h"
 #include "scene3d/scene3d_death_hold.h"
 #include "scene3d/scene3d_window.h"
 #include "view_policy.h" /* overviewWindowNone */
@@ -362,11 +361,10 @@ static bool          gScene3dPaused     = FALSE;
 static int           gScene3dHoverX     = -1;
 /* The change to the full screen map (sdl3DrawSetScene3dHandover). */
 static Scene3dHandover gScene3dHandover = { 0.0f, 0 };
-/* The straight down key's camera (sdl3DrawSetScene3dOverhead): off, as
-   scene3dOverheadInit leaves it, until the client says otherwise. */
-static Scene3dOverhead gScene3dOverhead = {
-    false, SCENE3D_OVERHEAD_SLIDE, 1.0f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
-    false, 0.0f, 1.0f };
+/* The straight down key (sdl3DrawSetScene3dStraightDown): off until the
+   client says otherwise. */
+static bool          gScene3dStraightOn    = FALSE;
+static float         gScene3dStraightShare = 0.0f;
 static int           gScene3dHoverY     = -1;
 /* Whether that square is drawn faint (sdl3DrawSetScene3dHoverFaint). */
 static bool          gScene3dHoverFaint = FALSE;
@@ -2566,21 +2564,23 @@ bool sdl3DrawIsScene3dInClassic(void) {
    None. The colour drawn everywhere else is black. */
 static Scene3dWindow gScene3dWindow;
 static const float kScene3dWindowColour[3] = {0.0f, 0.0f, 0.0f};
+/* The classic view's squares at its scroll, read the same way whatever the
+   server's overview window: what the straight down key's picture shows in
+   the classic window. */
+static Scene3dWindow gScene3dClassicWindow;
 
 /* Reads the window while the lock the snapshot was filled under is held:
    the fifteen squares after the classic view's offset, which are the squares
    the server's overview window narrows the live block to, moved by the part
    of a square the classic view is drawn moved by part way through a scroll
    (sdl3DrawMainScreen's edge), so the 3D picture is where the classic one
-   would be to the pixel. A spectator is on the delayed stream that shows
+   would be to the pixel. The picture is kept to them only where the server
+   withholds the overview; a spectator is on the delayed stream that shows
    everything, and is kept to none. */
 static void scene3dTakeWindow(ClientSim *cs) {
   SDL_zero(gScene3dWindow);
-  if (cs == NULL || clientSimIsSpectator(cs)) return;
-  if (!clientSimGetClassicMode(cs) &&
-      clientSimGetOverviewWindow(cs) != (uint8_t)overviewWindowNone) {
-    return;
-  }
+  SDL_zero(gScene3dClassicWindow);
+  if (cs == NULL) return;
   /* As the classic view works it out: the scroll's own part of a square and
      the smooth scroll keys' pixels, none of the first in a pillbox or base
      view, all in whole pixels of the field at its zoom. */
@@ -2594,9 +2594,15 @@ static void scene3dTakeWindow(ClientSim *cs) {
     shiftX = (float)(gDragOffsetX + subX * tileW / 256) / (float)tileW;
     shiftY = (float)(gDragOffsetY + subY * tileH / 256) / (float)tileH;
   }
-  gScene3dWindow = scene3dWindowFromOffset(
+  gScene3dClassicWindow = scene3dWindowFromOffset(
       (int)clientSimGetXOffset(cs), (int)clientSimGetYOffset(cs), shiftX,
       shiftY, MAIN_SCREEN_SIZE_X);
+  if (clientSimIsSpectator(cs)) return;
+  if (!clientSimGetClassicMode(cs) &&
+      clientSimGetOverviewWindow(cs) != (uint8_t)overviewWindowNone) {
+    return;
+  }
+  gScene3dWindow = gScene3dClassicWindow;
 }
 #endif
 
@@ -2659,15 +2665,23 @@ void sdl3DrawSetScene3dHandover(const struct Scene3dHandover *h) {
 #endif
 }
 
-void sdl3DrawSetScene3dOverhead(const struct Scene3dOverhead *o) {
+void sdl3DrawSetScene3dStraightDown(bool on, float share) {
 #if defined(WINBOLO_SCENE3D)
-  if (o != NULL) {
-    gScene3dOverhead = *o;
-  } else {
-    scene3dOverheadInit(&gScene3dOverhead);
-  }
+  gScene3dStraightOn = on;
+  gScene3dStraightShare = isfinite(share) && share > 0.0f
+                              ? (share < 1.0f ? share : 1.0f)
+                              : 0.0f;
 #else
-  (void)o;
+  (void)on;
+  (void)share;
+#endif
+}
+
+bool sdl3DrawIsScene3dStraightDown(void) {
+#if defined(WINBOLO_SCENE3D)
+  return sdl3DrawIsScene3d() && gScene3dStraightOn;
+#else
+  return false;
 #endif
 }
 
@@ -3669,13 +3683,10 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     scene3dViewSetSlide(gScene3dView, gScene3dPhoto.slide);
     scene3dViewSetZoom(gScene3dView, gScene3dPhoto.zoom);
   } else {
-    /* The player's own slide and zoom, or the straight down key's camera
-       while it is on or easing back (scene3d_overhead.h). */
-    float slide = 0.0f, zoom = 1.0f;
-    scene3dOverheadShown(&gScene3dOverhead, gameFrontView3dSlide,
-                         gameFrontView3dZoom, &slide, &zoom);
-    scene3dViewSetSlide(gScene3dView, slide);
-    scene3dViewSetZoom(gScene3dView, zoom);
+    /* The player's own slide and zoom, under the straight down key's
+       picture too, which the frame turns the camera to from them. */
+    scene3dViewSetSlide(gScene3dView, gameFrontView3dSlide);
+    scene3dViewSetZoom(gScene3dView, gameFrontView3dZoom);
   }
   /* No ring on the ground under the player's own tank: the camera is on it
      already. */
@@ -3718,7 +3729,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     scene3dViewSetCameraTurnTime(gScene3dView, 0.0f);
     scene3dViewSetCameraHeadingMode(gScene3dView, SCENE3D_CAM_HEADING_FOLLOW);
   } else {
-    scene3dViewSetCameraTopDown(gScene3dView, gScene3dOverhead.on);
+    scene3dViewSetCameraTopDown(gScene3dView, gScene3dStraightOn);
     scene3dViewSetCameraTopPitch(gScene3dView, gameFrontView3dTopAngle);
     scene3dViewSetCameraTurnTime(gScene3dView, gameFrontView3dTurnTime);
     SDL_COMPILE_TIME_ASSERT(camHeadingFollow, VIEW3D_CAM_HEADING_FOLLOW ==
@@ -5651,7 +5662,14 @@ void sdl3DrawFlushOverviewInWindow(void) {
   }
   scene3dHandoverShowOf(&gScene3dHandover, &onMap, (float)h, &show);
   bool handover = gScene3dOn && gScene3dView != NULL && show.active;
-  if (handover) {
+  /* The straight down key's picture (sdl3DrawSetScene3dStraightDown): not
+     on the way to the map or back, where the change has the camera, not
+     kept to the classic view's squares, where the window has it, and not
+     with photo mode's own camera up. */
+  bool straight = gScene3dOn && gScene3dView != NULL && !handover &&
+                  gScene3dStraightShare > 0.0f && !gScene3dWindow.on &&
+                  !(gScene3dPhoto.on && gScene3dPhoto.camera);
+  if (handover || (straight && !gOverviewPrepInClassic)) {
     /* The map first: wherever its camera has gone this frame, following the
        tank or held where the player left it, is where the 3D camera looks
        down from, at the height that gives the map's square size, so the two
@@ -5664,9 +5682,26 @@ void sdl3DrawFlushOverviewInWindow(void) {
     onMap.centreX = oc->cx;
     onMap.centreY = oc->cy;
     onMap.squarePx = (float)OVERVIEW_TILE_PX * overviewCameraZoomScale(oc);
-    scene3dHandoverShowOf(&gScene3dHandover, &onMap, (float)h, &show);
+    if (handover) {
+      scene3dHandoverShowOf(&gScene3dHandover, &onMap, (float)h, &show);
+    }
   }
-  if (gScene3dView != NULL) {
+  if (straight) {
+    /* In the full screen layout the picture is the full screen map's, its
+       camera stepped by the map's own drawing above, as the change to the
+       map has it. In the classic window it is the classic view's fifteen
+       squares at its scroll, fitting the play field's shorter side. */
+    if (gOverviewPrepInClassic) {
+      scene3dWindowMiddle(&gScene3dClassicWindow, &onMap.centreX,
+                          &onMap.centreY);
+      float side = (float)(w < h ? w : h);
+      onMap.squarePx = gScene3dClassicWindow.size > 0.0f
+                           ? side / gScene3dClassicWindow.size
+                           : 0.0f;
+    }
+    scene3dViewStraightDown(gScene3dView, gScene3dStraightShare, &onMap,
+                            (float)h);
+  } else if (gScene3dView != NULL) {
     scene3dViewHandover(gScene3dView, handover ? &show : NULL, &onMap);
   }
   if (gScene3dOn && (!handover || show.scene)) {

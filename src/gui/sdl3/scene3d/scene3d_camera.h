@@ -564,6 +564,13 @@ float scene3dCameraTopDistance(float viewW, float viewH);
 void scene3dCameraTowardsTopDown(Scene3dCamera *cam, float share, float x,
                                  float z, float distance);
 
+/* After scene3dCameraTowardsTopDown: a look round held now, or on its way
+ * back to none (lookHeld, or not lookStay), turns the camera from there
+ * about the point it looks at, at the same distance, `share` of it; the
+ * pitch is kept between SCENE3D_CAM_LOOK_MIN_PITCH and straight down. A
+ * look let go to stay is left out, and so is everything at a share of 0. */
+void scene3dCameraLookFromTopDown(Scene3dCamera *cam, float share);
+
 /* The rungs the player's zoom steps along, as how much nearer the eye is than
  * the rig puts it: SCENE3D_CAM_ZOOM_RUNGS of them, from furthest to nearest
  * (scene3dCameraZoomRung). A view's zoom (scene3dViewSetZoom) is the inverse:

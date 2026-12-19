@@ -252,12 +252,16 @@ void sdl3DrawSetScene3dPaused(bool paused);
    out. NULL, as it starts, is the 3D view as it is. */
 struct Scene3dHandover;
 void sdl3DrawSetScene3dHandover(const struct Scene3dHandover *h);
-/* The straight down key's camera (scene3d_overhead.h), copied, as the client
-   has it for the next frames: while it is on, and while it eases back, the
-   3D camera is drawn at its slide and zoom and not the player's, looking
-   straight down. NULL, as it starts, is off. */
-struct Scene3dOverhead;
-void sdl3DrawSetScene3dOverhead(const struct Scene3dOverhead *o);
+/* The straight down key, as the client has it for the next frames: on, and
+   how far the camera is on its way (0 the player's camera .. 1 the straight
+   down picture, eased). The straight down picture is the one the 2D view in
+   the same place would show, square on square: in the classic window the
+   classic view's fifteen squares at its scroll, and in the full screen
+   layout the full screen map at its camera, which is stepped each frame as
+   it is for the map. Off, as it starts, is the player's camera. */
+void sdl3DrawSetScene3dStraightDown(bool on, float share);
+/* Whether the straight down key is on in the 3D view. */
+bool sdl3DrawIsScene3dStraightDown(void);
 /* The snapshot the 3D scene was drawn from by the last
    sdl3DrawFlushOverviewInWindow, handed out once, so a host can draw the
    corner map from the same copy of the sim without filling another. NULL

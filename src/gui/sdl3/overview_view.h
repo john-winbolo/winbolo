@@ -107,6 +107,14 @@ void          overviewViewSetFollowTank(OverviewView *v, bool on);
 void          overviewViewSetZoomStop(OverviewView *v, int zoomIndex);
 bool          overviewViewTakeZoomPast(OverviewView *v);
 
+/* Whether the camera drives a picture another view draws over it, square
+   on square (the 3D view's straight down key): overviewViewHandleInput then
+   zooms, pans with the keys, follows and centres the camera as ever, but a
+   right drag does not pan it, and the square under the pointer, the build
+   click and the build cursor are left to the other view. Off as a view
+   starts. */
+void          overviewViewSetCameraOnly(OverviewView *v, bool on);
+
 /* View pixels off each edge that the host draws its own panels over — the
    status column, the build strip and the newswire in full screen. The view
    treats those strips as covered when it brings something into the picture,

@@ -760,6 +760,25 @@ float scene3dCameraTopDistance(float viewW, float viewH) {
   return d;
 }
 
+/* Puts the eye `distance` back from the target along the camera's yaw and
+   pitch and works the matrices out again. */
+static void cameraAimAtTarget(Scene3dCamera *cam) {
+  const float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
+  const float cp = cosf(cam->pitch), sp = sinf(cam->pitch);
+  const float forward[3] = {sy * cp, -sp, -cy * cp};
+  const float up[3] = {sy * sp, cp, -cy * sp};
+  for (int c = 0; c < 3; c++) {
+    cam->eye[c] = cam->target[c] - forward[c] * cam->distance;
+  }
+  float aspect = cam->viewH > 0.0f ? cam->viewW / cam->viewH : 1.0f;
+  scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
+  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
+  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
+  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
+    scene3dMatIdentity(cam->invViewProj);
+  }
+}
+
 void scene3dCameraTowardsTopDown(Scene3dCamera *cam, float share, float x,
                                  float z, float distance) {
   if (!(share > 0.0f) || !isfinite(x) || !isfinite(z) ||
@@ -788,21 +807,29 @@ void scene3dCameraTowardsTopDown(Scene3dCamera *cam, float share, float x,
     cam->farZ = cam->distance * 2.0f + 20.0f;
   }
 
-  const float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
-  const float cp = cosf(cam->pitch), sp = sinf(cam->pitch);
-  const float forward[3] = {sy * cp, -sp, -cy * cp};
-  const float up[3] = {sy * sp, cp, -cy * sp};
   for (int c = 0; c < 3; c++) {
     cam->target[c] = target[c];
-    cam->eye[c] = target[c] - forward[c] * cam->distance;
   }
-  float aspect = cam->viewH > 0.0f ? cam->viewW / cam->viewH : 1.0f;
-  scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
-  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
-  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
-  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
-    scene3dMatIdentity(cam->invViewProj);
+  cameraAimAtTarget(cam);
+}
+
+void scene3dCameraLookFromTopDown(Scene3dCamera *cam, float share) {
+  if (!(share > 0.0f) || !isfinite(share)) {
+    return;
   }
+  if (share > 1.0f) share = 1.0f;
+  const bool lookShown = cam->lookHeld || !cam->lookStay;
+  if (!lookShown || (cam->lookYaw == 0.0f && cam->lookPitch == 0.0f)) {
+    return;
+  }
+  const float low = SCENE3D_CAM_LOOK_MIN_PITCH * DEG_TO_RAD;
+  const float high = SCENE3D_CAM_TOP_PITCH * DEG_TO_RAD;
+  float pitch = cam->pitch + cam->lookPitch * share;
+  if (pitch < low) pitch = low;
+  if (pitch > high) pitch = high;
+  cam->pitch = pitch;
+  cam->yaw = wrapPi(cam->yaw + cam->lookYaw * share);
+  cameraAimAtTarget(cam);
 }
 
 /* Furthest to nearest; the middle one is the rig's own distance. */

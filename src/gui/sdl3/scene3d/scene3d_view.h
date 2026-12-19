@@ -192,6 +192,7 @@ typedef struct Scene3dViewKept {
   float             lastX, lastZ, lastHeading;
   float             zoom;
   float             topDown, topDownX, topDownZ, topDownDistance;
+  bool              topDownLooks;
   Scene3dWorldClock world;
   bool              paused;
   float             clock;
@@ -385,6 +386,16 @@ struct Scene3dHandoverShow;
 struct Scene3dHandoverMap;
 void scene3dViewHandover(Scene3dView *v, const struct Scene3dHandoverShow *show,
                          const struct Scene3dHandoverMap *map);
+
+/* The camera for the straight down key: share of the way (0..1) to looking
+ * straight down with north up over map's middle, from the height at which
+ * its squares are map's size in a picture viewH pixels tall
+ * (scene3dViewSetTopDown), the picture a 2D view of the same ground shows.
+ * A look round held, or on its way back, turns the camera from there
+ * (scene3dCameraLookFromTopDown). A share of 0, or no map, leaves the camera
+ * to the slide and the zoom. */
+void scene3dViewStraightDown(Scene3dView *v, float share,
+                             const struct Scene3dHandoverMap *map, float viewH);
 
 /* The cross-fade of the change: draws `over` on the renderer's target over
  * dest, `share` (0..1) of the way from what is there to it, by the share

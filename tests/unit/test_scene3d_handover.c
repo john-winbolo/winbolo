@@ -206,6 +206,45 @@ static int handoverLinesUp(void) {
         UT_ASSERT(closeTo(cam.eye[1], distance, 1e-2f));
         UT_ASSERT(cam.yaw == 0.0f || fabsf(cam.yaw) < 1e-6f);
 
+        /* The straight down key's look round: a look held turns the camera
+         * from there about the same point at the same distance, a look let
+         * go to stay is left out, and so is all of it at a share of 0. */
+        {
+            Scene3dCamera look = cam;
+            scene3dCameraLookFromTopDown(&look, 0.0f);
+            UT_ASSERT(look.eye[0] == cam.eye[0] && look.eye[1] == cam.eye[1] &&
+                      look.eye[2] == cam.eye[2]);
+            look.lookYaw = 0.6f;
+            look.lookPitch = -0.5f;
+            scene3dCameraLookFromTopDown(&look, 1.0f);
+            UT_ASSERT(closeTo(look.yaw, 0.6f, 1e-5f));
+            UT_ASSERT(closeTo(look.pitch,
+                              SCENE3D_CAM_TOP_PITCH * PI_F / 180.0f - 0.5f,
+                              1e-5f));
+            UT_ASSERT(look.target[0] == cam.target[0] &&
+                      look.target[2] == cam.target[2]);
+            float dx = look.eye[0] - look.target[0];
+            float dy = look.eye[1] - look.target[1];
+            float dz = look.eye[2] - look.target[2];
+            UT_ASSERT(closeTo(sqrtf(dx * dx + dy * dy + dz * dz), distance,
+                              1e-2f));
+            /* Never below the lowest a look round goes. */
+            Scene3dCamera low = cam;
+            low.lookPitch = -3.0f;
+            scene3dCameraLookFromTopDown(&low, 1.0f);
+            UT_ASSERT(closeTo(low.pitch,
+                              SCENE3D_CAM_LOOK_MIN_PITCH * PI_F / 180.0f,
+                              1e-5f));
+            /* Let go to stay, it is not shown. */
+            Scene3dCamera stay = cam;
+            stay.lookYaw = 0.6f;
+            stay.lookHeld = false;
+            stay.lookStay = true;
+            scene3dCameraLookFromTopDown(&stay, 1.0f);
+            UT_ASSERT(stay.eye[0] == cam.eye[0] && stay.eye[1] == cam.eye[1] &&
+                      stay.eye[2] == cam.eye[2]);
+        }
+
         float worst = 0.0f;
         for (int gy = -20; gy <= 20; gy += 5) {
             for (int gx = -40; gx <= 40; gx += 5) {
