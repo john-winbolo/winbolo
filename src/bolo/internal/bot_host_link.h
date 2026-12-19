@@ -933,9 +933,10 @@ int botHostChildSlots(int offered, int serverSlots);
 
 /* ---- -nolocalbots ------------------------------------------------------
  *
- * With -nolocalbots the server's computer runs no bot brain: a bot runs on
- * a Bot Host on another computer, or waits with no brain for one to take
- * it (botManagerIsWaitingHost).
+ * With -nolocalbots the server never runs bots itself: a bot runs on a
+ * player's computer or in a WinBoloBotHost program, which can be on the
+ * server's computer, or waits with no brain for one of them to take it
+ * (botManagerIsWaitingHost).
  *
  * NoLocalRoom: how many more bots the Bot Hosts can take. For each of the
  *   n hosts, slots[i] is the bots it may be given now (after its row's

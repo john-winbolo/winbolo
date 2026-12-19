@@ -2074,7 +2074,7 @@ int run_bot_host_floor_counts_child_with_server(void) {
 }
 
 /* ================================================================
- * -nolocalbots: the server's computer runs no bot. A bot with no Bot Host
+ * -nolocalbots: the server never runs bots itself. A bot with no Bot Host
  * waits with no brain (the waiting state of a lost child's bots), and in a
  * running game one that no host takes within -nolocalbots-wait is dropped.
  * ================================================================ */

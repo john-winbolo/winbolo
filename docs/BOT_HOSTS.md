@@ -748,13 +748,20 @@ past its slots.
 
 `-botcapacity 0` leaves the bots to the Bot Hosts while they have room, but
 the server still runs a bot itself when none has. `-nolocalbots` is the
-option for never: no bot runs on the server's computer.
+option for never: the server never runs bots itself. They run on players'
+computers or in `WinBoloBotHost` programs, which can be on the same computer
+as the server.
+
+To run several servers on one computer without them competing for its CPU,
+start each server with `-nolocalbots` and `-bothosts 127.0.0.1` (or a
+`-bothostkey`), and run one `WinBoloBotHost` there that names them all in
+`--servers`. Only that program then runs bots on the computer, and its
+`--slots-max` is the most it runs for all the servers together.
 
 - No bot brain is built in the server's process, and the server starts no
-  Bot Host child. A bot runs only on a Bot Host on another computer: a
-  pool host (`-botpool`), a listed host (`-bothosts`) or a player's Bot
-  Host. A Bot Host found on the server's computer gets 0 slots, a listed
-  host too.
+  Bot Host child. A `WinBoloBotHost` program can join by any of
+  `-bothosts`, `-bothostkey` and `-botpool`. A player's own Bot Host on the
+  server's computer still gets 0 slots, as without the option.
 - It is `-botcapacity 0`: no CPU speed test, the lobby's Server max bots
   locked at 0, and dynamic slots never raise the server's limit
   (`-botcapacity-max` above 0 is set to 0, with a note). The server stops

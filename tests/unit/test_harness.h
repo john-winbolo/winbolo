@@ -1002,7 +1002,7 @@ int run_bot_host_child_away_scenario_park(void);
 int run_bot_host_child_back_fallback_builds(void);
 int run_bot_host_held_seat_live_limit(void);
 int run_bot_host_wait_host_time_limit(void);
-/* -nolocalbots: no bot runs on the server's computer (test_no_local_bots.c,
+/* -nolocalbots: the server never runs bots itself (test_no_local_bots.c,
  * and the cases on the Bot Host tables in test_bot_host.c). */
 int run_no_local_bots_room(void);
 int run_no_local_bots_capacity(void);

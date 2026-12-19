@@ -16,7 +16,9 @@
  */
 
 /*
- * WinBoloDS -nolocalbots: no bot runs on the server's computer.
+ * WinBoloDS -nolocalbots: the server never runs bots itself. They run on
+ * players' computers or in WinBoloBotHost programs, which can be on the
+ * server's computer.
  *
  * run_no_local_bots_room             — the free Bot Host slots, less the
  *                                      bots that wait (botHostNoLocalRoom)
@@ -25,8 +27,9 @@
  * run_no_local_bots_wait_option      — -nolocalbots-wait: the values it
  *                                      takes, 0 included, and the frames a
  *                                      seat waits for each
- * run_no_local_bots_same_computer    — a host on the server's computer,
- *                                      a listed one too, gets 0 slots
+ * run_no_local_bots_same_computer    — a WinBoloBotHost on the server's
+ *                                      computer has its slots, however it
+ *                                      joined; a player's host there has 0
  * run_no_local_bots_add_bot_refused  — a lobby Add Bot with no Bot Host
  *                                      room is CMD_REJECT_NO_BOT_HOST and
  *                                      takes no seat; with room it is not,
@@ -59,7 +62,6 @@
 #include "threads.h"
 #include "bot_manager.h"           /* botManagerSetNoLocalBrains */
 #include "bot_host_link.h"         /* botHostNoLocalRoom */
-#include "bot_host_machine.h"      /* botHostMachineNoLocal */
 #include "brain_pack.h"            /* BRAIN_PACK_CAP_FULL_MAP */
 #include "bolo_addr.h"             /* boloAddrParse */
 #include "transport_udp.h"         /* transportUdpServerSetNoLocalBots */
@@ -114,7 +116,7 @@ static int nlb_capacity_body(void) {
     out = 99;
     UT_ASSERT(serverArgsNoLocalBotsCapacity(0, &out));
     UT_ASSERT(out == 0);
-    /* Above 0 asks for bots on this computer: refused, out left alone. */
+    /* Above 0 asks the server to run bots: refused, out left alone. */
     out = 99;
     UT_ASSERT(!serverArgsNoLocalBotsCapacity(1, &out));
     UT_ASSERT(!serverArgsNoLocalBotsCapacity(16, &out));
@@ -177,38 +179,6 @@ static int nlb_wait_option_body(void) {
     return 0;
 }
 
-/* ── A host on the server's computer ──────────────────────────────── */
-
-static int nlb_same_computer_body(void) {
-    BotHostMachineOut out[4];
-    memset(out, 0, sizeof(out));
-    /* A listed host on the server's computer keeps its slots without the
-       option; a player's host there has 0 already. */
-    out[0].kind = BOT_HOST_MACHINE_SERVER;
-    out[0].other = -1;
-    out[0].zero = false;
-    out[1].kind = BOT_HOST_MACHINE_SERVER;
-    out[1].other = -1;
-    out[1].zero = true;
-    /* A host alone on another computer, and one grouped with it. */
-    out[2].kind = BOT_HOST_MACHINE_ALONE;
-    out[2].other = -1;
-    out[3].kind = BOT_HOST_MACHINE_HOST;
-    out[3].other = 2;
-    out[3].zero = true;
-
-    UT_ASSERT(botHostMachineSlots(true, &out[0], 4) == 4);
-    UT_ASSERT_MSG(botHostMachineNoLocal(out, 4) == 1,
-                  "only the listed host on the server's computer changes");
-    UT_ASSERT(out[0].zero && out[1].zero);
-    UT_ASSERT_MSG(!out[2].zero, "a host on another computer keeps its slots");
-    UT_ASSERT(botHostMachineSlots(true, &out[0], 4) == 0);
-    UT_ASSERT(botHostMachineSlots(true, &out[2], 4) == 4);
-    UT_ASSERT(botHostMachineNoLocal(out, 4) == 0);
-    UT_ASSERT(botHostMachineNoLocal(NULL, 4) == 0);
-    return 0;
-}
-
 /* ── Add Bot ──────────────────────────────────────────────────────── */
 
 static ServerSim *nlbLobbySim(const char *brainPath) {
@@ -258,6 +228,69 @@ static void nlbConnectHost(uint8_t slots, const char *brainPath) {
                            sizeof(man->brains[0].name));
     udpServer.brainManifestGen = 1;
     serverBotHostMachineKnownForTest(0);
+}
+
+/* ── A host on the server's computer ──────────────────────────────── */
+
+/* Each way a host can join a server on its own computer, with the option on.
+ * A host on the -bothosts list and one that gave the -bothostkey leave the
+ * same connection; a -botpool host's is marked poolHost. */
+static int nlb_same_computer_body(void) {
+    static const struct {
+        const char *what;
+        bool pool, player;
+        int room;
+    } join[] = {
+        {"a listed or keyed WinBoloBotHost", false, false, 4},
+        {"a pool WinBoloBotHost", true, false, 4},
+        {"a player's Bot Host", false, true, 0},
+    };
+    static const char path[] = "test_no_local_bots_same.lua";
+    ServerSim *sim;
+    char fail[160] = "";
+    size_t i;
+    FILE *f = fopen(path, "wb");
+    UT_ASSERT(f != NULL);
+    fputs("-- fixture\n", f);
+    fclose(f);
+
+    sim = nlbLobbySim(path);
+    UT_ASSERT(sim != NULL);
+    transportUdpServerSetNoLocalBots(true);
+    botManagerSetNoLocalBrains(true);
+    for (i = 0; i < sizeof(join) / sizeof(join[0]) && fail[0] == '\0'; i++) {
+        BotHostConn *hc = &udpServer.botHosts[0];
+        int room;
+        serverBotHostsFree();
+        serverBotHostsReset();
+        nlbConnectHost(4, path);
+        hc->poolHost = join[i].pool;
+        hc->playerHost = join[i].player;
+        if (!boloAddrParse("127.0.0.1:27500", 1, &hc->addr)) {
+            SDL_strlcpy(fail, "setup: no loopback address", sizeof(fail));
+            break;
+        }
+        serverBotHostMachineTickForTest();
+        room = transportUdpServerNoLocalBotsRoom(sim, 0);
+        if (!serverBotHostMachineKnownGetForTest(0)) {
+            SDL_snprintf(fail, sizeof(fail), "%s: its computer is not known",
+                         join[i].what);
+        } else if (room != join[i].room) {
+            SDL_snprintf(fail, sizeof(fail),
+                         "%s on the server's computer has room for %d bots "
+                         "with -nolocalbots, expected %d", join[i].what, room,
+                         join[i].room);
+        }
+    }
+
+    serverBotHostsFree();
+    serverBotHostsReset();
+    udpServer.brainManifestGen = 0;
+    memset(&udpServer.brainManifest, 0, sizeof(udpServer.brainManifest));
+    serverSimDestroy(sim);
+    remove(path);
+    if (fail[0] != '\0') UT_FAIL("%s", fail);
+    return 0;
 }
 
 static int nlb_add_bot_refused_body(void) {
@@ -320,9 +353,8 @@ static int nlb_add_bot_refused_body(void) {
         if (fail == NULL && nlbAddBot(sim) != CMD_REJECT_NO_BOT_HOST) {
             fail = "a second Add Bot past the host's room was not refused";
         }
-        /* The same host found on the server's computer (by its address):
-           a listed host there keeps its slots without the option, and
-           gives no room with it. */
+        /* The same host found on the server's computer (by its address)
+           has the same room. */
         if (fail == NULL) {
             BotHostConn *hc = &udpServer.botHosts[0];
             serverSimRemoveBot(sim, (BYTE)seat);
@@ -333,9 +365,9 @@ static int nlb_add_bot_refused_body(void) {
                 fail = "setup: the host has no room before the check";
             } else {
                 serverBotHostMachineTickForTest();
-                if (transportUdpServerNoLocalBotsRoom(sim, 0) != 0) {
-                    fail = "a Bot Host on the server's computer gives room "
-                           "with -nolocalbots";
+                if (transportUdpServerNoLocalBotsRoom(sim, 0) != 3) {
+                    fail = "a WinBoloBotHost on the server's computer lost "
+                           "its room with -nolocalbots";
                 }
             }
         }

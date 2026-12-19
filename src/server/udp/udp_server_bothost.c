@@ -140,7 +140,7 @@ static ServerSim *botHostSim = NULL;
 /* Counts one give-back of seat s this game (defined below). */
 static void botSeatGivenBack(ServerSim *sim, int s);
 
-/* -nolocalbots (transport_udp.h): no bot runs on the server's computer. */
+/* -nolocalbots (transport_udp.h): the server never runs bots itself. */
 static bool botHostNoLocal = false;
 /* With -nolocalbots, why each seat waits for a Bot Host, for the line when
  * it is dropped; empty for a seat that has had no host. */
@@ -1139,9 +1139,6 @@ static void botHostMachineUpdate(void) {
         botHostMachine[h].zero = false;
         botHostMachineKnown[h] = true;
     }
-    /* -nolocalbots: a host on the server's computer, a listed host too,
-     * runs no bot. */
-    if (botHostNoLocal) botHostMachineNoLocal(botHostMachine, MAX_BOT_HOSTS);
     if (!waiting) botHostMachineLog();
 }
 
@@ -7496,8 +7493,8 @@ int transportUdpServerNoLocalBotsRoom(ServerSim *sim, int team) {
     }
     /* The placement's table, as the next placement step builds it with the
      * new bot in the game: each host's slots (0 while its computer is not
-     * known, and on the server's computer), and its row open when it may
-     * run one of the game's bots or the new one. */
+     * known, and for a player's host on the server's computer), and its
+     * row open when it may run one of the game's bots or the new one. */
     memset(places, 0, sizeof(places));
     places[0].open = false;   /* the server runs no bot */
     places[0].bots = serverBotHostServerBots(sim);

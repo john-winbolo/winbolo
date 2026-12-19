@@ -1164,10 +1164,10 @@ void printArgs() {
   fprintf(stderr, "-noplayerbothosts - do not let each player's client run this server's bots\n");
   fprintf(stderr, "                (on by default: a joining player's client offers the bots its\n");
   fprintf(stderr, "                computer can run, and gives them back when the player leaves).\n");
-  fprintf(stderr, "-nolocalbots  - never run a bot on this computer: no bot brain in the server's\n");
-  fprintf(stderr, "                process and no Bot Host child. Bots run only on Bot Hosts on\n");
-  fprintf(stderr, "                other computers (-botpool, -bothosts, players' Bot Hosts); a\n");
-  fprintf(stderr, "                Bot Host on this computer gets no bots. It is -botcapacity 0,\n");
+  fprintf(stderr, "-nolocalbots  - this server never runs bots itself: no bot brain in its process\n");
+  fprintf(stderr, "                and no Bot Host child process. Bots run on players' computers\n");
+  fprintf(stderr, "                or in WinBoloBotHost programs (-bothosts, -bothostkey,\n");
+  fprintf(stderr, "                -botpool), which can be on this computer. It is -botcapacity 0,\n");
   fprintf(stderr, "                and -botcapacity or -maxbots above 0 with it is an error. A\n");
   fprintf(stderr, "                lobby Add Bot when no Bot Host has room is refused. A bot with\n");
   fprintf(stderr, "                no Bot Host waits with no brain, its tank braking: with no\n");
@@ -2274,7 +2274,7 @@ int main(int argc, char **argv) {
   char debugFileName[2048];
   int maxPlayers;
   int botCapacityOverride = -1; /* -botcapacity N, or -1 for none */
-  /* -nolocalbots: no bot runs on this computer. */
+  /* -nolocalbots: the server never runs bots itself. */
   bool noLocalBots = argExist(argc, argv, "nolocalbots") == TRUE;
   int maxSpectators = 16;
   int specDelay = 90;
@@ -2435,7 +2435,7 @@ int main(int argc, char **argv) {
   }
   }
 
-  /* -nolocalbots: no bot brain runs on this computer. It is -botcapacity 0
+  /* -nolocalbots: the server never runs bots itself. It is -botcapacity 0
    * (no CPU speed test, the lobby's Server max bots locked at 0), and a
    * -botcapacity or -maxbots above 0 is refused. The bot manager builds no
    * brain in this process, and the Bot Host placement gives the server no
@@ -2462,10 +2462,11 @@ int main(int argc, char **argv) {
     botManagerSetNoLocalWaitMs(waitMs);
     transportUdpServerSetNoLocalBots(true);
     WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
-                    "-nolocalbots: no bot runs on this computer; bots run "
-                    "only on Bot Hosts on other computers, and in a running "
-                    "game a bot that no Bot Host takes within %u s is "
-                    "dropped", (unsigned)(waitMs / 1000u));
+                    "-nolocalbots: this server never runs bots itself; they "
+                    "run on players' computers or in WinBoloBotHost programs, "
+                    "which can be on this computer. In a running game a bot "
+                    "that no Bot Host takes within %u s is dropped",
+                    (unsigned)(waitMs / 1000u));
   } else if (argExist(argc, argv, "nolocalbots-wait") == TRUE) {
     WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
                     "Note: -nolocalbots-wait does nothing without "
@@ -4576,8 +4577,8 @@ int main(int argc, char **argv) {
   }
 
   /* The server's bots in a sandboxed child Bot Host (ds_bot_child.h), on
-   * a thread of its own. Not with -nolocalbots: the child runs on this
-   * computer. */
+   * a thread of its own. Not with -nolocalbots: the server then never
+   * runs bots itself, in its process or in a child. */
   if (!noLocalBots) {
     DsBotChildConfig dcfg;
     int a;

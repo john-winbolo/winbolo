@@ -121,13 +121,13 @@ bool serverArgsApplySetting(ServerSim *sim, const char *arg,
  *  what -botcapacity (or -maxbots) set, 0 to 16, or below 0
  *  when neither set one. With -nolocalbots the server runs no
  *  bot itself, so its slots are 0: true, with *out 0, for a
- *  capacity of 0 or none. A capacity above 0 asks for bots on
- *  this computer: false, and the dedicated server prints
+ *  capacity of 0 or none. A capacity above 0 asks the server
+ *  to run bots itself: false, and the dedicated server prints
  *  SERVER_NO_LOCAL_BOTS_CONFLICT_TEXT and exits with 1.
  *********************************************************/
 #define SERVER_NO_LOCAL_BOTS_CONFLICT_TEXT \
-    "Error: -nolocalbots runs no bot on this computer, so -botcapacity " \
-    "(or -maxbots) can only be 0 with it"
+    "Error: with -nolocalbots the server never runs bots itself, so " \
+    "-botcapacity (or -maxbots) can only be 0"
 bool serverArgsNoLocalBotsCapacity(int capacity, int *out);
 
 /*********************************************************
