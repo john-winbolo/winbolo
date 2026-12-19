@@ -3693,7 +3693,10 @@ target_link_libraries(WinBoloBotHost PRIVATE
     SDL3::SDL3 minizip lua_static CURL::libcurl cjson utf8proc cpu_speed_test)
 
 target_sources(WinBoloBotHost PRIVATE src/common/sentry_integration.c)
-if(HAVE_SENTRY)
+# No crash reporting in the Windows Bot Host: with Sentry linked in,
+# Bitdefender quarantines WinBoloBotHost.exe as Gen:Variant.Tedy (a
+# heuristic match), and the builds without it are left alone.
+if(HAVE_SENTRY AND NOT WIN32)
     target_compile_definitions(WinBoloBotHost PRIVATE HAVE_SENTRY=1)
     if(SENTRY_DSN)
         target_compile_definitions(WinBoloBotHost PRIVATE SENTRY_DSN="${SENTRY_DSN}")
