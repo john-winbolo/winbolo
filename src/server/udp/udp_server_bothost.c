@@ -233,8 +233,9 @@ static struct {
     uint32_t    lastProbeTick;
     bool        probed;
     /* A place whose slots went down below its bots (a lower Max bots, or
-     * a lower number for the server): its extra bots move at once, with no wait
-     * between the moves, until it is at or under its slots. lastSlots is
+     * a lower number for the server): its extra bots move at once, with
+     * no wait between the moves, until it is at or under its slots.
+     * lastSlots is
      * the slots of the step before, -1 before the first. */
     int         lastSlots[1 + MAX_BOT_HOSTS];
     bool        cut[1 + MAX_BOT_HOSTS];

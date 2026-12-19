@@ -510,8 +510,7 @@
 #define STR_CLIENT_BOTHOST_NEWS_FMT         3601
 /* The Server max bots line of the lobby's Bot Hosts group: its label, the
  * mouse-over when -botcapacity sets it, the value with no cap, the value
- * while the CPU test runs, and the mouse-over with the recommendation
- * ({number}) */
+ * while the CPU test runs, and the mouse-over when the CPU test sets it */
 #define STR_DLGLOBBY_SERVER_BOT_SLOTS 3899
 #define STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED 3901
 #define STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE 3902

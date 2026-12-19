@@ -621,9 +621,9 @@ One line on stderr gives the result:
 
 The number is the server's slots in the bot placement and its part of the
 game bot limit. The lobby's Bot Hosts group shows it on the server's line,
-"Server max bots: N", as text with a mouse-over: the CPU test's number, or
-"Set by -botcapacity on the server". Only the server sets it: no player can
-change it.
+"Server max bots: N", as text with a mouse-over: "Set by the server's CPU
+test", or "Set by -botcapacity on the server". Only the server sets it: no
+player can change it.
 
 `tests/ds_bot_capacity_test.py` tests these steps; see
 [tests/README.md](../tests/README.md).

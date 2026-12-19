@@ -1637,7 +1637,7 @@ static const LangEntry langTable[] = {
     {3901, "Set by -botcapacity on the server"},
     {3902, "No limit"},
     {3903, "CPU test running"},
-    {3904, "How many bots the server runs in its own process. Its CPU test recommends {number}."},
+    {3904, "How many bots the server runs in its own process. Set by the server's CPU test."},
     {3905, "{string1}: same computer as the server"},
     {3906, "{string1}: same computer as {string2}"},
     {3931, "Bots move between hosts by lag and free CPU."},

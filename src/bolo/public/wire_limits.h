@@ -205,7 +205,9 @@ typedef enum {
                                  * default, means players cannot pause. A
                                  * byte above the top is refused. No lock
                                  * bit. */
-    /* 20 is no setting: a server drops it as unknown. */
+    /* 20 is not used: older clients send it as Server max bots (1 byte,
+     * 0..16), and a server drops it as unknown. Do not give 20 to a new
+     * setting. */
     LST_BOT_HOST_SLOTS    = 21  /* 2 bytes: [row][value]: the slot
                                  * override of Bot Host row `row`, 0 up
                                  * to the slots the host reports, or 0xFF

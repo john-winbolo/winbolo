@@ -2632,7 +2632,9 @@ void          serverSimLockServerBotSlots(ServerSim *sim, int slots);
 /* The slot floor of the server's own process (botHostPlaceSlotFloor):
  * the UDP server sets it each tick from the bots it runs (bots) and the
  * room the Bot Hosts have: the bots that only the server can run now. A
- * change publishes CTRL_SERVER_BOT_SLOTS only. 0 until set: no floor. */
+ * change publishes CTRL_SERVER_BOT_SLOTS only. 0 until set: no floor.
+ * The server refuses nothing by it: it is sent for older clients, whose
+ * Server max bots box reads it. */
 void          serverSimSetServerBotSlotsFloor(ServerSim *sim, int floor,
                                               int bots);
 int           serverSimGetServerBotSlotsFloor(const ServerSim *sim);
