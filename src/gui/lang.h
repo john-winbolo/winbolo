@@ -4674,11 +4674,12 @@
 /* The game's 3D view: the notes that it needs a restart ({string1} none),
  * the Log Viewer's line for a picture it could not save ({string1} the
  * file's path, which may be long), the menus' items for the 3D view (Save
- * Picture is the Log Viewer's alone, Top-Down the game's), and the camera
- * hints in a corner of the view. In the hints {string1}, {string2} and
- * {string3} are the names of bound keys (the 3D view key, the two tilt keys, the zoom key, the
- * follow key or the straight down key) and "(no key)" stands for a key that
- * is not bound. The short hints are used where the long ones do not fit. */
+ * Picture is the Log Viewer's alone, Top-Down the game's), and the note on
+ * the view's keys at the top of the view the first time it comes up. In the
+ * note {string1}, {string2} and {string3} are the names of bound keys (the
+ * 3D view key, the zoom key, the top-down key, the two tilt keys or the
+ * follow key) and "(no key)" stands for a key that is not bound. The short
+ * lines are used where the long ones do not fit. */
 #define STR_VIEW3D_TURN_ON_RESTART               4628
 #define STR_VIEW3D_NEXT_LAUNCH                   4629
 #define STR_VIEW3D_PICTURE_NOT_SAVED             4631
@@ -4687,21 +4688,17 @@
 #define STR_MENU_VIEW3D_TOP_DOWN                 4831
 #define STR_VIEW3D_HINT_NO_KEY                   4634
 #define STR_VIEW3D_HINT_SHORT_LEAVE              4635
-#define STR_VIEW3D_HINT_SHORT_TILT_WHEEL         4636
-#define STR_VIEW3D_HINT_SHORT_TILT_KEY           4637
-#define STR_VIEW3D_HINT_SHORT_MOVE_ARROWS        4638
-#define STR_VIEW3D_HINT_SHORT_MOVE_SCROLL        4639
-#define STR_VIEW3D_HINT_SHORT_LOOK               4640
-#define STR_VIEW3D_HINT_SHORT_BUILD              4641
 #define STR_VIEW3D_HINT_LEAVE                    4642
-#define STR_VIEW3D_HINT_TILT_WHEEL               4643
-#define STR_VIEW3D_HINT_TILT_KEY                 4644
-#define STR_VIEW3D_HINT_MOVE_ARROWS              4645
-#define STR_VIEW3D_HINT_MOVE_SCROLL              4646
-#define STR_VIEW3D_HINT_LOOK                     4647
-#define STR_VIEW3D_HINT_BUILD                    4648
 #define STR_VIEW3D_HINT_SHORT_STRAIGHT           4829
 #define STR_VIEW3D_HINT_STRAIGHT                 4830
+#define STR_VIEW3D_HINT_MOUSE                    4841
+#define STR_VIEW3D_HINT_MOUSE_WHEEL              4842
+#define STR_VIEW3D_HINT_KEYS_ARROWS              4843
+#define STR_VIEW3D_HINT_KEYS_SCROLL              4844
+#define STR_VIEW3D_HINT_SHORT_MOUSE              4845
+#define STR_VIEW3D_HINT_SHORT_MOUSE_WHEEL        4846
+#define STR_VIEW3D_HINT_SHORT_KEYS_ARROWS        4847
+#define STR_VIEW3D_HINT_SHORT_KEYS_SCROLL        4848
 
 /* The 3D view's keys and controls */
 /* Key Setup's rows for the 3D view's keys and the controller's rows for

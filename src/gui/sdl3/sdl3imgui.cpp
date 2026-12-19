@@ -4042,12 +4042,39 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
     }
 }
 
-/* A note on the 3D view's keys, over the top of the scene for a quarter of a
- * minute the first time the view comes up in a game, and never again: the
- * prefs remember it was shown. Where the scene clear of the panels is too
- * narrow or too short for the full sentences without their covering much of
- * it, the note is in short lines and stays for less time. */
-#define VIEW3D_HINT_MS 15000
+/* A key's name for the keys note: SDL's name, except that a Ctrl, Shift, Alt
+ * or GUI key on either side is named without its side ("Ctrl" for "Left
+ * Ctrl"), since the zoom key answers to either side (view3dWheelZooms). An
+ * unbound or nameless key is "(no key)". */
+static const char *view3dHintKeyName(int scancode) {
+    const char *name = scancode > 0 && scancode < SDL_SCANCODE_COUNT
+                           ? SDL_GetScancodeName((SDL_Scancode)scancode) : "";
+    if (name == nullptr || name[0] == '\0') return langGetText(STR_VIEW3D_HINT_NO_KEY);
+    switch (scancode) {
+    case SDL_SCANCODE_LCTRL:  case SDL_SCANCODE_RCTRL:
+    case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT:
+    case SDL_SCANCODE_LALT:   case SDL_SCANCODE_RALT:
+    case SDL_SCANCODE_LGUI:   case SDL_SCANCODE_RGUI:
+        if (SDL_strncmp(name, "Left ", 5) == 0) return name + 5;
+        if (SDL_strncmp(name, "Right ", 6) == 0) return name + 6;
+        break;
+    default: break;
+    }
+    return name;
+}
+
+/* A note on the 3D view's keys, over the top of the scene for twenty seconds
+ * the first time the view comes up in a game, and never again: the prefs
+ * remember it was shown. It says, in this order, which key goes back to the
+ * classic view (larger, as its headline), that the camera is turned with a
+ * right drag and zoomed with the zoom key and the wheel (or the wheel alone
+ * with no zoom key bound), which key switches to top-down and back, and which
+ * keys tilt the camera, move it off the tank and bring it back. The items
+ * after the headline wrap to the width of the note. Where the scene clear of
+ * the panels is too narrow or too short for those without their covering
+ * much of it, the note is in short lines and stays for seven seconds. It
+ * fades out over its last second. */
+#define VIEW3D_HINT_MS 20000
 #define VIEW3D_HINT_SHORT_MS 7000
 #define VIEW3D_HINT_SHORT_BELOW_H 420.0f
 static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
@@ -4060,16 +4087,12 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
 
     keyItems keys;
     windowGetKeys(&keys);
-    enum { HINT_LINES = 6, HINT_KEYS = 6 };
-    const char *names[HINT_KEYS];
-    const int codes[HINT_KEYS] = { keys.kiView3d, keys.kiView3dSlideUp,
-                                   keys.kiView3dSlideDown, keys.kiOverviewFollow,
-                                   keys.kiOverviewZoom, keys.kiView3dStraightDown };
-    for (int i = 0; i < HINT_KEYS; i++) {
-        const char *name = codes[i] > 0 ? SDL_GetScancodeName((SDL_Scancode)codes[i]) : "";
-        names[i] = (name != nullptr && name[0] != '\0') ? name
-                                                        : langGetText(STR_VIEW3D_HINT_NO_KEY);
-    }
+    const char *view3dKey = view3dHintKeyName(keys.kiView3d);
+    const char *tiltUpKey = view3dHintKeyName(keys.kiView3dSlideUp);
+    const char *tiltDownKey = view3dHintKeyName(keys.kiView3dSlideDown);
+    const char *zoomKey = view3dHintKeyName(keys.kiOverviewZoom);
+    const char *backKey = view3dHintKeyName(keys.kiOverviewFollow);
+    const char *topDownKey = view3dHintKeyName(keys.kiView3dStraightDown);
     /* The scroll keys are the arrows unless the player has moved them. */
     bool arrows = keys.kiScrollUp == SDL_SCANCODE_UP &&
                   keys.kiScrollDown == SDL_SCANCODE_DOWN &&
@@ -4077,9 +4100,10 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
                   keys.kiScrollRight == SDL_SCANCODE_RIGHT;
     /* With the zoom key unbound the wheel zooms by itself. */
     bool wheelAlone = keys.kiOverviewZoom <= 0;
-    char lines[HINT_LINES][256];
-    /* A hint's line with the key names a, b and c as its {string1},
-       {string2} and {string3}. */
+    enum { HINT_ITEMS = 4 };
+    char items[HINT_ITEMS][512];
+    /* An item with the key names a, b and c as its {string1}, {string2} and
+       {string3}. */
     auto hint = [](char *out, size_t cap, langid id, const char *a,
                    const char *b, const char *c) {
         MessageArgs args;
@@ -4089,83 +4113,94 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
         SDL_utf8strlcpy(args.string3, c != nullptr ? c : "", sizeof(args.string3));
         SDL_utf8strlcpy(out, langGetTextFmt(id, &args), cap);
     };
+    /* Fills items with the full note, or the short one when brief. */
+    auto fill = [&](bool brief) {
+        hint(items[0], sizeof(items[0]),
+             brief ? STR_VIEW3D_HINT_SHORT_LEAVE : STR_VIEW3D_HINT_LEAVE,
+             view3dKey, nullptr, nullptr);
+        langid mouse = wheelAlone
+                           ? (brief ? STR_VIEW3D_HINT_SHORT_MOUSE_WHEEL
+                                    : STR_VIEW3D_HINT_MOUSE_WHEEL)
+                           : (brief ? STR_VIEW3D_HINT_SHORT_MOUSE
+                                    : STR_VIEW3D_HINT_MOUSE);
+        hint(items[1], sizeof(items[1]), mouse, zoomKey, nullptr, nullptr);
+        hint(items[2], sizeof(items[2]),
+             brief ? STR_VIEW3D_HINT_SHORT_STRAIGHT : STR_VIEW3D_HINT_STRAIGHT,
+             topDownKey, nullptr, nullptr);
+        langid keyLine = arrows ? (brief ? STR_VIEW3D_HINT_SHORT_KEYS_ARROWS
+                                         : STR_VIEW3D_HINT_KEYS_ARROWS)
+                                : (brief ? STR_VIEW3D_HINT_SHORT_KEYS_SCROLL
+                                         : STR_VIEW3D_HINT_KEYS_SCROLL);
+        hint(items[3], sizeof(items[3]), keyLine, tiltUpKey, tiltDownKey, backKey);
+    };
+
+    ImFont *font = ImGui::GetFont();
+    float fontSize = ImGui::GetFontSize();
+    float headSize = SDL_floorf(fontSize * 1.3f);
+    float headGap = SDL_floorf(fontSize * 0.5f);
+    float itemGap = SDL_floorf(fontSize * 0.25f);
     float clearW = clear[2] - clear[0];
-    float widest = 0.0f;
-    for (int pass = 0; pass < 2; pass++) {
-        bool brief = pass == 1;
-        if (brief && !shortNote) break;
-        if (brief) {
-            hint(lines[0], sizeof(lines[0]), STR_VIEW3D_HINT_SHORT_LEAVE,
-                 names[0], nullptr, nullptr);
-            if (wheelAlone) {
-                hint(lines[1], sizeof(lines[1]), STR_VIEW3D_HINT_SHORT_TILT_WHEEL,
-                     names[1], names[2], nullptr);
-            } else {
-                hint(lines[1], sizeof(lines[1]), STR_VIEW3D_HINT_SHORT_TILT_KEY,
-                     names[1], names[2], names[4]);
-            }
-            hint(lines[2], sizeof(lines[2]), STR_VIEW3D_HINT_SHORT_STRAIGHT,
-                 names[5], nullptr, nullptr);
-            hint(lines[3], sizeof(lines[3]),
-                 arrows ? STR_VIEW3D_HINT_SHORT_MOVE_ARROWS
-                        : STR_VIEW3D_HINT_SHORT_MOVE_SCROLL,
-                 names[3], nullptr, nullptr);
-            SDL_utf8strlcpy(lines[4], langGetText(STR_VIEW3D_HINT_SHORT_LOOK),
-                        sizeof(lines[4]));
-            SDL_utf8strlcpy(lines[5], langGetText(STR_VIEW3D_HINT_SHORT_BUILD),
-                        sizeof(lines[5]));
-        } else {
-            hint(lines[0], sizeof(lines[0]), STR_VIEW3D_HINT_LEAVE, names[0],
-                 nullptr, nullptr);
-            if (wheelAlone) {
-                hint(lines[1], sizeof(lines[1]), STR_VIEW3D_HINT_TILT_WHEEL,
-                     names[1], names[2], nullptr);
-            } else {
-                hint(lines[1], sizeof(lines[1]), STR_VIEW3D_HINT_TILT_KEY,
-                     names[1], names[2], names[4]);
-            }
-            hint(lines[2], sizeof(lines[2]), STR_VIEW3D_HINT_STRAIGHT,
-                 names[5], nullptr, nullptr);
-            hint(lines[3], sizeof(lines[3]),
-                 arrows ? STR_VIEW3D_HINT_MOVE_ARROWS : STR_VIEW3D_HINT_MOVE_SCROLL,
-                 names[3], nullptr, nullptr);
-            SDL_utf8strlcpy(lines[4], langGetText(STR_VIEW3D_HINT_LOOK),
-                        sizeof(lines[4]));
-            SDL_utf8strlcpy(lines[5], langGetText(STR_VIEW3D_HINT_BUILD),
-                        sizeof(lines[5]));
+    /* The width the items wrap to: three quarters of the clear scene less the
+       box's margins, and no wider than a comfortable line. */
+    float wrapW = SDL_min(clearW * 0.75f - 24.0f, fontSize * 38.0f);
+    ImVec2 sizes[HINT_ITEMS];
+    float boxW = 0.0f, totalH = 0.0f;
+    /* Measures items at the wrap width (0 for none) into sizes, boxW and
+       totalH. */
+    auto measure = [&](float wrap) {
+        boxW = 0.0f;
+        totalH = 0.0f;
+        for (int i = 0; i < HINT_ITEMS; i++) {
+            float size = i == 0 ? headSize : fontSize;
+            sizes[i] = font->CalcTextSizeA(size, FLT_MAX, wrap, items[i]);
+            boxW = SDL_max(boxW, sizes[i].x);
+            totalH += sizes[i].y;
+            if (i == 0) totalH += headGap;
+            else if (i + 1 < HINT_ITEMS) totalH += itemGap;
         }
-        widest = 0.0f;
-        for (int i = 0; i < HINT_LINES; i++) {
-            widest = SDL_max(widest, ImGui::CalcTextSize(lines[i]).x);
-        }
-        /* Which note it is is settled once, when it first comes up, so it
-           does not change under the reader as the window is resized. */
-        if (until == 0 && !brief) {
-            shortNote = widest + 24.0f > clearW * 0.75f ||
-                        rh < VIEW3D_HINT_SHORT_BELOW_H;
+    };
+
+    /* Which note it is is settled once, when it first comes up, so it does
+       not change under the reader as the window is resized. */
+    if (until == 0) {
+        shortNote = wrapW < fontSize * 20.0f || rh < VIEW3D_HINT_SHORT_BELOW_H;
+        if (!shortNote) {
+            fill(false);
+            measure(wrapW);
+            shortNote = totalH > rh * 0.55f;
         }
     }
+    fill(shortNote);
+    float wrap = shortNote ? 0.0f : SDL_max(wrapW, 1.0f);
+    measure(wrap);
+
     if (until == 0) {
         gameFrontView3dHintShown = true;
         gameFrontSaveCurrentPrefs();
         until = now + (shortNote ? VIEW3D_HINT_SHORT_MS : VIEW3D_HINT_MS);
     }
 
-    float lineH = ImGui::GetTextLineHeightWithSpacing();
     /* Fades out over its last second. */
     float left = (float)(until - now) / 1000.0f;
     int alpha = (int)(255.0f * SDL_min(left, 1.0f));
     float cx = SDL_floorf(rx + (clear[0] + clear[2]) * 0.5f);
-    if (widest + 24.0f > rw) return;
+    if (boxW + 24.0f > rw) return;
     float top = ry + 14.0f;
-    dl->AddRectFilled(ImVec2(cx - widest * 0.5f - 12.0f, top - 6.0f),
-                      ImVec2(cx + widest * 0.5f + 12.0f,
-                             top + lineH * (float)HINT_LINES + 4.0f),
+    float boxLeft = SDL_floorf(cx - boxW * 0.5f);
+    dl->AddRectFilled(ImVec2(boxLeft - 12.0f, top - 6.0f),
+                      ImVec2(boxLeft + boxW + 12.0f, top + totalH + 6.0f),
                       IM_COL32(12, 16, 22, (alpha * 190) / 255), 5.0f);
-    for (int i = 0; i < HINT_LINES; i++) {
-        ImVec2 size = ImGui::CalcTextSize(lines[i]);
-        dl->AddText(ImVec2(SDL_floorf(cx - size.x * 0.5f), top + lineH * (float)i),
-                    IM_COL32(255, 255, 255, alpha), lines[i]);
+    /* The headline larger, white and centred; the rest left-aligned in the
+       box in a slightly dimmer white. */
+    float y = top;
+    for (int i = 0; i < HINT_ITEMS; i++) {
+        bool head = i == 0;
+        float x = head ? SDL_floorf(cx - sizes[i].x * 0.5f) : boxLeft;
+        ImU32 col = head ? IM_COL32(255, 255, 255, alpha)
+                         : IM_COL32(220, 220, 220, alpha);
+        dl->AddText(font, head ? headSize : fontSize, ImVec2(x, y), col,
+                    items[i], nullptr, wrap);
+        y += sizes[i].y + (head ? headGap : itemGap);
     }
 }
 
