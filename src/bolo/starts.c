@@ -1854,8 +1854,9 @@ void startsAssignBatch(GameSim *sim, starts *value,
       /* The first member of a team with a side, when the sim asks for
        * random starts: any start on the side alone, in the team's own
        * region and with no hostile pill or base near it, drawn at random
-       * instead of the one nearest the anchor. The same set the lobby's
-       * picker draws from (startsPickIncremental). With none of those the
+       * instead of the one nearest the anchor. The lobby's picker
+       * (startsPickIncremental) draws from the same starts, without the
+       * pillbox and base test. With none of those the
        * ranking below decides, as it does without random starts. */
       int randomPick = -1;
       if (!spread && sim != NULL && sim->randomSideStarts &&
@@ -2155,8 +2156,11 @@ void startsAssignBatch(GameSim *sim, starts *value,
 *  accepts, returns the free valid start with the smallest
 *  distance to the nearest of them (cluster); otherwise
 *  returns the free valid start maximising the min distance
-*  to every taken start (farthest-first). Returns MAX_STARTS
-*  when no free valid start the rules allow exists.
+*  to every taken start (farthest-first), except that with
+*  randomSideStarts the first of a team with a side draws
+*  at random from the starts on its side alone. Returns
+*  MAX_STARTS when no free valid start the rules allow
+*  exists.
 *
 *ARGUMENTS:
 *  sim             - Pointer to the game simulation

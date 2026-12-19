@@ -3625,7 +3625,6 @@ int main(int argc, char **argv) {
         (argExist(argc, argv, "noscriptsharing") == TRUE);
     instCfg.skipLobby           = skipLobby;
     instCfg.emptyResetEnabled   = emptyResetEnabled;
-    instCfg.randomStartSides    = true;
     instCfg.hasPassword         = (pass[0] != '\0');
     instCfg.botBrainPath        = (brainPath[0] != '\0') ? brainPath : NULL;
     instCfg.botAiType           = (BYTE)ai;

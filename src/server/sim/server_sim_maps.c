@@ -2372,9 +2372,10 @@ static void serverSimApplyMapChange(ServerSim *sim, bool mapIsNewer) {
        where the round starts drop theirs. */
     serverSimScenarioResetFill(sim);
 
-    /* Teams 1 and 2 still on the default pair the lobby opened with follow
-     * the new map's shape: north/south for a tall or square map, east/west
-     * for a wide one. A side the host chose is kept. Before the reconcile
+    /* Teams 1 and 2 still on the default pair the lobby opened with are
+     * given the pair for the new map's shape when it calls for a different
+     * one (serverSimRefreshDefaultTeamSides). A side the host chose is
+     * kept. Before the reconcile
      * below, so each reservation is checked against the sides it will
      * start on. */
     serverSimRefreshDefaultTeamSides(sim);

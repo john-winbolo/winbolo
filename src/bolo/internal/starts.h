@@ -435,8 +435,11 @@ bool startsAnchorOwns(starts *value, const StartsTeamAnchors *anchors,
 *  accepts, returns the free valid start with the smallest
 *  distance to the nearest of them (cluster); otherwise
 *  returns the free valid start maximising the min distance
-*  to every taken start (farthest-first). Returns MAX_STARTS
-*  when no free valid start the rules allow exists.
+*  to every taken start (farthest-first), except that with
+*  randomSideStarts the first of a team with a side draws
+*  at random from the starts on its side alone. Returns
+*  MAX_STARTS when no free valid start the rules allow
+*  exists.
 *********************************************************/
 BYTE startsPickIncremental(struct GameSim *sim, starts *value,
                            const bool *taken,
