@@ -181,8 +181,6 @@ static void dsLost(const char *why, uint32_t *startsOut, bool *lobbyOut) {
                     "[bothost] the server's Bot Host child is lost for this "
                     "game (%s): the bots it held leave the game, and it "
                     "starts again at the next game", why);
-    WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] the server's Bot Host child is "
-                "lost for this game (%s)", why);
     threadsWaitForMutex();
     transportUdpServerDsChildLost(dsSim, why);
     *startsOut = botManagerGameStarts(dsSim);

@@ -360,10 +360,10 @@ void wb_log_console(int category, SDL_LogPriority priority,
 
     if (!fmt) return;
 
-    /* The C library's vsnprintf, not SDL_vsnprintf: the lines moved here
-       were fprintf calls, and SDL formats %f, %g and %e differently (it
-       truncates %.0f, has no %e, and its %g has no exponent). With the
-       same formatter the stderr text stays what fprintf printed. */
+    /* The C library's vsnprintf, not SDL_vsnprintf: callers write their
+       formats for fprintf, and SDL formats %f, %g and %e differently (it
+       truncates %.0f, has no %e, and its %g has no exponent). The C
+       library's formatter prints what fprintf would. */
     va_start(ap, fmt);
     int n = vsnprintf(stackBuf, sizeof stackBuf, fmt, ap);
     va_end(ap);

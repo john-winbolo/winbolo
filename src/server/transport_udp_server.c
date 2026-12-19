@@ -262,7 +262,6 @@ bool transportUdpServerCreate(unsigned short port,
 
     if (bind(udpServer.sock, (const struct sockaddr *)&bindAddr.ss,
              bindAddr.len) == SOCKET_ERROR) {
-        WB_LOG_ERROR(WB_LOG_CAT_NET, "bind() failed on port %u", port);
         WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
                          "[UDP SERVER] bind() failed on port %u", port);
         closesocket(udpServer.sock);

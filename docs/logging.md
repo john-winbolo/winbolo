@@ -313,7 +313,7 @@ These call `wb_log_console(category, priority, fmt, ...)`, which:
 - always writes the message and one newline to stderr, exactly the text
   given with no prefix, even when `wb_log_init` was never called. The
   text is formatted by the C library's `vsnprintf`, so it is what
-  `fprintf(stderr, ...)` printed with the same format;
+  `fprintf(stderr, ...)` prints with the same format;
 - also writes the line to the log file, in the usual file format, when
   a file is open and `WINBOLO_LOG` lets that category and priority
   through;
@@ -344,8 +344,7 @@ console when `WINBOLO_LOG` is set. WinBoloBotHost's `--quiet` calls it.
   lockstep line.
 
 These lines are written to `winbolods.log` or `winbolo.log` when
-`WINBOLO_LOG` lets their category and priority through. Each line keeps
-the text it had as a plain `fprintf`.
+`WINBOLO_LOG` lets their category and priority through.
 
 ### Which call to use
 
@@ -353,8 +352,8 @@ the text it had as a plain `fprintf`.
   warning or error the person running the program should see on the
   console every time, and that should also be in the log file. Pick
   INFO for a normal event, WARN for a problem the program goes on
-  after, and ERROR for a failure. A later quiet switch hides INFO and
-  WARN, so a line that must always show is ERROR. The message has no
+  after, and ERROR for a failure. `wb_log_set_console(false)` hides
+  INFO and WARN, so a line that must always show is ERROR. The message has no
   trailing `"\n"`; build a line in a buffer first rather than printing
   it in pieces.
 - `WB_LOG_*`: diagnostics that only matter when someone has turned

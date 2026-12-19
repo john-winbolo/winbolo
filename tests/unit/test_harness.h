@@ -3153,8 +3153,8 @@ int run_wb_log_console_off(void);
 int run_wb_log_console_long(void);
 int run_wb_log_console_off_sdl(void);
 int run_wb_log_shutdown_silent(void);
-/* The stderr text is the C library's formatting, the same as fprintf gave
- * the lines that moved onto wb_log_console (%g, %e, %.0f). */
+/* The stderr text is the C library's formatting, as fprintf prints it
+ * (%g, %e, %.0f). */
 int run_wb_log_console_libc_format(void);
 
 /* Backlog catch-up (test_input_catchup.c): a standing input queue above the

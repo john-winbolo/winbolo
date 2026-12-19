@@ -3448,8 +3448,8 @@ int main(int argc, char **argv) {
       if (argNum != ARG_NOT_FOUND) {
         int tier = atoi((char *)argv[argNum]);
         if (tier < 1 || tier > 10) {
-          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
-                          "-brain-tier must be 1..10 (got %d)", tier);
+          WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                           "-brain-tier must be 1..10 (got %d)", tier);
           return 0;
         }
         botManagerSetBrainTierOverride(tier);
