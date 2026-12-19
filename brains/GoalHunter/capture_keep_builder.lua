@@ -183,6 +183,10 @@ function M.pool_reject(state, info, now, row, world)
     info.trees or 0, tree_floor())
 end
 
+-- The sea plan substates whose builder job is the plan (builder.set_mode): free_trip_block
+-- lets them out under C.CAPTURE_FREE_SEA_JOBS.
+M.SEA_JOBS = { seek_trees = true, lay_mine = true, build_boat = true }
+
 -- C.CAPTURE_FREE_NO_BUILDER_TRIPS (2026-12-16, wsim capture REFIT, hvm16
 -- g02 bot0 t=7751): while the goal is a free capture (goal capture_pill and
 -- the free check passed for its square: state.capture_route[my*256+mx].free_t
@@ -200,6 +204,11 @@ function M.free_trip_block(state, info)
   end
   local g = state and state.goal
   if not (g and g.kind == "capture_pill" and g.mx and g.my) then return nil end
+  -- C.CAPTURE_FREE_SEA_JOBS: the sea plan's own jobs (gather, mine, boat)
+  -- are the capture itself, not a side trip.
+  if C.CAPTURE_FREE_SEA_JOBS and g.sea and M.SEA_JOBS[g.substate or ""] then
+    return nil
+  end
   local cr = state.capture_route
   local fe = cr and cr[g.my * 256 + g.mx]
   if not (fe and fe.free_t) then return nil end

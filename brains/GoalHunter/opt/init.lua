@@ -4964,6 +4964,17 @@ function Brain.think(info)
   -- before deciding to escape, or we get an infinite escape loop.
   -- C.TRIP_RACE_PROJECT_NAV: the builder trip record and its live recheck
   -- (builder_keepout.trip_update), before the goal pick.
+  -- TEST_CLEAR_PATH / TEST_TRIP_MEET (test only, test_staging.lua): a
+  -- scenario's one-shot state requests, before the trip record's update.
+  if C.TEST_CLEAR_PATH ~= "" or C.TEST_TRIP_MEET ~= "" then
+    require("test_staging").update(state, info, now)
+  end
+  -- C.LGM_RESCUE_REAL_SQUARE: the builder is not out walking (home or
+  -- dead), so the rescue fail count and hold end.
+  if C.LGM_RESCUE_REAL_SQUARE and info.man_status ~= C.LGM_MOVING
+     and (state._rescue_pf_blocks or state._rescue_hold_until) then
+    require("lgm_bless").note_rescue_ok(state, true)
+  end
   if C.TRIP_RACE_PROJECT_NAV then
     require("builder_keepout").trip_update(state, info, now)
   end
@@ -7162,6 +7173,8 @@ function Brain.think(info)
           -- Block this destination so goal selection picks something else
           local bk = U.mkey(state.goal.mx, state.goal.my)
           U.set_blocked(state, bk, now + 600, "refuel_dest_block")
+          -- C.LGM_RESCUE_REAL_SQUARE: count rescue path failures in a row.
+          require("lgm_bless").note_rescue_pf_block(state, state.goal, now)
           attack.clear_attack_goal(state, "pathfind failed (dest blocked)")
           state.pf_fail_count = 0
         else

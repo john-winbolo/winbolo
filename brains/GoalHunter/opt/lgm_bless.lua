@@ -218,4 +218,142 @@ function M.update_stranded(state, info, lgm_mx, lgm_my, tmx, tmy, lgm_dist, now,
   end
 end
 
+-- =========================================================================
+-- C.LGM_RESCUE_REAL_SQUARE (2026-12-19, hvm21 g45 bcb p1, 36 min).
+--
+-- The engine sends the builder's place as lgmGetMX/PX(x - 1) and
+-- lgmGetMY/PY(y - 2), each rounded down to a 16-WU game pixel (lgm.c). So
+-- from the reported (man_x, man_y) his true place is
+--   x in [man_x + 1, man_x + 16],  y in [man_y + 2, man_y + 17].
+-- Right at the left or top edge of a square that reads one square left or
+-- up. In g45 he stood at true y 32768 on grass (114,128), under the
+-- building (114,127), and read (114,127).
+-- =========================================================================
+
+local function man_walk(world, x, y)
+  local W = require("world")
+  if world and world.pill_at and W.pill_at(world, x, y) then return false end
+  return (C.MAN_SPEED[U.ttype(x, y)] or 0) > 0
+end
+
+-- The builder's real square and world place: mx, my, wx, wy, moved.
+-- The reported square stays when he can stand on it, when a pill stands on
+-- it (the on-pill rules in goals.lgm_walled_kind own that case) or when it
+-- is his blessed job square. Else the square his true place can be in that
+-- he can stand on: one down, one right, or both, in that order. The world
+-- place is the reported one, moved just enough to be inside that square.
+-- Knob off: the reported place, moved = false.
+function M.real_place(state, info, world)
+  local x, y = info.man_x or 0, info.man_y or 0
+  local mx, my = bit.rshift(x, 8), bit.rshift(y, 8)
+  if not C.LGM_RESCUE_REAL_SQUARE or (mx == 0 and my == 0) then return mx, my, x, y, false end
+  local W = require("world")
+  if man_walk(world, mx, my) or (world and world.pill_at and W.pill_at(world, mx, my)) then
+    return mx, my, x, y, false
+  end
+  local bx = M.square(state, mx, my)
+  if bx ~= 0 then return mx, my, x, y, false end
+  local mx2 = bit.rshift(x + 16, 8)
+  local my2 = bit.rshift(y + 17, 8)
+  local cands = {}
+  if my2 ~= my then cands[#cands + 1] = { mx, my2 } end
+  if mx2 ~= mx then cands[#cands + 1] = { mx2, my } end
+  if mx2 ~= mx and my2 ~= my then cands[#cands + 1] = { mx2, my2 } end
+  for _, c in ipairs(cands) do
+    if man_walk(world, c[1], c[2]) then
+      return c[1], c[2], math.max(x + 1, c[1] * 256), math.max(y + 2, c[2] * 256), true
+    end
+  end
+  return mx, my, x, y, false
+end
+
+-- The rescue drive target: smx, smy (the square the tank drives to), nwx,
+-- nwy (the world point steering closes on), rmx, rmy (his real square).
+-- His real square when a tank can drive on it. Else the nearest square
+-- next to him (8 around) that a tank can drive on, that the tank's path
+-- slate reaches and from which his straight walk reaches the tank
+-- (steering.rescue_line_clear); its centre is the world point. None: his
+-- real square, as before. Same result for the whole think (cached).
+-- Knob off: his reported square and place.
+function M.rescue_target(state, info, world)
+  local now = state.tick or 0
+  local c = state._rescue_tgt
+  if c and c.tick == now and c.mx0 == info.man_x and c.my0 == info.man_y then
+    return c.smx, c.smy, c.nwx, c.nwy, c.rmx, c.rmy
+  end
+  local rmx, rmy, rwx, rwy, moved = M.real_place(state, info, world)
+  local smx, smy, nwx, nwy = rmx, rmy, rwx, rwy
+  local stand = nil
+  if C.LGM_RESCUE_REAL_SQUARE and not (rmx == 0 and rmy == 0) then
+    local W = require("world")
+    local function drive(x, y)
+      if not U.in_map(x, y) then return false end
+      if world and world.pill_at and W.pill_at(world, x, y) then return false end
+      return (C.TERRAIN_COST_LAND[U.ttype(x, y)] or 9999) < 9999
+    end
+    if not drive(rmx, rmy) and not info.inboat then
+      local cpf = require("cpathfinder")
+      local steer = require("steering")
+      local best, bd = nil, math.huge
+      for dy = -1, 1 do
+        for dx = -1, 1 do
+          local x, y = rmx + dx, rmy + dy
+          if (dx ~= 0 or dy ~= 0) and drive(x, y) then
+            local cost = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, x, y, 0)
+            if cost and cost < 1e29 and steer.rescue_line_clear(world, rmx, rmy, x, y) then
+              local d = cost + ((dx ~= 0 and dy ~= 0) and 0.5 or 0)
+              if d < bd then best, bd = { x, y }, d end
+            end
+          end
+        end
+      end
+      if best then
+        smx, smy = best[1], best[2]
+        nwx, nwy = U.m2w(smx), U.m2w(smy)
+        stand = true
+      end
+    end
+  end
+  state._rescue_tgt = { tick = now, mx0 = info.man_x, my0 = info.man_y, smx = smx, smy = smy,
+                        nwx = nwx, nwy = nwy, rmx = rmx, rmy = rmy }
+  if (moved or stand) and BRAIN_DEBUG_MODE then
+    local k = string.format("%d,%d|%d,%d|%d,%d", bit.rshift(info.man_x, 8), bit.rshift(info.man_y, 8),
+                            rmx, rmy, smx, smy)
+    if state._rescue_tgt_log ~= k then
+      state._rescue_tgt_log = k
+    end
+  end
+  return smx, smy, nwx, nwy, rmx, rmy
+end
+
+-- The rescue fail hold: after LGM_RESCUE_FAIL_HOLD_N PF_FAIL_BLOCKs in a
+-- row on a rescue_lgm goal, no rescue_lgm for LGM_RESCUE_FAIL_HOLD_TICKS
+-- brain ticks, so the other goals (refuel and the rest) can run. A rescue
+-- path found (steering) or the builder back in (or dead) resets the count.
+function M.rescue_held(state, now)
+  if not C.LGM_RESCUE_REAL_SQUARE then return false end
+  local u = state._rescue_hold_until
+  return u ~= nil and now < u
+end
+
+-- init.lua, at a PF_FAIL_BLOCK.
+function M.note_rescue_pf_block(state, goal, now)
+  if not (C.LGM_RESCUE_REAL_SQUARE and goal and goal.kind == "rescue_lgm") then return end
+  local n = (state._rescue_pf_blocks or 0) + 1
+  if n >= (C.LGM_RESCUE_FAIL_HOLD_N or 2) then
+    local ht = C.LGM_RESCUE_FAIL_HOLD_TICKS or 250
+    state._rescue_hold_until = now + ht
+    state._rescue_pf_blocks = 0
+  else
+    state._rescue_pf_blocks = n
+  end
+end
+
+-- A rescue path was found (steering) or the builder is not out walking
+-- (init.lua): the fail count starts again. `home`: also end any hold.
+function M.note_rescue_ok(state, home)
+  state._rescue_pf_blocks = 0
+  if home then state._rescue_hold_until = nil end
+end
+
 return M

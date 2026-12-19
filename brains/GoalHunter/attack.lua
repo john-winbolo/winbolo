@@ -8408,9 +8408,33 @@ local function update_attack_substate_body(goal, state, world, info)
           _now - goal._pp_hold_since))
       end
     end
+    -- C.ATTACK_PP_HOLD_ASHORE: a tank with no boat never waits on a river
+    -- square. The man cannot step onto river to reach it, and in water
+    -- init.lua runs no goal selection, so no stranded or frozen check
+    -- would ever end the wait (hvm20 g50: 13.7 min). Drive to the nearest
+    -- dry square and wait there (steering.lua drives to _pp_hold_spot).
+    local _pp_ashore = false
+    if C.ATTACK_PP_HOLD_ASHORE and not info.inboat then
+      local tmx = bit.rshift(info.tankx, 8)
+      local tmy = bit.rshift(info.tanky, 8)
+      if U.ttype(tmx, tmy) == C.T_RIVER then
+        local sp = goal._pp_hold_spot
+        if not (sp and sp.ashore) then
+          local now = state.tick or 0
+          local dmx, dmy = require("pathfinder").find_dry_land(tmx, tmy, state, now)
+          if dmx then
+            goal._pp_hold_spot = { mx = dmx, my = dmy, ashore = true }
+            print2(string.format("PP_HOLD_ASHORE t=%d pill=(%d,%d) tank=(%d,%d) spot=(%d,%d) man=(%d,%d) man_status=%d",
+              now, pmx, pmy, tmx, tmy, dmx, dmy, bit.rshift(info.man_x or 0, 8),
+              bit.rshift(info.man_y or 0, 8), info.man_status or -1))
+          end
+        end
+        _pp_ashore = goal._pp_hold_spot ~= nil
+      end
+    end
     -- C.ATTACK_PP_HOLD_SAFE_SPOT: wait on the wait_for_lgm spot, not in
     -- place (steering.lua drives there). nil = brake where we are.
-    if C.ATTACK_PP_HOLD_SAFE_SPOT then
+    if C.ATTACK_PP_HOLD_SAFE_SPOT and not _pp_ashore then
       local tmx = bit.rshift(info.tankx, 8)
       local tmy = bit.rshift(info.tanky, 8)
       local wmx, wmy, why = require("goals").pick_wait_spot(state, info, tmx, tmy)

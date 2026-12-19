@@ -2779,8 +2779,9 @@ local function attack_pill_steer(state, world, info, goal)
   -- ── plan_position: brake while planning ───────────────────────────
   -- C.ATTACK_PP_HOLD_SAFE_SPOT: while attack.lua holds for the man out of
   -- the tank (PP_HOLD_LGM), drive to the wait spot it picked, then brake.
+  -- C.ATTACK_PP_HOLD_ASHORE: the same drive to a dry square off a river.
   if goal.substate == "plan_position" then
-    local sp = C.ATTACK_PP_HOLD_SAFE_SPOT and goal._pp_hold_spot
+    local sp = (C.ATTACK_PP_HOLD_SAFE_SPOT or C.ATTACK_PP_HOLD_ASHORE) and goal._pp_hold_spot
     if sp and not (bit.rshift(info.tankx, 8) == sp.mx and bit.rshift(info.tanky, 8) == sp.my) then
       local nx, ny = cpf_path_to(state, info, sp.mx, sp.my)
       if nx then
@@ -5808,6 +5809,17 @@ local function steer_core(state, world, info, goal)
       nav_my = bit.rshift(info.man_y, 8)
       nav_wx = info.man_x
       nav_wy = info.man_y
+      -- C.LGM_RESCUE_REAL_SQUARE: his real square, or the drivable square
+      -- next to him when the tank cannot drive onto it (lgm_bless).
+      local rinfo = info
+      if C.LGM_RESCUE_REAL_SQUARE and not state.lgm_walled then
+        local LB = require("lgm_bless")
+        local _, _, rwx, rwy, moved = LB.real_place(state, info, world)
+        nav_mx, nav_my, nav_wx, nav_wy = LB.rescue_target(state, info, world)
+        if moved then
+          rinfo = setmetatable({ man_x = rwx, man_y = rwy }, { __index = info })
+        end
+      end
       -- LGM_SEA_KILL "on_sea": he stands on deep sea, which the tank cannot
       -- drive onto. Drive to the land square goals.lgm_sea_stand picked
       -- instead; the shot below fires from there (or sooner, once in reach).
@@ -5819,7 +5831,7 @@ local function steer_core(state, world, info, goal)
       -- round it (M.rescue_round_step); the next-step code below uses it.
       state._rescue_round_nx, state._rescue_round_ny = nil, nil
       if C.LGM_RESCUE_ROUND_OWN_PILL and not state.lgm_walled then
-        state._rescue_round_nx, state._rescue_round_ny = M.rescue_round_step(info, world)
+        state._rescue_round_nx, state._rescue_round_ny = M.rescue_round_step(rinfo, world)
       end
     end
     -- C.DEFEND_STAY_SPOT: a defend_pill goal drives to (or stays on) the
@@ -5940,6 +5952,7 @@ local function steer_core(state, world, info, goal)
         pf.path_chain = cpf.dijkstra_trace_path(cpf.KIND_NORMAL, nav_mx, nav_my)
         pf.chain_goal_kind = state.goal and state.goal.kind
         pf.chain_goal_tid = state.goal and state.goal.target_id
+        if C.LGM_RESCUE_REAL_SQUARE then require("lgm_bless").note_rescue_ok(state, false) end
       end
     end
     if not nx then
