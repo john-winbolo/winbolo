@@ -4330,10 +4330,11 @@ static int udpClientRecvFrom(TransportUdpClientCtx *c, uint8_t *buf, int cap,
             len = udpRecvFrom(c->sock, buf, cap, fromAddr);
         }
         if (len <= 0) {
-            fprintf(stderr, "  [udp client] lockstep: %u of %u server "
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "  [udp client] lockstep: %u of %u server "
                             "datagrams arrived in %dms; going on without "
-                            "the rest\n", (unsigned)c->test_rx_count,
-                    (unsigned)c->test_rx_expect, UDP_CLIENT_TEST_RX_WAIT_MS);
+                            "the rest", (unsigned)c->test_rx_count,
+                            (unsigned)c->test_rx_expect, UDP_CLIENT_TEST_RX_WAIT_MS);
             c->test_rx_count = c->test_rx_expect;
         }
     }

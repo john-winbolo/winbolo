@@ -24,6 +24,7 @@
 #include "brain_list_internal.h"   /* brainListScan, BRAIN_LIST_PATH_LEN */
 #include "machine_id.h"            /* machineSha256 */
 #include "platform_types.h"        /* BOLO_STATIC_ASSERT */
+#include "../common/wb_log.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -283,9 +284,32 @@ static void warnOnce(const char *kind, const char *key, const char *fmt, ...) {
     }
     SDL_UnlockSpinlock(&warnOnceLock);
     if (seen) return;
-    va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
-    va_end(ap);
+    {
+        /* Each fmt ends in "\n"; wb_log_console adds its own, so the one
+         * at the end is dropped. */
+        char buf[1024];
+        char *line = buf;
+        char *heap = NULL;
+        size_t len;
+        int n;
+        va_start(ap, fmt);
+        n = vsnprintf(buf, sizeof(buf), fmt, ap);
+        va_end(ap);
+        if (n < 0) return;
+        if ((size_t)n >= sizeof(buf)) {
+            heap = (char *)malloc((size_t)n + 1);
+            if (heap != NULL) {
+                va_start(ap, fmt);
+                vsnprintf(heap, (size_t)n + 1, fmt, ap);
+                va_end(ap);
+                line = heap;
+            }
+        }
+        len = strlen(line);
+        if (len > 0 && line[len - 1] == '\n') line[len - 1] = '\0';
+        WB_CONSOLE_WARN(WB_LOG_CAT_LUA, "%s", line);
+        free(heap);
+    }
 }
 
 unsigned brainSyncWarningsPrinted(void) {

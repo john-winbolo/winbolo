@@ -479,6 +479,7 @@ int run_brain_sync_shipped_missing(void) {
  *     its whole install each time. */
 int run_brain_sync_install_reads_once(void) {
     char root[1024], dir[1100], file[BRAIN_SYNC_PATH_MAX];
+    char path[1200];   /* a whole path; file holds a name inside the brain */
     BrainSyncBrain br;
     unsigned first;
     int i;
@@ -520,11 +521,11 @@ int run_brain_sync_install_reads_once(void) {
     UT_ASSERT(bs_write(dir, "opt/extra.lua", "os.exit()\n"));
     UT_ASSERT(bs_check(root, file, sizeof(file)) == BRAIN_SYNC_SHIPPED_EXTRA);
     UT_ASSERT(!brainSyncInstallMatches(root, &br));
-    SDL_snprintf(file, sizeof(file), "%s/opt/extra.lua", dir);
-    UT_ASSERT(SDL_RemovePath(file));
+    SDL_snprintf(path, sizeof(path), "%s/opt/extra.lua", dir);
+    UT_ASSERT(SDL_RemovePath(path));
     UT_ASSERT(brainSyncInstallMatches(root, &br));
-    SDL_snprintf(file, sizeof(file), "%s/util.lua", dir);
-    UT_ASSERT(SDL_RemovePath(file));
+    SDL_snprintf(path, sizeof(path), "%s/util.lua", dir);
+    UT_ASSERT(SDL_RemovePath(path));
     UT_ASSERT(!brainSyncInstallMatches(root, &br));
     UT_ASSERT(bs_check(root, file, sizeof(file)) ==
               BRAIN_SYNC_SHIPPED_MISSING);

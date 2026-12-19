@@ -244,7 +244,8 @@ bool luaBrainsParseBotInitSpec(const char *spec, BotInitSlot *slots, int maxN) {
         char *endp = NULL;
         long lo = strtol(p, &endp, 10);
         if (endp == p) {
-            fprintf(stderr, "-bot-init: expected a player id near '%s'\n", p);
+            WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                            "-bot-init: expected a player id near '%s'", p);
             return false;
         }
         long hi = lo;
@@ -252,13 +253,15 @@ bool luaBrainsParseBotInitSpec(const char *spec, BotInitSlot *slots, int maxN) {
             const char *q = endp + 1;
             hi = strtol(q, &endp, 10);
             if (endp == q) {
-                fprintf(stderr, "-bot-init: expected end of id range near '%s'\n", q);
+                WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                                "-bot-init: expected end of id range near '%s'", q);
                 return false;
             }
         }
         while (*endp == ' ') endp++;
         if (*endp != '=') {
-            fprintf(stderr, "-bot-init: expected '=' after id range near '%s'\n", p);
+            WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                            "-bot-init: expected '=' after id range near '%s'", p);
             return false;
         }
 
@@ -286,21 +289,23 @@ bool luaBrainsParseBotInitSpec(const char *spec, BotInitSlot *slots, int maxN) {
              * bare token being the value "1". A pair that does not fit is
              * dropped with a warning rather than failing the whole spec. */
             if (!scnTableFromArgText(argbuf, &initTable)) {
-                fprintf(stderr,
-                        "-bot-init: dropped an init pair that does not fit in '%s'\n",
-                        argbuf);
+                WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                                "-bot-init: dropped an init pair that does not fit in '%s'",
+                                argbuf);
             }
         }
         if (vbuf[0] == '\0') {
-            fprintf(stderr, "-bot-init: empty path for id range %ld-%ld\n", lo, hi);
+            WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                            "-bot-init: empty path for id range %ld-%ld", lo, hi);
             return false;
         }
 
         if (lo > hi) { long t = lo; lo = hi; hi = t; }
         for (long id = lo; id <= hi; id++) {
             if (id < 0 || id >= maxN) {
-                fprintf(stderr, "-bot-init: id %ld out of range (0-%d), ignoring\n",
-                        id, maxN - 1);
+                WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                                "-bot-init: id %ld out of range (0-%d), ignoring",
+                                id, maxN - 1);
                 continue;
             }
             SDL_strlcpy(slots[id].path, vbuf, sizeof(slots[id].path));

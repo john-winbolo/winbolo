@@ -37,6 +37,7 @@
 #include "bot_manager.h"   /* botManagerIsBot / IsRemote */
 #include "start_sides.h"            /* START_SIDE_ANY, START_SIDE_COUNT for serverSimGetLobbySide */
 #include "server_sim_lifecycle.h"   /* lobbyAutoUnreadyOnChange — the setters that clear ready state */
+#include "../../common/wb_log.h"
 
 /*********************************************************
  * Server option setters.
@@ -1219,8 +1220,9 @@ int serverSimEmptyScriptSessionDir(ServerSim *sim) {
         if (SDL_RemovePath(path)) {
             removed++;
         } else {
-            fprintf(stderr, "Warning: could not remove session script '%s': "
-                            "%s\n", path, SDL_GetError());
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "Warning: could not remove session script '%s': "
+                            "%s", path, SDL_GetError());
         }
     }
     SDL_free(names);
@@ -1237,8 +1239,9 @@ ScriptUploadPolicy scriptUploadPolicyResolve(const char *word) {
     if (SDL_strcasecmp(word, "off") == 0)     return SCRIPT_UPLOAD_OFF;
     if (SDL_strcasecmp(word, "allow") == 0)   return SCRIPT_UPLOAD_ALLOW;
     if (SDL_strcasecmp(word, "persist") == 0) return SCRIPT_UPLOAD_PERSIST;
-    fprintf(stderr, "Warning: unknown script upload policy '%s', using off\n",
-            word);
+    WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                    "Warning: unknown script upload policy '%s', using off",
+                    word);
     return SCRIPT_UPLOAD_OFF;
 }
 

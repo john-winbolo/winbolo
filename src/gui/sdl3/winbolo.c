@@ -568,7 +568,7 @@ int main(int argc, char *argv[]) {
 #endif
 
   if (!serverSimBotPoolInit(0)) {
-    fprintf(stderr, "serverSimBotPoolInit failed\n");
+    WB_CONSOLE_ERROR(WB_LOG_CAT_CLIENT, "serverSimBotPoolInit failed");
     return 1;
   }
 
@@ -635,15 +635,18 @@ int main(int argc, char *argv[]) {
   }
   if (voiceRecordDir != NULL) {
     if (!SDL_CreateDirectory(voiceRecordDir)) {
-      fprintf(stderr, "Voice recorder: cannot create %s: %s\n", voiceRecordDir,
-              SDL_GetError());
+      WB_CONSOLE_WARN(WB_LOG_CAT_CLIENT,
+                      "Voice recorder: cannot create %s: %s", voiceRecordDir,
+                      SDL_GetError());
     }
     if (!voiceDebugStart(voiceRecordDir)) {
-      fprintf(stderr, "Voice recorder: recording did not start\n");
+      WB_CONSOLE_WARN(WB_LOG_CAT_CLIENT,
+                      "Voice recorder: recording did not start");
     }
   }
   if (voiceInjectPath != NULL && !voiceDebugInjectOpen(voiceInjectPath)) {
-    fprintf(stderr, "Voice recorder: injection did not start\n");
+    WB_CONSOLE_WARN(WB_LOG_CAT_CLIENT,
+                    "Voice recorder: injection did not start");
   }
 #endif
 

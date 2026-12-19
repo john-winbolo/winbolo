@@ -544,10 +544,9 @@ void serverSimReAddLostBots(ServerSim *sim) {
            join refuse a name in use too. */
         SDL_strlcpy(name, e->name, sizeof(name));
         if (name[0] == '\0' || playersNameTaken(&sim->sim.plyrs, name)) {
-            fprintf(stderr, "[bothost] bot \"%s\" stays out: another player "
-                            "or bot has its name now\n", e->name);
-            WB_LOG_WARN(WB_LOG_CAT_SERVER, "[bothost] bot \"%s\" stays out: "
-                        "its name is taken", e->name);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "[bothost] bot \"%s\" stays out: another player "
+                            "or bot has its name now", e->name);
             continue;
         }
         /* Never in front of anyone: the same seat only when nobody took it. */
@@ -561,10 +560,9 @@ void serverSimReAddLostBots(ServerSim *sim) {
            only while the CPU test runs, which would keep a bot out for
            good over a few seconds. */
         if (slot < 0) {
-            fprintf(stderr, "[bothost] bot \"%s\" stays out: no slot is "
-                            "free for it\n", e->name);
-            WB_LOG_WARN(WB_LOG_CAT_SERVER, "[bothost] bot \"%s\" stays out: "
-                        "no slot is free for it", e->name);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "[bothost] bot \"%s\" stays out: no slot is "
+                            "free for it", e->name);
             continue;
         }
         /* Mode and difficulty go in before the brain is built: the build
@@ -577,21 +575,19 @@ void serverSimReAddLostBots(ServerSim *sim) {
                               gameTypeGet(&sim->sim.game),
                               sim->sim.hiddenMines,
                               SERVER_SIM_BOT_TEAM_DEFAULT, &e->init)) {
-            fprintf(stderr, "[bothost] bot \"%s\" stays out: it could not "
-                            "be added again\n", e->name);
-            WB_LOG_WARN(WB_LOG_CAT_SERVER, "[bothost] bot \"%s\" stays out: "
-                        "it could not be added again", e->name);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "[bothost] bot \"%s\" stays out: it could not "
+                            "be added again", e->name);
             continue;
         }
         transportUdpServerSetBotName((BYTE)slot, e->name);
         if (reAddTeamAllowed(sim, (BYTE)slot, e->team)) {
             serverSimSetTeam(sim, (BYTE)slot, e->team);
         }
-        fprintf(stderr, "[bothost] bot %d \"%s\" is back: it left the last "
-                        "game when the server's Bot Host child was lost\n",
-                slot, e->name);
-        WB_LOG_INFO(WB_LOG_CAT_SERVER, "[bothost] bot %d \"%s\" added again",
-                    slot, e->name);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "[bothost] bot %d \"%s\" is back: it left the last "
+                        "game when the server's Bot Host child was lost",
+                        slot, e->name);
         /* The seat is connected now, so the bot-config event goes out. */
         serverSimSetBotConfigQuiet(sim, (BYTE)slot, e->cfg.mode,
                                    e->cfg.difficulty);

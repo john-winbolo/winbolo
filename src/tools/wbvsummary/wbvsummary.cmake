@@ -89,6 +89,10 @@ function(wbvsummary_add_sources target repo_root)
     elseif(WIN32)
         target_link_libraries(${target} PRIVATE ws2_32)
     endif()
+    if(WIN32)
+        # src/logviewer/screen.c calls ntohs and ntohl
+        target_link_libraries(${target} PRIVATE ws2_32)
+    endif()
 endfunction()
 
 function(wbvsummary_add_target repo_root git_hash)

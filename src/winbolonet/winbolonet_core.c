@@ -38,6 +38,7 @@
 #include "server_sim.h"
 #include "winbolonetevents.h"
 #include "winbolonetthread.h"
+#include "../common/wb_log.h"
 
 bool winboloNetRunning = FALSE;
 
@@ -110,7 +111,8 @@ void winbolonetGoodbye(void) {
   if (resp) {
     cJSON *errObj = cJSON_GetObjectItem(resp, "error");
     if (errObj && cJSON_IsString(errObj)) {
-      fprintf(stderr, "WinBolo.net quit error: %s\n", errObj->valuestring);
+      WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                       "WinBolo.net quit error: %s", errObj->valuestring);
     }
     cJSON_Delete(resp);
   }

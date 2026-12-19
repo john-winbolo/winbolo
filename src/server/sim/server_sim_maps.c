@@ -219,7 +219,8 @@ bool serverSimScanMapDir(const char *dirPath,
     /* Use SDL3's cross-platform directory globbing */
     char **files = SDL_GlobDirectory(dirPath, "*.map", 0, &globCount);
     if (files == NULL || globCount == 0) {
-        fprintf(stderr, "Error: no .map files found in '%s'\n", dirPath);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                         "Error: no .map files found in '%s'", dirPath);
         if (files) SDL_free(files);
         return FALSE;
     }
@@ -237,7 +238,8 @@ bool serverSimScanMapDir(const char *dirPath,
             pillsDestroy(&pb);
             basesDestroy(&bs);
             startsDestroy(&ss);
-            fprintf(stderr, "Warning: skipping invalid map '%s'\n", fullPath);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "Warning: skipping invalid map '%s'", fullPath);
             continue;
         }
         mapDestroy(&mp);
@@ -250,7 +252,8 @@ bool serverSimScanMapDir(const char *dirPath,
             int newCap = tempCapacity == 0 ? 16 : tempCapacity * 2;
             char **newList = realloc(tempList, newCap * sizeof(char *));
             if (newList == NULL) {
-                fprintf(stderr, "Error: out of memory building map list\n");
+                WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                                 "Error: out of memory building map list");
                 break;
             }
             tempList = newList;
@@ -259,17 +262,20 @@ bool serverSimScanMapDir(const char *dirPath,
 
         tempList[tempCount] = SDL_strdup(fullPath);
         if (tempList[tempCount] == NULL) {
-            fprintf(stderr, "Error: out of memory duplicating path\n");
+            WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                             "Error: out of memory duplicating path");
             break;
         }
         tempCount++;
-        fprintf(stderr, "Map directory: validated '%s'\n", files[i]);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Map directory: validated '%s'", files[i]);
     }
 
     SDL_free(files);
 
     if (tempCount == 0) {
-        fprintf(stderr, "Error: no valid .map files found in '%s'\n", dirPath);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                         "Error: no valid .map files found in '%s'", dirPath);
         free(tempList);
         return FALSE;
     }
@@ -306,8 +312,9 @@ bool serverSimMapDirBuild(ServerSim *sim, const char *dirPath) {
         }
     }
 
-    fprintf(stderr, "Map directory: %d valid map(s) loaded from '%s'\n",
-            count, dirPath);
+    WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                    "Map directory: %d valid map(s) loaded from '%s'",
+                    count, dirPath);
     return TRUE;
 }
 
@@ -1152,7 +1159,8 @@ bool serverSimMapDirPickRandom(ServerSim *sim) {
             }
         }
         if (tries >= sim->mapDirCount) {
-            fprintf(stderr, "Error: all maps in directory failed to load\n");
+            WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                             "Error: all maps in directory failed to load");
             return FALSE;
         }
     }

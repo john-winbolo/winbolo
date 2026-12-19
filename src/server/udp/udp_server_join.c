@@ -515,9 +515,9 @@ void serverSendJoinReject(const BoloAddr *addr, langid id,
         WB_LOG_ERROR(WB_LOG_CAT_NET,
             "serverSendJoinReject: pack failed id=%u argc=%d",
             (unsigned)id, argCount);
-        fprintf(stderr,
-                "[UDP SERVER] serverSendJoinReject: pack failed id=%u argc=%d\n",
-                (unsigned)id, argCount);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                         "[UDP SERVER] serverSendJoinReject: pack failed id=%u argc=%d",
+                         (unsigned)id, argCount);
         return;
     }
     /* wire-only: per-client handshake (response to a single client's request) */
@@ -739,7 +739,8 @@ void serverHandleJoinRequest(const uint8_t *buf, int len,
     WB_LOG_DEBUG(WB_LOG_CAT_NET,
         "join request from %s len=%d", fromText, len);
 #ifndef WB_FUZZ
-    fprintf(stderr, "[UDP SERVER] Join request received, len=%d\n", len);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[UDP SERVER] Join request received, len=%d", len);
 #endif
     /* Full JOIN_REQUEST payload after header: name + pass + 3 version bytes
      * + WBN token + 1 flags byte + 2 client-identity bytes (clientType,
@@ -751,8 +752,9 @@ void serverHandleJoinRequest(const uint8_t *buf, int len,
             "join request malformed: need=%d got=%d from=%s",
             joinReqMin, len, fromText);
 #ifndef WB_FUZZ
-        fprintf(stderr, "[UDP SERVER] Join request malformed (need %d, got %d)\n",
-                joinReqMin, len);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[UDP SERVER] Join request malformed (need %d, got %d)",
+                        joinReqMin, len);
 #endif
         return; /* Malformed */
     }
@@ -1000,14 +1002,14 @@ void serverHandleJoinRequest(const uint8_t *buf, int len,
                 strncpy(spectatorKey, wbnJoinKey, WINBOLONET_KEY_LEN - 1);
                 spectatorKey[WINBOLONET_KEY_LEN - 1] = '\0';
                 if (loggedIn) wbnFlags |= PLAYER_FLAG_WBN_VERIFIED;
-                fprintf(stderr,
-                        "[UDP SERVER] Spectator '%s' verified with WinBolo.net "
-                        "(logged_in=%d)\n", name, (int)loggedIn);
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                "[UDP SERVER] Spectator '%s' verified with WinBolo.net "
+                                "(logged_in=%d)", name, (int)loggedIn);
             } else {
-                fprintf(stderr,
-                        "[UDP SERVER] Spectator '%s' WBN verify failed: %s. "
-                        "Joining anonymously.\n",
-                        name, errorMsg[0] ? errorMsg : "(no detail)");
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[UDP SERVER] Spectator '%s' WBN verify failed: %s. "
+                                "Joining anonymously.",
+                                name, errorMsg[0] ? errorMsg : "(no detail)");
             }
         }
         /* Resolve the viewer's country the same way the player path does
@@ -1426,8 +1428,9 @@ void serverHandleJoinRequest(const uint8_t *buf, int len,
                  "New Player '%s' accepted into game.", name);
         serverSimConsoleMessage(consoleMsg);
     }
-    fprintf(stderr, "[UDP SERVER] Player '%s' assigned slot %d, mapSize=%u\n",
-            name, slot, udpServer.compressedMapSize);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[UDP SERVER] Player '%s' assigned slot %d, mapSize=%u",
+                    name, slot, udpServer.compressedMapSize);
     serverSendJoinAccept(slot, sim, fromAddr);
     /* Hand the joiner the current WBN server_key so it can mint a
      * player_key and re-auth via the lobby-snapshot path.  Gated inside

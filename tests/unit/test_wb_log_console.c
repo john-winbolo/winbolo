@@ -315,6 +315,30 @@ int run_wb_log_shutdown_silent(void) {
     return 0;
 }
 
+int run_wb_log_console_libc_format(void) {
+    char errPath[1024];
+    char expect[256];
+    char *err;
+    bool ok;
+
+    /* SDL_vsnprintf truncates %.0f, has no %e, and prints %g without an
+       exponent; the C library's text is what fprintf printed. */
+    snprintf(expect, sizeof expect, "%g %e %.0f %.1f %5.2f|%-4d|%zu\n",
+             1.5e-7, 12345.678, 2.7, 0.25, 3.14159, 42, (size_t)9);
+    UT_ASSERT(utScratchPath(errPath, sizeof errPath, "stderr.txt"));
+    UT_ASSERT(wlcCaptureBegin(errPath));
+    WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "%g %e %.0f %.1f %5.2f|%-4d|%zu",
+                    1.5e-7, 12345.678, 2.7, 0.25, 3.14159, 42, (size_t)9);
+    wlcCaptureEnd();
+
+    err = wlcReadAll(errPath);
+    ok = strcmp(err, expect) == 0;
+    if (!ok) fprintf(stderr, "  stderr was: '%s' expected '%s'\n", err, expect);
+    SDL_free(err);
+    UT_ASSERT_MSG(ok, "stderr must match the C library's formatting");
+    return 0;
+}
+
 int run_wb_log_console_long(void) {
     enum { LONG_LEN = 5000 };
     char errPath[1024], logPath[1024];

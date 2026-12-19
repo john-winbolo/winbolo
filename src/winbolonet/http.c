@@ -416,8 +416,8 @@ static bool httpCurlUpLocked(void) {
   }
   res = curl_global_init(CURL_GLOBAL_ALL);
   if (res != CURLE_OK) {
-    fprintf(stderr, "WinBolo.net: curl_global_init failed: %s\n",
-            curl_easy_strerror(res));
+    WB_CONSOLE_WARN(WB_LOG_CAT_NET, "WinBolo.net: curl_global_init failed: %s",
+                    curl_easy_strerror(res));
     return false;
   }
   s_curlUp = true;
@@ -924,7 +924,8 @@ int wbn_api_post_server(const char *host, const char *endpoint,
   char token[WBN_SERVER_TOKEN_LEN];
   winboloNetGetServerToken(token, sizeof(token));
   if (token[0] == '\0') {
-    fprintf(stderr, "WBN bearer token missing for endpoint %s\n", endpoint);
+    WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                    "WBN bearer token missing for endpoint %s", endpoint);
     return -1;
   }
 
@@ -953,7 +954,8 @@ int wbn_api_call(const char *endpoint, cJSON *body, cJSON **response) {
   if (resp_str && response) {
     *response = cJSON_Parse(resp_str);
     if (!*response) {
-      fprintf(stderr, "WinBolo.net: failed to parse JSON response from %s\n", endpoint);
+      WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                      "WinBolo.net: failed to parse JSON response from %s", endpoint);
     }
   }
   free(resp_str);
@@ -983,7 +985,8 @@ int wbn_api_call_server(const char *endpoint, cJSON *body, cJSON **response) {
   if (resp_str && response) {
     *response = cJSON_Parse(resp_str);
     if (!*response) {
-      fprintf(stderr, "WinBolo.net: failed to parse JSON response from %s\n", endpoint);
+      WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                      "WinBolo.net: failed to parse JSON response from %s", endpoint);
     }
   }
   free(resp_str);
@@ -1019,7 +1022,8 @@ int wbn_api_call_bearer(const char *endpoint, cJSON *body, const char *bearerTok
   if (resp_str && response) {
     *response = cJSON_Parse(resp_str);
     if (!*response) {
-      fprintf(stderr, "WinBolo.net: failed to parse JSON response from %s\n", endpoint);
+      WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                      "WinBolo.net: failed to parse JSON response from %s", endpoint);
     }
   }
   free(resp_str);

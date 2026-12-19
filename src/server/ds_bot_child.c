@@ -48,10 +48,9 @@ static char dsAddr[64];
 static char dsLog[1100];
 
 static void dsInProcess(const char *why) {
-    fprintf(stderr, "[bothost] the server runs its bots in its own process "
-                    "(%s)\n", why);
-    WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] the server runs its bots in its "
-                "own process (%s)", why);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] the server runs its bots in its own process "
+                    "(%s)", why);
 }
 
 /* "Brains/GoalHunter/init.lua" or "Brains/GoalHunter": "GoalHunter". */
@@ -178,11 +177,10 @@ static void dsGiveUp(const char *why) {
  * it leaves the game. The server still wants the child. Returns the game
  * start count and whether the server was in the lobby, for dsWaitNextGame. */
 static void dsLost(const char *why, uint32_t *startsOut, bool *lobbyOut) {
-    fprintf(stderr, "[bothost] the server's Bot Host child is lost for this "
+    WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                    "[bothost] the server's Bot Host child is lost for this "
                     "game (%s): the bots it held leave the game, and it "
-                    "starts again at the next game\n", why);
-    WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] the server's Bot Host child is "
-                "lost for this game (%s)", why);
+                    "starts again at the next game", why);
     threadsWaitForMutex();
     transportUdpServerDsChildLost(dsSim, why);
     *startsOut = botManagerGameStarts(dsSim);
@@ -251,8 +249,9 @@ static int SDLCALL dsThreadFn(void *unused) {
             restartStarts = botManagerGameStarts(dsSim);
             threadsReleaseMutex();
             haveStarts = true;
-            fprintf(stderr, "[bothost] a new game: the server's Bot Host "
-                            "child starts again\n");
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] a new game: the server's Bot Host "
+                            "child starts again");
             continue;
         }
         if (!running) {
@@ -312,10 +311,11 @@ static int SDLCALL dsThreadFn(void *unused) {
             if (st.connected && !joined) {
                 joined = true;
                 afterCrash = false;
-                fprintf(stderr, "[bothost] the server's bots run in its Bot "
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                "[bothost] the server's bots run in its Bot "
                                 "Host child (sandbox on, lockstep wait %d "
-                                "ms)\n",
-                        transportUdpServerGetLockstepWaitMs());
+                                "ms)",
+                                transportUdpServerGetLockstepWaitMs());
             }
             if (st.running && !joined &&
                 now - startMs >= DS_CHILD_JOIN_WAIT_MS && afterCrash) {
@@ -344,10 +344,11 @@ static int SDLCALL dsThreadFn(void *unused) {
                 cutOff = botHostDsChildUnlinkedStep(&unlinked, linked, now);
             }
             if (cutOff) {
-                fprintf(stderr, "[bothost] the server's Bot Host child "
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] the server's Bot Host child "
                                 "runs but has not been linked to the "
-                                "server for %u ms: it is ended\n",
-                        (unsigned)BOT_HOST_DS_CHILD_UNLINKED_MS);
+                                "server for %u ms: it is ended",
+                                (unsigned)BOT_HOST_DS_CHILD_UNLINKED_MS);
                 st.running = false;
             }
             if (!st.running) {
@@ -383,11 +384,12 @@ static int SDLCALL dsThreadFn(void *unused) {
                     lostWhy = "it ended by itself too often";
                     continue;
                 }
-                fprintf(stderr, "[bothost] the server's Bot Host child ended "
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] the server's Bot Host child ended "
                                 "by itself: it starts again in %u ms "
-                                "(restart %d of %d this game)\n",
-                        (unsigned)BOT_HOST_CHILD_RESTART_WAIT_MS,
-                        restart.restarts, BOT_HOST_CHILD_MAX_RESTARTS);
+                                "(restart %d of %d this game)",
+                                (unsigned)BOT_HOST_CHILD_RESTART_WAIT_MS,
+                                restart.restarts, BOT_HOST_CHILD_MAX_RESTARTS);
                 continue;
             }
         }
