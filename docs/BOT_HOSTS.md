@@ -747,14 +747,22 @@ With `-bothost-enforce-server-limit 0` the placement puts bots on the server
 past its slots.
 
 `-botcapacity 0` leaves the bots to the Bot Hosts while they have room, but
-the server still runs a bot itself when none has. `-nolocalbots` is the
-option for never: no bot runs on the server's computer.
+the server still runs a bot itself when none has. `-bothostsonly` is the
+option for never: the server never runs bots itself. They run on players'
+computers or in `WinBoloBotHost` programs, which can be on the same computer
+as the server.
+
+To run several servers on one computer without them competing for its CPU,
+start each server with `-bothostsonly` and `-bothosts 127.0.0.1` (or a
+`-bothostkey`), and run one `WinBoloBotHost` there that names them all in
+`--servers`. Only that program then runs bots on the computer: at most its
+`--slots` for all the servers together, or its `--slots-max` when the
+servers have dynamic slots.
 
 - No bot brain is built in the server's process, and the server starts no
-  Bot Host child. A bot runs only on a Bot Host on another computer: a
-  pool host (`-botpool`), a listed host (`-bothosts`) or a player's Bot
-  Host. A Bot Host found on the server's computer gets 0 slots, a listed
-  host too.
+  Bot Host child. A `WinBoloBotHost` program can join by any of
+  `-bothosts`, `-bothostkey` and `-botpool`. A player's own Bot Host on the
+  server's computer still gets 0 slots, as without the option.
 - It is `-botcapacity 0`: no CPU speed test, the lobby's Server max bots
   locked at 0, and dynamic slots never raise the server's limit
   (`-botcapacity-max` above 0 is set to 0, with a note). The server stops
@@ -772,9 +780,9 @@ option for never: no bot runs on the server's computer.
   bots already waiting for a host count against the room.
 - `-bots` and scenario bots are not refused as an Add Bot is: they are
   added, wait for a Bot Host, and in a running game are dropped after
-  `-nolocalbots-wait` seconds if none has taken them. On a server with no
+  `-bothostsonly-wait` seconds if none has taken them. On a server with no
   lobby (`-nolobby`) the game runs from the start, so each `-bots` bot that
-  no Bot Host takes in its first `-nolocalbots-wait` seconds is dropped.
+  no Bot Host takes in its first `-bothostsonly-wait` seconds is dropped.
 - A bot with no Bot Host waits as the bots of a lost child do (above): it
   keeps its seat and its tank, has no brain, and its tank brakes, until a
   Bot Host that may run it and has room takes it. `-bots`, scenario bots
@@ -785,15 +793,15 @@ option for never: no bot runs on the server's computer.
   brain files changed. One whose connection could not be registered is
   offered again after 5 s.
 - In the lobby a waiting bot waits with no limit. In a running game a bot
-  that no Bot Host has taken after `-nolocalbots-wait` seconds (default 30)
+  that no Bot Host has taken after `-bothostsonly-wait` seconds (default 30)
   is dropped from the game, as a bot removed in the lobby is: it does not
   come back at the next game. The time starts when the bot begins to wait,
   or at the game start for a bot waiting then, and counts only a running
   game: not a pause of the game or of the AI players. A Bot Host that takes
   the bot ends its wait; if it comes back it waits from the start again.
-  With `-nolocalbots-wait 0` a waiting bot is dropped at once in a running
+  With `-bothostsonly-wait 0` a waiting bot is dropped at once in a running
   game. The console prints
-  `[bothost] bot N "name" dropped: no Bot Host took it within S s and -nolocalbots is set (<reason>)`
+  `[bothost] bot N "name" dropped: no Bot Host took it within S s and -bothostsonly is set (<reason>)`
   and the players see "name left the game: no Bot Host can run it, and this
   server runs no bots itself." A scenario's own bot seat goes back to an
   empty seat the scenario fills again.
@@ -956,8 +964,8 @@ Bot Host child runs on the server's own slots.
     go out at least 1.5 s apart: one asked for sooner (a second host joins
     at once) waits, and a host that joined meanwhile gets no bot until it
     has answered. No answer in 5 s counts as another computer.
-- A player's own host on the server's computer gets 0 slots. A listed host
-  there keeps its slots. Of hosts on one other computer, the first-joined
+- A player's own host on the server's computer gets 0 slots. A
+  `WinBoloBotHost` program there keeps its slots. Of hosts on one other computer, the first-joined
   host that offers slots keeps them, and the others get 0. When it leaves,
   the next one takes over.
 - A host that joins gets no bot until its group is known: at once when its

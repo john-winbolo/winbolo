@@ -1048,8 +1048,8 @@ void printArgs() {
   fprintf(stderr, "                lobby. With -ranked, -bots warns and adds no bots.\n");
   fprintf(stderr, "-botcapacity <N> - The most bots this server runs in its own process\n");
   fprintf(stderr, "                (0-16; with 0 it takes a bot only when no Bot Host can\n");
-  fprintf(stderr, "                run it; -nolocalbots for never). Skips the CPU speed test. Without it\n");
-  fprintf(stderr, "                the server runs the 2 s test the first time its lobby\n");
+  fprintf(stderr, "                run it; -bothostsonly for never). Skips the CPU speed test.\n");
+  fprintf(stderr, "                Without it the server runs the 2 s test the first time its lobby\n");
   fprintf(stderr, "                opens (once for each version; the result is stored, and\n");
   fprintf(stderr, "                WINBOLO_CPU_SPEED_FILE names the file) and asks the bot\n");
   fprintf(stderr, "                brain. A lobby \"Add Bot\" past the game's bot limit\n");
@@ -1164,16 +1164,16 @@ void printArgs() {
   fprintf(stderr, "-noplayerbothosts - do not let each player's client run this server's bots\n");
   fprintf(stderr, "                (on by default: a joining player's client offers the bots its\n");
   fprintf(stderr, "                computer can run, and gives them back when the player leaves).\n");
-  fprintf(stderr, "-nolocalbots  - never run a bot on this computer: no bot brain in the server's\n");
-  fprintf(stderr, "                process and no Bot Host child. Bots run only on Bot Hosts on\n");
-  fprintf(stderr, "                other computers (-botpool, -bothosts, players' Bot Hosts); a\n");
-  fprintf(stderr, "                Bot Host on this computer gets no bots. It is -botcapacity 0,\n");
+  fprintf(stderr, "-bothostsonly - this server never runs bots itself: no bot brain in its process\n");
+  fprintf(stderr, "                and no Bot Host child process. Bots run on players' computers\n");
+  fprintf(stderr, "                or in WinBoloBotHost programs (-bothosts, -bothostkey,\n");
+  fprintf(stderr, "                -botpool), which can be on this computer. It is -botcapacity 0,\n");
   fprintf(stderr, "                and -botcapacity or -maxbots above 0 with it is an error. A\n");
   fprintf(stderr, "                lobby Add Bot when no Bot Host has room is refused. A bot with\n");
   fprintf(stderr, "                no Bot Host waits with no brain, its tank braking: with no\n");
   fprintf(stderr, "                limit in the lobby, and in a running game until\n");
-  fprintf(stderr, "                -nolocalbots-wait runs out, when it is dropped.\n");
-  fprintf(stderr, "-nolocalbots-wait <secs> - with -nolocalbots, how long a bot with no Bot Host\n");
+  fprintf(stderr, "                -bothostsonly-wait runs out, when it is dropped.\n");
+  fprintf(stderr, "-bothostsonly-wait <secs> - with -bothostsonly, how long a bot with no Bot Host\n");
   fprintf(stderr, "                waits in a running game before it is dropped (0 to 3600,\n");
   fprintf(stderr, "                0 = at once; default 30). Paused time does not count.\n");
   fprintf(stderr, "-bothost-small-slots <n> - a Bot Host with n slots or fewer fills a little later (default 2)\n");
@@ -2274,8 +2274,8 @@ int main(int argc, char **argv) {
   char debugFileName[2048];
   int maxPlayers;
   int botCapacityOverride = -1; /* -botcapacity N, or -1 for none */
-  /* -nolocalbots: no bot runs on this computer. */
-  bool noLocalBots = argExist(argc, argv, "nolocalbots") == TRUE;
+  /* -bothostsonly: the server never runs bots itself. */
+  bool noLocalBots = argExist(argc, argv, "bothostsonly") == TRUE;
   int maxSpectators = 16;
   int specDelay = 90;
   char key[WINBOLONET_KEY_LEN]; /* WBN Key */
@@ -2435,25 +2435,25 @@ int main(int argc, char **argv) {
   }
   }
 
-  /* -nolocalbots: no bot brain runs on this computer. It is -botcapacity 0
+  /* -bothostsonly: the server never runs bots itself. It is -botcapacity 0
    * (no CPU speed test, the lobby's Server max bots locked at 0), and a
    * -botcapacity or -maxbots above 0 is refused. The bot manager builds no
    * brain in this process, and the Bot Host placement gives the server no
    * bot. */
   if (noLocalBots) {
     uint32_t waitMs = BOT_NO_LOCAL_WAIT_DEFAULT_MS;
-    int waitArg = findArg(argc, argv, "nolocalbots-wait");
+    int waitArg = findArg(argc, argv, "bothostsonly-wait");
     if (!serverArgsNoLocalBotsCapacity(botCapacityOverride,
                                        &botCapacityOverride)) {
       WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
                        "%s", SERVER_NO_LOCAL_BOTS_CONFLICT_TEXT);
       return 1;
     }
-    if (argExist(argc, argv, "nolocalbots-wait") == TRUE &&
+    if (argExist(argc, argv, "bothostsonly-wait") == TRUE &&
         (waitArg == ARG_NOT_FOUND ||
          !serverArgsNoLocalBotsWait(argv[waitArg], &waitMs))) {
       WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
-                       "Error: -nolocalbots-wait needs a whole number of "
+                       "Error: -bothostsonly-wait needs a whole number of "
                        "seconds from 0 to %d",
                        SERVER_NO_LOCAL_BOTS_WAIT_MAX_SECS);
       return 1;
@@ -2462,14 +2462,15 @@ int main(int argc, char **argv) {
     botManagerSetNoLocalWaitMs(waitMs);
     transportUdpServerSetNoLocalBots(true);
     WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
-                    "-nolocalbots: no bot runs on this computer; bots run "
-                    "only on Bot Hosts on other computers, and in a running "
-                    "game a bot that no Bot Host takes within %u s is "
-                    "dropped", (unsigned)(waitMs / 1000u));
-  } else if (argExist(argc, argv, "nolocalbots-wait") == TRUE) {
+                    "-bothostsonly: this server never runs bots itself; they "
+                    "run on players' computers or in WinBoloBotHost programs, "
+                    "which can be on this computer. In a running game a bot "
+                    "that no Bot Host takes within %u s is dropped",
+                    (unsigned)(waitMs / 1000u));
+  } else if (argExist(argc, argv, "bothostsonly-wait") == TRUE) {
     WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
-                    "Note: -nolocalbots-wait does nothing without "
-                    "-nolocalbots");
+                    "Note: -bothostsonly-wait does nothing without "
+                    "-bothostsonly");
   }
 
   if (argExist(argc, argv, "maxspectators") == TRUE) {
@@ -3750,7 +3751,7 @@ int main(int argc, char **argv) {
           WB_CONSOLE_WARN(WB_LOG_CAT_SERVER, "Bot Host list not used");
         }
       }
-      /* For the -nolocalbots warning below: the options are cleared once
+      /* For the -bothostsonly warning below: the options are cleared once
        * the transport has its copy. */
       bool botPoolOn = sBotPoolOpts.on;
       /* The bot pool: this server registers with the tracker, and the
@@ -3773,7 +3774,7 @@ int main(int argc, char **argv) {
           findArg(argc, argv, "bothosts") == ARG_NOT_FOUND &&
           !botPoolOn) {
         WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
-                        "Warning: -nolocalbots with -noplayerbothosts and no "
+                        "Warning: -bothostsonly with -noplayerbothosts and no "
                         "-bothostkey, -bothosts or -botpool: no Bot Host can "
                         "join, so no bot can run in this game");
       }
@@ -3909,7 +3910,7 @@ int main(int argc, char **argv) {
           /* The server's own limit stays 0, dynamic slots or not. */
           if (d.serverMax > 0) {
             WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
-                            "Note: -botcapacity-max is 0 with -nolocalbots; "
+                            "Note: -botcapacity-max is 0 with -bothostsonly; "
                             "the server runs no bot itself");
           }
           d.serverMax = 0;
@@ -4576,8 +4577,8 @@ int main(int argc, char **argv) {
   }
 
   /* The server's bots in a sandboxed child Bot Host (ds_bot_child.h), on
-   * a thread of its own. Not with -nolocalbots: the child runs on this
-   * computer. */
+   * a thread of its own. Not with -bothostsonly: the server then never
+   * runs bots itself, in its process or in a child. */
   if (!noLocalBots) {
     DsBotChildConfig dcfg;
     int a;

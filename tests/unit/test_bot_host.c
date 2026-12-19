@@ -2074,12 +2074,12 @@ int run_bot_host_floor_counts_child_with_server(void) {
 }
 
 /* ================================================================
- * -nolocalbots: the server's computer runs no bot. A bot with no Bot Host
+ * -bothostsonly: the server never runs bots itself. A bot with no Bot Host
  * waits with no brain (the waiting state of a lost child's bots), and in a
- * running game one that no host takes within -nolocalbots-wait is dropped.
+ * running game one that no host takes within -bothostsonly-wait is dropped.
  * ================================================================ */
 
-/* Turns -nolocalbots off: the transport's and the bot manager's switches,
+/* Turns -bothostsonly off: the transport's and the bot manager's switches,
  * the wait back to its default, and the brain stub back to failing. */
 static void nlbOptionOff(void) {
     transportUdpServerSetNoLocalBots(false);
@@ -2089,7 +2089,7 @@ static void nlbOptionOff(void) {
 }
 
 /* Bots 1 and 2 wait for a Bot Host; bots 3 and 4 think elsewhere (remote).
- * No Bot Host is connected. waitMs: -nolocalbots-wait. The brain stub is
+ * No Bot Host is connected. waitMs: -bothostsonly-wait. The brain stub is
  * on, so a build on the server would be counted. */
 static void bh_nl_setup(BhFixture *f, uint32_t waitMs) {
     BrainSyncManifest *man = &udpServer.brainManifest;
@@ -2149,7 +2149,7 @@ static void bh_nl_frames(ServerSim *sim, uint32_t n) {
     for (i = 0; i < n; i++) (void)serverSimLocalTick(sim, i, NULL, NULL);
 }
 
-/* A waiting bot is dropped once it has waited -nolocalbots-wait (10 s here)
+/* A waiting bot is dropped once it has waited -bothostsonly-wait (10 s here)
  * of running, unpaused game: not one frame before. A game pause and a pause
  * of the AI players do not count, the lobby has no limit, and a host that
  * takes the bot ends its wait: when it comes back its time starts again.
@@ -2242,7 +2242,7 @@ static int nlb_wait_drop_body(void) {
     return 0;
 }
 
-/* -nolocalbots-wait 0: a waiting bot goes at the first service of a running
+/* -bothostsonly-wait 0: a waiting bot goes at the first service of a running
  * game that is not paused; never in the lobby or a pause. */
 static int nlb_wait_zero_body(void) {
     BhFixture f;
@@ -2255,7 +2255,7 @@ static int nlb_wait_zero_body(void) {
     f.sim->state = serverStateLobby;
     serverServiceBotHosts(f.sim);
     if (!botManagerIsWaitingHost(f.sim, 1)) {
-        fail = "with -nolocalbots-wait 0 a bot was dropped in the lobby";
+        fail = "with -bothostsonly-wait 0 a bot was dropped in the lobby";
     }
     f.sim->state = serverStateRunning;
     if (fail == NULL) {
@@ -2263,7 +2263,7 @@ static int nlb_wait_zero_body(void) {
                                       SIM_PAUSE_WHO_NONE);
         serverServiceBotHosts(f.sim);
         if (!botManagerIsWaitingHost(f.sim, 1)) {
-            fail = "with -nolocalbots-wait 0 a bot was dropped in a paused "
+            fail = "with -bothostsonly-wait 0 a bot was dropped in a paused "
                    "game";
         }
         (void)serverSimSetManualPause(f.sim, SIM_PAUSE_GAME, false,
@@ -2272,7 +2272,7 @@ static int nlb_wait_zero_body(void) {
     if (fail == NULL) {
         serverServiceBotHosts(f.sim);
         if (botManagerIsBot(f.sim, 1) || botManagerIsBot(f.sim, 2)) {
-            fail = "with -nolocalbots-wait 0 a waiting bot was not dropped "
+            fail = "with -bothostsonly-wait 0 a waiting bot was not dropped "
                    "at once in a running game";
         }
     }
@@ -2307,7 +2307,7 @@ static int nlb_game_start_never_placed_body(void) {
         fail = "setup: the bot could not be added";
     } else if (!botManagerIsWaitingHost(f.sim, seat) ||
                ut_brain_stub_creates(seat) != 0) {
-        fail = "a bot added with -nolocalbots got a brain on the server";
+        fail = "a bot added with -bothostsonly got a brain on the server";
     }
     if (fail == NULL) {
         /* It waited before the game (a running game's frames, say the last
@@ -2343,7 +2343,7 @@ static int nlb_game_start_never_placed_body(void) {
     return 0;
 }
 
-/* The server's slot floor with -nolocalbots: the server runs no bot and its
+/* The server's slot floor with -bothostsonly: the server runs no bot and its
  * Server max bots is 0, so the bots waiting for a Bot Host are no bots of
  * the server's and its floor stays 0 with a full Bot Host. The same waiting
  * bots count as the server's when its child is away without the option. */
@@ -2378,7 +2378,7 @@ static int nlb_floor_body(void) {
         floor = serverSimGetServerBotSlotsFloor(f.sim);
         bots = f.sim->serverBotSlotsBots;
         if (pass == 0 && (floor != 0 || bots != 0)) {
-            fail = "with -nolocalbots the waiting bots raised the server's "
+            fail = "with -bothostsonly the waiting bots raised the server's "
                    "slot floor";
         } else if (pass == 1 && (floor != 2 || bots != 2)) {
             fail = "without the option the bots waiting for the lost child "
@@ -2396,7 +2396,7 @@ static int nlb_floor_body(void) {
 }
 
 /* A bot connection that cannot be registered for the control events is
- * refused. With -nolocalbots the bot waits for a Bot Host (it does not
+ * refused. With -bothostsonly the bot waits for a Bot Host (it does not
  * leave the game, and gets no brain on the server), and it is not offered
  * again for a few seconds. */
 static int nlb_bind_refused_waits_body(void) {
@@ -2433,11 +2433,11 @@ static int nlb_bind_refused_waits_body(void) {
         udpServer.botSeats[2].state != BOT_SEAT_LOCAL) {
         fail = "setup: the bot connection was not refused";
     } else if (!botManagerIsBot(f.sim, 2) || botManagerLostCount(f.sim) != 0) {
-        fail = "with -nolocalbots a refused bot connection took the bot out "
+        fail = "with -bothostsonly a refused bot connection took the bot out "
                "of the game";
     } else if (!botManagerIsWaitingHost(f.sim, 2) ||
                ut_brain_stub_creates(2) != 0) {
-        fail = "with -nolocalbots a refused bot connection does not wait "
+        fail = "with -bothostsonly a refused bot connection does not wait "
                "for a Bot Host";
     }
     /* Not offered again at once; offered once its few seconds are up. In
@@ -2470,7 +2470,7 @@ static int nlb_bind_refused_waits_body(void) {
     return 0;
 }
 
-/* With -nolocalbots a bot that leaves its Bot Host by any way waits with no
+/* With -bothostsonly a bot that leaves its Bot Host by any way waits with no
  * brain: the host times out, the bot's own connection ends, the host offers
  * 0 slots. The spread moves no bot from a full host to the server. A host
  * that joins with room takes a waiting bot. */
@@ -2510,7 +2510,7 @@ static int nlb_host_leaves_waits_body(void) {
     for (b = 1; b <= 2 && fail == NULL; b++) {
         if (udpServer.botSeats[b].state == BOT_SEAT_LOCAL ||
             ut_brain_stub_creates(b) != 0) {
-            fail = "the spread moved a bot to the server with -nolocalbots";
+            fail = "the spread moved a bot to the server with -bothostsonly";
         }
     }
     /* Host 1 times out, and bot 3's connection ends. */
@@ -2570,7 +2570,7 @@ static int nlb_host_leaves_waits_body(void) {
     return 0;
 }
 
-/* Without -nolocalbots nothing changes: the server's lost child still holds
+/* Without -bothostsonly nothing changes: the server's lost child still holds
  * its bots with no brain, a child the server does not want gives them back
  * in-process, a bot that leaves another host while there is no child gets
  * its brain on the server, and a held bot leaves only after
@@ -2581,7 +2581,7 @@ static int nlb_off_unchanged_body(void) {
     const uint32_t frames30 = 30000u / (uint32_t)(GAME_TICK_LENGTH * 2);
     BYTE b;
     if (transportUdpServerNoLocalBots() || botManagerNoLocalBrains()) {
-        UT_FAIL("setup: -nolocalbots is on");
+        UT_FAIL("setup: -bothostsonly is on");
     }
     if (bh_fixture_setup(&f) != 0) {
         bh_fixture_teardown(&f);
@@ -2598,12 +2598,12 @@ static int nlb_off_unchanged_body(void) {
         || ut_brain_stub_creates(1) != 0) {
         fail = "the lost child's bots are not held with no brain";
     }
-    /* 30 s of play: no -nolocalbots limit applies. */
+    /* 30 s of play: no -bothostsonly limit applies. */
     if (fail == NULL) {
         f.sim->botMgr.bots[1].waitHostFrames = frames30 + 1u;
         serverServiceBotHosts(f.sim);
         if (!botManagerIsWaitingHost(f.sim, 1)) {
-            fail = "without -nolocalbots a held bot left after 30 s";
+            fail = "without -bothostsonly a held bot left after 30 s";
         }
     }
     /* 60 s: it leaves, kept to come back. */
@@ -2611,7 +2611,7 @@ static int nlb_off_unchanged_body(void) {
         f.sim->botMgr.bots[1].waitHostFrames = BOT_WAIT_HOST_MAX_FRAMES;
         serverServiceBotHosts(f.sim);
         if (botManagerIsBot(f.sim, 1) || botManagerLostCount(f.sim) != 1) {
-            fail = "without -nolocalbots a held bot did not leave after 60 s "
+            fail = "without -bothostsonly a held bot did not leave after 60 s "
                    "to come back";
         }
         if (!botManagerIsBot(f.sim, 1)) f.cs[1] = NULL;
@@ -2620,7 +2620,7 @@ static int nlb_off_unchanged_body(void) {
     if (fail == NULL) {
         transportUdpServerDsChildGiveUp(f.sim);
         if (botManagerIsWaitingHost(f.sim, 2) || ut_brain_stub_creates(2) != 1) {
-            fail = "without -nolocalbots a held bot did not get its brain on "
+            fail = "without -bothostsonly a held bot did not get its brain on "
                    "the server when the child was given up";
         }
     }
@@ -2637,7 +2637,7 @@ static int nlb_off_unchanged_body(void) {
         udpServer.botHostEnabled = true;
         if (botManagerIsWaitingHost(f.sim, 3) ||
             ut_brain_stub_creates(3) != 1) {
-            fail = "without -nolocalbots and with no child a bot back from "
+            fail = "without -bothostsonly and with no child a bot back from "
                    "its host did not run on the server";
         }
     }
@@ -3100,7 +3100,7 @@ done:
     return 0;
 }
 
-/* The lobby Add Bot room with -nolocalbots asks what the placement asks of
+/* The lobby Add Bot room with -bothostsonly asks what the placement asks of
  * a host for the bot the add would make: the lobby's brain in the brain
  * files and on the host (an official-only host takes a bot only when its
  * install holds the brain), a full-map bot only on a player's computer that
@@ -3261,7 +3261,7 @@ static int nlb_room_dynamic_body(void) {
     return 0;
 }
 
-/* Each -nolocalbots case turns the option off whatever its end, a failed
+/* Each -bothostsonly case turns the option off whatever its end, a failed
  * assertion included, so a failure leaves it on for no later test. */
 int run_no_local_bots_wait_drop(void) {
     int rc = nlb_wait_drop_body();

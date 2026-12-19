@@ -965,16 +965,17 @@ bool transportUdpServerSetBotHostList(struct ServerSim *sim, const char *arg);
  * sent a ticket, and the Bot Host inside that player's client joins with it
  * in place of a key. Turns Bot Host connections on as a key does. */
 void transportUdpServerSetPlayerBotHosts(struct ServerSim *sim, bool on);
-/* -nolocalbots: no bot runs on the server's computer. The server's own
- * slots stay 0 (dynamic slots too), no bot moves to the server, and a Bot
- * Host found on the server's computer gets 0 slots, a listed host too. A
- * bot with no Bot Host waits with no brain, its tank braking
- * (botManagerIsWaitingHost); in a running game one that no host takes
- * within -nolocalbots-wait is dropped from the game. Set before the first
- * tick; the bot manager's own switch is botManagerSetNoLocalBrains. */
+/* -bothostsonly: the server never runs bots itself. They run on players'
+ * computers or in WinBoloBotHost programs, which can be on the server's
+ * computer. The server's own slots stay 0 (dynamic slots too) and no bot
+ * moves to the server. A bot with no Bot Host waits with no brain, its
+ * tank braking (botManagerIsWaitingHost); in a running game one that no
+ * host takes within -bothostsonly-wait is dropped from the game. Set before
+ * the first tick; the bot manager's own switch is
+ * botManagerSetNoLocalBrains. */
 void transportUdpServerSetNoLocalBots(bool on);
 bool transportUdpServerNoLocalBots(void);
-/* With -nolocalbots, how many more bots the Bot Hosts have room for now,
+/* With -bothostsonly, how many more bots the Bot Hosts have room for now,
  * less the bots that wait for one, for the bot a lobby Add Bot would make
  * on team (0: the join rule's team). It counts as the placement places: a
  * host that may run that bot (its brain, the lobby's AI setting, its init
