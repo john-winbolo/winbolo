@@ -1586,9 +1586,9 @@ typedef struct {
     int  value;
     int  recommended;
     bool locked;
-    /* The slot floor: the lowest value the server may be set to now (its
-     * bots less the room the Bot Hosts have for them), and the bots it
-     * runs. 0 and 0 from an older server: no floor. */
+    /* The slot floor: the server's bots less the room the Bot Hosts have
+     * for them, and the bots it runs. 0 and 0 from an older server: no
+     * floor. */
     int  floor;
     int  bots;
     /* The top of the recommended value's "less capacity" band: above

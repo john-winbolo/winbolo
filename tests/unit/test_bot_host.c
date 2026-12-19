@@ -2344,7 +2344,7 @@ static int nlb_game_start_never_placed_body(void) {
 }
 
 /* The server's slot floor with -bothostsonly: the server runs no bot and its
- * Server max bots is 0, so the bots waiting for a Bot Host are no bots of
+ * own slots are 0, so the bots waiting for a Bot Host are no bots of
  * the server's and its floor stays 0 with a full Bot Host. The same waiting
  * bots count as the server's when its child is away without the option. */
 static int nlb_floor_body(void) {
@@ -2366,7 +2366,7 @@ static int nlb_floor_body(void) {
             botManagerSetNoLocalBrains(false);
             udpServer.dsChildWanted = true;
             transportUdpServerDsChildEnd(f.sim, "test: the child crashed");
-            serverSimSetServerBotSlots(f.sim, 0);
+            serverSimLockServerBotSlots(f.sim, 0);
         }
         /* Bot Host 1 runs bots 3 and 4 and has no slot to spare. */
         bh_child_host(1, 2, false);
@@ -3021,8 +3021,7 @@ done:
 }
 
 /* With the server's child away, its bots wait for a Bot Host with no brain
- * anywhere: they still count as the server's for Server max bots, so the
- * lobby cannot take a value below them. */
+ * anywhere: they still count as the server's in its slot floor. */
 int run_bot_host_floor_counts_waiting_bots(void) {
     BhFixture f;
     int floor, bots;

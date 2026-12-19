@@ -175,17 +175,20 @@ int run_lobby_add_bot_past_host_capacity(void) {
 }
 
 /* ================================================================
- * The lobby's Server max bots (LST_SERVER_BOT_SLOTS)
+ * The lobby's Server max bots: the server's number, which no lobby
+ * command changes
  * ================================================================ */
-static CmdResult apply_server_bot_slots(ServerSim *sim, int senderSlot,
-                                        const uint8_t *value, uint8_t len) {
+/* The lobby setting number that no setting has (wire_limits.h). */
+#define LST_NO_SETTING 20
+
+static CmdResult apply_no_setting(ServerSim *sim, int senderSlot, uint8_t v) {
     ClientCommand cmd;
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = CMD_LOBBY_SETTING;
     cmd.cmdSeq = 1;
-    cmd.u.lobbySetting.settingType = LST_SERVER_BOT_SLOTS;
-    cmd.u.lobbySetting.valueLen = len;
-    memcpy(cmd.u.lobbySetting.value, value, len);
+    cmd.u.lobbySetting.settingType = LST_NO_SETTING;
+    cmd.u.lobbySetting.valueLen = 1;
+    cmd.u.lobbySetting.value[0] = v;
     threadsWaitForMutex();
     CmdResult r = serverSimApplyCommand(sim, senderSlot, &cmd);
     threadsReleaseMutex();
@@ -242,7 +245,7 @@ int run_server_bot_slots_codec(void) {
     UT_ASSERT(!dec(buf, 2, &out));
     UT_ASSERT(enc(&in, NULL, buf, 5, &len) != ENCODE_OK);
 
-    /* The sim's event: the test still runs, no choice yet. */
+    /* The sim's event while the CPU speed test runs. */
     sim = make_addbot_ready_sim();
     UT_ASSERT(sim != NULL);
     serverSimSetHostBotCapacity(sim, SERVER_HOST_BOT_CAPACITY_MEASURING);
@@ -257,124 +260,96 @@ int run_server_bot_slots_codec(void) {
     clientSimCreate(cs);
     UT_ASSERT(!clientSimGetServerBotSlots(cs, &sb));
     serverSimSetHostBotCapacity(sim, 3);
-    UT_ASSERT(serverSimSetServerBotSlots(sim, 5));
     serverSimFillServerBotSlotsEvent(sim, &in);
     clientSimApplyControl(cs, &in);
     UT_ASSERT(clientSimGetServerBotSlots(cs, &sb));
-    UT_ASSERT(sb.value == 5 && sb.recommended == 3 && !sb.locked);
+    UT_ASSERT(sb.value == 3 && sb.recommended == 3 && !sb.locked);
+    /* With -botcapacity the value is its number, and locked. */
+    serverSimLockServerBotSlots(sim, 5);
+    serverSimFillServerBotSlotsEvent(sim, &in);
+    clientSimApplyControl(cs, &in);
+    UT_ASSERT(clientSimGetServerBotSlots(cs, &sb));
+    UT_ASSERT(sb.value == 5 && sb.recommended == 3 && sb.locked);
     clientSimDestroy(cs);
     serverSimDestroy(sim);
     return 0;
 }
 
-/* The value in use is the lobby's choice: above the recommended value is
- * taken, past 16 is refused, and the server's placement slots follow at
- * once. */
-int run_server_bot_slots_setting(void) {
+/* No client sets the server's number. The lobby setting command with the
+ * number no setting has, sent by the host, changes nothing: not the number,
+ * not the placement's slots, and not the wait while the CPU speed test
+ * runs. */
+int run_server_bot_slots_not_a_setting(void) {
     ServerSim *sim = make_addbot_ready_sim();
-    uint8_t v;
     UT_ASSERT(sim != NULL);
+    UT_ASSERT(serverSimGetSettingLockBit(LST_NO_SETTING) == 0xFFFFFFFFu);
     serverSimSetHostBotCapacity(sim, 3);
-    UT_ASSERT(serverSimGetHostBotCapacity(sim) == 3);
     UT_ASSERT(serverSimGetServerBotSlots(sim) == -1);
     UT_ASSERT(serverBotHostServerSlots(sim) == 3);
 
-    v = 5;   /* above the recommended 3 */
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
-    UT_ASSERT(serverSimGetHostBotCapacity(sim) == 5);
-    UT_ASSERT(serverSimGetHostBotCapacityRecommended(sim) == 3);
-    UT_ASSERT_MSG(serverBotHostServerSlots(sim) == 5, "server slots %d",
+    /* In the lobby: dropped as unknown for the host, refused for a player
+     * who may not change the settings. */
+    UT_ASSERT(apply_no_setting(sim, 0, 5) == CMD_OK);
+    UT_ASSERT(apply_no_setting(sim, 0, 0) == CMD_OK);
+    UT_ASSERT(apply_no_setting(sim, 5, 5) == CMD_REJECT_NOT_HOST);
+    UT_ASSERT(serverSimGetServerBotSlots(sim) == -1);
+    UT_ASSERT(serverSimGetHostBotCapacity(sim) == 3);
+    UT_ASSERT_MSG(serverBotHostServerSlots(sim) == 3, "server slots %d",
                   serverBotHostServerSlots(sim));
 
-    v = 17;
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_REJECT_INVALID);
-    UT_ASSERT(serverSimGetHostBotCapacity(sim) == 5);
-    v = 200;
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_REJECT_INVALID);
-    UT_ASSERT(!serverSimSetServerBotSlots(sim, 17));
-    UT_ASSERT(!serverSimSetServerBotSlots(sim, -1));
-    {
-        uint8_t two[2] = { 4, 0 };
-        UT_ASSERT(apply_server_bot_slots(sim, 0, two, 2) == CMD_REJECT_INVALID);
-    }
-    /* Not one who may change the settings. */
-    v = 1;   /* player 6: not the host, not an admin */
-    UT_ASSERT(apply_server_bot_slots(sim, 5, &v, 1) == CMD_REJECT_NOT_HOST);
-    UT_ASSERT(serverSimGetHostBotCapacity(sim) == 5);
+    /* It does not end the CPU speed test's wait; the test's end does, with
+     * a number or with no cap. */
+    serverSimSetHostBotCapacity(sim, SERVER_HOST_BOT_CAPACITY_MEASURING);
+    UT_ASSERT(apply_no_setting(sim, 0, 5) == CMD_OK);
+    UT_ASSERT(apply_add_bot(sim, 0) == CMD_REJECT_BOT_LIMIT);
+    serverSimSetHostBotCapacity(sim, SERVER_HOST_BOT_CAPACITY_NONE);
+    UT_ASSERT(apply_add_bot(sim, 0) != CMD_REJECT_BOT_LIMIT);
 
-    /* Lower, and 0, take at once; the Add Bot limit is the value too. */
-    v = 2;
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
-    UT_ASSERT(serverBotHostServerSlots(sim) == 2);
-    seed_lobby_bots(sim, 2, 2);
-    UT_ASSERT(apply_add_bot(sim, 0) != CMD_REJECT_BOT_LIMIT);   /* a warning only */
-    v = 0;
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
-    UT_ASSERT(serverSimGetHostBotCapacity(sim) == 0);
-    UT_ASSERT(serverBotHostServerSlots(sim) == 0);
+    /* While a game runs. */
+    serverSimSetHostBotCapacity(sim, 3);
+    serverSimStartGame(sim);
+    UT_ASSERT(apply_no_setting(sim, 0, 5) == CMD_REJECT_BAD_STATE);
+    UT_ASSERT(serverSimGetHostBotCapacity(sim) == 3);
     serverSimDestroy(sim);
     return 0;
 }
 
-/* -botcapacity N locks it: every change refused, the value stays N. */
+/* -botcapacity N is the number in use, whatever the host bot capacity is
+ * and whatever a client sends. */
 int run_server_bot_slots_locked(void) {
     ServerSim *sim = make_addbot_ready_sim();
-    uint8_t v = 4;
     ControlEvent evt;
     UT_ASSERT(sim != NULL);
     serverSimSetHostBotCapacity(sim, 2);
     serverSimLockServerBotSlots(sim, 2);
-    UT_ASSERT(serverSimIsServerBotSlotsLocked(sim));
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_REJECT_LOCKED);
+    UT_ASSERT(apply_no_setting(sim, 0, 4) == CMD_OK);
     UT_ASSERT(serverSimGetHostBotCapacity(sim) == 2);
-    UT_ASSERT(!serverSimSetServerBotSlots(sim, 1));
     UT_ASSERT(serverSimGetServerBotSlots(sim) == 2);
     serverSimFillServerBotSlotsEvent(sim, &evt);
     UT_ASSERT(evt.u.serverBotSlots.value == 2 && evt.u.serverBotSlots.locked);
+    serverSimSetHostBotCapacity(sim, 9);
+    UT_ASSERT(serverSimGetHostBotCapacity(sim) == 2);
+    UT_ASSERT(serverSimGetHostBotCapacityRecommended(sim) == 9);
+    UT_ASSERT(serverBotHostServerSlots(sim) == 2);
     serverSimDestroy(sim);
     return 0;
 }
 
-/* The slot floor: a value below it is refused (the server runs more bots
- * than the Bot Hosts have room for), a raise is not. */
+/* The slot floor goes out with CTRL_SERVER_BOT_SLOTS: the server's bots
+ * that the Bot Hosts have no room for, and the bots it runs. */
 int run_server_bot_slots_floor(void) {
     ServerSim *sim = make_addbot_ready_sim();
-    uint8_t v = 6;
     ControlEvent evt;
     UT_ASSERT(sim != NULL);
     serverSimSetHostBotCapacity(sim, 8);
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
-    UT_ASSERT(serverSimGetServerBotSlots(sim) == 6);
 
-    /* 5 bots here, room for 1 elsewhere: the lowest is 4. */
+    /* 5 bots here, room for 1 elsewhere. */
     serverSimSetServerBotSlotsFloor(sim, 4, 5);
     UT_ASSERT(serverSimGetServerBotSlotsFloor(sim) == 4);
     serverSimFillServerBotSlotsEvent(sim, &evt);
     UT_ASSERT(evt.u.serverBotSlots.floor == 4);
     UT_ASSERT(evt.u.serverBotSlots.bots == 5);
-
-    v = 3;
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_REJECT_SLOT_FLOOR);
-    UT_ASSERT(serverSimGetServerBotSlots(sim) == 6);
-    v = 0;
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_REJECT_SLOT_FLOOR);
-    v = 4;
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
-    UT_ASSERT(serverSimGetServerBotSlots(sim) == 4);
-
-    /* Under the floor already (the bots came after): a raise is fine. */
-    serverSimSetServerBotSlotsFloor(sim, 7, 7);
-    v = 5;
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
-    UT_ASSERT(serverSimGetServerBotSlots(sim) == 5);
-    v = 3;
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_REJECT_SLOT_FLOOR);
-
-    /* No floor (an old view, or no bots): any value. */
-    serverSimSetServerBotSlotsFloor(sim, 0, 0);
-    v = 0;
-    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
-    UT_ASSERT(serverSimGetServerBotSlots(sim) == 0);
+    UT_ASSERT(evt.u.serverBotSlots.value == 8);
 
     /* Out of range values are clamped. */
     serverSimSetServerBotSlotsFloor(sim, 99, -3);

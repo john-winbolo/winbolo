@@ -2436,7 +2436,7 @@ int main(int argc, char **argv) {
   }
 
   /* -bothostsonly: the server never runs bots itself. It is -botcapacity 0
-   * (no CPU speed test, the lobby's Server max bots locked at 0), and a
+   * (no CPU speed test, the lobby shows Server max bots: 0), and a
    * -botcapacity or -maxbots above 0 is refused. The bot manager builds no
    * brain in this process, and the Bot Host placement gives the server no
    * bot. */
