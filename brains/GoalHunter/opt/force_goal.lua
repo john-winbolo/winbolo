@@ -87,8 +87,20 @@ function M.want(state, world)
            target_id = id, _test_forced = true }
 end
 
+-- A pill take whose planned chain holds the ordered pill also obeys the
+-- order: a double take may aim at its chain partner first, and moves to the
+-- next chain pill when one dies (refit_dbl_no_blocker, Dec 18).
+local function in_chain(g, id)
+  local ch = g._pt2
+  if not (id and ch and ch.ids) then return false end
+  for _, cid in ipairs(ch.ids) do if cid == id then return true end end
+  return false
+end
+
 local function same(g, w)
-  return g and w and g.kind == w.kind and g.mx == w.mx and g.my == w.my
+  if not (g and w and g.kind == w.kind) then return false end
+  if g.mx == w.mx and g.my == w.my then return true end
+  return g.kind == "attack_pill" and in_chain(g, w.target_id)
 end
 
 function M.pick(state, world, info, quiet)
