@@ -17282,6 +17282,7 @@ function M.step_eval_queue(state, world, info)
             if BRAIN_PROFILE then M._sqz_add("p6/diff_dbl", clock_us() - t0) end
           end
           _dbl.diff1 = diff_cost
+          _dbl.diff_set = true  -- pool viz: diff1 is the plain sweep
           diff_cost = de._diff
         end
         -- NOT `local`: these are the per-candidate accumulators declared at the
@@ -17650,6 +17651,9 @@ function M.step_eval_queue(state, world, info)
       -- this taxes). 1.0 when no spike / when this IS the spike.
       if spike_pen_mult ~= 1.0 then c = c * spike_pen_mult end
       if _dbl and c < 1e29 then
+        -- Pool viz only (no decision reads these): the numbers of the
+        -- double-take chain for the formula popup. single = this same row
+        -- with the chain's left-out amounts put back (M.dbl_single_cost).
         c = c * _dbl.mult
         -- PT2_DBL_CLOSE_PENALTY (Andrew 2026-12-12): a standoff close to a
         -- live chain pill costs more (pt2_dbl.close_pen).
@@ -18100,7 +18104,10 @@ function M.step_eval_queue(state, world, info)
                                 have = _dbl.e.have, need = _dbl.e.need, walls = _dbl.e.walls,
                                 pills = _dbl.e.pills, blk = _dbl.e.blk,
                                 age = _dbl.age, diff1 = _dbl.diff1, xfire_ex = _dbl.xfire_ex,
-                                spot_ex = _dbl.spot_ex, travel_ex = _dbl.travel_ex } or nil
+                                spot_ex = _dbl.spot_ex, travel_ex = _dbl.travel_ex,
+                                single = _dbl.single, before = _dbl.before,
+                                after = _dbl.after, close_pen = _dbl.close_pen,
+                                close_d = _dbl.close_d } or nil
         entry._npair = _npair and { mult = _npair.mult, pid = _npair.pid,
                                     xfire_ex = _npair.xfire_ex } or nil
       elseif pool_idx == 7 then
@@ -19590,6 +19597,66 @@ function M.neutral_pair_partner(state, world, info, id, obj, now)
     if claimed then return nil end
   end
   return best
+end
+
+-- Pool viz only: the attack_pill row that won the last competition when the
+-- take has since moved to another pill of the same double-take chain (pill
+-- take v2 shoots chain pill A first, or chain_next moved on). The pool panel
+-- then shows that picked row as the active one, not the shot pill's own
+-- single-take row. nil when the goal is the picked pill (or no chain).
+function M.dbl_pick_of_goal(state, g)
+  if not g or g.kind ~= "attack_pill" then return nil end
+  local w = state._competed_winner
+  if not w or w.pool_idx ~= 6 or w.kind ~= "attack_pill" then return nil end
+  local pid = w.id
+  if pid == nil or pid == g.target_id then return nil end
+  local ch = g._pt2
+  local ids = ch and ch.ids
+  local gt = ch and ch.goal_target
+  local in_chain = gt and gt.id == pid
+  if not in_chain and ids then
+    local has_pick, has_goal = false, false
+    for _, x in ipairs(ids) do
+      if x == pid then has_pick = true end
+      if x == g.target_id then has_goal = true end
+    end
+    in_chain = has_pick and has_goal
+  end
+  if not in_chain then return nil end
+  return { id = pid, tick = w.tick, ids = ids and table.concat(ids, "-") or nil }
+end
+
+-- Pool viz only: the double-take numbers of a pool-6 competition row at the
+-- pick (copied: the cost_cache entry is repriced later). nil otherwise.
+function M.gc_dbl_snapshot(state, c)
+  if c._pool_idx ~= 6 then return nil end
+  local id = c._pill_id or (c.goal and c.goal.target_id)
+  local e = id and state.cost_cache and state.cost_cache["6:" .. id]
+  local d = e and e._dbl
+  if not d then return nil end
+  return { mult = d.mult, ids = d.ids, single = d.single, before = d.before,
+           after = d.after, close_pen = d.close_pen, close_d = d.close_d,
+           diff1 = d.diff1, xfire_ex = d.xfire_ex, spot_ex = d.spot_ex,
+           travel_ex = d.travel_ex, skip = d.skip, cost = e.cost, tick = e.tick }
+end
+
+-- Pool viz only: an attack_pill row's cost before the double-take step, with
+-- the chain's left-out amounts put back (spot, travel, the plain sweep diff,
+-- crossfire). Same assembly as the row: spot + travel + combat + flat parts
+-- (harasser: travel and engage scaled apart), x the spike cross-penalty.
+--   spot      spot cost with spot_ex put back
+--   trav      travel (travel_ex put back) x travel wound factor
+--   combat    combat block x capture_mult, diff1 and xfire_ex put back
+--   flat      base_extra + threat + ammo + atk_tank + risky armour
+function M.dbl_single_cost(spot, trav, combat, flat, harasser, spike_pen)
+  local c
+  if harasser then
+    c = trav * (C.HARASSER_TRAVEL_MULT or 1.0)
+      + (spot + combat + flat) * (C.HARASSER_PILL_COST_MULT or 1.0)
+  else
+    c = spot + trav + combat + flat
+  end
+  return c * (spike_pen or 1.0)
 end
 
 function M.gate_dbl_can_win(state, world, info, id, obj, now)
@@ -25907,6 +25974,7 @@ M.capture_pool_raw = (function()
     if g then
       S.goal = { kind = g.kind, target_id = g.target_id, mx = g.mx, my = g.my,
                  _blitz = g._blitz and true or nil }
+      S.goal.pick = M.dbl_pick_of_goal(state, g)
     end
     S.squad_blitz_target   = state.squad_blitz_target
     S.squad_negotiate_pill = state.squad_negotiate_pill

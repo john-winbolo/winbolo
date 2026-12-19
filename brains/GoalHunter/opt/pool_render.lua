@@ -709,17 +709,43 @@ local function get_formula_inner(e)
       _db_diff = string.format(" single=%s", _fmt_inf(db.diff1))
       _db_xf   = string.format(" -chain %.0f", db.xfire_ex or 0)
       local chain = table.concat(db.ids or {}, "-")
+      -- Chip values stay under 32 chars: the formula popup (pool_grid.cpp)
+      -- drops a longer {value} from its term table. The plan details are in
+      -- the dbl: line instead.
       if db.skip then
-        _db_term = string.format(" x dbl{skip: %s chain=%s}", db.skip, chain)
+        _db_term = string.format(" x dbl{skip: %s %s}", db.skip, chain)
       else
-        _db_term = string.format(" x dbl{%.2f chain=%s kills=%d safe plan=%dP+%dW have=%d/need=%d age=%dt}",
-          db.mult, chain, db.kills or 0, db.pills or 0, db.walls or 0, db.have or 0, db.need or 0, db.age or 0)
+        _db_term = string.format(" x dbl{%.2f chain %s}", db.mult, chain)
+      end
+      if db.close_pen then
+        _db_term = _db_term .. string.format(" + dbl_close{%.1f}", db.close_pen)
+      end
+      -- The numbers of the double-take step, start to end of the row.
+      local _d_steps = ""
+      if db.before then
+        _d_steps = string.format(
+          ". Steps: single take %s (this row with the chain amounts put back: spot +%.1f, travel +%.1f, diff %s for %s, xfire +%.1f) -> chain left out %.1f -> x%.2f = %.1f",
+          _fmt_inf(db.single), db.spot_ex or 0, db.travel_ex or 0, _fmt_inf(db.diff1),
+          _fmt_inf(e._diff), db.xfire_ex or 0, db.before, db.mult, db.after or db.before * db.mult)
+        if db.close_pen then
+          _d_steps = _d_steps .. string.format(" -> + dbl_close %.1f = %.1f",
+            db.close_pen, (db.after or db.before * db.mult) + db.close_pen)
+        end
+        if e.cost then
+          _d_steps = _d_steps .. string.format(" -> row cost %s", _fmt_inf(e.cost))
+        end
       end
       _d_dbl = string.format(
-        "pill take v2 (shadow run, cached %d ticks of PT2_DBL_CACHE_TICKS=%d) has a safe chain %s that kills %d once its plan stands (%d carried pill(s) dropped, %d wall(s) we have trees for; A's standing cover have=%d need=%d); spot/pickup/xfire leave out the other chain pills (amounts after -chain), diff is the sweep without their coverage and danger (plain sweep %s), whole cost x PT2_DOUBLE_TAKE_MULT=%.2f%s",
+        "pill take v2 (shadow run, cached %d ticks of PT2_DBL_CACHE_TICKS=%d) has a safe chain %s that kills %d once its plan stands (%d carried pill(s) dropped, %d wall(s) we have trees for; A's standing cover have=%d need=%d); spot/pickup/xfire leave out the other chain pills (amounts after -chain), diff is the sweep without their coverage and danger (plain sweep %s), whole cost x PT2_DOUBLE_TAKE_MULT=%.2f%s%s",
         db.age or 0, C.PT2_DBL_CACHE_TICKS or 0, chain, db.kills or 0, db.pills or 0,
         db.walls or 0, db.have or 0, db.need or 0, _fmt_inf(db.diff1), db.mult,
-        db.skip and (" -- skipped: the " .. db.skip .. " discount set this cost") or "")
+        db.skip and (" -- skipped: the " .. db.skip .. " discount set this cost") or "",
+        _d_steps)
+      if db.close_pen then
+        _d_dbl = _d_dbl .. string.format(
+          "|dbl_close:PT2_DBL_CLOSE_PENALTY: the standoff is %.2f tiles from a live chain pill -> +%.1f after the x%.2f (pt2_dbl.close_pen)",
+          db.close_d or 0, db.close_pen, db.mult)
+      end
     end
     f = string.format(
       "%s(spot{%.0f%s}@(%d,%d) + pickup{%s%s}@(%d,%d)→(%d,%d)*wound_x2{%.2f} + (stale{%.0f} + diff{%s%s} + anger{%.0f} + xfire{%.0f%s} + intcpt{%.0f}) * hp{%.2f}%s%s + ammo{%s}%s)%s%s%s"..
@@ -1896,6 +1922,23 @@ end
 -- capture's copy of the brain tables (same field names as the brain state);
 -- `K` holds the values the brain computed for the text (see
 -- goals.capture_pool_raw). Writes here only touch the decoded copy.
+-- Add a chip to a row formula's display half (before "||", where the popup
+-- reads its terms) and its "name:text" detail after it.
+local function add_chip(formula, chip, seg)
+  local f = formula or ""
+  local cut = f:find("||", 1, true)
+  if cut then
+    f = f:sub(1, cut - 1) .. chip .. " " .. f:sub(cut)
+  else
+    f = f .. chip .. " ||"
+  end
+  if seg then
+    f = f .. ((f:sub(-2) == "||") and "" or "|") .. seg
+  end
+  return f
+end
+M.add_chip = add_chip
+
 local function render_state(state, K)
   if K.off then
     return string.format(
@@ -1994,6 +2037,17 @@ local function render_state(state, K)
     active_pool = KIND_TO_POOL[state.goal.kind]
     active_id   = state.goal.target_id
     active_mx, active_my = state.goal.mx, state.goal.my
+  end
+  -- A double take that moved on to another chain pill (v2 shoots chain pill
+  -- A first): the row that won the pick is the chain entry it was picked
+  -- on (goals.dbl_pick_of_goal), not the shot pill's own single-take row.
+  -- Match that row by id only.
+  local dbl_pick = state.goal and state.goal.pick
+  local dbl_shot_id = nil
+  if dbl_pick and active_pool == 6 then
+    dbl_shot_id = active_id
+    active_id = dbl_pick.id
+    active_mx, active_my = nil, nil
   end
 
   -- Group eval_queue items by pool, same iteration as the text version.
@@ -2305,6 +2359,23 @@ local function render_state(state, K)
         blitz = (pname == "attack_pill") and is_blitz_pill(r.id) or false,
       }
     end
+    -- Double take moved on to another chain pill: say so on both rows.
+    if idx == 6 and dbl_shot_id then
+      for _, rr in ipairs(rows) do
+        local seg
+        local chip
+        if rr.id == dbl_pick.id then
+          chip = string.format(" dbl_take{picked, shoots #%s}", tostring(dbl_shot_id))
+          seg = string.format("dbl_take:this row won the pick (t=%s) as the double take on chain %s; the take now shoots pill #%s first, so this row stays the active one",
+            tostring(dbl_pick.tick or "?"), tostring(dbl_pick.ids or "?"), tostring(dbl_shot_id))
+        elseif rr.id == dbl_shot_id then
+          chip = string.format(" dbl_take{shot, picked on #%s}", tostring(dbl_pick.id))
+          seg = string.format("dbl_take:the live take shoots this pill as part of the double take picked on #%s's row (chain %s); this row's own price did not compete",
+            tostring(dbl_pick.id), tostring(dbl_pick.ids or "?"))
+        end
+        if chip then rr.formula = add_chip(rr.formula, chip, seg) end
+      end
+    end
     -- A pool the last replan left out of the competition (refuel already at
     -- target, blocked destination, blacklisted shape, cooldown) still keeps
     -- its scored rows. Draw them rejected so a cheap row never looks like a
@@ -2528,13 +2599,54 @@ local function render_state(state, K)
       local tick_tag = string.format(" [priced t=%s, picked t=%s]",
         priced_t and tostring(priced_t) or "?", picked_t and tostring(picked_t) or "?")
 
-      -- Build a rich formula for the detail popup
+      -- Build a rich formula for the detail popup. The pool row's own
+      -- formula is "display || term details": keep its display half here and
+      -- put its term details first in detail_map, so the selection chips
+      -- added below (raw, pw, inf, neutral, ..., total) land in the display
+      -- half, where the popup reads its terms (pool_grid.cpp).
+      local w_form = w.formula or ""
+      local w_cut = w_form:find("||", 1, true)
+      local w_disp = w_cut and w_form:sub(1, w_cut - 1) or w_form
+      local w_det = w_cut and w_form:sub(w_cut + 2) or nil
       local detail_formula = string.format("%s(x%.2f): %s", pname,
-        (gc and gc.phase_weight) or pw, w.formula)
+        (gc and gc.phase_weight) or pw, w_disp)
       local detail_map = {}
+      if w_det and w_det ~= "" then detail_map[1] = w_det end
+
+      -- The raw pool cost this pick used. The row can be repriced between
+      -- the pick and this panel (the terms above are the row NOW); gc.raw
+      -- is the cost that competed.
+      local pick_raw = (gc and gc.raw) or w.cost or 0
+      local eff_pw_d = (gc and gc.phase_weight) or pw
+      if gc then
+        detail_formula = string.format("%s => raw{%.1f} * pw{%.3f}",
+          detail_formula, pick_raw, eff_pw_d)
+        local raw_d = string.format("raw:%.1f = the %s row's cost when goal_selection picked (t=%s)",
+          pick_raw, pname, tostring(gc.tick or "?"))
+        local gd = gc.dbl
+        if gd and gd.before then
+          raw_d = raw_d .. string.format(
+            "; double take on chain %s: single take %s -> chain left out %.1f -> x%.2f = %.1f",
+            table.concat(gd.ids or {}, "-"),
+            (gd.single or 0) >= 1e29 and "INF" or string.format("%.1f", gd.single or 0),
+            gd.before, gd.mult or 1, gd.after or gd.before)
+          if gd.close_pen then
+            raw_d = raw_d .. string.format(" -> + dbl_close %.1f (standoff %.2f tiles from a live chain pill) = %.1f",
+              gd.close_pen, gd.close_d or 0, (gd.after or gd.before) + gd.close_pen)
+          end
+        end
+        if w.cost and math.abs((w.cost or 0) - pick_raw) >= 0.05 then
+          raw_d = raw_d .. string.format("; the row was repriced since: %.1f at t=%s (the terms above)",
+            w.cost, (w.stale and w.stale >= 0) and tostring(now - w.stale) or "?")
+        end
+        detail_map[#detail_map + 1] = raw_d
+        detail_map[#detail_map + 1] = string.format(
+          "pw:%.3f = phase weight actually applied (%s phase table %.2f, distance-attenuated) -> %.1f x %.3f = %.1f",
+          eff_pw_d, state.phase or "unknown", pw, pick_raw, eff_pw_d, base_cost)
+      end
 
       detail_map[#detail_map + 1] = string.format("base:%.0f (raw=%.0f x pw=%.1f, %s phase)",
-        base_cost, w.cost or 0, pw,
+        base_cost, pick_raw, pw,
         state.phase or "unknown")
 
       -- Territory-influence scale (x0.5 in our half, x2 in theirs), applied at
@@ -2761,6 +2873,14 @@ local function render_state(state, K)
           detail_formula = string.format("%s (must be < cur*%.1f)", detail_formula, C.GOAL_SWITCH_RATIO)
         end
       end
+      -- The cost that competed, as its own term.
+      if gc and gc.total then
+        detail_formula = string.format("%s => total{%.1f}", detail_formula, gc.total)
+        detail_map[#detail_map + 1] = string.format(
+          "total:%.1f competed (goal_selection, t=%s) = base %.1f (raw %.1f x pw %.3f) %s penalty %.1f (every step after the phase weight: multipliers, switch, commitment, history)",
+          gc.total, tostring(gc.tick or "?"), base_cost, pick_raw, eff_pw_d,
+          (penalty or 0) < 0 and "-" or "+", math.abs(penalty or 0))
+      end
 
       -- Row second line: base + penalties = total (all numbers must balance).
       -- Use base_cost (from gc.base) so the equation holds even for pools
@@ -2777,7 +2897,9 @@ local function render_state(state, K)
       -- detail popup show) times the phase multiplier, so the line reads
       -- "raw x PHASE@pw +penalties = total" and every number reconciles with
       -- the other views.
-      local raw_base = w.cost or (pw ~= 0 and base_cost / pw) or base_cost
+      -- gc.raw (the cost at the pick) when there is one: the row may have
+      -- been repriced since, and only the pick's raw reconciles to =total.
+      local raw_base = (gc and gc.raw) or w.cost or (pw ~= 0 and base_cost / pw) or base_cost
       -- Reconciling multipliers: show the APPLIED phase weight
       -- (distance-attenuated, recorded by goal_selection) and the
       -- influence scale — the raw table weight (e.g. "MD@0.50") never
@@ -2857,6 +2979,14 @@ local function render_state(state, K)
         formula = final_formula,
         blitz = (pname == "attack_pill") and is_blitz_pill(w.id) or false,
       }
+      -- The pool row itself: the cost that competed at the pick, as a chip
+      -- (the row's own cost is its price now, which can be a later reprice).
+      if gc and gc.total then
+        w.formula = add_chip(w.formula, string.format(" => competed{%.1f}", gc.total),
+          string.format("competed:%.1f in goal_selection at t=%s: raw %.1f x pw %.3f = base %.1f, then %s%.1f (multipliers, switch, commitment, history); the full chain is on this row's WINNERS entry",
+            gc.total, tostring(gc.tick or "?"), pick_raw, eff_pw_d, base_cost,
+            (penalty or 0) < 0 and "-" or "+", math.abs(penalty or 0)))
+      end
     end
   end
 
