@@ -4980,6 +4980,18 @@ function Brain.think(info)
   end
   local pf_routing = state.pf.status == "running"
                   or (state.pf.status == "done" and state.pf.next_mx >= 0)
+  -- C.ORDER_GOTO_DRY_LAND: a goto_tile goal on the water square the tank
+  -- stands on (no boat) is a hold, not a route: the route ends where the
+  -- tank is, and in water no goal selection runs to replace the goal. Let
+  -- escape_water drive it ashore (hvm22 g48 p0: 4.4 min on river (95,136)).
+  if C.ORDER_GOTO_DRY_LAND and in_water and pf_routing
+     and state.goal.kind == "goto_tile"
+     and state.goal.mx == cur_mx and state.goal.my == cur_my then
+    pf_routing = false
+    if state._goto_water_esc ~= cur_mx * 256 + cur_my then
+      state._goto_water_esc = cur_mx * 256 + cur_my
+    end
+  end
 
   if in_water then
     -- Always try to build a road under ourselves when drowning in river.
