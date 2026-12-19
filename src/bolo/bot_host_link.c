@@ -590,6 +590,17 @@ int botHostChildSlots(int offered, int serverSlots) {
     return offered < serverSlots ? offered : serverSlots;
 }
 
+int botHostNoLocalRoom(const int *slots, const int *bots, const bool *open,
+                       int n, int waiting) {
+    int i, room = 0;
+    for (i = 0; slots != NULL && bots != NULL && open != NULL && i < n; i++) {
+        if (!open[i] || slots[i] <= bots[i]) continue;
+        room += slots[i] - bots[i];
+    }
+    if (waiting > 0) room -= waiting;
+    return room > 0 ? room : 0;
+}
+
 void botHostOverCount(const BotHostPlaceHost *raw, int n, int serverSlots,
                       int child, int *bots, int *slots) {
     int b = 0;
@@ -1440,9 +1451,12 @@ int botHostOverrunMoved(BotHostOverrunState *st, int bots) {
 }
 
 int botHostOverrunMovedN(BotHostOverrunState *st, int bots, int n) {
+    int lim;
     if (st == NULL) return -1;
-    st->limit = bots - (n > 1 ? n : 1);
-    if (st->limit < 0) st->limit = 0;
+    lim = bots - (n > 1 ? n : 1);
+    if (lim < 0) lim = 0;
+    /* A step down only: a place over its limit keeps the limit. */
+    if (st->limit < 0 || lim < st->limit) st->limit = lim;
     st->cut = true;
     st->sinceCut = 0;
     ovrClearProbes(st);
@@ -2058,4 +2072,26 @@ int botHostSyncRowState(const BotHostSyncRowIn *in) {
     if (!in->needed) return BOT_HOST_SYNC_ROW_WAITING;
     return in->reported ? BOT_HOST_SYNC_ROW_SYNCING
                         : BOT_HOST_SYNC_ROW_WAITING;
+}
+
+/* ---- Thinks slowed by a setup on the Bot Host ------------------------- */
+
+void botHostSetupNote(BotHostSetupWatch *w, uint32_t now) {
+    if (w == NULL) return;
+    w->seen = true;
+    w->lastMs = now;
+}
+
+bool botHostSetupBindCounts(uint32_t elapsedMs) {
+    return elapsedMs < BOT_HOST_SETUP_BIND_MS;
+}
+
+bool botHostSetupNear(const BotHostSetupWatch *w, uint32_t now) {
+    if (w == NULL || !w->seen) return false;
+    return (uint32_t)(now - w->lastMs) < BOT_HOST_SETUP_QUIET_MS;
+}
+
+bool botHostThinkOverran(double thinkMs, double targetMs, bool setupNear) {
+    if (setupNear) return false;
+    return thinkMs > targetMs * BOT_HOST_OVERRUN_FACTOR;
 }

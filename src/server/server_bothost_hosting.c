@@ -12,6 +12,7 @@
 #include "bot_host_link.h"  /* BotHostAddrList, botHostAddrListLoad */
 #include "transport_udp.h"  /* transportUdpServerSetBotHost*, JOIN_BOT_HOST_KEY_LEN */
 #include "server_bothost_hosting.h"
+#include "../common/wb_log.h"
 
 BOLO_STATIC_ASSERT(SERVER_BOT_HOST_KEY_MAX == JOIN_BOT_HOST_KEY_LEN,
                    bot_host_key_length_matches_the_join_packet);
@@ -77,23 +78,25 @@ bool serverBotHostSettingsApply(ServerSim *sim,
      * host's own client gets no bots: it is on the server's computer. */
     transportUdpServerSetPlayerBotHosts(sim, true);
     if (plan.useKey && !transportUdpServerSetBotHostKey(sim, s->key)) {
-        fprintf(stderr, "Bot Host key not used\n");
+        WB_CONSOLE_WARN(WB_LOG_CAT_SERVER, "Bot Host key not used");
         ok = false;
     }
     if (plan.useList) {
         if (!transportUdpServerSetBotHostList(sim, s->list)) {
-            fprintf(stderr, "Bot Host list not used\n");
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER, "Bot Host list not used");
             ok = false;
         }
     } else if (!serverBotHostListBlank(s->list)) {
         char err[256];
         serverBotHostListCheck(s->list, err, sizeof(err));
-        fprintf(stderr, "[bothost] Bot Host addresses not used: %s\n", err);
+        WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                        "[bothost] Bot Host addresses not used: %s", err);
         ok = false;
     }
     if (s->custom && officialOnly) {
-        fprintf(stderr, "[bothost] this build runs only official brains on "
-                        "Bot Hosts; the brain code is official\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "[bothost] this build runs only official brains on "
+                        "Bot Hosts; the brain code is official");
     }
     transportUdpServerSetBotHostCode(plan.custom);
     return ok;

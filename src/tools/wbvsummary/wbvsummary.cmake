@@ -11,7 +11,7 @@
 # The tool is the log viewer's decoder with no window: the decode files, the
 # few game files they call, and wbvsummary_host.c in place of everything that
 # draws, plays or shows. No SDL, ImGui, curl, Steam, Lua, network or sound.
-# wb_log.h's two SDL names come from shim/SDL3/SDL_log.h, and every log call
+# wb_log.h's SDL names come from shim/SDL3/SDL_log.h, and every log call
 # is compiled out.
 
 function(wbvsummary_add_sources target repo_root)
@@ -86,6 +86,10 @@ function(wbvsummary_add_sources target repo_root)
     target_link_libraries(${target} PRIVATE minizip cjson)
     if(UNIX)
         target_link_libraries(${target} PRIVATE m)
+    endif()
+    if(WIN32)
+        # src/logviewer/screen.c calls ntohs and ntohl
+        target_link_libraries(${target} PRIVATE ws2_32)
     endif()
 endfunction()
 

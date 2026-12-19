@@ -1936,12 +1936,14 @@ static void gameFrontApplyWbnValidate(bool ok, bool tokenRejected,
       gameFrontSetPlayerName((char *)playerName);
     }
   } else if (tokenRejected) {
-    fprintf(stderr, "[gameFront] WBN token validation failed: %s\n", errorMsg);
+    WB_CONSOLE_WARN(WB_LOG_CAT_GUI,
+                    "[gameFront] WBN token validation failed: %s", errorMsg);
     gameFrontClearWinbolonetToken();
   } else {
     /* No answer from WinBolo.net: keep the token for the next try rather
      * than signing the player out over a dropped connection. */
-    fprintf(stderr, "[gameFront] WBN token not checked: %s\n", errorMsg);
+    WB_CONSOLE_INFO(WB_LOG_CAT_GUI,
+                    "[gameFront] WBN token not checked: %s", errorMsg);
   }
 }
 
@@ -2265,8 +2267,9 @@ static void gameFrontJoinStartClient(void) {
    * WinBolo.net first. The client answers that itself, while the join
    * screen waits. */
   clientSimSetSignInFirst(humanSim, !spServerSimActive);
-  fprintf(stderr, "[gameFront] openUdpJoin: addr=%s port=%u myPort=%u\n",
-          gameFrontUdpAddress, (unsigned)gameFrontTargetUdp, (unsigned)gameFrontMyUdp);
+  WB_CONSOLE_INFO(WB_LOG_CAT_GUI,
+                  "[gameFront] openUdpJoin: addr=%s port=%u myPort=%u",
+                  gameFrontUdpAddress, (unsigned)gameFrontTargetUdp, (unsigned)gameFrontMyUdp);
   fflush(stderr);
 
   /* Create UDP client transport. The transport drives the JOIN

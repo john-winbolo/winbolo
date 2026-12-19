@@ -1069,8 +1069,9 @@ option(WINBOLO_BOTHOST_ALLOW_FULL_MAP
 option(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
     "Hide the lobby line and newswire message of the client's own Bot Host" OFF)
 # The whole Bot Hosts list in the lobby: every host's row, its slot box and
-# this computer's "runs bots" line. ON hides it; the opt-out box stays, and
-# System Info still shows each bot's host.
+# this computer's "runs bots" line. ON hides it; the Max bots setting in
+# Settings stays (0 runs no Bot Host on this computer), and System Info
+# still shows each bot's host.
 option(WINBOLO_HIDE_LOBBY_BOT_HOSTS
     "Hide the Bot Hosts list in the lobby (System Info keeps it)" OFF)
 
@@ -2003,8 +2004,9 @@ if(WB_FUZZ)
     add_compile_definitions(WB_FUZZ=1)
     # Strip wb_log compile-time so the only thing on the fuzzer's stderr is
     # libFuzzer's own stats (exec count, coverage) — a multi-hour run's log
-    # stays small and still reports the total runs. Raw [UDP SERVER] fprintfs
-    # in the hot path are separately gated under WB_FUZZ in the source.
+    # stays small and still reports the total runs. The [UDP SERVER] console
+    # lines in the hot path are not stripped by this; the source leaves them
+    # out under WB_FUZZ.
     set(WINBOLO_LOG_LEVEL "OFF" CACHE STRING "fuzz build strips wb_log" FORCE)
     # Instrument every TU for coverage + ASan; only the fuzz executables below
     # additionally link libFuzzer's main via -fsanitize=fuzzer.
@@ -3542,6 +3544,9 @@ set(BOTHOST_SOURCES
     src/bothost/bothost_main.c src/headless/headless_frontend.c
     src/bothost/bothost_optout.c
     src/bothost/bothost_rec.c
+    # --interactive: line splitting and command matching. The standalone
+    # program only; the embed copies of bothost_main.c do not use it.
+    src/bothost/bothost_console.c
     # --embed-child: the game's built-in Bot Host as a child process. It
     # runs the embed copy of bothost_main.c, as the game does
     # (bothost_child.h).
@@ -5074,6 +5079,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # CTRL_BOT_HOST_CPU and the client's row.
     tests/unit/test_bot_host_cpu.c
     tests/unit/test_bot_host_machine.c
+    # -nolocalbots: the room, the Add Bot refusal, the wait option and the
+    # bot manager building no brain.
+    tests/unit/test_no_local_bots.c
     tests/unit/test_brain_code_limit.c
     tests/unit/test_bothost_child_limits.c
     tests/unit/test_bothost_child_spawn.c
@@ -5088,6 +5096,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # sandbox, the relay and the machine id lines, and the game side's
     # list of stopped children (bothost_child_client.c).
     tests/unit/test_bothost_child.c
+    tests/unit/test_bot_lost_readd.c
     src/bothost_child/bothost_child.c src/bothost_child/bothost_child_client.c
     src/bothost_child/bothost_child_win.c src/bothost_child/bothost_child_posix.c
     src/bothost_child/bothost_child_relay.c
@@ -5223,6 +5232,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The catch-up loop behind a hitch, driven without a sim through
     # serverTickCatchUp (server_lifecycle.c, in with server_static).
     tests/unit/test_hitch_logged.c
+    # wb_log_console: one operator line on stderr and in the log file.
+    tests/unit/test_wb_log_console.c
+    src/common/wb_log.c
     tests/unit/test_input_catchup.c
     tests/unit/test_input_tick_offset.c
     tests/unit/test_build_harvest_stale.c
@@ -6080,7 +6092,10 @@ target_sources(WinBoloUnitTests PRIVATE src/steam/steam_wrapper_stub.c
     tests/unit/test_voice_talker_select.c
     # The Bot Host's recorder, for its upload and keep rules.
     src/bothost/bothost_rec.c
-    tests/unit/test_bothost_rec.c)
+    tests/unit/test_bothost_rec.c
+    # The commands of WinBoloBotHost --interactive.
+    src/bothost/bothost_console.c
+    tests/unit/test_bothost_console.c)
 if(WINBOLO_BOTHOST_ALLOW_FULL_MAP)
     # The tests start the real WinBoloBotHost child, whose hello says this
     # value; botHostChildBuildFullMap here must say the same.
@@ -6732,6 +6747,32 @@ set(_unit_test_names
     bot_host_team_msg_fanout
     bot_host_ping_gap
     bot_host_remote_seat_stays_bot
+    bot_host_child_lost_holds_seats
+    bot_host_child_given_up_runs_in_process
+    bot_host_held_seat_brakes
+    bot_host_held_seat_brain_change
+    bot_host_child_away_spread_no_server
+    bot_host_child_away_move_holds
+    bot_host_child_away_drop_holds
+    bot_host_child_away_scenario_park
+    bot_host_child_back_fallback_builds
+    bot_host_held_seat_live_limit
+    bot_host_wait_host_time_limit
+    no_local_bots_room
+    no_local_bots_capacity
+    no_local_bots_wait_option
+    no_local_bots_same_computer
+    no_local_bots_add_bot_refused
+    no_local_bots_runner_no_brain
+    no_local_bots_wait_drop
+    no_local_bots_wait_zero
+    no_local_bots_game_start_never_placed
+    no_local_bots_floor
+    no_local_bots_bind_refused_waits
+    no_local_bots_host_leaves_waits
+    no_local_bots_off_unchanged
+    no_local_bots_room_brain
+    no_local_bots_room_dynamic
     bot_host_server_stop_takes_bots_back
     bot_host_hosted_game_takes_player_hosts
     bot_host_hosted_game_sends_player_ticket
@@ -6739,6 +6780,15 @@ set(_unit_test_names
     bot_host_fit_info_kept_while_nothing_changes
     bot_host_fit_info_none_without_host
     bot_host_fit_info_built_again_on_each_change
+    bot_host_bind_refused_when_subscribers_full
+    bot_host_floor_counts_child_with_server
+    bot_host_floor_counts_waiting_bots
+    bot_host_held_bind_refused_leaves
+    bot_host_salt_rounds_spaced
+    bot_host_seat_quit_then_host_quit
+    bot_host_ticket_again_on_brain_change
+    bot_host_paused_bot_commands_dropped
+    bot_host_lockstep_not_armed_in_game_pause
     bot_host_info_host_name
     bot_host_target_ms
     bot_host_embed_budget
@@ -6763,6 +6813,8 @@ set(_unit_test_names
     brain_pack_bad_hash
     brain_pack_old_peer
     brain_pack_session
+    brain_pack_two_transfers
+    brain_pack_progress_notes
     bot_host_official_no_files
     bot_host_token_allow_list
     bot_host_unculled_not_player
@@ -6784,6 +6836,15 @@ set(_unit_test_names
     bothost_child_relay
     bothost_child_relay_stop_with_frames_queued
     bothost_child_silent_child_is_ended
+    bothost_child_stall_rule
+    bothost_ds_child_unlinked_rule
+    bot_lost_readd_lobby
+    bot_lost_readd_seat_taken
+    bot_lost_readd_rotation
+    bot_lost_readd_name_taken
+    bot_lost_readd_scenario_init
+    bot_host_child_lost_scenario_seat
+    bot_host_child_lost_readd_stays
     bothost_child_machine_id
     bothost_child_no_unsafe
     bothost_child_copy_tree
@@ -6876,6 +6937,7 @@ set(_unit_test_names
     bot_host_overrun_no_raise_no_free_data
     bot_host_overrun_new_game_reset
     bot_host_overrun_may_take
+    bot_host_overrun_setup_not_charged
     bot_host_cpu_free_codec
     machine_cpu_proc_stat_steal
     bothost_record_roundtrip
@@ -6897,6 +6959,7 @@ set(_unit_test_names
     bot_host_rec_eta
     bot_host_brain_note_codec
     bot_host_release_brain_pick
+    bot_host_install_only_offer
     bot_host_release_placement
     bot_host_release_default_brain_only
     bot_timing_codec
@@ -6916,6 +6979,8 @@ set(_unit_test_names
     bot_host_same_server_stop
     bot_host_optout_slots_codec
     bot_host_optout_give_back
+    bot_host_optout_announce_free
+    bot_host_dyn_move_keeps_limit
     bot_host_max_saved
     bot_host_server_slots_saved
     bot_host_max_zero_no_host
@@ -7076,6 +7141,11 @@ set(_unit_test_names
     bothost_rec_lowdisk_keeps_files
     bothost_rec_pool_raw_flag
     bothost_rec_hold_keeps_place
+    bothost_rec_small_upload_done_after_bytes
+    bothost_rec_clear_once_per_run
+    bothost_console_split_lines
+    bothost_console_overlong_line
+    bothost_console_parse
     brainrec_host_path_checks
     brainrec_dir_lock_orders_merge_and_gzip
     brainrec_host_make_absolute
@@ -7101,6 +7171,8 @@ set(_unit_test_names
     brain_limit_jit_state_restored
     bothost_child_status_limits
     bothost_child_hello_limits
+    bothost_child_frame_line
+    bothost_child_brain_line
     bothost_child_relay_rate
     bothost_child_ipv4_only
     bothost_child_two_relays_frames
@@ -7687,6 +7759,13 @@ set(_unit_test_names
     stall_lockout_rebase_once_per_tick
     stall_recovery_no_gap_fill
     hitch_logged
+    wb_log_console_no_init
+    wb_log_console_file
+    wb_log_console_off
+    wb_log_console_long
+    wb_log_console_off_sdl
+    wb_log_shutdown_silent
+    wb_log_console_libc_format
     input_catchup
     catchup_ignores_redundant_duplicates
     input_tick_offset_adopts_jump
@@ -9752,6 +9831,8 @@ add_executable(WinBoloWbnTests
     src/bolo/global.c
     src/common/prefs.c
     src/common/prefs_doc.c
+    # http.c's and winbolonet_server.c's console lines (wb_log_console).
+    src/common/wb_log.c
     src/third_party/tweetnacl/tweetnacl.c
 )
 target_include_directories(WinBoloWbnTests PRIVATE
@@ -10003,6 +10084,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c
@@ -10046,6 +10130,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c
@@ -10089,6 +10176,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c
@@ -10233,6 +10323,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c
@@ -10277,6 +10370,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c
@@ -10315,6 +10411,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c

@@ -470,14 +470,15 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
                 return CMD_REJECT_INVALID;
             }
             /* The slot floor: no value below the bots the server runs
-               less the room the Bot Hosts have for them. A raise is never
-               refused. */
+               (its own child Bot Host's included) less the room the other
+               Bot Hosts have for them. A raise is never refused. */
             if (botHostSlotFloorRefuses((int)p->value[0],
                                         serverSimGetServerBotSlotsFloor(sim),
                                         serverSimGetHostBotCapacity(sim))) {
                 fprintf(stderr, "Server bot slots: %d by player %d refused "
-                        "(the server runs %d bots and the Bot Hosts have "
-                        "room for %d of them, so the lowest is %d)\n",
+                        "(the server and its own Bot Host run %d bots and "
+                        "the other Bot Hosts have room for %d of them, so "
+                        "the lowest is %d)\n",
                         (int)p->value[0], (int)senderSlot + 1,
                         sim->serverBotSlotsBots,
                         sim->serverBotSlotsBots -
@@ -993,6 +994,16 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
                     "team and the scenario allows no extra teams\n",
                     (int)p->teamNumber);
             return CMD_REJECT_SCENARIO_TEAM;
+        }
+        /* -nolocalbots: the server runs no bot itself, so the bot needs a
+         * Bot Host that would take it. With none the add is refused, not
+         * left to wait. */
+        if (transportUdpServerNoLocalBots() &&
+            transportUdpServerNoLocalBotsRoom(
+                sim, p->teamNumber < MAX_TANKS ? (int)p->teamNumber : 0) <= 0) {
+            fprintf(stderr, "ADD_BOT reject NO_BOT_HOST: no Bot Host would "
+                    "take the bot and -nolocalbots is set\n");
+            return CMD_REJECT_NO_BOT_HOST;
         }
         BYTE slot;
         /* The one seat rule a bot has, shared with the scenario's spawn and

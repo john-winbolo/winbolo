@@ -533,8 +533,9 @@ static void tickStatsLine(const char *what, float *v, int n) {
   if (n <= 0) return;
   for (i = 0; i < n; i++) sum += v[i];
   qsort(v, (size_t)n, sizeof(float), tickStatsCmp);
-  fprintf(stderr, "[tickstats] %s: mean %.3f ms, p95 %.3f ms, max %.3f ms\n",
-          what, sum / n, (double)v[(int)((n - 1) * 0.95)], (double)v[n - 1]);
+  WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                  "[tickstats] %s: mean %.3f ms, p95 %.3f ms, max %.3f ms",
+                  what, sum / n, (double)v[(int)((n - 1) * 0.95)], (double)v[n - 1]);
 }
 
 static void serverLifecycleTickStatsPrint(void) {
@@ -550,9 +551,10 @@ static void serverLifecycleTickStatsPrint(void) {
     without[i] = w > 0.0f ? w : 0.0f;
   }
   transportUdpServerLockstepStats(&armed, &met, &late, &waitMs);
-  fprintf(stderr, "[tickstats] %d running ticks; child waits %u (met %u, "
-          "late %u, %.1f ms in all)\n", n, (unsigned)armed, (unsigned)met,
-          (unsigned)late, waitMs);
+  WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                  "[tickstats] %d running ticks; child waits %u (met %u, "
+                  "late %u, %.1f ms in all)", n, (unsigned)armed, (unsigned)met,
+                  (unsigned)late, waitMs);
   {
     /* The 3 slowest ticks, with their running tick number (0 = first). */
     int top[3] = {-1, -1, -1};
@@ -566,13 +568,17 @@ static void serverLifecycleTickStatsPrint(void) {
         }
       }
     }
-    fprintf(stderr, "[tickstats] slowest ticks:");
-    for (k = 0; k < 3 && top[k] >= 0; k++) {
-      fprintf(stderr, " #%d %.1f ms (wait %.1f)", top[k],
-              (double)s_tickStatsAll[top[k]],
-              (double)s_tickStatsWait[top[k]]);
+    /* One line, built here and printed once. */
+    char line[160];
+    size_t len = (size_t)snprintf(line, sizeof(line),
+                                  "[tickstats] slowest ticks:");
+    for (k = 0; k < 3 && top[k] >= 0 && len < sizeof(line); k++) {
+      len += (size_t)snprintf(line + len, sizeof(line) - len,
+                              " #%d %.1f ms (wait %.1f)", top[k],
+                              (double)s_tickStatsAll[top[k]],
+                              (double)s_tickStatsWait[top[k]]);
     }
-    fprintf(stderr, "\n");
+    WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "%s", line);
   }
   tickStatsLine("tick", s_tickStatsAll, n);
   tickStatsLine("tick without the child wait", without, n);
@@ -934,10 +940,13 @@ static void serverLifecycleRotateRound(ServerSim *sim) {
    * freshly-loaded world, recreate their tanks and reset brain state. Mirrors
    * the countdown->running transition's botManagerOnGameStart call — the
    * no-lobby rotation path skips that transition, so it must do this itself, or
-   * a -maprotate -bots server would keep stale round-1 bot state. */
-  if (serverSimGetNumBots(sim) > 0) {
-    botManagerOnGameStart(sim);
-  }
+   * a -maprotate -bots server would keep stale round-1 bot state. Called with
+   * no bots too: it counts the game start (botManagerGameStarts), which the
+   * server's Bot Host child waits for after it was lost for a game. The bots
+   * that left the last game with that child come back first, so they are
+   * armed with the rest. */
+  serverSimReAddLostBots(sim);
+  botManagerOnGameStart(sim);
 
   /* WBN session rotation around the round-log upload. End the finished round's
    * session (server/quit) so WBN accepts the upload against the still-live
@@ -1043,8 +1052,9 @@ static void serverLifecycleOpenBraindbgBlock(ServerSim *sim) {
     snprintf(dir, sizeof(dir), "debug_sessions/%s_%d", s_braindbgBaseTS, s_braindbgBlockNum);
   }
   if (!SDL_CreateDirectory(dir)) {
-    fprintf(stderr, "brain_record: couldn't create %s (%s); recording off\n",
-            dir, SDL_GetError());
+    WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                    "brain_record: couldn't create %s (%s); recording off",
+                    dir, SDL_GetError());
     return;
   }
   brainRecordSetSessionDir(dir);
@@ -1064,7 +1074,7 @@ static void serverLifecycleOpenBraindbgBlock(ServerSim *sim) {
   s_braindbgBlockStartMs = SDL_GetTicks();
   /* Bot Hosts record their bots into a block of the same name. */
   transportUdpServerRecOpen(dir, (uint32_t)serverSimGetTick(sim));
-  fprintf(stderr, "brain_record: recording block -> %s\n", dir);
+  WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "brain_record: recording block -> %s", dir);
   /* Every bot now writes to the new block: compress the finished one's logs
    * (and a block a game over left behind) in the background. */
   if (oldDir[0] != '\0' && strcmp(oldDir, dir) != 0) {
@@ -1262,7 +1272,8 @@ void serverInstanceTick(ServerSim *sim) {
       /* First running tick of this game → open recording block 1, unless the
        * disk is already below the floor. */
       if (serverLifecycleFreeDiskBytes() < BRAINDBG_DISK_FLOOR_BYTES) {
-        fprintf(stderr, "brain_record: LOW DISK (<50 GB free) — recording NOT started\n");
+        WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                        "brain_record: LOW DISK (<50 GB free) — recording NOT started");
         brainRecordSetEnabled(false);
       } else {
         serverLifecycleStartBrainDebugSession(sim);
@@ -1275,7 +1286,8 @@ void serverInstanceTick(ServerSim *sim) {
       if (nowMs - s_braindbgLastDiskCheckMs >= BRAINDBG_DISK_CHECK_MS) {
         s_braindbgLastDiskCheckMs = nowMs;
         if (serverLifecycleFreeDiskBytes() < BRAINDBG_DISK_FLOOR_BYTES) {
-          fprintf(stderr, "brain_record: LOW DISK (<50 GB free) — stopping recording\n");
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "brain_record: LOW DISK (<50 GB free) — stopping recording");
           lifecycleCloseBraindbgBlock();
           brainRecordSetEnabled(false);
           for (int i = 0; i < MAX_TANKS; i++) {
@@ -1476,6 +1488,9 @@ void serverInstanceTick(ServerSim *sim) {
         sim->scenarioLobbySeated = wasSeated;
       }
     }
+    /* The bots that left because the server's Bot Host child was lost for
+     * the game, after the scenario's seats of the new map. */
+    serverSimReAddLostBots(sim);
     /* End the WBN session, upload the round's log against the just-
      * quit key, then begin a new session for the next round. Same
      * sandwich as the game-over → lobby site (see comment there). */

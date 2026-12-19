@@ -991,6 +991,34 @@ int run_bot_host_commands_codec(void);
 int run_bot_host_team_msg_fanout(void);
 int run_bot_host_ping_gap(void);
 int run_bot_host_remote_seat_stays_bot(void);
+int run_bot_host_child_lost_holds_seats(void);
+int run_bot_host_child_given_up_runs_in_process(void);
+int run_bot_host_held_seat_brakes(void);
+int run_bot_host_held_seat_brain_change(void);
+int run_bot_host_child_away_spread_no_server(void);
+int run_bot_host_child_away_move_holds(void);
+int run_bot_host_child_away_drop_holds(void);
+int run_bot_host_child_away_scenario_park(void);
+int run_bot_host_child_back_fallback_builds(void);
+int run_bot_host_held_seat_live_limit(void);
+int run_bot_host_wait_host_time_limit(void);
+/* -nolocalbots: no bot runs on the server's computer (test_no_local_bots.c,
+ * and the cases on the Bot Host tables in test_bot_host.c). */
+int run_no_local_bots_room(void);
+int run_no_local_bots_capacity(void);
+int run_no_local_bots_wait_option(void);
+int run_no_local_bots_same_computer(void);
+int run_no_local_bots_add_bot_refused(void);
+int run_no_local_bots_runner_no_brain(void);
+int run_no_local_bots_wait_drop(void);
+int run_no_local_bots_wait_zero(void);
+int run_no_local_bots_game_start_never_placed(void);
+int run_no_local_bots_floor(void);
+int run_no_local_bots_bind_refused_waits(void);
+int run_no_local_bots_host_leaves_waits(void);
+int run_no_local_bots_off_unchanged(void);
+int run_no_local_bots_room_brain(void);
+int run_no_local_bots_room_dynamic(void);
 int run_bot_host_server_stop_takes_bots_back(void);
 int run_bot_host_hosted_game_takes_player_hosts(void);
 int run_bot_host_hosted_game_sends_player_ticket(void);
@@ -998,6 +1026,15 @@ int run_bot_host_lobby_lowered_slots_move_bound_bots(void);
 int run_bot_host_fit_info_kept_while_nothing_changes(void);
 int run_bot_host_fit_info_none_without_host(void);
 int run_bot_host_fit_info_built_again_on_each_change(void);
+int run_bot_host_bind_refused_when_subscribers_full(void);
+int run_bot_host_floor_counts_child_with_server(void);
+int run_bot_host_floor_counts_waiting_bots(void);
+int run_bot_host_held_bind_refused_leaves(void);
+int run_bot_host_salt_rounds_spaced(void);
+int run_bot_host_seat_quit_then_host_quit(void);
+int run_bot_host_ticket_again_on_brain_change(void);
+int run_bot_host_paused_bot_commands_dropped(void);
+int run_bot_host_lockstep_not_armed_in_game_pause(void);
 /* A Bot Host seat's info names its host as the lobby rows do. */
 int run_bot_host_info_host_name(void);
 int run_bot_host_target_ms(void);
@@ -1015,6 +1052,7 @@ int run_brain_sync_shipped_missing(void);
 int run_brain_sync_install_reads_once(void);
 int run_bot_host_manifest_wait(void);
 int run_bot_host_release_brain_pick(void);
+int run_bot_host_install_only_offer(void);
 int run_bot_host_release_placement(void);
 int run_bot_host_release_default_brain_only(void);
 int run_brain_sync_crlf_hash(void);
@@ -1029,6 +1067,8 @@ int run_brain_pack_one_changed(void);
 int run_brain_pack_bad_hash(void);
 int run_brain_pack_old_peer(void);
 int run_brain_pack_session(void);
+int run_brain_pack_two_transfers(void);
+int run_brain_pack_progress_notes(void);
 /* The guards on the Bot Host inside a client (test_bot_host_security.c). */
 int run_bot_host_official_no_files(void);
 int run_bot_host_token_allow_list(void);
@@ -1054,6 +1094,16 @@ int run_bothost_child_sandbox_net(void);
 int run_bothost_child_relay(void);
 int run_bothost_child_relay_stop_with_frames_queued(void);
 int run_bothost_child_silent_child_is_ended(void);
+int run_bothost_child_stall_rule(void);
+int run_bothost_ds_child_unlinked_rule(void);
+/* Bots that left with a lost Bot Host child come back (test_bot_lost_readd.c). */
+int run_bot_lost_readd_lobby(void);
+int run_bot_lost_readd_seat_taken(void);
+int run_bot_lost_readd_rotation(void);
+int run_bot_lost_readd_name_taken(void);
+int run_bot_lost_readd_scenario_init(void);
+int run_bot_host_child_lost_scenario_seat(void);
+int run_bot_host_child_lost_readd_stays(void);
 int run_bothost_child_machine_id(void);
 int run_bothost_child_no_unsafe(void);
 int run_bothost_child_copy_tree(void);
@@ -1157,6 +1207,7 @@ int run_bot_host_overrun_no_raise_bad_reading(void);
 int run_bot_host_overrun_no_raise_no_free_data(void);
 int run_bot_host_overrun_new_game_reset(void);
 int run_bot_host_overrun_may_take(void);
+int run_bot_host_overrun_setup_not_charged(void);
 int run_bot_host_cpu_free_codec(void);
 int run_machine_cpu_proc_stat_steal(void);
 int run_bothost_record_roundtrip(void);
@@ -1201,6 +1252,8 @@ int run_bot_host_same_server_stop(void);
  * (test_bot_host_optout.c). */
 int run_bot_host_optout_slots_codec(void);
 int run_bot_host_optout_give_back(void);
+int run_bot_host_optout_announce_free(void);
+int run_bot_host_dyn_move_keeps_limit(void);
 int run_bot_host_max_saved(void);
 int run_bot_host_server_slots_saved(void);
 int run_bot_host_max_zero_no_host(void);
@@ -1964,6 +2017,12 @@ int run_bothost_rec_upload_keeps_files(void);
 int run_bothost_rec_lowdisk_keeps_files(void);
 int run_bothost_rec_pool_raw_flag(void);
 int run_bothost_rec_hold_keeps_place(void);
+int run_bothost_rec_small_upload_done_after_bytes(void);
+int run_bothost_rec_clear_once_per_run(void);
+/* The commands of WinBoloBotHost --interactive (test_bothost_console.c). */
+int run_bothost_console_split_lines(void);
+int run_bothost_console_overlong_line(void);
+int run_bothost_console_parse(void);
 int run_brainrec_host_path_checks(void);
 int run_brainrec_dir_lock_orders_merge_and_gzip(void);
 int run_brainrec_host_make_absolute(void);
@@ -1989,6 +2048,8 @@ int run_brain_limit_chunk_pcall_loop_stopped(void);
 int run_brain_limit_jit_state_restored(void);
 int run_bothost_child_status_limits(void);
 int run_bothost_child_hello_limits(void);
+int run_bothost_child_frame_line(void);
+int run_bothost_child_brain_line(void);
 int run_bothost_child_relay_rate(void);
 int run_bothost_child_ipv4_only(void);
 int run_bothost_child_two_relays_frames(void);
@@ -3086,6 +3147,20 @@ int run_stall_recovery_no_gap_fill(void);
  * burst is long enough to lock a slot out, logs nothing at the normal
  * cadence, and stops where a step refuses — the shutdown handshake's shape. */
 int run_hitch_logged(void);
+
+/* wb_log_console (test_wb_log_console.c): the line is on stderr exactly once
+ * with or without wb_log_init, in the log file with its category and
+ * priority when the category is enabled, absent from the file when it is
+ * silent; with the console off only ERROR prints; a long line is whole. */
+int run_wb_log_console_no_init(void);
+int run_wb_log_console_file(void);
+int run_wb_log_console_off(void);
+int run_wb_log_console_long(void);
+int run_wb_log_console_off_sdl(void);
+int run_wb_log_shutdown_silent(void);
+/* The stderr text is the C library's formatting, as fprintf prints it
+ * (%g, %e, %.0f). */
+int run_wb_log_console_libc_format(void);
 
 /* Backlog catch-up (test_input_catchup.c): a standing input queue above the
  * jitter target bleeds at +1 input per sub-tick (cap 2 applies/sub-tick) so a

@@ -237,8 +237,7 @@ void serverDisconnectClient(ServerSim *sim, int idx, bool graceful) {
         snprintf(msg, sizeof(msg), "%s timed out.",
                  udpServer.clients[idx].playerName);
     }
-    WB_LOG_INFO(WB_LOG_CAT_NET, "%s", msg);
-    fprintf(stderr, "[UDP SERVER] %s\n", msg);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[UDP SERVER] %s", msg);
     serverSimConsoleMessage(msg);
 
     /* Mirror the leave into every client's lobby chat panel via
@@ -423,9 +422,9 @@ void serverSendServerMessage(ServerSim *sim, langid id, int argCount,
     ControlEvent evt;
 
     if (!packLocalizedPayload(scratch, &pos, sizeof(scratch), id, argCount, args)) {
-        fprintf(stderr,
-                "[UDP SERVER] serverSendServerMessage: pack failed id=%u argc=%d\n",
-                (unsigned)id, argCount);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                         "[UDP SERVER] serverSendServerMessage: pack failed id=%u argc=%d",
+                         (unsigned)id, argCount);
         return;
     }
 
@@ -464,7 +463,7 @@ void transportUdpServerKickPlayer(ServerSim *sim, const char *playerName) {
                      udpServer.clients[i].playerName);
             WB_LOG_WARN(WB_LOG_CAT_NET, "admin kick slot=%d name='%s'",
                         i, udpServer.clients[i].playerName);
-            fprintf(stderr, "[UDP SERVER] %s\n", msg);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[UDP SERVER] %s", msg);
             serverSimConsoleMessage(msg);
             /* Send kick message to all clients (including the kicked player) */
             kickArgs[0] = udpServer.clients[i].playerName;
@@ -507,7 +506,7 @@ void transportUdpServerKickPlayer(ServerSim *sim, const char *playerName) {
                      udpServer.clients[i].playerName);
             WB_LOG_WARN(WB_LOG_CAT_NET, "admin kick bot slot=%d name='%s'",
                         i, udpServer.clients[i].playerName);
-            fprintf(stderr, "[UDP SERVER] %s\n", msg);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[UDP SERVER] %s", msg);
             serverSimConsoleMessage(msg);
             kickArgs[0] = udpServer.clients[i].playerName;
             serverSendServerMessage(sim, STR_KICK_ANNOUNCE, 1, kickArgs);
@@ -615,7 +614,7 @@ void transportUdpServerEnforcePing(ServerSim *sim) {
                     i, client->playerName, (unsigned)ping,
                     (int)client->pingKickStrikes, (int)PING_KICK_COUNT,
                     (int)PING_KICK_THRESHOLD_MS);
-                fprintf(stderr, "[UDP SERVER] %s\n", msg);
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[UDP SERVER] %s", msg);
                 serverSimConsoleMessage(msg);
                 serverSendServerEnglishBroadcast(sim, msg);
                 /* Teardown is DEFERRED, not run here. This function is called

@@ -238,6 +238,15 @@ static void handleCommandTick(ServerSim *sim, uint8_t *buf, int len,
         if (cmd.cmdSeq != client->inboundCmdSeq + 1) continue;
         if (client->botSlot) {
             client->inboundCmdSeq = cmd.cmdSeq;
+            /* While the bots or the game are paused no brain thinks, so a
+             * hosted bot's chat, ping and team messages (sent before its
+             * host saw the pause) are dropped; they are still acked. Its
+             * think stats are kept. */
+            if (serverSimGetPauseFlags(sim) != 0 &&
+                (cmd.type == CMD_CHAT || cmd.type == CMD_PING ||
+                 cmd.type == CMD_BOT_TEAM_MSG)) {
+                continue;
+            }
             /* A Bot Host bot sends what an in-process bot queues: chat, a
              * smart ping, its team messages and its think stats. */
             switch (cmd.type) {
@@ -555,14 +564,14 @@ static void handleMapResyncRequest(ServerSim *sim, uint8_t *buf, int len,
                     pillsDestroy(&rtPb);
                     basesDestroy(&rtBs);
                     startsDestroy(&rtSs);
-                    fprintf(stderr,
-                            "[UDP SERVER] Client %d map resync gen=%u (%d bytes) clientcopysum=%u\n",
-                            clientIdx, reqGen, mapLen, (unsigned)knownSum);
+                    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                    "[UDP SERVER] Client %d map resync gen=%u (%d bytes) clientcopysum=%u",
+                                    clientIdx, reqGen, mapLen, (unsigned)knownSum);
                 }
             } else {
-                fprintf(stderr,
-                        "[UDP SERVER] Client %d map resync: compress failed (%d)\n",
-                        clientIdx, mapLen);
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[UDP SERVER] Client %d map resync: compress failed (%d)",
+                                clientIdx, mapLen);
             }
         }
     }

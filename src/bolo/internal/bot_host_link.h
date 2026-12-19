@@ -719,13 +719,15 @@ BotHostOverrunAction botHostOverrunProbe(BotHostOverrunState *st,
 bool botHostOverrunRate(const BotHostOverrunState *st,
                         const BotHostOverrunCfg *cfg, double *pct);
 /* A bot moved off the host by the overrun move; bots is its count before
- * the move. The limit becomes bots - 1 (never below 0) for this game, the
- * probes start again and the next move waits its wait (the next raise
- * stepSecs). Returns the new limit. */
+ * the move. The limit becomes bots - 1 (never below 0) for this game, but
+ * never above the limit it had: a place running more bots than its limit
+ * (the server with its own slots taken, or a host past a lowered limit)
+ * keeps that limit. The probes start again and the next move waits its
+ * wait (the next raise stepSecs). Returns the new limit. */
 int  botHostOverrunMoved(BotHostOverrunState *st, int bots);
 /* As botHostOverrunMoved for n bots given in one step (the free CPU
- * batch): the limit becomes bots - n. It counts as a step down for the
- * dynamic raise (raiseAfterCutSecs). */
+ * batch): the limit becomes bots - n, never above the limit it had. It
+ * counts as a step down for the dynamic raise (raiseAfterCutSecs). */
 int  botHostOverrunMovedN(BotHostOverrunState *st, int bots, int n);
 /* A bad place gave one bot for its overrun rate (the placement, not the
  * overrun move): the probes start again, so its next rate is measured
@@ -929,6 +931,23 @@ void botHostOverCount(const BotHostPlaceHost *raw, int n, int serverSlots,
  * 11: 4). serverSlots < 0 (not known yet): what it offers. */
 int botHostChildSlots(int offered, int serverSlots);
 
+/* ---- -nolocalbots ------------------------------------------------------
+ *
+ * With -nolocalbots the server's computer runs no bot brain: a bot runs on
+ * a Bot Host on another computer, or waits with no brain for one to take
+ * it (botManagerIsWaitingHost).
+ *
+ * NoLocalRoom: how many more bots the Bot Hosts can take. For each of the
+ *   n hosts, slots[i] is the bots it may be given now (after its row's
+ *   override, its same-computer group and its live limit), bots[i] the
+ *   bots given to it (offered, bound or running), and open[i] false for a
+ *   host that may be given none (not connected, the server's own child,
+ *   sitting out the game). waiting is the bots that wait for a host now:
+ *   they take that room first. The free slots of the open hosts, less
+ *   waiting; never below 0. */
+int botHostNoLocalRoom(const int *slots, const int *bots, const bool *open,
+                       int n, int waiting);
+
 /* ---- The lobby's wait for a Bot Host's brain files --------------------- */
 
 /* While a Bot Host gets the server's brain files the lobby waits for it
@@ -1026,5 +1045,40 @@ enum {
     BOT_HOST_SYNC_ROW_LATE    = 3
 };
 int botHostSyncRowState(const BotHostSyncRowIn *in);
+
+/* ---- Thinks slowed by a setup on the Bot Host ---------------------------
+ *
+ * A Bot Host counts a think as an overrun when it takes more than 1.5
+ * times the per-bot target. A bot's bind (its connection joining and
+ * loading the map), a brain build and a bot's first think are one-time
+ * work that slows the whole host for a moment, for the bots of every
+ * server on it. Thinks from the start of such a setup until
+ * BOT_HOST_SETUP_QUIET_MS after the last one are not counted as overruns,
+ * so a server is not charged a bad reading for another server's setup.
+ * Steady load, such as the player's game drawing on a player's computer,
+ * is no setup: those overruns still count. A bind counts as a setup only
+ * for its first BOT_HOST_SETUP_BIND_MS: a connection that does not join
+ * is given much longer before it is cleared, and overruns must be counted
+ * while it waits. */
+#define BOT_HOST_SETUP_QUIET_MS 2000u
+#define BOT_HOST_SETUP_BIND_MS  5000u
+#define BOT_HOST_OVERRUN_FACTOR 1.5
+
+typedef struct {
+    bool     seen;        /* a setup was noted */
+    uint32_t lastMs;      /* when the newest one was noted */
+} BotHostSetupWatch;
+
+/* A setup on the host at now (ms). */
+void botHostSetupNote(BotHostSetupWatch *w, uint32_t now);
+/* Whether a bind that has been joining or loading its map for elapsedMs
+ * still counts as a setup: its first BOT_HOST_SETUP_BIND_MS. */
+bool botHostSetupBindCounts(uint32_t elapsedMs);
+/* True from a setup until BOT_HOST_SETUP_QUIET_MS after the newest. */
+bool botHostSetupNear(const BotHostSetupWatch *w, uint32_t now);
+/* Whether a think of thinkMs against the per-bot targetMs counts as an
+ * overrun: above BOT_HOST_OVERRUN_FACTOR times the target and not near a
+ * setup (botHostSetupNear). */
+bool botHostThinkOverran(double thinkMs, double targetMs, bool setupNear);
 
 #endif /* BOT_HOST_LINK_H */

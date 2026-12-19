@@ -433,6 +433,9 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/common/prefs.c
     ${PROJ_ROOT}/src/common/prefs_doc.c
     ${PROJ_ROOT}/src/common/mp_diag_log.c
+    # The console lines of the game, the server and the bot code
+    # (wb_log_console): stderr, and the log file when one is open.
+    ${PROJ_ROOT}/src/common/wb_log.c
     # PNG writer for the map chooser's thumbnail cache. The stb_image
     # target compiles only the reader; the writer is a separate impl TU.
     ${PROJ_ROOT}/src/third_party/stb/stb_image_write_impl.c

@@ -251,8 +251,9 @@ bool transportUdpServerCreate(unsigned short port,
                 "bind address '%s' cannot be used on this %s socket",
                 addrToUse,
                 udpServer.sockFamily == AF_INET6 ? "IPv6" : "IPv4");
-            fprintf(stderr, "[UDP SERVER] bind address '%s' cannot be used\n",
-                    addrToUse);
+            WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                             "[UDP SERVER] bind address '%s' cannot be used",
+                             addrToUse);
             closesocket(udpServer.sock);
             udpServer.sock = INVALID_SOCKET;
             return false;
@@ -261,8 +262,8 @@ bool transportUdpServerCreate(unsigned short port,
 
     if (bind(udpServer.sock, (const struct sockaddr *)&bindAddr.ss,
              bindAddr.len) == SOCKET_ERROR) {
-        WB_LOG_ERROR(WB_LOG_CAT_NET, "bind() failed on port %u", port);
-        fprintf(stderr, "[UDP SERVER] bind() failed on port %u\n", port);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                         "[UDP SERVER] bind() failed on port %u", port);
         closesocket(udpServer.sock);
         udpServer.sock = INVALID_SOCKET;
         return false;
@@ -291,8 +292,8 @@ bool transportUdpServerCreate(unsigned short port,
                 (unsigned)udpServer.boundPort);
     /* Beside the bind() failure message above, on the same stream: a server
        asked for port 0 has no other way to tell anyone where it ended up. */
-    fprintf(stderr, "[UDP SERVER] listening on UDP port %u\n",
-            (unsigned)udpServer.boundPort);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[UDP SERVER] listening on UDP port %u",
+                    (unsigned)udpServer.boundPort);
     fflush(stderr);
 
     serverSimSetPassword(sim, password,
@@ -614,14 +615,15 @@ void transportUdpServerOnLobbyMapChange(ServerSim *sim) {
 
     mapLen = serverSimGetCompressedMap(sim, scratchMap, (int)sizeof(scratchMap));
     if (mapLen <= 0) {
-        fprintf(stderr, "[UDP SERVER] Map change: failed to compress new map\n");
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[UDP SERVER] Map change: failed to compress new map");
         return;
     }
     if (mapLen > (int)MAP_DOWNLOAD_MAX_SIZE) {
-        fprintf(stderr,
-                "[UDP SERVER] Map change: compressed map (%d bytes) exceeds "
-                "MAP_DOWNLOAD_MAX_SIZE (%d); aborting broadcast\n",
-                mapLen, (int)MAP_DOWNLOAD_MAX_SIZE);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[UDP SERVER] Map change: compressed map (%d bytes) exceeds "
+                        "MAP_DOWNLOAD_MAX_SIZE (%d); aborting broadcast",
+                        mapLen, (int)MAP_DOWNLOAD_MAX_SIZE);
         return;
     }
     memcpy(udpServer.compressedMap, scratchMap, (size_t)mapLen);
@@ -657,8 +659,9 @@ void transportUdpServerOnLobbyMapChange(ServerSim *sim) {
         serverArmSpectatorLobbyMap(i, /*resetChannel=*/true);
     }
 
-    fprintf(stderr, "[UDP SERVER] Map change prep: %u bytes compressed map\n",
-            udpServer.compressedMapSize);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[UDP SERVER] Map change prep: %u bytes compressed map",
+                    udpServer.compressedMapSize);
 }
 
 const char *transportUdpServerGetPlayerName(BYTE playerNum) {
@@ -813,8 +816,9 @@ void transportUdpServerDrainEvents(ServerSim *sim) {
             }
             if (dropped > 0) {
                 udpServer.mapEventQueueDrops[c] += dropped;
-                fprintf(stderr, "[UDP SERVER] Map event queue full for client %d, dropping %u events\n",
-                        c, (unsigned)dropped);
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[UDP SERVER] Map event queue full for client %d, dropping %u events",
+                                c, (unsigned)dropped);
             }
         }
 
