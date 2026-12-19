@@ -4471,6 +4471,13 @@ M.NEUTRAL_FACTOR_ANYWHERE = true
 -- KEEL / MAST: false (the old x NEUTRAL_PILL_OWN_GROUND_FACTOR rule).
 M.NEUTRAL_NEAR_ENEMY_ONLY   = true   -- Andrew 2026-12-18
 M.NEUTRAL_NEAR_ENEMY_FACTOR = 0.95   -- Andrew 2026-12-18
+-- INF_HOSTILE_X2_AT (Andrew 2026-12-18, HELM): a goal square costs x2 when
+-- its influence is at or below this. Was "below -50": a lone enemy pill's own
+-- stamp is -60 on its own square, so every lone enemy pill read as deep enemy
+-- ground and cost x2 (hvm20 g29 part 4 t=16938: #6 at -54 = -60 own, -11
+-- from #7, +17 from our #13). goals.lua M.influence_mult_at.
+-- KEEL / MAST: -51 (the old "< -50", influence is an integer).
+M.INF_HOSTILE_X2_AT = -70   -- Andrew 2026-12-18
 -- defend_pill (reactive: a friendly pill is being destroyed NOW) vs an in-progress
 -- attack_pill. How hard it is to pull us off the take scales with the take's real
 -- investment: FULL hysteresis only while actually shooting/aiming (shells + position
@@ -14200,6 +14207,7 @@ M.PRESETS = {
     --   2026-11-16: neutral live pill in our ground x0.75. KEEL: x1.
     NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0,
     NEUTRAL_NEAR_ENEMY_ONLY = false,  -- 2026-12-18: x0.75 for every neutral pill as before
+    INF_HOSTILE_X2_AT = -51,  -- 2026-12-18: the old "< -50"
     --   2026-11-16: the attack_base commitment bonus counts only after the
     --   first shell at the base. KEEL counted it from the start of the goal.
     ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT = false,
@@ -14773,6 +14781,7 @@ M.PRESETS.mast = {
   LIVE_PHYSICS_WALL                 = false,  -- 2.2.1 had no WALL group
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
   NEUTRAL_NEAR_ENEMY_ONLY = false,  -- 2026-12-18: x0.75 for every neutral pill as before
+  INF_HOSTILE_X2_AT = -51,  -- 2026-12-18: the old "< -50"
   PF_REROUTE_KEEP_FRAC              = 0,
   PF_REROUTE_KEEP_MARGIN            = 0,
   PF_START_HEADING                  = false,
