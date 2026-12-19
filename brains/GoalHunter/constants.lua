@@ -11962,6 +11962,22 @@ M.ORDER_GOTO_FALLBACK_STALL = true   -- keel false
 -- nearest by the larger of the two axes, cheapest route on a tie.  Done
 -- once per order.  false = drive at the square until the order lapses.
 M.ORDER_GOTO_RETARGET_UNREACHABLE = true   -- keel false
+-- ORDER_GOTO_DRY_LAND (2026-12-19, hvm22 r02_g48_bcb p0 brain 93148, about
+-- 4.4 min to the end of the game): bot p1's shells at enemy tank p3 landed
+-- three times on deep sea (94,135), and the server read them as a three-shot
+-- order. p0 took it; the retarget above swapped the deep-sea square for the
+-- nearest square its route reached, the river square (95,136). p0 held there
+-- with no boat. When the order ended, the goto_tile goal stayed: in water
+-- init.lua runs no goal selection, and the route to the tank's own square
+-- counts as routing, so escape_water never ran. The river drained the shells
+-- to 0 and the tank stood still until the game ended.
+-- On, for a tank with no boat: (1) the retarget counts no river or deep-sea
+-- square as reached, so the order's square is dry land (a river square that
+-- was asked for is swapped too); logs ORDER_GOTO_DRY_LAND. (2) a goto_tile
+-- goal on the water square the tank stands on is not a route, so
+-- escape_water drives it ashore; logs GOTO_WATER_ESCAPE. No new numbers.
+-- Off: hold on the river square (KEEL, MAST).
+M.ORDER_GOTO_DRY_LAND = true
 -- 2026-10-15: A GO-THERE ORDER DRIVES ONTO ITS SQUARE AT SPEED.  Lined up
 -- on the square, the tank holds speed and brakes on the engine stop
 -- predictor instead of the distance-proportional approach brake (see
@@ -13761,6 +13777,8 @@ M.PRESETS = {
     --   the last square is driven at speed.  KEEL: none of the three.
     ORDER_GOTO_FALLBACK_STALL     = false,
     ORDER_GOTO_RETARGET_UNREACHABLE = false,
+    --   2026-12-19: a go-there order holds on a river square (no dry-land retarget).
+    ORDER_GOTO_DRY_LAND = false,
     GOTO_FAST_ARRIVE              = false,
     --   2026-10-15: a blocked square ends the order with no hold; the stuck
     --   tracker counts the distance driven since its window started.  KEEL:
@@ -14868,6 +14886,7 @@ M.PRESETS.mast = {
   BUILDER_SEND_NAV_LOCK_GUARD       = false,
   ATTACK_PP_HOLD_SAFE_SPOT          = false,
   ATTACK_PP_HOLD_ASHORE             = false,  -- 2.2.1 braked on river while it waited for the builder
+  ORDER_GOTO_DRY_LAND               = false,  -- 2.2.1 held a go-there order on a river square
   BUILDER_LEASH_EUCLID              = false,  -- Manhattan leash, as in 2.2.1
   BUILDER_NO_IDLE_FARM_UNDER_FIRE   = false,
   CAPTURE_KEEP_BUILDER              = false,  -- 2026-12-13 Andrew: 2.2.1 sent harvests and cleanup roads next to a dead pill on capture_pill
