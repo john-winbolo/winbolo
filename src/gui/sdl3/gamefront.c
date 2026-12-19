@@ -4876,8 +4876,8 @@ bool gameFrontSetupServer(void) {
 #ifdef WINBOLO_CPU_SPEED_TEST
   /* The host bot capacity, as the dedicated server finds it: without it the
    * lobby's Server max bots has no number, and no warning shows past what
-   * this computer runs. No override; the frame loop
-   * steps it (gameFrontPollHostedBotCapacity). */
+   * this computer runs. No override; the frame loop steps it
+   * (gameFrontPollHostedBotCapacity). */
   serverBotCapacityInit(spServerSim, -1);
   spHostedBotCapacity = true;
 #endif

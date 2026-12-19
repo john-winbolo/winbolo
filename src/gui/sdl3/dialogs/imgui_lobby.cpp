@@ -1333,8 +1333,12 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                         lobbySendAddBotDebounced(cs, -1, 0);
                                     }
                                     if (pending) ImGui::EndDisabled();
-                                    lobbyAddBotTooltip(offReason ? offReason
-                                                                 : lobbyAddBotWarning(cs));
+                                    /* The capacity warning is worked out only on mouse-over. */
+                                    if (offReason != NULL) {
+                                        lobbyAddBotTooltip(offReason);
+                                    } else if (ImGui::IsItemHovered()) {
+                                        lobbyAddBotTooltip(lobbyAddBotWarning(cs));
+                                    }
                                 }
                             }
                         }
@@ -2120,8 +2124,12 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                 lobbySendAddBotDebounced(cs, -1, 0);
                             }
                             if (pending) ImGui::EndDisabled();
-                            lobbyAddBotTooltip(offReason ? offReason
-                                                         : lobbyAddBotWarning(cs));
+                            /* The capacity warning is worked out only on mouse-over. */
+                            if (offReason != NULL) {
+                                lobbyAddBotTooltip(offReason);
+                            } else if (ImGui::IsItemHovered()) {
+                                lobbyAddBotTooltip(lobbyAddBotWarning(cs));
+                            }
                         }
                     }
                 }

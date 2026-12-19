@@ -1588,7 +1588,8 @@ typedef struct {
     bool locked;
     /* The slot floor: the server's bots less the room the Bot Hosts have
      * for them, and the bots it runs. 0 and 0 from an older server: no
-     * floor. */
+     * floor. The lobby does not show them: the server still sends them
+     * for older clients, whose Server max bots box reads them. */
     int  floor;
     int  bots;
     /* The top of the recommended value's "less capacity" band: above
