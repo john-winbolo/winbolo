@@ -352,6 +352,20 @@ do
   C.CAPTURE_FREE_NO_BUILDER_TRIPS = false
   check("off: trips as before", CKB.free_trip_block(st, intank) == nil)
   C.CAPTURE_FREE_NO_BUILDER_TRIPS = true
+  -- CAPTURE_FREE_SEA_JOBS (absence seizure, hvm20 g60 p0, Dec 19): the sea
+  -- plan's own gather, mine and boat are the capture, not a side trip.
+  st.goal.sea = { cluster = 1 }
+  for _, sub in ipairs({ "seek_trees", "lay_mine", "build_boat" }) do
+    st.goal.substate = sub
+    check("sea " .. sub .. ": not blocked", CKB.free_trip_block(st, intank) == nil)
+  end
+  st.goal.substate = "approach_F"
+  check("sea approach_F: other trips still blocked", CKB.free_trip_block(st, intank) ~= nil)
+  st.goal.substate = "build_boat"
+  C.CAPTURE_FREE_SEA_JOBS = false
+  check("sea jobs off: the boat is blocked (old rule)", CKB.free_trip_block(st, intank) ~= nil)
+  C.CAPTURE_FREE_SEA_JOBS = true
+  st.goal.sea, st.goal.substate = nil, nil
 end
 
 wsim.snapshot = real_snapshot

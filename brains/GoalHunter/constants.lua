@@ -414,6 +414,16 @@ M.CAPTURE_FREE_PILL_CLUSTER_TICKS = true
 -- already out keeps all his protection. capture_keep_builder.free_trip_block.
 -- false = trips as before. KEEL / MAST: false.
 M.CAPTURE_FREE_NO_BUILDER_TRIPS = true
+-- CAPTURE_FREE_SEA_JOBS (2026-12-19, absence seizure REFIT, hvm20 g60 p0
+-- (131,148), hvm21 g58 p0, hvm19 g03 p0): the free capture's trip block
+-- (CAPTURE_FREE_NO_BUILDER_TRIPS) leaves the sea plan's own builder jobs
+-- alone: the gather in seek_trees, the mine in lay_mine and the boat in
+-- build_boat. A deep-sea pill cannot be picked up without them; blocked,
+-- the tank parked by the river with the wood and build_boat timed out and
+-- came back every 3000 brain ticks (5-8 min still). Other trips stay
+-- blocked. capture_keep_builder.free_trip_block. false = the boat is
+-- blocked as before. KEEL / MAST: false.
+M.CAPTURE_FREE_SEA_JOBS = true
 -- Radial falloff at the edge of PILL_RANGE_MAP. 0.5 = 50% drop, so the
 -- rim reads as 50% of point-blank danger. The whole disk is in the
 -- pill's actual fire range; the earlier 1-d/(R+1) curve dropped to
@@ -14088,6 +14098,7 @@ M.PRESETS = {
     CAPTURE_FREE_PILL_CAP_TOTAL = false,
     CAPTURE_FREE_PILL_CLUSTER_TICKS = false,
     CAPTURE_FREE_NO_BUILDER_TRIPS = false,
+    CAPTURE_FREE_SEA_JOBS = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
     -- 2026-12-05: no front fallback; a pill with no front spot stays aboard (old rule).
@@ -15217,6 +15228,7 @@ M.PRESETS.mast = {
   CAPTURE_FREE_PILL_CAP_TOTAL       = false,  -- 2026-12-16: 2.2.1 has no free-pill cap
   CAPTURE_FREE_PILL_CLUSTER_TICKS   = false,  -- 2026-12-16: 2.2.1 has no free-pill check
   CAPTURE_FREE_NO_BUILDER_TRIPS     = false,  -- 2026-12-16: 2.2.1 sends trips on capture
+  CAPTURE_FREE_SEA_JOBS             = false,  -- 2026-12-19: 2.2.1 had no free trip block
   TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = false,  -- 2026-12-17: 2.2.1 stuck-fired through our own pill
   NAV_PISS_ENEMY_IN_PILL_RANGE      = false,  -- 2026-12-18: 2.2.1 pissed our pill for an enemy near us only
   STEAL_YIELD_DROPS_GRANT           = false,  -- 2026-12-18: 2.2.1 kept a grant after yielding that pill
