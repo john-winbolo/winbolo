@@ -238,8 +238,9 @@ end
 
 -- The builder's real square and world place: mx, my, wx, wy, moved.
 -- The reported square stays when he can stand on it, when a pill stands on
--- it (the on-pill rules in goals.lgm_walled_kind own that case) or when it
--- is his blessed job square. Else the square his true place can be in that
+-- it (the on-pill rules in goals.lgm_walled_kind own that case; with
+-- C.LGM_RESCUE_PILL_EDGE only when no square below or right fits) or when
+-- it is his blessed job square. Else the square his true place can be in that
 -- he can stand on: one down, one right, or both, in that order. The world
 -- place is the reported one, moved just enough to be inside that square.
 -- Knob off: the reported place, moved = false.
@@ -248,7 +249,11 @@ function M.real_place(state, info, world)
   local mx, my = bit.rshift(x, 8), bit.rshift(y, 8)
   if not C.LGM_RESCUE_REAL_SQUARE or (mx == 0 and my == 0) then return mx, my, x, y, false end
   local W = require("world")
-  if man_walk(world, mx, my) or (world and world.pill_at and W.pill_at(world, mx, my)) then
+  -- C.LGM_RESCUE_PILL_EDGE: a reported pill square is checked like any
+  -- square he cannot stand on (the blessed check below still keeps his job
+  -- square), so the square below or right that he stands on wins.
+  local on_pill = world and world.pill_at and W.pill_at(world, mx, my)
+  if man_walk(world, mx, my) or (on_pill and not C.LGM_RESCUE_PILL_EDGE) then
     return mx, my, x, y, false
   end
   local bx = M.square(state, mx, my)

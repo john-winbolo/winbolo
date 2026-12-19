@@ -10702,6 +10702,20 @@ M.LGM_RESCUE_ROUND_OWN_PILL = true
 M.LGM_RESCUE_REAL_SQUARE = true
 M.LGM_RESCUE_FAIL_HOLD_N = 2          -- PF_FAIL_BLOCKs in a row (3 failed searches each); approved Dec 19 (Andrew)
 M.LGM_RESCUE_FAIL_HOLD_TICKS = 250    -- brain ticks (5 s) of no rescue_lgm after that; approved Dec 19 (Andrew)
+-- LGM_RESCUE_PILL_EDGE (2026-12-19, hvm22 g56 bcb p1, 428 s): the same
+-- x - 1 / y - 2 read, below or right of a live pill. In g56 the builder
+-- walked north and stopped at the top edge of the road square (126,136)
+-- (true y 34816), under our own live pill (126,135), which he cannot walk
+-- onto. He read (126,135). real_place keeps a reported pill square, so
+-- lgm_walled_kind said "on_pill" and the tank shot the pill to kill him.
+-- A blast on a solid square only catches a builder on that same square
+-- (lgm.c lgmBlastCatches), so he lived. The tank shot all its shells, then
+-- the trip meet (Override 0c) held rescue_lgm on a square it cannot drive
+-- onto, and refuel never won. With this on (needs LGM_RESCUE_REAL_SQUARE):
+-- a reported pill square that is not his job square is checked like any
+-- square he cannot stand on, so the square below or right that his true
+-- place can be in, and that he can stand on, wins. KEEL and MAST: off.
+M.LGM_RESCUE_PILL_EDGE = true
 -- LGM_STRANDED_BLESS_DISPATCH (Nov 21, Andrew: "Yes"): the stranded check
 -- and loaded_no_lgm_eval give the walk-home sim the builder's job square as
 -- the blessed square while he stands on it, with the engine's rule for which
@@ -13908,6 +13922,9 @@ M.PRESETS = {
     --   2026-12-19: the rescue uses the builder's true square, not the
     --   reported one (x - 1, y - 2). KEEL drove at the reported square.
     LGM_RESCUE_REAL_SQUARE = false,
+    --   2026-12-19: also below or right of a live pill: the rescue uses
+    --   the square below or right that he can stand on. KEEL shot the pill.
+    LGM_RESCUE_PILL_EDGE = false,
     --   2026-12-05: a builder who has not moved for 3 s is fetched by the
     --   tank. KEEL waited for him.
     LGM_FROZEN_FETCH = false,
@@ -14889,6 +14906,7 @@ M.PRESETS.mast = {
   LGM_NEARBY_NEEDS_OUT              = false,  -- 2026-12-13: 2.2.1 stopped the boat on a stale nearby flag
   LGM_RESCUE_ROUND_OWN_PILL         = false,  -- 2026-12-13: 2.2.1 pushed at our own pill between it and the builder
   LGM_RESCUE_REAL_SQUARE            = false,  -- 2026-12-19: 2.2.1 drove at the builder's reported square (x - 1, y - 2)
+  LGM_RESCUE_PILL_EDGE              = false,  -- 2026-12-19: 2.2.1 shot our pill above a builder who stood below it
   TANK_COMBAT_CLOSE_NO_PARK         = false,  -- 2026-12-13: 2.2.1 parked on a standoff out of engage range
   ATTACK_BASE_MIN_SHELLS_GATE       = false,  -- 2026-12-13: 2.2.1 started base takes with any shells
   PLACE_DEAD_PILL_SPOTS             = false,  -- 2026-12-13: 2.2.1 never scanned squares by a dead pill
