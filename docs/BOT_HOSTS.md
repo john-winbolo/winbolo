@@ -755,8 +755,9 @@ as the server.
 To run several servers on one computer without them competing for its CPU,
 start each server with `-nolocalbots` and `-bothosts 127.0.0.1` (or a
 `-bothostkey`), and run one `WinBoloBotHost` there that names them all in
-`--servers`. Only that program then runs bots on the computer, and its
-`--slots-max` is the most it runs for all the servers together.
+`--servers`. Only that program then runs bots on the computer: at most its
+`--slots` for all the servers together, or its `--slots-max` when the
+servers have dynamic slots.
 
 - No bot brain is built in the server's process, and the server starts no
   Bot Host child. A `WinBoloBotHost` program can join by any of
@@ -963,8 +964,8 @@ Bot Host child runs on the server's own slots.
     go out at least 1.5 s apart: one asked for sooner (a second host joins
     at once) waits, and a host that joined meanwhile gets no bot until it
     has answered. No answer in 5 s counts as another computer.
-- A player's own host on the server's computer gets 0 slots. A listed host
-  there keeps its slots. Of hosts on one other computer, the first-joined
+- A player's own host on the server's computer gets 0 slots. A
+  `WinBoloBotHost` program there keeps its slots. Of hosts on one other computer, the first-joined
   host that offers slots keeps them, and the others get 0. When it leaves,
   the next one takes over.
 - A host that joins gets no bot until its group is known: at once when its
