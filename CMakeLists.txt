@@ -1415,8 +1415,8 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     # The lobby and gamefront.c call the Bot Host inside the client; iOS
     # runs no bots, so it takes the stubs (bothost_embed.h).
     src/bothost/bothost_embed_stub.c
-    # bothost_optout.c is the Max bots and Server max bots text the lobby
-    # reads and saves; it has no system calls, so every client compiles it.
+    # bothost_optout.c is the Max bots text the lobby reads and
+    # saves; it has no system calls, so every client compiles it.
     src/bothost/bothost_optout.c
     src/client_frontend/client_frontend_connect.c
     src/client_frontend/client_frontend_tick.c
@@ -6982,7 +6982,6 @@ set(_unit_test_names
     bot_host_optout_announce_free
     bot_host_dyn_move_keeps_limit
     bot_host_max_saved
-    bot_host_server_slots_saved
     bot_host_max_zero_no_host
     bot_host_reserve_clamp
     bot_host_reserve_choice
@@ -8396,7 +8395,7 @@ set(_unit_test_names
     vote_back_to_lobby_blocked_without_lobby
     lobby_add_bot_past_host_capacity
     server_bot_slots_codec
-    server_bot_slots_setting
+    server_bot_slots_not_a_setting
     server_bot_slots_locked
     server_bot_slots_floor
     lobby_bot_count_counts_only_connected_bots

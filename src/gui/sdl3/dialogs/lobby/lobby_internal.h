@@ -488,32 +488,19 @@ void lobbyBotBrainBaseName(ClientSim *cs, int slot, char *out, size_t outSz);
 bool lobbyAddBotPending(ClientSim *cs);
 /* Add Bot's capacity rule (brainCapacityAddState): MEASURING while the CPU
  * speed test runs, FULL once the bots reach the capacity: the server's over
- * UDP, else the lobby's Server max bots (single player) or the answer of
- * the brain the next Add Bot adds. Only MEASURING turns Add Bot off
- * (brainCapacityAddBlocks); FULL is a warning. capacityOut (may be NULL)
- * gets the capacity, or BRAIN_CAPACITY_UNKNOWN. */
+ * UDP, else the answer of the brain the next Add Bot adds. Only MEASURING
+ * turns Add Bot off (brainCapacityAddBlocks); FULL is a warning.
+ * capacityOut (may be NULL) gets the capacity, or BRAIN_CAPACITY_UNKNOWN. */
 BrainCapacityAddState lobbyAddBotState(ClientSim *cs, int *capacityOut);
 /* Why Add Bot is off (the CPU speed test runs), for its tooltip, or NULL
  * when it is on. */
 const char *lobbyAddBotOffReason(ClientSim *cs);
-/* The capacity warning for the Server max bots box's tooltip, or NULL
- * below the capacity. */
+/* The capacity warning for Add Bot's tooltip, or NULL below the
+ * capacity. */
 const char *lobbyAddBotWarning(ClientSim *cs);
-/* This machine's answer for the brain the next Add Bot adds, or
- * BRAIN_CAPACITY_UNKNOWN; measuringOut (may be NULL): the CPU test runs. */
-int lobbyLocalBotCapacity(ClientSim *cs, bool *measuringOut);
-/* Single player's Server max bots row, from the in-process server: false
- * when not single player. The brain's answer is the recommendation. */
-bool lobbyLocalBotSlots(ClientSim *cs, ClientServerBotSlots *out);
-void lobbySetLocalBotSlots(ClientSim *cs, int slots);
-/* Saves a Server max bots pick in the client config, so the next game
- * this computer runs the server for starts there (gamefront.c applies it):
- * the single player key, or the hosted game key. Only for a server on this
- * computer: single player, or a hosted game (gameFrontHasLocalServer). */
-void lobbySaveServerBotSlots(bool singlePlayer, int slots);
-/* After an Add Bot button: shows reason (when not NULL) on mouse-over,
- * the button being off. */
-void lobbyAddBotOffTooltip(const char *reason);
+/* After an Add Bot button: shows text (when not NULL) on mouse-over, on or
+ * off: why the button is off, or the capacity warning. */
+void lobbyAddBotTooltip(const char *text);
 /* The lobby's CPU speed test: Open when a lobby opens or is joined (starts
  * the run when none is stored for this version), Poll each lobby frame
  * (gives a finished run's result to the brains), Close when the game
@@ -566,21 +553,14 @@ void lobbySendSetting(ClientSim *cs,
                       uint8_t settingType,
                       const uint8_t *value, uint8_t valueLen);
 
-/* The Server max bots row of the Server Settings: its label and box.
- * Also drawn on the server's row of the Bot Hosts group while
- * lobbyServerBotsEditable. */
-void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit);
-/* True when this player may change the Server max bots now: the host, an
- * open lobby or an admin, and -botcapacity did not set it. */
-bool lobbyServerBotsEditable(ClientSim *cs, int myPlayerNum);
-/* A bot slots box, 0 to MAX_TANKS: the Server max bots row and the Max
- * bots box of each Bot Host row. Values above recommended (-1: none yet)
- * show greyer, in the list and on the closed box, with overTip on mouse-
- * over; they stay selectable. tip shows on the closed box otherwise, or
- * first when tipFirst; NULL for none. Read-only when !editable. Values
- * below floor (the slot floor: the bots that run there and have no room
- * elsewhere) and below value may not be picked: they show disabled, with
- * floorTip on mouse-over. 0 for no floor. Returns the value picked, or -1.
+/* A bot slots box, 0 to MAX_TANKS: the Max bots box of the player's own
+ * Bot Host row. Values above recommended (-1: none yet) show greyer, in
+ * the list and on the closed box, with overTip on mouse-over; they stay
+ * selectable. tip shows on the closed box otherwise, or first when
+ * tipFirst; NULL for none. Values below floor (the slot floor: the bots
+ * that run there and have no room elsewhere) and below value may not be
+ * picked: they show disabled, with floorTip on mouse-over. 0 for no floor.
+ * Returns the value picked, or -1.
  * less: the top of the brain's "less capacity" band (-1 or not above
  * recommended: none). With a band, values above recommended and at most
  * less show amber with lessTip, and values above less show greyer with
@@ -590,22 +570,16 @@ bool lobbyServerBotsEditable(ClientSim *cs, int myPlayerNum);
  * it returns LOBBY_SLOTS_PICKED_AUTO. */
 #define LOBBY_SLOTS_PICKED_AUTO (-2)
 int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
-                       int recommended, bool editable, const char *tip,
+                       int recommended, const char *tip,
                        bool tipFirst, const char *overTip, int floor,
                        const char *floorTip, int less, const char *lessTip,
                        const char *limitedTip, const char *autoItem,
                        bool autoNow);
 
-/* The less and limited capacity mouse-over lines of a bot slots box, each
- * after warn and a line break (warn NULL: none). */
-void lobbySlotsBandTips(const char *warn, char *lessOut, size_t lessLen,
-                        char *limitedOut, size_t limitedLen);
-
 /* The slot floor's mouse-over line for a bot slots box: bots it runs, the
- * floor, and whether the other places have some room. server picks the
- * server's words, else a Bot Host's. Empty when floor is 0. */
-void lobbySlotFloorTip(char *out, size_t outLen, bool server, int bots,
-                       int floor);
+ * floor, and whether the other places have some room. Empty when floor is
+ * 0. */
+void lobbySlotFloorTip(char *out, size_t outLen, int bots, int floor);
 
 /* chooser */
 void lobbyChooserReset(void);

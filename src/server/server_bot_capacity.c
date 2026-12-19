@@ -138,7 +138,7 @@ void serverBotCapacityInit(ServerSim *sim, int override) {
     WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
                     "Bot capacity: override %d (-botcapacity)", override);
     sbcSetSim(sim, override);
-    /* The lobby's Server max bots show it, and no player may change it. */
+    /* The number in use, whatever the CPU speed test would say. */
     threadsWaitForMutex();
     serverSimLockServerBotSlots(sim, override);
     threadsReleaseMutex();

@@ -887,8 +887,6 @@ uint32_t serverSimGetSettingLockBit(uint8_t lstSettingType) {
         case LST_POSITIONAL_SOUND:  return LOBBY_LOCK_POSITIONAL_SOUND;
         case LST_PILLS_START_HEATED: return LOBBY_LOCK_PILLS_HEATED;
         case LST_PAUSES_PER_PLAYER: return 0u;  /* no lock bit */
-        /* No lock bit: -botcapacity locks it (serverBotSlotsLocked). */
-        case LST_SERVER_BOT_SLOTS:  return 0u;
         /* No lock bit: -bothost-slots locks a row. */
         case LST_BOT_HOST_SLOTS:    return 0u;
         default:                    return 0xFFFFFFFFu;  /* unknown setting */
@@ -1422,26 +1420,11 @@ int serverSimGetServerBotSlots(const ServerSim *sim) {
     return sim ? sim->serverBotSlots : -1;
 }
 
-bool serverSimIsServerBotSlotsLocked(const ServerSim *sim) {
-    return sim ? sim->serverBotSlotsLocked : false;
-}
-
-bool serverSimSetServerBotSlots(ServerSim *sim, int slots) {
-    if (sim == NULL || sim->serverBotSlotsLocked) return false;
-    if (slots < 0 || slots > MAX_TANKS) return false;
-    if (sim->serverBotSlots != slots) {
-        sim->serverBotSlots = slots;
-        serverSimPublishLobbySettings(sim);
-    }
-    return true;
-}
-
 void serverSimLockServerBotSlots(ServerSim *sim, int slots) {
     if (sim == NULL) return;
     if (slots < 0) slots = 0;
     if (slots > MAX_TANKS) slots = MAX_TANKS;
     sim->serverBotSlots = slots;
-    sim->serverBotSlotsLocked = true;
     serverSimPublishLobbySettings(sim);
 }
 
@@ -1466,17 +1449,6 @@ int serverSimGetServerBotSlotsFloor(const ServerSim *sim) {
     return sim ? sim->serverBotSlotsFloor : 0;
 }
 
-int serverSimCountProcessBots(const ServerSim *sim) {
-    int s, n = 0;
-    if (sim == NULL) return 0;
-    for (s = 0; s < MAX_TANKS; s++) {
-        if (!botManagerIsBot(sim, (BYTE)s)) continue;
-        if (botManagerIsRemote(sim, (BYTE)s)) continue;
-        n++;
-    }
-    return n;
-}
-
 void serverSimFillServerBotSlotsEvent(const ServerSim *sim,
                                       ControlEvent *evt) {
     memset(evt, 0, sizeof(*evt));
@@ -1490,7 +1462,7 @@ void serverSimFillServerBotSlotsEvent(const ServerSim *sim,
         lobbyHostBotCapacityToWire(serverSimGetHostBotCapacity(sim));
     evt->u.serverBotSlots.recommended =
         lobbyHostBotCapacityToWire(sim->hostBotCapacity);
-    evt->u.serverBotSlots.locked = sim->serverBotSlotsLocked ? 1 : 0;
+    evt->u.serverBotSlots.locked = sim->serverBotSlots >= 0 ? 1 : 0;
     evt->u.serverBotSlots.floor = (uint8_t)sim->serverBotSlotsFloor;
     evt->u.serverBotSlots.bots = (uint8_t)sim->serverBotSlotsBots;
     evt->u.serverBotSlots.less =
@@ -1549,9 +1521,10 @@ void serverSimSetGameBotLimit(ServerSim *sim, int limit, bool set) {
 }
 
 bool serverSimHostBotCapacityAllowsAdd(int capacity, int lobbyBots) {
-    /* The capacity is a warning only (the lobby's Server max bots box):
-     * an add past it goes on. Only the CPU test's wait holds an add; the
-     * lobby's Server max bots end that wait. */
+    /* The capacity is a warning only (the Add Bot button's mouse-over in
+     * the lobby): an add past it goes on. Only the CPU speed test's wait
+     * holds an add; it ends when the test and the bot brain's answer end,
+     * with a number or with no cap (server_bot_capacity.c). */
     (void)lobbyBots;
     return capacity != SERVER_HOST_BOT_CAPACITY_MEASURING;
 }

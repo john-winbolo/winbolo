@@ -453,11 +453,10 @@ STR_DLGLOBBY_BOTHOSTS_INTRO=Computers that run this game's bots.
 STR_DLGLOBBY_CLIENT_BOTHOST_FMT=This computer runs {number} of the server's bots (room for {number2})
 STR_CLIENT_BOTHOST_NEWS_FMT=This computer now runs {number} of the server's bots for this game
 
-# The lobby's Server max bots row (Server Settings), and a Bot Host row that
+# The lobby's Server max bots line (Bot Hosts group), and a Bot Host row that
 # gets 0 slots because it shares its computer with the server or another
 # host, with its slot box
 STR_DLGLOBBY_SERVER_BOT_SLOTS=Server max bots
-STR_DLGLOBBY_SERVER_BOT_SLOTS_OVER=More than the {number} bots this server's CPU test recommends. Bots on the server may think slower and play worse.
 STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED=Set by -botcapacity on the server
 STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE=No limit
 STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING=CPU test running
@@ -3439,15 +3438,11 @@ STR_BOTHOST_OVER_SLOTS=The server is running {string1} bots but has room for onl
 # The lobby reject toast's line for an Add Bot onto a new team that the
 # map's scenario does not allow
 STR_DLGLOBBY_REJECT_SCENARIO_TEAM=The map's scenario does not allow new teams
-# The single player lobby's Server max bots box (the bots of this
-# computer): its mouse-over line and the line above the recommendation
-STR_DLGLOBBY_LOCAL_BOT_SLOTS_TIP=How many bots this computer runs. Its CPU test recommends {number}.
 # The Settings dialog's Network tab: the Bot Host max bots row, its
 # mouse-over line and its "Dynamic" item
 STR_DLGSETTINGS_BOTHOST_MAX=Bot Host max bots
 STR_DLGSETTINGS_BOTHOST_MAX_TIP=The most of a server's bots this computer runs while you play on it. Dynamic: the number of bots run may change depending on CPU available. 0: this computer hosts no bots, and its Bot Host does not start. The same setting as the lobby's Max bots box.
 STR_DLGSETTINGS_BOTHOST_MAX_AUTO=Dynamic
-STR_DLGLOBBY_LOCAL_BOT_SLOTS_OVER=More than the {number} bots this computer's CPU test recommends. Bots may think slower and play worse.
 # The lobby's Bot Host row of a player's computer when the server sent no
 # name: the player's number, or a plain name when that is not known
 STR_DLGLOBBY_BOTHOST_PLAYER_NAME=Player {number}
@@ -3538,12 +3533,9 @@ STR_LV_RESUME_GAME_TIME_LIMIT=Game resumed after {string1} (pause time limit)
 STR_LV_RESUME_GAME_PAUSER_LEFT=Game resumed after {string1} (the player who paused left)
 
 # The slot floor of a bot slots box ({number} = bots it runs, {number2} = the
-# lowest value, {number3} = the room elsewhere); single player; the reject toast
-STR_DLGLOBBY_SERVER_SLOTS_FLOOR_NO_ROOM={number} bots run on the server now and the Bot Hosts have no room for them. Remove bots first to set fewer than {number2}.
-STR_DLGLOBBY_SERVER_SLOTS_FLOOR_ROOM={number} bots run on the server now and the Bot Hosts have room for only {number3} of them. Remove bots first to set fewer than {number2}.
+# lowest value, {number3} = the room elsewhere); the reject toast
 STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM={number} bots run on this Bot Host now and the other places have no room for them. Remove bots first to set fewer than {number2}.
 STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM={number} bots run on this Bot Host now and the other places have room for only {number3} of them. Remove bots first to set fewer than {number2}.
-STR_DLGLOBBY_LOCAL_SLOTS_FLOOR={number} bots run in this game now. Remove bots first to set fewer than {number}.
 STR_DLGLOBBY_REJECT_SLOT_FLOOR=Too many bots run there now, and the other places have no room for them
 # -bothostsonly: the lobby reject toast's line for an Add Bot when no Bot
 # Host has room for another bot, and the dedicated server's newswire line

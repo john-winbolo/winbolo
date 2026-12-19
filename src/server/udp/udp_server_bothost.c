@@ -232,8 +232,8 @@ static struct {
     ServerState lastSt;
     uint32_t    lastProbeTick;
     bool        probed;
-    /* A place whose slots went down below its bots (a lower Max bots or
-     * Server max bots): its extra bots move at once, with no wait
+    /* A place whose slots went down below its bots (a lower Max bots, or
+     * a lower number for the server): its extra bots move at once, with no wait
      * between the moves, until it is at or under its slots. lastSlots is
      * the slots of the step before, -1 before the first. */
     int         lastSlots[1 + MAX_BOT_HOSTS];
@@ -5346,10 +5346,8 @@ static int botHostServerSlots(ServerSim *sim) {
         }
     }
     if (serverSimGetServerBotSlots(sim) >= 0) {
-        /* The lobby's Server max bots: a change counts at once. */
         botHostSrvSlots.known = serverSimGetServerBotSlots(sim);
-        botHostSrvSlots.knownFrom = serverSimIsServerBotSlotsLocked(sim)
-                        ? "-botcapacity" : "the lobby's Server bot slots";
+        botHostSrvSlots.knownFrom = "-botcapacity";
     }
     {
         int slots = botHostSrvSlots.known;
@@ -6533,8 +6531,8 @@ void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f) {
                         botHostDynAboveLimit
                                     ? "a limit may go up to the old ceiling (the server's "
                                       "-botcapacity-max, a Bot Host program's --slots-max)"
-                                    : "a limit stops at the chosen value (Server bot slots, "
-                                      "Max slots, or the brain's answer); only bots with no "
+                                    : "a limit stops at the chosen value (-botcapacity, "
+                                      "Max bots, or the brain's answer); only bots with no "
                                       "room under any limit go past one, to the place with "
                                       "the most CPU room");
     }
@@ -7235,7 +7233,7 @@ static void botHostUpdateFloors(ServerSim *sim) {
         botHostFloorBots[h] = bots;
     }
     /* The server and its own child are one place for the server's floor:
-     * the server's Server max bots covers the bots of both, and the child's
+     * the server's own slots cover the bots of both, and the child's
      * room is not room elsewhere. The child's own row keeps its floor
      * from the table above. A bot that waits for a Bot Host while the
      * child is away (botManagerIsWaitingHost) has no brain anywhere and

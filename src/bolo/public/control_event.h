@@ -694,7 +694,7 @@ typedef enum {
      * (or -botcapacity's) number in the same form, locked non-zero when
      * -botcapacity set it. Sent with every lobby settings event and on
      * join. A type of its own, so an older client skips it; a client with
-     * none shows no Server max bots row. */
+     * none shows no Server max bots line. */
     CTRL_SERVER_BOT_SLOTS,
     /* CTRL_BOT_HOST_MACHINE_SALT — server to Bot Host: a new random salt.
      * The host answers with CTRL_BOT_HOST_MACHINE_ANSWER, so the server can
@@ -1937,9 +1937,9 @@ typedef struct ControlEvent {
             uint8_t value;
             uint8_t recommended;
             uint8_t locked;
-            /* The slot floor of the server's own process: the lowest value
-             * it may be set to now, and the bots it runs. 0 and 0 from an
-             * older server: no floor. */
+            /* The slot floor of the server's own process: the bots it runs
+             * that the Bot Hosts have no room for, and the bots it runs. 0
+             * and 0 from an older server: no floor. */
             uint8_t floor;
             uint8_t bots;
             /* The top of the "less capacity" band of the recommended value
