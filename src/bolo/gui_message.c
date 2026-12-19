@@ -24,6 +24,7 @@
 
 #include <stdio.h>
 #include "gui_message.h"
+#include "../common/wb_log.h"
 
 static gui_message_fn g_messageHandler = NULL;
 
@@ -35,6 +36,7 @@ void guiMessageShow(const char *message, const char *title) {
   if (g_messageHandler != NULL) {
     g_messageHandler(message, title);
   } else {
-    fprintf(stderr, "[%s] %s\n", title ? title : "Message", message ? message : "");
+    WB_CONSOLE_INFO(WB_LOG_CAT_CLIENT,
+                    "[%s] %s", title ? title : "Message", message ? message : "");
   }
 }

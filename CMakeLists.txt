@@ -2004,8 +2004,9 @@ if(WB_FUZZ)
     add_compile_definitions(WB_FUZZ=1)
     # Strip wb_log compile-time so the only thing on the fuzzer's stderr is
     # libFuzzer's own stats (exec count, coverage) — a multi-hour run's log
-    # stays small and still reports the total runs. Raw [UDP SERVER] fprintfs
-    # in the hot path are separately gated under WB_FUZZ in the source.
+    # stays small and still reports the total runs. The [UDP SERVER] console
+    # lines in the hot path are not stripped by this; the source leaves them
+    # out under WB_FUZZ.
     set(WINBOLO_LOG_LEVEL "OFF" CACHE STRING "fuzz build strips wb_log" FORCE)
     # Instrument every TU for coverage + ASan; only the fuzz executables below
     # additionally link libFuzzer's main via -fsanitize=fuzzer.
@@ -7759,6 +7760,7 @@ set(_unit_test_names
     wb_log_console_long
     wb_log_console_off_sdl
     wb_log_shutdown_silent
+    wb_log_console_libc_format
     input_catchup
     catchup_ignores_redundant_duplicates
     input_tick_offset_adopts_jump
@@ -9824,6 +9826,8 @@ add_executable(WinBoloWbnTests
     src/bolo/global.c
     src/common/prefs.c
     src/common/prefs_doc.c
+    # http.c's and winbolonet_server.c's console lines (wb_log_console).
+    src/common/wb_log.c
     src/third_party/tweetnacl/tweetnacl.c
 )
 target_include_directories(WinBoloWbnTests PRIVATE
@@ -10075,6 +10079,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c
@@ -10118,6 +10125,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c
@@ -10161,6 +10171,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c
@@ -10305,6 +10318,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c
@@ -10349,6 +10365,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c
@@ -10387,6 +10406,9 @@ if(WB_FUZZ)
         src/common/prefs.c
         src/common/md5.c
         src/common/mp_diag_log.c
+        # The console lines of the server and client code linked here
+        # (wb_log_console).
+        src/common/wb_log.c
         src/server/server_dedicated_log_path.c
         src/winbolonet/wbn_bearer.c
         src/winbolonet/wbn_country_cache.c

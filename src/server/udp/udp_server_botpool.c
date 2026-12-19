@@ -106,15 +106,17 @@ bool transportUdpServerSetBotPool(struct ServerSim *sim, const char *host,
         s_pool.port = port != 0 ? port : BOT_POOL_DEFAULT_PORT;
         s_pool.resolver = botPoolResolverStart(s_pool.host, s_pool.port);
         if (s_pool.resolver == NULL) {
-            fprintf(stderr, "[botpool] cannot start the lookup of %s; this "
-                            "server does not register\n", s_pool.host);
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[botpool] cannot start the lookup of %s; this "
+                            "server does not register", s_pool.host);
         } else {
             s_pool.haveTracker = true;
-            fprintf(stderr, "[botpool] this server registers with the bot "
-                            "pool at %s:%u (key id %u%s%s)\n", s_pool.host,
-                    (unsigned)s_pool.port, (unsigned)keyId,
-                    s_pool.region[0] != '\0' ? ", region " : "",
-                    s_pool.region);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[botpool] this server registers with the bot "
+                            "pool at %s:%u (key id %u%s%s)", s_pool.host,
+                            (unsigned)s_pool.port, (unsigned)keyId,
+                            s_pool.region[0] != '\0' ? ", region " : "",
+                            s_pool.region);
         }
     }
     serverBotHostPoolChanged(sim);
@@ -168,18 +170,20 @@ static void poolTakeAddr(void) {
     have = botPoolResolverGet(s_pool.resolver, &a, &failed);
     if (failed && !s_pool.failLogged) {
         s_pool.failLogged = true;
-        fprintf(stderr, "[botpool] cannot resolve %s to an IPv4 address%s\n",
-                s_pool.host,
-                have ? "; the last address is kept" : "; trying again");
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[botpool] cannot resolve %s to an IPv4 address%s",
+                        s_pool.host,
+                        have ? "; the last address is kept" : "; trying again");
     } else if (!failed) {
         s_pool.failLogged = false;
     }
     if (!have) return;
     if (s_pool.haveAddr && boloAddrEqual(&s_pool.addr, &a)) return;
     if (s_pool.haveAddr) {
-        fprintf(stderr, "[botpool] %s is at %s now; registering there\n",
-                s_pool.host,
-                boloAddrFormat(&a, text, sizeof(text)) ? text : "?");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[botpool] %s is at %s now; registering there",
+                        s_pool.host,
+                        boloAddrFormat(&a, text, sizeof(text)) ? text : "?");
         botPoolClientTrackerMoved(&s_pool.client, SDL_GetTicks());
     }
     s_pool.addr = a;
@@ -217,11 +221,9 @@ void serverBotPoolService(struct ServerSim *sim) {
     }
     silent = botPoolClientSilent(&s_pool.client);
     if (silent != 0) {
-        fprintf(stderr, "[botpool] the tracker at %s:%u %s\n", s_pool.host,
-                (unsigned)s_pool.port, botPoolSilentText(silent));
-        WB_LOG_WARN(WB_LOG_CAT_NET, "[botpool] the tracker at %s:%u %s",
-                    s_pool.host, (unsigned)s_pool.port,
-                    botPoolSilentText(silent));
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[botpool] the tracker at %s:%u %s", s_pool.host,
+                        (unsigned)s_pool.port, botPoolSilentText(silent));
     }
 }
 
@@ -245,14 +247,15 @@ bool serverBotPoolHandlePacket(const uint8_t *buf, int len,
     if (ev & BOT_POOL_EV_REGISTERED) {
         s_pool.errorLogged = 0;
         s_pool.ackLogged = false;
-        fprintf(stderr, "[botpool] registered with the bot pool at %s:%u; "
-                        "it sees this server at %u.%u.%u.%u:%u\n",
-                s_pool.host, (unsigned)s_pool.port,
-                (unsigned)s_pool.client.seenAddr[0],
-                (unsigned)s_pool.client.seenAddr[1],
-                (unsigned)s_pool.client.seenAddr[2],
-                (unsigned)s_pool.client.seenAddr[3],
-                (unsigned)s_pool.client.seenPort);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[botpool] registered with the bot pool at %s:%u; "
+                        "it sees this server at %u.%u.%u.%u:%u",
+                        s_pool.host, (unsigned)s_pool.port,
+                        (unsigned)s_pool.client.seenAddr[0],
+                        (unsigned)s_pool.client.seenAddr[1],
+                        (unsigned)s_pool.client.seenAddr[2],
+                        (unsigned)s_pool.client.seenAddr[3],
+                        (unsigned)s_pool.client.seenPort);
         WB_LOG_INFO(WB_LOG_CAT_NET, "[botpool] registered at %s:%u",
                     s_pool.host, (unsigned)s_pool.port);
     }
@@ -263,18 +266,20 @@ bool serverBotPoolHandlePacket(const uint8_t *buf, int len,
         s_pool.ackLogged = true;
         s_pool.ackHosts = s_pool.client.lastAck.hosts;
         s_pool.ackServers = s_pool.client.lastAck.servers;
-        fprintf(stderr, "[botpool] the pool has %u Bot Host%s and %u "
-                        "server%s\n", (unsigned)s_pool.ackHosts,
-                s_pool.ackHosts == 1 ? "" : "s", (unsigned)s_pool.ackServers,
-                s_pool.ackServers == 1 ? "" : "s");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[botpool] the pool has %u Bot Host%s and %u "
+                        "server%s", (unsigned)s_pool.ackHosts,
+                        s_pool.ackHosts == 1 ? "" : "s", (unsigned)s_pool.ackServers,
+                        s_pool.ackServers == 1 ? "" : "s");
     }
     if ((ev & BOT_POOL_EV_ERROR) &&
         s_pool.errorLogged != s_pool.client.lastError) {
         s_pool.errorLogged = s_pool.client.lastError;
-        fprintf(stderr, "[botpool] the tracker at %s:%u answers with error "
-                        "%u: %s\n", s_pool.host, (unsigned)s_pool.port,
-                (unsigned)s_pool.client.lastError,
-                botPoolErrorText(s_pool.client.lastError));
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[botpool] the tracker at %s:%u answers with error "
+                        "%u: %s", s_pool.host, (unsigned)s_pool.port,
+                        (unsigned)s_pool.client.lastError,
+                        botPoolErrorText(s_pool.client.lastError));
         WB_LOG_WARN(WB_LOG_CAT_NET, "[botpool] tracker error %u",
                     (unsigned)s_pool.client.lastError);
     }
@@ -288,7 +293,7 @@ void serverBotPoolShutdown(void) {
         int n = botPoolClientBye(&s_pool.client, pkt, sizeof(pkt));
         if (n > 0) {
             srvSendToNoSource(pkt, n, &s_pool.addr);
-            fprintf(stderr, "[botpool] left the bot pool\n");
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[botpool] left the bot pool");
         }
     }
     poolResolverStop();

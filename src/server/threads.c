@@ -33,6 +33,7 @@
 #include "global.h"
 #include "server_sim.h"
 #include "threads.h"
+#include "../common/wb_log.h"
 
 SDL_Mutex *hMutexHandle = NULL;
 bool threadStarted = FALSE;
@@ -73,7 +74,7 @@ bool threadsCreate(bool context) {
   hMutexHandle = SDL_CreateMutex();
   if (hMutexHandle == NULL) {
     returnValue = FALSE;
-    fprintf(stderr, "Error Creating Mutex\n");
+    WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error Creating Mutex");
   }
  
   threadStarted = returnValue;

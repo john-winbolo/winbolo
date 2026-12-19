@@ -28,6 +28,7 @@
 #include "../winbolo.h"           /* isInMenu */
 #include "input_source.h"         /* inputSourceNoteCursorWarp */
 #include "cursor.h"
+#include "../../common/wb_log.h"
 
 /* Is the cursor inside the main view area */
 bool cursorInMainView = false;
@@ -81,7 +82,7 @@ bool cursorSetup(void) {
   s_boloCursor = SDL_CreateCursor(s_cd, s_cm, 8, 8, 3, 3);
   cursorSetCursor(true);
   if (s_boloCursor == NULL || s_saveCursor == NULL) {
-    fprintf(stderr, "Error building cursor\n");
+    WB_CONSOLE_ERROR(WB_LOG_CAT_GUI, "Error building cursor");
     return false;
   }
   return true;
