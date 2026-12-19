@@ -4031,6 +4031,18 @@ M.ATTACK_PP_HOLD_SKIP_STRANDED = true  -- false = hold even on a stranded man (p
 -- else the best safe tile toward the man). Logs PP_HOLD_SPOT. No new numbers:
 -- the spot uses the WAIT_LGM_* values. Off: brake in place (KEEL, MAST).
 M.ATTACK_PP_HOLD_SAFE_SPOT = true
+-- ATTACK_PP_HOLD_ASHORE (2026-12-19, hvm20 g50 p1 brain 97164, 13.7 min;
+-- hvm18 g56 p0 brain 60277): the plan_position hold for a man out of the
+-- tank (PP_HOLD_LGM) braked a tank with no boat on a river square. The man
+-- walks home in a straight line onto squares a man can stand on, and he
+-- enters a tank on a river square only when it is on a boat, so he stopped
+-- on the shore. In water init.lua runs no goal selection, so the stranded
+-- and frozen-builder checks (and rescue_lgm) never ran. Nobody moved; the
+-- river drained the shells and mines to 0.
+-- On: while it holds on a river square with no boat, the tank drives to the
+-- nearest dry square (pathfinder.find_dry_land) and waits there. Logs
+-- PP_HOLD_ASHORE. No new numbers. Off: brake where it is (KEEL, MAST).
+M.ATTACK_PP_HOLD_ASHORE = true
 M.HARDLINE_ENGAGE_RANGE   = 10    -- only switch to kill_hardline within this many tiles of the pill (PILL_FIRE_RANGE 8 + 2). Farther away, use the normal approach (which handles boats / disembark); the hardline land-rush only kicks in once we're near firing range.
 -- On: the kill_hardline gate (1-HP pill, ATTACK_RUSH_MIN_ARMOUR,
 -- ATTACK_RUSH_MAX_ANGER, blitz-only, HARDLINE_ENGAGE_RANGE) is tested again
@@ -13453,6 +13465,8 @@ M.PRESETS = {
     ATTACK_PP_HOLD_SKIP_STRANDED = false,
     -- 2026-12-11: the plan_position hold brakes in place, even in pill fire.
     ATTACK_PP_HOLD_SAFE_SPOT = false,
+    -- 2026-12-19: the plan_position hold brakes on river too (no drive ashore).
+    ATTACK_PP_HOLD_ASHORE = false,
     -- 2026-09-06: SHELLS_LOW 20 -> 19 (Andrew: "SHELLS_LOW=19 is really what I
     -- want"). KEEL treats exactly 20 shells as low; the new default does not.
     SHELLS_LOW = 20,
@@ -14836,6 +14850,7 @@ M.PRESETS.mast = {
   BUILDER_OUT_RESIM_HORIZON         = 250,
   BUILDER_SEND_NAV_LOCK_GUARD       = false,
   ATTACK_PP_HOLD_SAFE_SPOT          = false,
+  ATTACK_PP_HOLD_ASHORE             = false,  -- 2.2.1 braked on river while it waited for the builder
   BUILDER_LEASH_EUCLID              = false,  -- Manhattan leash, as in 2.2.1
   BUILDER_NO_IDLE_FARM_UNDER_FIRE   = false,
   CAPTURE_KEEP_BUILDER              = false,  -- 2026-12-13 Andrew: 2.2.1 sent harvests and cleanup roads next to a dead pill on capture_pill

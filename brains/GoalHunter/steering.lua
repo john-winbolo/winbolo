@@ -2779,8 +2779,9 @@ local function attack_pill_steer(state, world, info, goal)
   -- ── plan_position: brake while planning ───────────────────────────
   -- C.ATTACK_PP_HOLD_SAFE_SPOT: while attack.lua holds for the man out of
   -- the tank (PP_HOLD_LGM), drive to the wait spot it picked, then brake.
+  -- C.ATTACK_PP_HOLD_ASHORE: the same drive to a dry square off a river.
   if goal.substate == "plan_position" then
-    local sp = C.ATTACK_PP_HOLD_SAFE_SPOT and goal._pp_hold_spot
+    local sp = (C.ATTACK_PP_HOLD_SAFE_SPOT or C.ATTACK_PP_HOLD_ASHORE) and goal._pp_hold_spot
     if sp and not (bit.rshift(info.tankx, 8) == sp.mx and bit.rshift(info.tanky, 8) == sp.my) then
       local nx, ny = cpf_path_to(state, info, sp.mx, sp.my)
       if nx then
