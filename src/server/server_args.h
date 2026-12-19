@@ -16,8 +16,8 @@
  */
 
 /* The dedicated server's -mod, -mod-required, -mod-locked and -setting,
- * read off the command line, how -nolocalbots sits with -botcapacity, and
- * -nolocalbots-wait.
+ * read off the command line, how -bothostsonly sits with -botcapacity, and
+ * -bothostsonly-wait.
  *
  * Split out of servermain.c so the unit tests reach it without linking
  * main(): the comma split, the blank and missing values, the -mod-locked
@@ -117,23 +117,23 @@ bool serverArgsApplySetting(ServerSim *sim, const char *arg,
 /*********************************************************
  *NAME:          serverArgsNoLocalBotsCapacity
  *PURPOSE:
- *  -nolocalbots and the server's own bot slots. capacity is
+ *  -bothostsonly and the server's own bot slots. capacity is
  *  what -botcapacity (or -maxbots) set, 0 to 16, or below 0
- *  when neither set one. With -nolocalbots the server runs no
+ *  when neither set one. With -bothostsonly the server runs no
  *  bot itself, so its slots are 0: true, with *out 0, for a
- *  capacity of 0 or none. A capacity above 0 asks for bots on
- *  this computer: false, and the dedicated server prints
+ *  capacity of 0 or none. A capacity above 0 asks the server
+ *  to run bots itself: false, and the dedicated server prints
  *  SERVER_NO_LOCAL_BOTS_CONFLICT_TEXT and exits with 1.
  *********************************************************/
 #define SERVER_NO_LOCAL_BOTS_CONFLICT_TEXT \
-    "Error: -nolocalbots runs no bot on this computer, so -botcapacity " \
-    "(or -maxbots) can only be 0 with it"
+    "Error: with -bothostsonly the server never runs bots itself, so " \
+    "-botcapacity (or -maxbots) can only be 0"
 bool serverArgsNoLocalBotsCapacity(int capacity, int *out);
 
 /*********************************************************
  *NAME:          serverArgsNoLocalBotsWait
  *PURPOSE:
- *  -nolocalbots-wait <secs>: how long a bot with no Bot Host
+ *  -bothostsonly-wait <secs>: how long a bot with no Bot Host
  *  waits in a running game before the server drops it. A whole
  *  number of seconds from 0 to SERVER_NO_LOCAL_BOTS_WAIT_MAX_SECS
  *  (0 drops it at once): true, with *msOut in milliseconds.

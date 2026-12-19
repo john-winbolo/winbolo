@@ -56,8 +56,6 @@ extern "C" {
 #include "../../../lang.h"       /* langGetText / langGetTextFmt / MessageArgs / STR_DLGLOBBY_* */
 #include "brain_capacity.h"   /* brainCapacityLookupName / AddState / NameFromPath */
 #include "../../../../common/wb_log.h"  /* WB_LOG_INFO — the CPU speed test's lines */
-#include "../../../../common/prefs.h"   /* prefsSetString — the saved Server max bots */
-#include "../../../../bothost/bothost_optout.h"  /* SERVER_BOT_SLOTS_* — its saved text */
 #ifdef WINBOLO_CPU_SPEED_TEST
 #include "cpu_speed_store.h"     /* cpuSpeedBackground* — the lobby's speed test */
 #include "cpu_speed_capacity.h"  /* cpuSpeedApplyStoredToBrains */
@@ -655,7 +653,8 @@ void lobbySendAddBotDebounced(ClientSim *cs,
     if (!cs) return;
     /* The buttons are off while the CPU speed test runs; a click queued
      * before they went off is refused here too. At the capacity (FULL) the
-     * add goes on: that is a warning only, on the Server max bots box. */
+     * add goes on: that is a warning only, on the Add Bot button's
+     * mouse-over. */
     if (brainCapacityAddBlocks(lobbyAddBotState(cs, NULL))) return;
     /* Drop the call entirely if anything already added a bot this
      * frame — the visible button was probably stale-clicked. */
@@ -756,6 +755,22 @@ static int lobbyCountBots(ClientSim *cs) {
     return n;
 }
 
+/* This machine's answer for the brain the next Add Bot adds, or
+ * BRAIN_CAPACITY_UNKNOWN; measuringOut: the CPU speed test runs. */
+static int lobbyLocalBotCapacity(ClientSim *cs, bool *measuringOut) {
+    bool measuring = false;
+#ifdef WINBOLO_CPU_SPEED_TEST
+    measuring = cpuSpeedBackgroundRunning();
+#endif
+    if (measuringOut) *measuringOut = measuring;
+    char name[BRAIN_LIST_NAME_LEN];
+    lobbyNextBotBrainName(cs, name, sizeof(name));
+    /* By name only: the brain list carries file times, not brain.version.
+     * Unknown (no bot of this brain has loaded since the speed test result
+     * was given) means no cap until one has. */
+    return brainCapacityLookupName(name);
+}
+
 BrainCapacityAddState lobbyAddBotState(ClientSim *cs, int *capacityOut) {
     if (capacityOut) *capacityOut = BRAIN_CAPACITY_UNKNOWN;
     if (!cs) return BRAIN_CAPACITY_ADD_OK;
@@ -780,88 +795,9 @@ BrainCapacityAddState lobbyAddBotState(ClientSim *cs, int *capacityOut) {
     }
     bool measuring = false;
     int capacity = lobbyLocalBotCapacity(cs, &measuring);
-    /* The player's own Server max bots (single player): the value to warn
-     * at, and the CPU speed test is not waited for. */
-    if (clientSimIsSinglePlayer(cs)) {
-        ServerSim *sim = gameFrontGetSinglePlayerServerSim();
-        if (sim && serverSimGetServerBotSlots(sim) >= 0) {
-            capacity = serverSimGetServerBotSlots(sim);
-            measuring = false;
-        }
-    }
     if (capacityOut) *capacityOut = capacity;
     return brainCapacityAddState(measuring, lobbyCountBots(cs), capacity,
                                  botsRunHere);
-}
-
-int lobbyLocalBotCapacity(ClientSim *cs, bool *measuringOut) {
-    bool measuring = false;
-#ifdef WINBOLO_CPU_SPEED_TEST
-    measuring = cpuSpeedBackgroundRunning();
-#endif
-    if (measuringOut) *measuringOut = measuring;
-    char name[BRAIN_LIST_NAME_LEN];
-    lobbyNextBotBrainName(cs, name, sizeof(name));
-    /* By name only: the brain list carries file times, not brain.version.
-     * Unknown (no bot of this brain has loaded since the speed test result
-     * was given) means no cap until one has. */
-    return brainCapacityLookupName(name);
-}
-
-bool lobbyLocalBotSlots(ClientSim *cs, ClientServerBotSlots *out) {
-    if (!cs || !clientSimIsSinglePlayer(cs)) return false;
-    ServerSim *sim = gameFrontGetSinglePlayerServerSim();
-    if (!sim) return false;
-    bool measuring = false;
-    int capacity = lobbyLocalBotCapacity(cs, &measuring);
-    /* The values the server sends over UDP: the brain's answer is the
-     * recommendation, -2 while the test runs, -1 when not known. */
-    int rec = measuring ? -2 : (capacity >= 0 ? capacity : -1);
-    int slots = serverSimGetServerBotSlots(sim);
-    if (out) {
-        out->value = slots >= 0 ? slots : rec;
-        out->recommended = rec;
-        out->locked = false;
-        /* The brain's "less capacity" band, beside its answer. */
-        out->less = -1;
-        if (rec >= 0) {
-            char name[BRAIN_LIST_NAME_LEN];
-            lobbyNextBotBrainName(cs, name, sizeof(name));
-            int less = brainCapacityLookupNameLess(name);
-            if (less > rec) out->less = less;
-        }
-        /* No Bot Host in single player: every bot runs here, so the slot
-         * floor is all of them. */
-        out->bots = serverSimCountProcessBots(sim);
-        out->floor = out->bots;
-    }
-    return true;
-}
-
-void lobbySetLocalBotSlots(ClientSim *cs, int slots) {
-    if (!cs || !clientSimIsSinglePlayer(cs)) return;
-    ServerSim *sim = gameFrontGetSinglePlayerServerSim();
-    if (!sim) return;
-    threadsWaitForMutex();
-    /* Not below the bots in the game (the slot floor), except as a raise
-     * (the rule of botHostSlotFloorRefuses on the server). */
-    const int cur = serverSimGetServerBotSlots(sim);
-    if (slots < serverSimCountProcessBots(sim) && !(cur >= 0 && slots >= cur)) {
-        threadsReleaseMutex();
-        return;
-    }
-    const bool set = serverSimSetServerBotSlots(sim, slots);
-    threadsReleaseMutex();
-    if (set) lobbySaveServerBotSlots(true, slots);
-}
-
-void lobbySaveServerBotSlots(bool singlePlayer, int slots) {
-    char text[16];
-    serverBotSlotsFormat(slots, text, sizeof(text));
-    prefsSetString(BOT_HOST_MAX_PREFS_SECTION,
-                   singlePlayer ? SERVER_BOT_SLOTS_SP_PREFS_KEY
-                                : SERVER_BOT_SLOTS_PREFS_KEY,
-                   text);
 }
 
 const char *lobbyAddBotOffReason(ClientSim *cs) {
@@ -891,9 +827,9 @@ const char *lobbyAddBotWarning(ClientSim *cs) {
                                  : STR_DLGLOBBY_ADDBOT_FULL, &args);
 }
 
-void lobbyAddBotOffTooltip(const char *reason) {
-    if (reason && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("%s", reason);
+void lobbyAddBotTooltip(const char *text) {
+    if (text && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", text);
     }
 }
 

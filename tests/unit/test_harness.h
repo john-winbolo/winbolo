@@ -271,7 +271,7 @@ int run_lobby_add_bot_rejects_non_host_sender(void);
 int run_lobby_bot_count_counts_only_connected_bots(void);
 int run_lobby_add_bot_past_host_capacity(void);
 int run_server_bot_slots_codec(void);
-int run_server_bot_slots_setting(void);
+int run_server_bot_slots_not_a_setting(void);
 int run_server_bot_slots_locked(void);
 int run_server_bot_slots_floor(void);
 int run_transfer_host_promotes_target(void);
@@ -1017,7 +1017,7 @@ int run_bot_host_child_away_scenario_park(void);
 int run_bot_host_child_back_fallback_builds(void);
 int run_bot_host_held_seat_live_limit(void);
 int run_bot_host_wait_host_time_limit(void);
-/* -nolocalbots: no bot runs on the server's computer (test_no_local_bots.c,
+/* -bothostsonly: the server never runs bots itself (test_no_local_bots.c,
  * and the cases on the Bot Host tables in test_bot_host.c). */
 int run_no_local_bots_room(void);
 int run_no_local_bots_capacity(void);
@@ -1270,7 +1270,6 @@ int run_bot_host_optout_give_back(void);
 int run_bot_host_optout_announce_free(void);
 int run_bot_host_dyn_move_keeps_limit(void);
 int run_bot_host_max_saved(void);
-int run_bot_host_server_slots_saved(void);
 int run_bot_host_max_zero_no_host(void);
 int run_bot_host_reserve_clamp(void);
 int run_bot_host_reserve_choice(void);

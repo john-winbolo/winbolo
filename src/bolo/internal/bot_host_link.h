@@ -925,17 +925,18 @@ bool botHostOverWarnStep(BotHostOverWarn *w, int serverBots, int serverSlots,
 void botHostOverCount(const BotHostPlaceHost *raw, int n, int serverSlots,
                       int child, int *bots, int *slots);
 /* ChildSlots: the slots the server's own child Bot Host may be given. The
- * lobby's Server max bots count the bots on the server's computer, the
+ * server's own slots count the bots on the server's computer, the
  * server's process and the child together, so the child gets what it
  * offers but never more than serverSlots (4 slots and a child that offers
  * 11: 4). serverSlots < 0 (not known yet): what it offers. */
 int botHostChildSlots(int offered, int serverSlots);
 
-/* ---- -nolocalbots ------------------------------------------------------
+/* ---- -bothostsonly ------------------------------------------------------
  *
- * With -nolocalbots the server's computer runs no bot brain: a bot runs on
- * a Bot Host on another computer, or waits with no brain for one to take
- * it (botManagerIsWaitingHost).
+ * With -bothostsonly the server never runs bots itself: a bot runs on a
+ * player's computer or in a WinBoloBotHost program, which can be on the
+ * server's computer, or waits with no brain for one of them to take it
+ * (botManagerIsWaitingHost).
  *
  * NoLocalRoom: how many more bots the Bot Hosts can take. For each of the
  *   n hosts, slots[i] is the bots it may be given now (after its row's

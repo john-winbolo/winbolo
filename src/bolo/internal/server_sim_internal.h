@@ -583,21 +583,18 @@ struct ServerSim {
                                     * Set by server_bot_capacity.c: the
                                     * dedicated server, and the desktop
                                     * client for a game it hosts.
-                                    * The recommended value for the
-                                    * lobby's Server max bots. */
+                                    * The number the lobby shows as
+                                    * Server max bots. */
     int      hostBotCapacityLess;  /* the top of the "less capacity" band
                                     * of hostBotCapacity (the brain's
                                     * capacity_bands), 1..16, or -1 for
                                     * none */
-    int      serverBotSlots;       /* the lobby's Server max bots: 0..16,
-                                    * or -1 to follow hostBotCapacity */
-    bool     serverBotSlotsLocked; /* -botcapacity set it: no change */
-    int      serverBotSlotsFloor;  /* the slot floor: the lowest Server max
-                                    * bots allowed now (the UDP server's
-                                    * bots less the Bot Hosts' room); 0
-                                    * for none */
-    int      serverBotSlotsBots;   /* the bots it runs, for the floor's
-                                    * words in the lobby */
+    int      serverBotSlots;       /* -botcapacity's number, 0..16, or -1
+                                    * to follow hostBotCapacity */
+    int      serverBotSlotsFloor;  /* the slot floor: the UDP server's bots
+                                    * that the Bot Hosts have no room for;
+                                    * 0 for none */
+    int      serverBotSlotsBots;   /* the bots it runs */
     int      gameBotLimit;         /* the game bot limit (the server's bot
                                     * slots plus each Bot Host's), when
                                     * gameBotLimitSet; else the limit is

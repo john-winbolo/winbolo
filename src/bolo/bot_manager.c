@@ -465,7 +465,7 @@ static bool botLoadMapFromServer(BotContext *bot, ServerSim *sim) {
 void botManagerSetSlowMoDebug(int on) { s_slowMoDebug = on ? 1 : 0; }
 int  botManagerGetSlowMoDebug(void)   { return s_slowMoDebug; }
 
-/* -nolocalbots (bot_manager.h): no brain is built in this process, and how
+/* -bothostsonly (bot_manager.h): no brain is built in this process, and how
  * long a seat may wait for a Bot Host in a running game. */
 static bool     s_noLocalBrains = false;
 static uint32_t s_noLocalWaitMs = BOT_NO_LOCAL_WAIT_DEFAULT_MS;
@@ -475,7 +475,7 @@ bool botManagerNoLocalBrains(void)       { return s_noLocalBrains; }
 void botManagerSetNoLocalWaitMs(uint32_t ms) { s_noLocalWaitMs = ms; }
 uint32_t botManagerNoLocalWaitMs(void)   { return s_noLocalWaitMs; }
 
-/* With -nolocalbots a seat with no brain on a Bot Host waits for one: held,
+/* With -bothostsonly a seat with no brain on a Bot Host waits for one: held,
  * its tank braking, never built here. A seat that already waits keeps the
  * time it has waited. */
 static void botNoLocalWait(BotContext *bot) {
@@ -847,11 +847,11 @@ static bool botManagerReloadBrain(ServerSim *sim, BotContext *bot,
     }
 
     if (s_noLocalBrains) {
-        /* -nolocalbots: no brain here. The seat waits for a Bot Host. */
+        /* -bothostsonly: no brain here. The seat waits for a Bot Host. */
         botNoLocalWait(bot);
         WB_LOG_INFO(WB_LOG_CAT_SIM,
                 "botManager: bot %d gets no brain in this process "
-                "(-nolocalbots); it waits for a Bot Host",
+                "(-bothostsonly); it waits for a Bot Host",
                 (int)bot->playerNum);
         return false;
     }
@@ -1277,14 +1277,14 @@ static bool botBuildRunner(ServerSim *sim, BotContext *bot,
      * pointer is already set. */
 
     if (s_noLocalBrains) {
-        /* -nolocalbots: the runner is built without a brain. The seat waits
+        /* -bothostsonly: the runner is built without a brain. The seat waits
          * for a Bot Host to take it, its tank braking. */
         botNoLocalWait(bot);
         bot->builtInit = bot->initTable;
         sim->botMgr.runnerBuilds++;
         WB_LOG_INFO(WB_LOG_CAT_SIM,
                 "botManager: bot %d has no brain in this process "
-                "(-nolocalbots); it waits for a Bot Host", (int)playerNum);
+                "(-bothostsonly); it waits for a Bot Host", (int)playerNum);
         return true;
     }
 
@@ -1340,7 +1340,7 @@ bool botManagerWarmRunner(ServerSim *sim, BYTE playerNum,
     bot = &sim->botMgr.bots[playerNum];
     /* Already has a runner, on the field or parked — nothing to build. */
     if (bot->active || bot->parked) return false;
-    /* -nolocalbots: a runner here has no brain to warm. */
+    /* -bothostsonly: a runner here has no brain to warm. */
     if (s_noLocalBrains) return false;
 
     /* Built with the seat's own table, which is the template's, so a spawn
@@ -2144,7 +2144,7 @@ void botManagerOnGameStart(ServerSim *sim) {
         }
         /* A seat that waits for a Bot Host after the server's child was
          * lost gets no brain here: it keeps its new tank and waits. With
-         * -nolocalbots its time to wait starts again at the game start. */
+         * -bothostsonly its time to wait starts again at the game start. */
         if (bot->waitHost) {
             if (s_noLocalBrains) bot->waitHostFrames = 0;
             continue;
@@ -2162,7 +2162,7 @@ void botManagerOnGameStart(ServerSim *sim) {
             bot->remoteStatsValid = false;
         }
         if (s_noLocalBrains) {
-            /* -nolocalbots: it waits for a Bot Host, from this start. */
+            /* -bothostsonly: it waits for a Bot Host, from this start. */
             botNoLocalWait(bot);
             continue;
         }
@@ -2412,7 +2412,7 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
     if (bot->remote && sim->botMgr.remoteHooks.noBrainHere != NULL &&
         sim->botMgr.remoteHooks.noBrainHere(sim->botMgr.remoteHooks.ctx)) {
         /* No brain may be built here (the server's own child is away, or
-         * -nolocalbots): none is built for the park. The seat is held, so
+         * -bothostsonly): none is built for the park. The seat is held, so
          * its runner goes below. */
         bot->remote           = false;
         bot->remoteStatsValid = false;
@@ -3361,12 +3361,12 @@ bool botManagerClearRemote(ServerSim *sim, BYTE playerNum) {
 static bool botManagerBuildHere(ServerSim *sim, BotContext *bot,
                                 BYTE playerNum, const char *from) {
     if (s_noLocalBrains) {
-        /* -nolocalbots: no brain is built here. The seat waits for a Bot
+        /* -bothostsonly: no brain is built here. The seat waits for a Bot
            Host with its tank braking. */
         botNoLocalWait(bot);
         WB_LOG_INFO(WB_LOG_CAT_SIM,
                     "[bothost] bot %d %s: no brain in this process "
-                    "(-nolocalbots); it waits for a Bot Host",
+                    "(-bothostsonly); it waits for a Bot Host",
                     (int)playerNum, from);
         return false;
     }

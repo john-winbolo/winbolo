@@ -508,13 +508,10 @@
  * newswire line when the count changes ({number} = bots it runs now) */
 #define STR_DLGLOBBY_CLIENT_BOTHOST_FMT     3600
 #define STR_CLIENT_BOTHOST_NEWS_FMT         3601
-/* The lobby's Server max bots row (Server Settings): its label, the
- * warning on a value above the CPU test's recommendation ({number}), the
- * mouse-over while -botcapacity locks it, the box with no cap, the box
- * while the CPU test runs, and the mouse-over with the recommendation
- * ({number}) */
+/* The Server max bots line of the lobby's Bot Hosts group: its label, the
+ * mouse-over when -botcapacity sets it, the value with no cap, the value
+ * while the CPU test runs, and the mouse-over when the CPU test sets it */
 #define STR_DLGLOBBY_SERVER_BOT_SLOTS 3899
-#define STR_DLGLOBBY_SERVER_BOT_SLOTS_OVER 3900
 #define STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED 3901
 #define STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE 3902
 #define STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING 3903
@@ -4184,12 +4181,6 @@
  * team that the map's scenario does not allow (CMD_REJECT_SCENARIO_TEAM) */
 #define STR_DLGLOBBY_REJECT_SCENARIO_TEAM        3944
 
-/* The single player lobby's Server max bots box (the bots of this
- * computer): its mouse-over line ({number} = the brain's answer) and the
- * line for a value above that answer */
-#define STR_DLGLOBBY_LOCAL_BOT_SLOTS_TIP         3950
-#define STR_DLGLOBBY_LOCAL_BOT_SLOTS_OVER        3951
-
 /* The Settings dialog's Network tab: the Bot Host Max bots row (the same
  * setting as the lobby's Max bots box), its mouse-over line and its
  * "Dynamic" item */
@@ -4614,18 +4605,13 @@
 #define STR_BENCH3D_LAST_RUN_PLAYED              4340
 #define STR_BENCH3D_REC_UNNAMED                  4341
 /* The slot floor of a bot slots box (botHostPlaceSlotFloor): the line on
- * a value that may not be picked now, for the server's row and a Bot Host
- * row, when the other places have no room or room for only some
- * ({number} = bots it runs, {number2} = the lowest value, {number3} = the
- * room); in single player ({number} = bots in the game); and the reject
- * toast (CMD_REJECT_SLOT_FLOOR). */
-#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_NO_ROOM  4051
-#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_ROOM     4052
+ * a value that may not be picked now, when the other places have no room
+ * or room for only some ({number} = bots it runs, {number2} = the lowest
+ * value, {number3} = the room); and the reject toast (CMD_REJECT_SLOT_FLOOR). */
 #define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM   4053
 #define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM      4054
-#define STR_DLGLOBBY_LOCAL_SLOTS_FLOOR           4055
 #define STR_DLGLOBBY_REJECT_SLOT_FLOOR           4056
-/* -nolocalbots: the lobby reject toast's line for an Add Bot when no Bot
+/* -bothostsonly: the lobby reject toast's line for an Add Bot when no Bot
  * Host has room for another bot (CMD_REJECT_NO_BOT_HOST), and the
  * dedicated server's newswire line when it drops a bot that no Bot Host
  * can run: {player} = the bot */

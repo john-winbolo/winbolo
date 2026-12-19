@@ -505,7 +505,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
     /* A CPU speed test that has ended gives its result to the brains. */
     lobbyCpuSpeedPoll();
     /* A game this client hosts: its server's bot capacity, which the
-       Server max bots row shows (gameFrontPollHostedBotCapacity). */
+       Server max bots line shows (gameFrontPollHostedBotCapacity). */
     gameFrontPollHostedBotCapacity();
     /* The saved mutes, applied to whoever holds each slot. The blocking
        lobby runs its own loop and never reaches the game's pump, which makes
@@ -1341,7 +1341,12 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                         lobbySendAddBotDebounced(cs, -1, 0);
                                     }
                                     if (pending) ImGui::EndDisabled();
-                                    lobbyAddBotOffTooltip(offReason);
+                                    /* The capacity warning is worked out only on mouse-over. */
+                                    if (offReason != NULL) {
+                                        lobbyAddBotTooltip(offReason);
+                                    } else if (ImGui::IsItemHovered()) {
+                                        lobbyAddBotTooltip(lobbyAddBotWarning(cs));
+                                    }
                                 }
                             }
                         }
@@ -2153,7 +2158,12 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                 lobbySendAddBotDebounced(cs, -1, 0);
                             }
                             if (pending) ImGui::EndDisabled();
-                            lobbyAddBotOffTooltip(offReason);
+                            /* The capacity warning is worked out only on mouse-over. */
+                            if (offReason != NULL) {
+                                lobbyAddBotTooltip(offReason);
+                            } else if (ImGui::IsItemHovered()) {
+                                lobbyAddBotTooltip(lobbyAddBotWarning(cs));
+                            }
                         }
                     }
                 }

@@ -2611,10 +2611,11 @@ BYTE          serverSimGetMaxPlayers(const ServerSim *sim);
 #define SERVER_HOST_BOT_CAPACITY_MEASURING (-2)
 int           serverSimGetHostBotCapacity(const ServerSim *sim);
 void          serverSimSetHostBotCapacity(ServerSim *sim, int capacity);
-/* The lobby's Server max bots. serverSimGetHostBotCapacity above gives
- * the value in use: the lobby's choice (0..16) when a player made one,
- * else the host bot capacity. The host bot capacity itself (the CPU speed
- * test, or -botcapacity) is the recommended value. */
+/* The number the lobby shows as Server max bots is
+ * serverSimGetHostBotCapacity above: -botcapacity's number when it is
+ * given, else the host bot capacity (the CPU speed test and the bot
+ * brain's answer). Only the server sets it; no lobby command does. This
+ * gives the host bot capacity itself, the recommended value. */
 int           serverSimGetHostBotCapacityRecommended(const ServerSim *sim);
 /* The top of the recommended value's "less capacity" band (the brain's
  * capacity_bands: above the recommended value and at most this, bots play
@@ -2622,26 +2623,21 @@ int           serverSimGetHostBotCapacityRecommended(const ServerSim *sim);
  * a change publishes that event only. 0 or below clears it. */
 void          serverSimSetHostBotCapacityLess(ServerSim *sim, int less);
 int           serverSimGetHostBotCapacityLess(const ServerSim *sim);
-/* The lobby's choice, 0..16, or -1 when there is none. */
+/* -botcapacity's number, 0..16, or -1 when the option is not given. */
 int           serverSimGetServerBotSlots(const ServerSim *sim);
-bool          serverSimIsServerBotSlotsLocked(const ServerSim *sim);
-/* Sets the choice (0..16; a value above the recommended one is taken).
- * False, and no change, for a value out of range or while locked.
- * Publishes the lobby settings and CTRL_SERVER_BOT_SLOTS. */
-bool          serverSimSetServerBotSlots(ServerSim *sim, int slots);
-/* -botcapacity N: the choice is N and no player may change it. */
+/* -botcapacity N: the number in use is N (cut to 0..16), whatever the host
+ * bot capacity is. Publishes the lobby settings and
+ * CTRL_SERVER_BOT_SLOTS. */
 void          serverSimLockServerBotSlots(ServerSim *sim, int slots);
 /* The slot floor of the server's own process (botHostPlaceSlotFloor):
  * the UDP server sets it each tick from the bots it runs (bots) and the
- * room the Bot Hosts have. A change publishes CTRL_SERVER_BOT_SLOTS
- * only. LST_SERVER_BOT_SLOTS refuses a value below it (and below the
- * value in use). 0 until set: no floor. */
+ * room the Bot Hosts have: the bots that only the server can run now. A
+ * change publishes CTRL_SERVER_BOT_SLOTS only. 0 until set: no floor.
+ * The server refuses nothing by it: it is sent for older clients, whose
+ * Server max bots box reads it. */
 void          serverSimSetServerBotSlotsFloor(ServerSim *sim, int floor,
                                               int bots);
 int           serverSimGetServerBotSlotsFloor(const ServerSim *sim);
-/* The bots that run in this process now: bot seats with a brain here, not
- * on a Bot Host and not held for lack of room. The single player floor. */
-int           serverSimCountProcessBots(const ServerSim *sim);
 
 /* -bothost-stale-keys-ms: when a Bot Host sends no input for a bot it
  * runs for this many ms, the server clears that bot's keys (the tank stops

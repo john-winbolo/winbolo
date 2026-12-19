@@ -575,8 +575,8 @@ static SDL_TimerID hostedServerTimerID = 0;
  * and the bot brain's answer go into the sim, which sends them to every
  * lobby with the Server max bots. True from the hosted start until the
  * server shuts down. A single-player game never sets it: its lobby works
- * the numbers out itself (lobbyLocalBotSlots). iOS and Android have no CPU
- * speed test, so a game they host sends no recommendation. */
+ * the numbers out itself (lobbyAddBotState). iOS and Android have no CPU
+ * speed test, so a game they host sends no number. */
 static bool spHostedBotCapacity = false;
 #endif
 
@@ -836,8 +836,6 @@ void gameFrontTickSteamPresenceGame(ClientSim *cs) {
  * openTutorial case and read where the single-player path builds the
  * server. */
 static bool isScenarioTutorial = FALSE;
-static void gameFrontApplySavedServerBotSlots(ServerSim *sim,
-                                              const char *key);
 
 /* Used to set the preferences — defined in winbolo.c */
 extern int frameRate;
@@ -3195,10 +3193,6 @@ bool gameFrontSetDlgState(openingStates newState) {
               clientSimSetInLobby(humanSim, true);
               clientSimSetNetStatus(humanSim, netLobby);
               clientSimSetMapDownloadComplete(humanSim, true);
-              /* The lobby's Server max bots box opens on the player's
-               * last single player pick. */
-              gameFrontApplySavedServerBotSlots(spServerSim,
-                                                SERVER_BOT_SLOTS_SP_PREFS_KEY);
             } else {
               /* No lobby, but a single-player game all the same: the
                * scenario's popups pause it, as a solo session's do. */
@@ -4735,9 +4729,6 @@ static bool gameFrontStartServerSim(ServerSim *sim,
  * ServerVoiceMode would turn all three into off with no line changing. */
 BOLO_STATIC_ASSERT(serverVoiceOn == 0, server_voice_default_is_on);
 
-BOLO_STATIC_ASSERT(SERVER_BOT_SLOTS_TOP == MAX_TANKS,
-                   server_bot_slots_top_is_max_tanks);
-
 /* The saved Keep CPU free, or its default when none is saved. */
 static int gameFrontOwnServerReservePct(void) {
   const int pct = botHostEmbedGetReserve();
@@ -4749,25 +4740,6 @@ void gameFrontApplyOwnServerReserve(void) {
   if (spServerSimActive && spServerSim != NULL) {
     serverBotHostOwnReserveApply(gameFrontOwnServerReservePct());
   }
-  threadsReleaseMutex();
-}
-
-/* The player's last Server max bots pick (key: SERVER_BOT_SLOTS_PREFS_KEY
- * for a hosted game, SERVER_BOT_SLOTS_SP_PREFS_KEY for single player) on
- * the server this process just started. Only this computer's own server
- * gets it: a join to another server never comes here. No pick ("Auto")
- * leaves the CPU test's answer. Under the mutex: the host timer already
- * ticks the sim. */
-static void gameFrontApplySavedServerBotSlots(ServerSim *sim,
-                                              const char *key) {
-  char text[16];
-  int slots;
-  if (sim == NULL) return;
-  prefsGetString(BOT_HOST_MAX_PREFS_SECTION, key, "Auto", text, sizeof(text));
-  slots = serverBotSlotsParse(text);
-  if (slots < 0) return;
-  threadsWaitForMutex();
-  (void)serverSimSetServerBotSlots(sim, slots);
   threadsReleaseMutex();
 }
 
@@ -5012,13 +4984,11 @@ bool gameFrontSetupServer(void) {
     serverSimScenarioApplyLobbyRules(spServerSim);
     threadsReleaseMutex();
   }
-  /* The host's last Server max bots pick for a hosted game. */
-  gameFrontApplySavedServerBotSlots(spServerSim, SERVER_BOT_SLOTS_PREFS_KEY);
 #ifdef WINBOLO_CPU_SPEED_TEST
   /* The host bot capacity, as the dedicated server finds it: without it the
-   * lobby's Server max bots has no recommendation, so no band colours and
-   * no warning past what this computer runs. No override; the frame loop
-   * steps it (gameFrontPollHostedBotCapacity). */
+   * lobby's Server max bots has no number, and no warning shows past what
+   * this computer runs. No override; the frame loop steps it
+   * (gameFrontPollHostedBotCapacity). */
   serverBotCapacityInit(spServerSim, -1);
   spHostedBotCapacity = true;
 #endif

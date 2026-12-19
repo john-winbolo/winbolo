@@ -143,13 +143,12 @@ typedef enum {
      * the one above. A client older than this value has no line for it
      * and its toast shows the generic "rejected" line. */
     CMD_REJECT_SCENARIO_TEAM,
-    /* A lower Server max bots, or a lower slot override of a Bot Host
-     * row, below its slot floor: the place runs more bots than the new
-     * value and the other places have no room for the extra ones
-     * (botHostSlotFloorRefuses). Appended like the two above; an older
-     * client shows the generic "rejected" line. */
+    /* A lower slot override of a Bot Host row, below its slot floor: the
+     * place runs more bots than the new value and the other places have no
+     * room for the extra ones (botHostSlotFloorRefuses). Appended like the
+     * two above; an older client shows the generic "rejected" line. */
     CMD_REJECT_SLOT_FLOOR,
-    /* A lobby Add Bot on a server started with -nolocalbots when no Bot
+    /* A lobby Add Bot on a server started with -bothostsonly when no Bot
      * Host has room for another bot: the server runs no bot itself.
      * Appended like the ones above; an older client shows the generic
      * "rejected" line. */

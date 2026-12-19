@@ -205,7 +205,7 @@ typedef struct {
      * waitHost is true for a held seat whose brain is never built here,
      * not at a round start either: it left its Bot Host while the
      * server's own child was lost or away (a crash, a stall, a link
-     * timeout), or the server runs with -nolocalbots
+     * timeout), or the server runs with -bothostsonly
      * (botManagerSetNoLocalBrains). It waits for the child or another Bot
      * Host to take it, or leaves the game. waitHostFrames counts the
      * frames of a running, unpaused game the seat has waited so
@@ -1189,7 +1189,7 @@ int  botManagerGetSlowMoDebug(void);
 /*********************************************************
  *NAME:          botManagerSetNoLocalBrains / botManagerNoLocalBrains
  *PURPOSE:
- *  WinBoloDS -nolocalbots: no bot brain is ever built in this
+ *  WinBoloDS -bothostsonly: no bot brain is ever built in this
  *  process. A bot added, a round start and a seat back from
  *  its Bot Host all leave the seat waiting for a Bot Host
  *  (botManagerIsWaitingHost, the state botManagerHoldRemote
@@ -1207,8 +1207,8 @@ bool botManagerNoLocalBrains(void);
  *NAME:          botManagerSetNoLocalWaitMs / botManagerNoLocalWaitMs
  *               botManagerNoLocalWaitedTooLong
  *PURPOSE:
- *  With -nolocalbots, how long a seat may wait for a Bot Host in
- *  a running game (-nolocalbots-wait, default
+ *  With -bothostsonly, how long a seat may wait for a Bot Host in
+ *  a running game (-bothostsonly-wait, default
  *  BOT_NO_LOCAL_WAIT_DEFAULT_MS) before the server drops it. It
  *  counts the frames of a running, unpaused game only, as
  *  waitHostFrames does: from when the seat began to wait, or
