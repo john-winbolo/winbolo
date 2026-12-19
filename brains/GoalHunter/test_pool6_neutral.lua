@@ -69,6 +69,21 @@ check("inf 80 -> x0.5", G.influence_mult_at(10, 10) == 0.5)
 check("inf -80 -> x2", G.influence_mult_at(20, 20) == 2.0)
 check("inf 50 -> x1 (above 50 only)", G.influence_mult_at(30, 30) == 1.0)
 check("inf 0 -> x1", G.influence_mult_at(40, 40) == 1.0)
+INF[50 * 256 + 50] = -69; INF[60 * 256 + 60] = -70; INF[70 * 256 + 70] = -54
+check("INF_HOSTILE_X2_AT default -70", C.INF_HOSTILE_X2_AT == -70)
+check("inf -69 -> x1", G.influence_mult_at(50, 50) == 1.0)
+check("inf -70 -> x2", G.influence_mult_at(60, 60) == 2.0)
+check("inf -54 (lone pill, g29 #6) -> x1", G.influence_mult_at(70, 70) == 1.0)
+do
+  local saved = C.INF_HOSTILE_X2_AT
+  C.INF_HOSTILE_X2_AT = -51
+  check("old rule: -54 -> x2", G.influence_mult_at(70, 70) == 2.0)
+  check("old rule: -50 -> x1", (function() INF[80*256+80] = -50; return G.influence_mult_at(80, 80) end)() == 1.0)
+  C.INF_HOSTILE_X2_AT = saved
+  local mast, keel = C.PRESETS and C.PRESETS.mast, C.PRESETS and C.PRESETS.keel
+  if mast then check("mast preset -51", mast.INF_HOSTILE_X2_AT == -51) end
+  if keel then check("keel preset -51", keel.INF_HOSTILE_X2_AT == -51) end
+end
 
 print("neutral own ground factor")
 local NEAR_ON = C.NEUTRAL_NEAR_ENEMY_ONLY

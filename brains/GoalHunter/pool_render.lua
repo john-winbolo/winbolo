@@ -2545,7 +2545,7 @@ local function render_state(state, K)
       if inf_mult_d ~= 1.0 then
         detail_formula = string.format("%s * inf{x%.1f}", detail_formula, inf_mult_d)
         detail_map[#detail_map + 1] = string.format(
-          "inf:territory influence at the GOAL TILE (%d,%d) is %s -> x%.1f. cpf.influence_at < -50 (their half) doubles the bid, > 50 (our half) halves it, in between is x1. Skipped in the opening phase and for refuel_at_base / defend_pill / take_cover / repair_pill (with the repair fix on), for the place follow-through row, and for the kill_me delivery row.",
+          "inf:territory influence at the GOAL TILE (%d,%d) is %s -> x%.1f. cpf.influence_at at or below INF_HOSTILE_X2_AT (-70 HELM, -51 KEEL/MAST; their half) doubles the bid, > 50 (our half) halves it, in between is x1. Skipped in the opening phase and for refuel_at_base / defend_pill / take_cover / repair_pill (with the repair fix on), for the place follow-through row, and for the kill_me delivery row.",
           w.mx or -1, w.my or -1,
           (inf_mult_d > 1) and "hostile" or "friendly", inf_mult_d)
       end
@@ -3315,6 +3315,7 @@ M.C_NAMES = {
   "IMMINENT_CAPTURE_FLOOR",
   "INFO_EXTRA_KEEP_HANDSHAKE",     -- 2026-12-08 Andrew
   "INF_BASES_MAX_LIVE_PILLS",
+  "INF_HOSTILE_X2_AT",              -- 2026-12-18 Andrew
   "KILL_LGM_LOS_BASES",
   "KILL_LGM_STUCK",
   "KILL_LGM_STUCK_BLOCK_TICKS",
