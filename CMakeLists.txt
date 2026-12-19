@@ -4484,6 +4484,7 @@ if(UNIX AND NOT APPLE AND CMAKE_STRIP)
     set(DIST_STRIP_CMD
         COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:WinBolo>"
         COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:WinBoloDS>"
+        COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:WinBoloBotHost>"
         COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:LogViewer>"
         COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:MapEditor>"
         COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:BrainTest>")
@@ -4494,7 +4495,7 @@ if(UNIX AND NOT APPLE AND CMAKE_STRIP)
 endif()
 
 add_custom_target(dist
-    DEPENDS WinBolo WinBoloDS LogViewer MapEditor BrainTest
+    DEPENDS WinBolo WinBoloDS WinBoloBotHost LogViewer MapEditor BrainTest
     COMMENT "Creating distribution zip ${DIST_ZIP}"
 
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${DIST_DIR}"
@@ -4504,6 +4505,9 @@ add_custom_target(dist
     # Binaries
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinBolo>"   "${DIST_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinBoloDS>" "${DIST_DIR}/"
+    # The game's built-in Bot Host and WinBoloDS both start WinBoloBotHost
+    # from their own folder.
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinBoloBotHost>" "${DIST_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:LogViewer>" "${DIST_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:MapEditor>" "${DIST_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:BrainTest>" "${DIST_DIR}/"
