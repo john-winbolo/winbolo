@@ -9654,6 +9654,19 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
     reject = "inboat"
   elseif state.phase == "opening" and not C.PILL_REPOSITION_IN_OPENING then
     reject = "opening"   -- need pills in place during the opening
+  elseif C.REPOS_NEED_TREES and not repos_pickup
+         and require("reposition_vote").trees_need(state, info) then
+    -- C.REPOS_NEED_TREES (bug fix, Andrew, 2026-12-20; arena
+    -- refit_repos_trees_off): the move picks the pill up and places it again,
+    -- and a place costs PILL_PLACE_TREE_COST trees (x2 for a pair). Without
+    -- them the pill would sit in our tank, off the board. A pill already shot
+    -- dead (finishing_swap, repos_pickup) is still picked up.
+    reject = "no_trees"
+    local _, th, tn = require("reposition_vote").trees_need(state, info)
+    local key = tostring(best_pid) .. ":" .. th
+    if state._repos_nt_key ~= key or now_tick - (state._repos_nt_tick or 0) >= 500 then
+      state._repos_nt_key, state._repos_nt_tick = key, now_tick
+    end
   elseif not repos_locked and not approved and not my_voting then
     -- Win-then-vote pacing: a just-failed team vote or a very recently executed
     -- move blacks out fresh proposals. If we can't open a vote, don't win the
@@ -9691,8 +9704,11 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
                wx = U.m2w(mx), wy = U.m2w(my),
                target_id = best_pid or 0, reposition = true },
       desc = BRAIN_POOL_VIZ and string.format(
-             "REJECT{%s} | balance back %d/%d front %d/%d aggro %d/%d util %d/%d | %s",
-             reject, counts.back, targets.back, counts.front, targets.front,
+             "REJECT{%s}%s | balance back %d/%d front %d/%d aggro %d/%d util %d/%d | %s",
+             reject, (reject == "no_trees") and string.format(" trees %d<%d (REPOS_NEED_TREES)",
+               select(2, require("reposition_vote").trees_need(state, info)),
+               select(3, require("reposition_vote").trees_need(state, info))) or "",
+             counts.back, targets.back, counts.front, targets.front,
              counts.aggro, targets.aggro, counts.utility or 0, targets.utility or 0,
              PP.targets_label()) or "",
     }

@@ -97,7 +97,7 @@ local function tank_obj(pn, mx, my, hostile)
 end
 local function info(o)
   return { player_number = o.pn or 1, man_status = C.LGM_INTANK, inboat = false,
-           shells = o.shells or 20, armour = o.armour or 40, carried_pills = o.carried or 0,
+           shells = o.shells or 20, armour = o.armour or 40, carried_pills = o.carried or 0, trees = 8,
            players = {}, tankx = (o.tx or 135) * 256 + 128, tanky = (o.ty or 131) * 256 + 128,
            allies = 0, player_bots = 0, objects = o.objects or {} }
 end

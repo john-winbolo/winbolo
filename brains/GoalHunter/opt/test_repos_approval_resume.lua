@@ -75,7 +75,7 @@ local function world()
 end
 local function info(man)
   return { player_number = 1, man_status = man or C.LGM_INTANK, inboat = false,
-           shells = 40, carried_pills = 0, players = {},
+           shells = 40, carried_pills = 0, players = {}, trees = 8,
            tankx = 130 * 256 + 128, tanky = 115 * 256 + 128, armour = 40,
            allies = 0, player_bots = 0 }
 end
