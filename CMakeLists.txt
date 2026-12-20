@@ -3492,18 +3492,6 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# wbvsummary: a recording described as JSON, for WinBolo.net
-# (docs/TOOLS.md). The log viewer's decoder with no window; links minizip
-# and cJSON and nothing else. src/tools/wbvsummary/CMakeLists.txt builds the
-# same target on its own.
-# ---------------------------------------------------------------------------
-
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    include(src/tools/wbvsummary/wbvsummary.cmake)
-    wbvsummary_add_target("${CMAKE_SOURCE_DIR}" "${WINBOLO_GIT_HASH}")
-endif()
-
-# ---------------------------------------------------------------------------
 # WbvRender — draws a round log (.wbv) to PNG frames or raw rgb24 on stdout,
 # with no window, so ffmpeg can make video clips of a game. A console host
 # for the log viewer's embedded reel (lv_embed.c): the decoder and the
@@ -3528,11 +3516,6 @@ add_executable(WbvRender EXCLUDE_FROM_ALL
     src/logviewer/lv_attribution.c
     src/logviewer/snapshot.c
     src/logviewer/screen.c
-    src/bolo/screencalc.c
-    src/bolo/screentank.c
-    src/bolo/screenlgm.c
-    src/bolo/screenbullet.c
-    src/bolo/util_dir.c
     src/logviewer/spec_seed_load.c
     src/logviewer/lv_spec_feed.c
     src/logviewer/players.c
@@ -3548,6 +3531,8 @@ add_executable(WbvRender EXCLUDE_FROM_ALL
     src/logviewer/global.c
     src/logviewer/util.c
     src/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c.
+    src/logviewer/lv_mapdraw.c
     src/logviewer/game_view_stubs.c
     src/logviewer/clientmutex.c
     src/logviewer/dns.c
@@ -3561,6 +3546,16 @@ add_executable(WbvRender EXCLUDE_FROM_ALL
     src/bolo/round_stats_derive.c
     src/bolo/sim_rules.c
     src/bolo/scenario_panel.c
+    # The game's tile joining and its shell, tank and builder lists, the
+    # allocator their New / Dispose use, utilGetDir and the word filter, as
+    # the LogViewer target compiles them in.
+    src/bolo/screencalc.c
+    src/bolo/screenbullet.c
+    src/bolo/screentank.c
+    src/bolo/screenlgm.c
+    src/bolo/global.c
+    src/bolo/util_dir.c
+    src/bolo/word_filter.c
     src/gui/sdl3/lang.c
     src/gui/sdl3/sim_rules_phrase.c
     src/gui/sdl3/mapview.c
@@ -3578,9 +3573,12 @@ add_executable(WbvRender EXCLUDE_FROM_ALL
     src/gui/sdl3/sprite_positions.c
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
+    src/gui/sdl3/skin_scene3d.c
     src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/gfx_prefs.c
     src/gui/sdl3/map_colours.c
     src/gui/sdl3/map_markers.c
+    src/gui/sdl3/window_colours.c
     src/gui/ui_mode.c
     src/steam/steam_wrapper_stub.c
     src/third_party/stb/stb_image_write_impl.c
@@ -3631,6 +3629,18 @@ add_custom_command(TARGET WbvRender POST_BUILD
         "${CMAKE_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:WbvRender>/data"
     COMMENT "Copying SDL3 libraries and data files beside WbvRender"
 )
+
+# ---------------------------------------------------------------------------
+# wbvsummary: a recording described as JSON, for WinBolo.net
+# (docs/TOOLS.md). The log viewer's decoder with no window; links minizip
+# and cJSON and nothing else. src/tools/wbvsummary/CMakeLists.txt builds the
+# same target on its own.
+# ---------------------------------------------------------------------------
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    include(src/tools/wbvsummary/wbvsummary.cmake)
+    wbvsummary_add_target("${CMAKE_SOURCE_DIR}" "${WINBOLO_GIT_HASH}")
+endif()
 
 # ---------------------------------------------------------------------------
 # WinBoloHeadless (headless client for automated testing)
@@ -6770,10 +6780,6 @@ else()
 endif()
 
 add_executable(WinBoloUnitTests ${WINBOLO_UNITTESTS_SOURCES})
-# The bothost_child_* tests start WinBoloBotHost from the tests' folder.
-if(TARGET WinBoloBotHost)
-    add_dependencies(WinBoloUnitTests WinBoloBotHost)
-endif()
 # WbvRender's command line and frame timing: plain C, no SDL.
 target_sources(WinBoloUnitTests PRIVATE
     src/tools/wbv_render_args.c
@@ -6782,6 +6788,10 @@ set_source_files_properties(src/tools/wbv_render_args.c
     tests/unit/test_wbv_render_args.c
     TARGET_DIRECTORY WinBoloUnitTests
     PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/src/tools")
+# The bothost_child_* tests start WinBoloBotHost from the tests' folder.
+if(TARGET WinBoloBotHost)
+    add_dependencies(WinBoloUnitTests WinBoloBotHost)
+endif()
 # struct in6_pktinfo needs _GNU_SOURCE before the forced luajit_compat.h
 # include; see the same setting in src/bolo/CMakeLists.txt.
 if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
@@ -7904,6 +7914,7 @@ set(_unit_test_names
     log_roundtrip_ping
     log_roundtrip_snapshot_tank_stocks
     log_roundtrip_tank_stock_record
+    wbv_render_args_and_frame_ticks
     pause_record_codec
     log_roundtrip_pause_records
     log_pause_record_at_close
@@ -7912,7 +7923,6 @@ set(_unit_test_names
     log_solo_freeze_record_at_close
     log_stop_keeps_pending_events
     log_pause_record_other_thread
-    wbv_render_args_and_frame_ticks
     replay_roundtrip_world
     replay_roundtrip_base_migrate
     replay_roundtrip_base_damage

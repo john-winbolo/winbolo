@@ -9,8 +9,8 @@ binaries (`WinBolo`, `WinBoloDS`, `LogViewer`, `MapEditor`, `WinBoloHeadless`,
 | Tool | What it's for |
 |------|---------------|
 | [`MakeTileTestMap`](#maketiletestmap) | Writes a `.map` exercising the terrain-shape lookups |
-| [`wbvsummary`](#wbvsummary) | Describes a `.wbv` recording as JSON, for WinBolo.net |
 | [`WbvRender`](#wbvrender) | Draws a round log (`.wbv`) to video frames with no window, for ffmpeg |
+| [`wbvsummary`](#wbvsummary) | Describes a `.wbv` recording as JSON, for WinBolo.net |
 | [`tools/dump_lang_en.py`](#toolsdump_lang_enpy) | Regenerates `data/lang/en.txt` and `lang_names.inc` |
 | [`tools/stamp_mod_updated.py`](#toolsstamp_mod_updatedpy) | Keeps the `updated` time of the shipped scenario scripts current |
 | [`tools/validate_lang.py`](#toolsvalidate_langpy) | Checks a translation against the English source |
