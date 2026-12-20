@@ -79,9 +79,15 @@ BIN_DS="${2:-$BIN_DS_DEFAULT}"
 # -notracker goes on every DS the same way. A server notifies the public
 # tracker unless told not to, a few seconds after it starts, and a test
 # server has no business on the public game list.
+#
+# -playerpauses 0 goes on every DS too. A dedicated server starts with 2
+# pauses per player, and with any number above 0 it sends each client a pause
+# state line as each player joins. How many lines a client sees, and what they
+# hold, depends on the order the clients join in, so the expected files could
+# not hold them. No scenario here has a player pause the game.
 ds_bin() {
-  if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then exec "$BIN_DS" "$@" -nocrashreporting -notracker; fi
-  "$BIN_DS" "$@" -nocrashreporting -notracker
+  if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then exec "$BIN_DS" "$@" -nocrashreporting -notracker -playerpauses 0; fi
+  "$BIN_DS" "$@" -nocrashreporting -notracker -playerpauses 0
 }
 headless_bin() {
   if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then exec "$BIN" "$@" -nocrashreporting; fi
@@ -90,6 +96,8 @@ headless_bin() {
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 BRAINS="$(cd "$DIR/../brains" && pwd)"
+# The shipped GoalHunter bot, for the scenarios that want bots that fight.
+BRAINS_GH="$(cd "$DIR/../../brains/GoalHunter" && pwd)"
 MAPS="$DIR/maps"
 EXPECTED="$DIR/expected"
 # Captures go to a private directory, not straight to tests/baseline/actual.
@@ -130,7 +138,9 @@ COMMANDS="$DIR/commands"
 #                 macOS=3), so the value depends on where the test is
 #                 built. The fixtures were recorded on Linux (=2); the
 #                 runner's platform isn't a regression target.
-NORMALIZE_EVENTS_SED='s/"tick":[0-9]+,//; s/"pingMs":[0-9]+/"pingMs":0/; s/"countryCode":"[^"]*"/"countryCode":"??"/g; s/"country":"[^"]*"/"country":"??"/g; s/"clientType":[0-9]+/"clientType":2/g'
+# The Bot Host load rows (CPU, per-bot CPU, lag) go out on a wall-clock
+# cadence, so how many a run logs varies; they are dropped before the diff.
+NORMALIZE_EVENTS_SED='/"type":"CTRL_BOT_HOST_(CPU|CPU_BOT|LAG)"/d; s/"tick":[0-9]+,//; s/"pingMs":[0-9]+/"pingMs":0/; s/"countryCode":"[^"]*"/"countryCode":"??"/g; s/"country":"[^"]*"/"country":"??"/g; s/"clientType":[0-9]+/"clientType":2/g'
 
 # Windows text streams write CRLF; committed fixtures use LF. Compare all
 # other bytes as before. JSON strings encode carriage returns as escapes.
@@ -357,6 +367,71 @@ run_ds() {
   else
     echo "DIFF"
     diff_text -u "$EXPECTED/$name.out" "$ACTUAL/$name.out" 2>&1 | head -40
+    return 1
+  fi
+}
+
+# A dedicated server recording a real-time team game, the source of the
+# committed tests/fixtures/wbv/ds_teams_record.wbv that the wbvsummary
+# goldens read. Four GoalHunter bots in two teams on Everard Island under
+# the default bot rules, so they fight: tank kills, pillbox and base
+# captures and steals, builders lost. A headless player, Visitor, joins,
+# leaves, and joins again in the same seat. The whole game is paused from
+# -cmd-stdin at tick 6000 and resumed about 15 seconds later: the stream
+# holds the resume line back, because a paused game takes every queued
+# line at once (cmdStdinLineDue).
+#
+# It runs in real time (about 5 minutes) and is not repeatable: the same
+# options give a different game each run, so it has no expected output and
+# only checks that the recording was written. Run it on its own with
+#   tests/baseline/run.sh --scenario ds_teams_record
+# then copy tests/baseline/actual/ds_teams_record.wbv to tests/fixtures/wbv/
+# if it has
+# what the fixture needs (wbvsummary --pretty shows it), and rewrite
+# the goldens with WinBoloUnitTests --test wbvsummary_capture.
+run_ds_teams_record() {
+  local name="$1"
+  local port
+  local wbv="$ACTUAL/$name.wbv"
+  echo -n "  $name ... "
+  rm -f "$wbv"
+
+  ds_bin -map "$MAPS/Everard Island.map" -port 0 -nolobby \
+         -gametype open -bots 4 -teams 2 -mode default \
+         -brain "$BRAINS_GH/init.lua" \
+         -seed 42 -brain-lua-seed 42 -brain-tier 5 -ticks 30000 \
+         -cmd-stdin - -nowinbolonet -quiet -threads 1 \
+         -log "$wbv" -logfile "$ACTUAL/$name.dslog" \
+         < <(printf '{"tick": 6000, "op": "pause_game"}\n'; sleep 75;
+             printf '{"tick": 0, "op": "resume_game"}\n') \
+         > "$ACTUAL/$name.ds.out" 2> "$ACTUAL/$name.ds.err" &
+  local ds_pid=$!
+  trap 'kill "$ds_pid" 2>/dev/null || true; wait "$ds_pid" 2>/dev/null || true' EXIT
+
+  port=$(await_ds_port "$ACTUAL/$name.ds.err" "$ds_pid") || return 1
+  sleep 1
+
+  headless_bin --server 127.0.0.1 --port "$port" --name Visitor \
+         --brain "$BRAINS_GH/init.lua" --ticks 2500 --quiet \
+         > "$ACTUAL/$name.c1.out" 2> "$ACTUAL/$name.c1.err" || {
+           echo "CRASH (first visit)"; return 1; }
+  sleep 3
+  headless_bin --server 127.0.0.1 --port "$port" --name Visitor \
+         --brain "$BRAINS_GH/init.lua" --ticks 3000 --quiet \
+         > "$ACTUAL/$name.c2.out" 2> "$ACTUAL/$name.c2.err" || {
+           echo "CRASH (second visit)"; return 1; }
+
+  local rc=0
+  wait "$ds_pid" || rc=$?
+  trap - EXIT
+  if [ "$rc" -ne 0 ]; then
+    echo "CRASH (server exit $rc)"
+    return 1
+  fi
+  if [ -s "$wbv" ]; then
+    echo "OK"
+  else
+    echo "NO RECORDING"
     return 1
   fi
 }
@@ -1565,6 +1640,9 @@ dispatch_scenario() {
 
     ds_4bot_melee)             run_ds "$name" 4 ""  ;;
     ds_2v2_team)               run_ds "$name" 4 "1" ;;
+    # Real time, not repeatable and about 5 minutes: run only by name, never
+    # in the full run below or from CTest. See run_ds_teams_record.
+    ds_teams_record)           run_ds_teams_record "$name" ;;
 
     centralize_events_fast)    run_events_fast "$name" "$EVERARD_MAP" "$BRAINS/sit_and_log.lua" ;;
     centralize_events_udp)     run_events_udp  "$name" "$EVERARD_MAP" "$BRAINS/sit_and_log.lua" ;;

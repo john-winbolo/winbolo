@@ -61,10 +61,11 @@
    not read a reply wants. */
 #define WBN_JOB_NONE 0
 
-/* The round-log upload. The one kind the thread carries out itself rather
-   than handing back: it is not a JSON POST, so the worker posts it with
-   httpSendLogFile instead of wbn_api_post. Every other kind is the
-   caller's, and the thread never looks at one. */
+/* The round-log upload. A kind the thread carries out itself rather than
+   handing back: it is not a JSON POST, so the worker posts it with
+   httpSendLogFile instead of wbn_api_post. WBN_JOB_GAME_OVER below is the
+   other; every remaining kind is the caller's, and the thread never looks
+   at one. */
 #define WBN_JOB_UPLOAD 1
 
 /* The round transition's server/register. The thread does not act on this
@@ -78,6 +79,13 @@
    business, which holds the slot and connection it was queued for and
    looks them up by the job id. */
 #define WBN_JOB_VERIFY 3
+
+/* A finished round's server/game_over. The thread carries this one out
+   itself, as it does the upload: it posts the job once more when the first
+   post gets no reply or a 5xx, and keeps no result. The second post runs
+   inside the job, so the server/quit queued behind it is not taken until
+   the result has been answered or given up on. */
+#define WBN_JOB_GAME_OVER 4
 
 /* Results held for a caller that has not drained them yet. A drain runs on
    the thread that queued the work, so the normal depth is one; the cap is
@@ -295,6 +303,24 @@ bool winbolonetThreadAddHostedServerRequest(const char *host,
 *********************************************************/
 bool winbolonetThreadAddSessionRequest(const char *endpoint,
                                        const char *json_body);
+
+/*********************************************************
+*NAME:          winbolonetThreadAddGameOver
+*PURPOSE:
+*  Queues a finished round's server/game_over, with the
+*  bearer and with "server_key" added when the job fires, as
+*  winbolonetThreadAddSessionRequest does for the quit that
+*  follows it. The backlog cap does not apply. The worker
+*  posts it once more when the first post gets no reply or a
+*  5xx, and not after a 4xx, before it takes the next job.
+*  FALSE means the worker is not running and the caller
+*  sends the post itself.
+*
+*ARGUMENTS:
+* json_body - JSON object string without "server_key"
+*             (copied, caller may free)
+*********************************************************/
+bool winbolonetThreadAddGameOver(const char *json_body);
 
 /*********************************************************
 *NAME:          winbolonetThreadSetServerKey

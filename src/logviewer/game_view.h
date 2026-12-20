@@ -23,16 +23,18 @@
  *   Wires the live game's renderers (mapview.c +
  *   sdl3draw_status.c) to the logviewer's replayed state so
  *   recorded WBM logs render pixel-identical to live game
- *   footage. Phase D of plans/ctrailer.md.
+ *   footage.
  *
  *   game_view.c sees the bolo-side type names (screen,
  *   screenTanks, etc. via mapview.h) and so cannot include
  *   logviewer/backend.h. The frame entry point therefore
  *   takes the per-frame screen/tank/bullet/lgm pointers as
  *   void* — draw.c (which sees logviewer types) passes them
- *   through to be cast inside game_view.c. The pointers are
- *   ABI-safe because mapview.c only calls accessors that the
- *   bolo_shim.c routes to the logviewer-side implementations.
+ *   through to be cast inside game_view.c. The tank, shell
+ *   and builder lists are the game's own types on both
+ *   sides; the tile and mine buffers are the viewer's, and
+ *   game_view.c reads them only through lv_screenGetPos and
+ *   lv_screenIsMine.
  *********************************************************/
 
 #ifndef LV_GAME_VIEW_H
@@ -46,7 +48,7 @@ void lv_drawGameViewSetup(int zoomFactor);
 void lv_drawGameViewTeardown(void);
 
 /* Returns the active zoom factor (1..4) while game view is up, or 0
- * when game view is inactive. Used by the Phase E zoom selector to
+ * when game view is inactive. Used by the zoom selector to
  * elide a no-op teardown+setup when the user picks the active zoom. */
 int  lv_drawGameViewGetZoom(void);
 

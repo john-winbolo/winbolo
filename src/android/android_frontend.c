@@ -74,10 +74,6 @@ extern bool drawBusy;
 extern bool winboloQuit;
 extern bool finishedLoop;
 
-extern DWORD dwSysFrameTotal;
-extern DWORD dwSysGameTotal;
-extern DWORD dwSysBrainTotal;
-
 extern time_t ticks;
 
 /* -------------------------------------------------------
@@ -116,11 +112,6 @@ void windowApplyMenuChecks(ClientSim *cs) {
   clientSimShowMessages(cs, MSG_NETWORK, showNetworkDebugMessages);
   clientSimSetAllowNewPlayers(cs, allowNewPlayers);
 }
-
-int windowGetDrawTime(void) { return (int)dwSysFrameTotal; }
-int windowGetNetTime(void)  { return netGetNetTime(); }
-int windowGetAiTime(void)   { return (int)dwSysBrainTotal; }
-int windowGetSimTime(void)  { return (int)dwSysGameTotal; }
 
 void windowGetKeys(keyItems *value) { *value = keys; }
 void windowSetKeys(keyItems *value) { keys = *value; }
@@ -167,6 +158,8 @@ void windowZoomChange(BYTE amount, bool fromDragResize) {
   windowSetZoomFactor(amount);
 }
 
+/* The Frame rate setting is hidden on Android, so this only stores the
+   value, a FrameLimit (frame_pacing.h). setTimer is not used. */
 void windowSetFrameRate(int newFrameRate, bool setTimer) {
   (void)setTimer;
   frameRate = newFrameRate;
@@ -298,7 +291,6 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
     showCursor = buildCursorResolveReticle(cs, showCursor, cursorX, cursorY,
                                            &cursorX, &cursorY, &cursorFaint);
     sdl3DrawSetCursorFaint(cursorFaint);
-    sdl3DrawSetNetFailed(clientSimGetNetStatus(cs) == netFailed);
     sdl3DrawMainScreen(cs, value, mineView, tks, gs, sBullet, lgms,
                        NULL, showPillLabels, showBaseLabels,
                        srtDelay, isPillView, edgeX, edgeY,
@@ -312,6 +304,9 @@ void frontEndUpdateTankStatusBars(ClientSim *cs, BYTE shells, BYTE mines, BYTE a
   clientSimGetTankFullStats(cs, &fullShells, &fullMines, &fullArmour, &fullTrees);
   sdl3DrawStatusTankBars(0, 0, shells, mines, armour, trees,
                          fullShells, fullMines, fullArmour, fullTrees);
+  /* The same armour, for the smoke from the player's own tank in the 3D
+     view. */
+  sdl3DrawSetOwnArmour(armour, fullArmour);
 }
 
 void frontEndUpdateBaseStatusBars(ClientSim *cs, BYTE shells, BYTE mines, BYTE armour) {

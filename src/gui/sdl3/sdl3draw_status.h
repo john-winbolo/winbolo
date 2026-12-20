@@ -23,9 +23,8 @@
 *Purpose:
 *  Status-panel and message/HUD rendering split out of
 *  sdl3draw.c so the standalone log viewer can reuse the
-*  exact same SDL renderers as the live game (Phase C of
-*  plans/ctrailer.md). Linked into both the live game
-*  client and LOGVIEWER_IMGUI_SOURCES.
+*  exact same SDL renderers as the live game. Linked into
+*  both the live game client and LOGVIEWER_IMGUI_SOURCES.
 *
 *  The module owns its own copies of the renderer / atlas
 *  / fonts / zoom state. The live game's sdl3draw.c keeps
@@ -93,9 +92,8 @@ void sdl3DrawStatusGetCachedBaseStats(BYTE *shells, BYTE *mines,
                                       BYTE *armour, bool *hasBase);
 
 /* -----------------------------------------------------------------
- * Moved status / message / HUD renderers (bodies unchanged).
- * Signatures match sdl3draw.h prior to Phase C; sdl3draw.h now
- * includes this header so existing callers compile unchanged.
+ * Status / message / HUD renderers. sdl3draw.h includes this header,
+ * so its callers get these too.
  * ----------------------------------------------------------------- */
 void sdl3DrawSetBasesStatusClear(void);
 void sdl3DrawStatusBase(BYTE baseNum, baseAlliance ba, bool labels);
@@ -185,11 +183,17 @@ SDL_Texture *sdl3DrawStatusTextTexture(TTF_Font *font, const char *text,
    the size the face renders it, through the cache above. */
 void sdl3DrawStatusRenderText(TTF_Font *font, const char *text, SDL_Color fg,
                               float x, float y);
+/* One tank label in the classic view's place for a tank at buffer square
+   (mx, my) and pixel (px, py), through the classic view's label cache. The
+   caller says what is known about the player in facts (tank_label.h): the
+   Log Viewer's game view, its only caller, fills them from the recording. */
+struct TankLabelFacts;
 void sdl3DrawTankLabel(char *str, BYTE playerNum,
+                       const struct TankLabelFacts *facts,
                        BYTE mx, BYTE my, BYTE px, BYTE py);
 
 #if defined(WINBOLO_VOICE)
-/* Whether sdl3DrawTankLabel draws a microphone icon beside the label
+/* Whether the game's tank labels draw a microphone icon beside the label
  * of a player whose voice is being heard. Owned here, by the module
  * that reads it, the way the voice module owns the other voice
  * settings; winbolo.c wraps it for the settings dialog and prefs. */

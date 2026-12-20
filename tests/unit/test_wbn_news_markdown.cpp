@@ -1,9 +1,11 @@
 /*
  * Tests for newsUnwrapLinkedImages and newsFindImageLink — the rewrite
  * that turns the website's linked thumbnails, [![alt](thumb)](full),
- * into plain images imgui_markdown can draw, keeping the link aside —
- * and for newsLinkFailedImages, which turns an image that failed to
- * load into a link to it. The body comes from the network, so most cases here are malformed
+ * into plain images imgui_markdown can draw, keeping the link aside,
+ * for newsLinkFailedImages, which turns an image that failed to
+ * load into a link to it, and for newsNormaliseMarkdown, which rewrites
+ * bullets, rules and line endings to the forms imgui_markdown reads.
+ * The body comes from the network, so most cases here are malformed
  * or hostile input that must come back unchanged.
  */
 
@@ -345,6 +347,178 @@ static int failed_hostile_bodies(void) {
     return 0;
 }
 
+/* ---- newsNormaliseMarkdown ---------------------------------------- */
+
+namespace {
+
+struct NormaliseCase {
+    const char *md;
+    const char *want;
+};
+
+template <size_t N>
+int expectNormalised(const NormaliseCase (&cases)[N]) {
+    for (const auto &c : cases) {
+        std::string out = newsNormaliseMarkdown(c.md);
+        UT_ASSERT_MSG(out == c.want, "\"%s\": expected \"%s\", got \"%s\"",
+                      c.md, c.want, out.c_str());
+    }
+    return 0;
+}
+
+} /* anonymous namespace */
+
+static int normalise_line_endings(void) {
+    const NormaliseCase cases[] = {
+        { "a\r\nb\r\n", "a\nb\n" },
+        { "a\rb\r", "a\nb\n" },
+        { "a\r\r\nb", "a\n\nb" },
+        { "a\n\r\nb", "a\n\nb" },
+        { "a\nb", "a\nb" },
+        { "\r\n", "\n" },
+        { "- a\r\n- b\r\n\r\n---\r\n\r\n## H\r\n",
+          "  * a\n  * b\n\n***\n\n## H\n" },
+    };
+    return expectNormalised(cases);
+}
+
+static int normalise_rules(void) {
+    const NormaliseCase cases[] = {
+        { "---", "***" },
+        { "***", "***" },
+        { "___\n", "***\n" },
+        { "----------", "***" },
+        { "- - -", "***" },
+        { "* * *", "***" },
+        { "_\t_ _", "***" },
+        { "   ---  \t", "***" },
+        { "text\n---\nmore", "text\n***\nmore" },
+        /* Not rules. */
+        { "    ---", "    ---" },
+        { "\t---", "\t---" },
+        { "--", "--" },
+        { "--*", "--*" },
+        { "---x", "---x" },
+        { "===", "===" },
+    };
+    return expectNormalised(cases);
+}
+
+static int normalise_bullets(void) {
+    const NormaliseCase cases[] = {
+        { "- a", "  * a" },
+        { "* a", "  * a" },
+        { "+ a", "  * a" },
+        { "-\ta", "  * a" },
+        { "-   a", "  * a" },
+        { "- ", "  * " },
+        { "  * item", "  * item" },
+        { "  * item\n    * sub", "  * item\n    * sub" },
+        { "- **bold** text", "  * **bold** text" },
+        { "- [link](https://h/)", "  * [link](https://h/)" },
+        { "- a - b  ", "  * a - b  " },
+    };
+    return expectNormalised(cases);
+}
+
+static int normalise_nesting(void) {
+    const NormaliseCase cases[] = {
+        { "- a\n  - b\n    - c\n- d", "  * a\n    * b\n      * c\n  * d" },
+        { "- a\n    - b\n        - c\n    - d\n- e",
+          "  * a\n    * b\n      * c\n    * d\n  * e" },
+        { "- a\n\t- b\n  \t- c", "  * a\n    * b\n    * c" },
+        /* One column is not enough to nest. */
+        { "- a\n - b", "  * a\n  * b" },
+        /* Back out to an indent between two open items. */
+        { "- a\n    - b\n  - c", "  * a\n    * b\n    * c" },
+        /* Less indented than the first item. */
+        { "   - a\n- b\n  - c", "  * a\n  * b\n    * c" },
+        /* A blank line or an indented line keeps the list open. */
+        { "- a\n\n  - b", "  * a\n\n    * b" },
+        { "- a\n  more\n  - b", "  * a\n  more\n    * b" },
+        /* Unindented text or a rule ends it. */
+        { "- a\ntext\n  - b", "  * a\ntext\n  * b" },
+        { "- a\n---\n  - b", "  * a\n***\n  * b" },
+    };
+    return expectNormalised(cases);
+}
+
+static int normalise_blank_lines(void) {
+    const NormaliseCase cases[] = {
+        { "a\n  \n**bold** b", "a\n\n**bold** b" },
+        { "a\n \t \n---\n", "a\n\n***\n" },
+        { "  \r\n\t", "\n" },
+        { "a\n\n\nb\n\n", "a\n\n\nb\n\n" },
+    };
+    return expectNormalised(cases);
+}
+
+static int normalise_leaves_the_rest_alone(void) {
+    const char *cases[] = {
+        "", "\n", "-", "*", "+", "-5", "--", "-text", "+1", "*emphasis* here",
+        "**bold** text", "a - b", "well-known", "  indented text  ",
+        "# H1\n## H2 - two\n### H3", "[text](https://h/a-b)",
+        "![alt](https://h/i.png)", "1. one\n2. two",
+        "caf\xc3\xa9 \xe2\x80\x94 \xe6\x97\xa5\xe6\x9c\xac",
+        "\xe2\x80\xa2 not a marker", "\xff\xfe\x80",
+    };
+    for (const char *md : cases) {
+        std::string out = newsNormaliseMarkdown(md);
+        UT_ASSERT_MSG(out == md, "\"%s\": got \"%s\"", md, out.c_str());
+    }
+    return 0;
+}
+
+/* The order imgui_news.cpp runs the two in. */
+static int normalise_then_unwrap(void) {
+    std::vector<WbnNewsImageLink> links;
+    std::string out = unwrap(
+        newsNormaliseMarkdown(
+            "- [![Map](https://h/t.png)](https://h/full.png)\r\n"
+            "  - [![](https://h/u.png)](https://h/u-full.png) text\r\n"),
+        links);
+    UT_ASSERT_MSG(out == "  * ![Map](https://h/t.png)\n"
+                         "    * ![](https://h/u.png) text\n",
+                  "got \"%s\"", out.c_str());
+    UT_ASSERT_MSG(links.size() == 2, "expected 2 links, got %zu", links.size());
+    UT_ASSERT_MSG(links[0].href == "https://h/full.png", "href0 \"%s\"",
+                  links[0].href.c_str());
+    UT_ASSERT_MSG(links[1].href == "https://h/u-full.png", "href1 \"%s\"",
+                  links[1].href.c_str());
+    return 0;
+}
+
+static int normalise_second_pass_is_unchanged(void) {
+    const std::string once = newsNormaliseMarkdown(
+        "## Changes\r\n\r\n- one\r\n    - two\r\n        - three\r\n"
+        "- **four** five\r\n\r\n---\r\n\r\nA paragraph.\r\n  \r\n"
+        "Another, with a [link](https://h/).\r\n");
+    std::string twice = newsNormaliseMarkdown(once);
+    UT_ASSERT_MSG(twice == once, "\"%s\" became \"%s\"", once.c_str(),
+                  twice.c_str());
+    return 0;
+}
+
+/* Bullets with nothing but markers in them, and large bodies that would
+ * take minutes if the rewrite were not linear. Only the size is checked:
+ * a line grows by its indent and bullet at most. */
+static int normalise_hostile_bodies(void) {
+    const char *small[] = { "- **", "- * *", "- ***", "- -", "+ +\n+", "\r",
+                            "\t", "- \r- \r" };
+    for (const char *md : small) newsNormaliseMarkdown(md);
+
+    const char *units[] = { "-", "- ", "* ", " ", "\t", "\r", "\n", "- \n",
+                            "---\n", "- a\n  - b\n" };
+    for (const char *unit : units) {
+        std::string md;
+        while (md.size() < 512 * 1024) md += unit;
+        std::string out = newsNormaliseMarkdown(md);
+        UT_ASSERT_MSG(out.size() <= md.size() * 3, "\"%s\": grew to %zu bytes",
+                      unit, out.size());
+    }
+    return 0;
+}
+
 extern "C" int run_wbn_news_markdown(void) {
     int rc;
     rc = md_unwraps_live_feed_shape();     if (rc) return rc;
@@ -364,5 +538,14 @@ extern "C" int run_wbn_news_markdown(void) {
     rc = failed_nothing_failed_is_unchanged(); if (rc) return rc;
     rc = failed_malformed_left_alone();        if (rc) return rc;
     rc = failed_hostile_bodies();              if (rc) return rc;
+    rc = normalise_line_endings();             if (rc) return rc;
+    rc = normalise_rules();                    if (rc) return rc;
+    rc = normalise_bullets();                  if (rc) return rc;
+    rc = normalise_nesting();                  if (rc) return rc;
+    rc = normalise_blank_lines();              if (rc) return rc;
+    rc = normalise_leaves_the_rest_alone();    if (rc) return rc;
+    rc = normalise_then_unwrap();              if (rc) return rc;
+    rc = normalise_second_pass_is_unchanged(); if (rc) return rc;
+    rc = normalise_hostile_bodies();           if (rc) return rc;
     return 0;
 }

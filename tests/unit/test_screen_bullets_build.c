@@ -6,14 +6,15 @@
  * predictions into screenBullets entries. The classic view asks for its 17x17
  * viewport with the scroll offset subtracted from each square; the map
  * overview asks for the whole map with nothing subtracted. Each list is pinned
- * entry for entry — square, sub-pixel, frame and world bytes — against the
- * arithmetic the two views used to carry separately: a shell outside the
- * viewport is absent from the classic list and present in the whole-map one,
- * an expired prediction is in neither, a projected shell of the local
- * player's is skipped, and a bot's list reads the server snapshots instead of
- * the projected layer.
+ * entry for entry — square, sub-pixel, frame, world bytes and angle — against
+ * values this test works out for itself: a shell outside the viewport is
+ * absent from the classic list and present in the whole-map one, an expired
+ * prediction is in neither, a projected shell of the local player's is
+ * skipped, and a bot's list reads the server snapshots instead of the
+ * projected layer.
  */
 
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -70,7 +71,7 @@ static const Shot PROJECTED[] = {
 /* The local player's own shells. [1] has run out, [2] is one row above the
  * viewport. */
 static const Prediction PREDICTED[] = {
-    { WORLD_AT(VIEW_X + 8, 0x48), WORLD_AT(VIEW_Y + 8, 0xB0), 100.0f, 20          },
+    { WORLD_AT(VIEW_X + 8, 0x48), WORLD_AT(VIEW_Y + 8, 0xB0), 100.4f, 20          },
     { WORLD_AT(VIEW_X + 9, 0x10), WORLD_AT(VIEW_Y + 9, 0x10),  64.0f, SHELL_DEATH },
     { WORLD_AT(VIEW_X + 3, 0x20), WORLD_AT(VIEW_Y - 1, 0x99), 180.0f, 5           },
 };
@@ -84,7 +85,7 @@ static const Shot SNAPSHOTS[] = {
 };
 
 typedef struct Expected {
-    BYTE mx, my, px, py, frame, wx, wy;
+    BYTE mx, my, px, py, frame, wx, wy, angle;
 } Expected;
 
 /* What a shell at (x, y) heading angle becomes on a list whose squares are
@@ -102,6 +103,8 @@ static Expected expected_entry(WORLD x, WORLD y, TURNTYPE angle,
     e.px    = (BYTE)(e.wx >> 4);
     e.py    = (BYTE)(e.wy >> 4);
     e.frame = (BYTE)(utilGetDir(angle) + SHELL_START_EXPLODE + 1);
+    /* The full angle, rounded up to the next whole one: 100.4 is 101. */
+    e.angle = (BYTE)((int)ceilf(angle) & 0xFF);
     return e;
 }
 
@@ -125,9 +128,11 @@ static int list_matches(const screenBullets *sb, const Expected *exp, int n,
     for (i = 0; i < n; i++) {
         const Expected *e = &exp[n - 1 - i];
         BYTE mx = 0, my = 0, px = 0, py = 0, frame = 0, wx = 0, wy = 0;
+        BYTE angle;
 
         screenBulletsGetItem(sb, i + 1, &mx, &my, &px, &py, &frame);
         screenBulletsGetSubPixel(sb, i + 1, &wx, &wy);
+        angle = screenBulletsGetAngle(sb, i + 1);
         UT_ASSERT_MSG(mx == e->mx && my == e->my,
                       "%s: item %d square (%u,%u), expected (%u,%u)",
                       what, i + 1, mx, my, e->mx, e->my);
@@ -140,6 +145,9 @@ static int list_matches(const screenBullets *sb, const Expected *exp, int n,
         UT_ASSERT_MSG(wx == e->wx && wy == e->wy,
                       "%s: item %d world (%u,%u), expected (%u,%u)",
                       what, i + 1, wx, wy, e->wx, e->wy);
+        UT_ASSERT_MSG(angle == e->angle,
+                      "%s: item %d angle %u, expected %u",
+                      what, i + 1, angle, e->angle);
     }
     return 0;
 }

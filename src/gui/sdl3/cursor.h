@@ -106,6 +106,16 @@ void cursorLeaveWindow(void);
 bool cursorIsWarpEcho(float winX, float winY);
 
 /*********************************************************
+*NAME:          cursorWarpWorks
+*PURPOSE:
+*  Whether this video backend moves the visible pointer
+*  when asked, and to where it was asked: the test
+*  cursorFollowView makes before it carries the pointer,
+*  for a view that carries it itself.
+*********************************************************/
+bool cursorWarpWorks(void);
+
+/*********************************************************
 *NAME:          cursorAnchorToView
 *PURPOSE:
 *  The player has moved the mouse: pins the pointer to the

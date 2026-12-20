@@ -13,10 +13,10 @@
  *
  *  The pie is five equal slices around a dead zone. Caution
  *  sits at the top and the rest run clockwise from it, the
- *  order Andrew asked for and the order the icons are drawn
- *  in. The dead zone is the standard ping: releasing there —
- *  or tapping without moving — sends the plain marker, which
- *  is why the centre is not a slice.
+ *  order the icons are drawn in. The dead zone is the
+ *  standard ping: releasing there — or tapping without
+ *  moving — sends the plain marker, which is why the centre
+ *  is not a slice.
  *
  *  Screen axes: x right, y DOWN, the way both SDL and ImGui
  *  hand them over. Angles here are measured clockwise from

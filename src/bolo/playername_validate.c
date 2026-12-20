@@ -10,8 +10,7 @@
 /*********************************************************
  * Name:          playername_validate.c
  * Purpose:       Player-name validation, normalization, and
- *                comparison primitives.  Implements Phase 2 of
- *                plans/playername.md.
+ *                comparison primitives.
  *********************************************************/
 
 #include "playername_validate.h"
@@ -36,7 +35,7 @@
 #endif
 
 /*
- * Wire-compat name byte cap (Phase 1.5).  PACKET_MAX_PLAYER_NAME is the
+ * Wire-compat name byte cap.  PACKET_MAX_PLAYER_NAME is the
  * fixed-size on-wire field including the NUL terminator, so the usable
  * payload is one byte less.
  */
@@ -86,7 +85,7 @@ static bool isDisallowedCp(int32_t cp) {
 /* -----------------------------------------------------------------
  * Single-script rule
  *
- * Per plans/playername.md: a name is allowed if its codepoints are all
+ * A name is allowed if its codepoints are all
  * in one core script, OR all in a permitted multi-script bundle.  Common
  * (digits, generic punctuation) and Inherited (combining marks) attach
  * to whatever script is present.  Scripts not enumerated here default to
@@ -317,7 +316,7 @@ size_t playerNameTruncateUtf8(char *buf, size_t maxBytes) {
 
 static bool hasUnverifiedSuffix(const char *s) {
     size_t n = strlen(s);
-    /* Phase 5 also reserves -unverified-<digits>: snip a trailing run of
+    /* -unverified-<digits> is reserved too: snip a trailing run of
      * one or more ASCII digits (and its leading '-'), then re-test the
      * shorter prefix for the literal -unverified suffix.  Empty digit
      * runs ("-unverified-") fall through unchanged. */
@@ -428,8 +427,8 @@ static bool validateCommon(const char *in, char *out, size_t outSize,
         return false;
     }
 
-    /* 8. Reserved -unverified suffix.  Verified path skips this rule;
-     *    Phase 5 is responsible for wiring that path through. */
+    /* 8. Reserved -unverified suffix.  The verified path
+     *    (playerNameValidateForVerified) skips this rule. */
     if (!allowUnverifiedSuffix && hasUnverifiedSuffix((const char *)nfc)) {
         free(nfc);
         *err = PLAYER_NAME_ERR_RESERVED_SUFFIX;
@@ -453,7 +452,7 @@ static bool validateCommon(const char *in, char *out, size_t outSize,
         free(nfc);
     }
 
-    /* Wire-side cap: at most 63 bytes of usable name (Phase 1.5). */
+    /* Wire-side cap: at most 63 bytes of usable name. */
     size_t cap = WIRE_NAME_BYTES_MAX;
     if (cap > outSize - 1) cap = outSize - 1;
     playerNameTruncateUtf8(out, cap);
@@ -488,7 +487,7 @@ static int asciiToLower(int c) {
 }
 
 /* -----------------------------------------------------------------
- * Suffix helper for the verified-priority preempt (Phase 5)
+ * Suffix helper for the verified-priority preempt
  * ----------------------------------------------------------------- */
 
 bool playerNameMakeUnverifiedSuffix(const char *base, int index,

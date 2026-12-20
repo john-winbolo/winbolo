@@ -24,6 +24,7 @@
 #include <stdint.h>
 #include <stdio.h>   /* FILENAME_MAX — uploadPersistDir */
 
+#include "bot_host_machine.h" /* BotHostSlotOverride, MACHINE_HASH_LEN */
 #include "global.h"         /* BYTE, MAX_TANKS, PlayerBitMap */
 #include "lang_message.h"   /* langid — the localized server->client sends */
 #include "platform_net.h"   /* SOCKET */
@@ -33,12 +34,22 @@
 #include "transport_udp.h"  /* UdpServerClient, MAX_SPECTATORS, SubscriberHandle */
 #include "transport_udp_internal.h" /* ClientEventQueue, UDP_MAX_PAYLOAD */
 #include "channel_mux.h"    /* ChannelMux */
+#include "control_event.h"  /* BOT_HOST_BRAIN_NAME_LEN, BOT_HOST_INIT_ARG_LEN */
+#include "client_command.h" /* CmdBotStats */
 #include "bulk_transfer.h"  /* BulkSender, BulkReceiver */
+#include "brain_sync.h"     /* BrainSyncManifest — the Bot Host brain sync */
+#include "brain_pack.h"     /* BrainPackWriter — the packed brain sync */
+#include "bot_host_link.h"  /* BotHostAllow, BotHostAnnounce — -bothosts */
+#include "bot_host_guard.h" /* BotHostResetLimit */
+#include "bothost_record.h"  /* BotHostRecord — serverBotHostRecordPut */
 #include "upload_policy.h"  /* UploadPolicy, ScriptUploadPolicy */
 #include "net_impair.h"     /* NetImpair */
 #include "../../winbolonet/winbolonet_core.h" /* WINBOLONET_KEY_LEN */
 
-#define RECV_QUEUE_SIZE 1024
+/* 4096 datagrams: a Bot Host with a wide bulk ring (channel_mux.h) can
+ * have about 1000 datagrams in flight, and the queue is read once a
+ * tick. */
+#define RECV_QUEUE_SIZE 4096
 
 #define LOBBY_REQ_COOLDOWN_TICKS 25  /* ~0.5s at 50 Hz */
 #define SERVER_UPLOAD_IDLE_TIMEOUT_MS 15000 /* outlasts both client watchdogs (5s BEGIN-ACK, 10s bulk stall) */
@@ -65,6 +76,22 @@
  * join is announced un-keyed, which is what would have happened with no hold
  * at all. */
 #define WBN_REAUTH_HOLD_TICKS 1750
+
+/* How often a connected web slot's join code is verified again.  The code
+ * expires when WinBolo.net has not verified it for 30 minutes, so a third of
+ * that leaves two more tries before a failed one costs the code.  30000
+ * ticks is 10 minutes @ 50 Hz. */
+#define WBN_WEB_REVERIFY_TICKS 30000
+
+/* How soon a web slot's join code is verified again after a verify failed
+ * and no verify has succeeded yet on the connection.  Until one succeeds the
+ * slot has no name from WinBolo.net and no verified flag, so it
+ * does not wait the 10 minutes above.  1500 ticks is 30 seconds @ 50 Hz.
+ * After WBN_WEB_RETRY_LIMIT such tries in a row the slot goes back to the
+ * 10 minute interval, so a code WinBolo.net keeps refusing is not sent
+ * twice a minute for the rest of the connection. */
+#define WBN_WEB_RETRY_TICKS 1500
+#define WBN_WEB_RETRY_LIMIT 4
 
 /* Standalone PACKET_CHANNEL frames a downloading client gets per tick while
  * snapshots are gated (no snapshot trailer to carry the bulk stream). One
@@ -153,11 +180,13 @@ typedef struct {
     uint64_t lastMs;   /* SDL_GetTicks() at last touch */
 } JoinRateEntry;
 
-/* Tankless spectator connection — a viewer that holds no tank slot, is fed
- * only from the delayed ring (2d), and is never on the control-event bus.
- * Peer to UdpServerClient but carries only the resources a viewer uses: its
- * own ChannelMux (forward events + acks) and BulkSender (seed keyframe). No
- * map-event queue / upload receiver / subscriber handle. */
+/* Tankless spectator connection — a viewer that holds no tank slot. While the
+ * server is in the lobby or its countdown it watches the live lobby as a
+ * control-event bus subscriber (live, controlSub); while a game runs it is
+ * fed only from the delayed ring and is not on the bus. Peer to
+ * UdpServerClient but carries only the resources a viewer uses: its own
+ * ChannelMux (control events + acks) and BulkSender (seed keyframe, forward
+ * records, lobby map). No map-event queue / upload receiver. */
 typedef struct {
     BoloAddr addr;
     /* The server address this viewer's join was sent to, which every send
@@ -227,6 +256,21 @@ typedef struct {
      * the channel because the seed arms only when !live and this only when live. */
     BYTE    *lobbyMap;
     uint32_t lobbyMapSize;
+    /* The server's pause state (CTRL_PAUSE_STATE) as last sent to this
+     * viewer, outside the bus, by serverServiceSpectators: the
+     * SIM_PAUSE_FLAG_* bits, the SimPauseReason and who paused, whether a
+     * player's pause countdown was running, and the udpServer.tickCount of
+     * that send. Sent on each change, live or
+     * delayed, as soon as the server pauses — not when the delayed picture
+     * reaches the pause — and again every SPEC_PAUSE_RESEND_TICKS while the
+     * whole game is paused. sentPauseFlags 0 is "nothing sent", which is
+     * also what a new client holds, so a fresh slot is told only when a
+     * pause is on. Reset on accept and on disconnect. */
+    uint8_t  sentPauseFlags;
+    uint8_t  sentPauseReason;
+    uint8_t  sentPauseWho;
+    bool     sentPauseCountdown;
+    uint32_t sentPauseTick;
 } SpectatorConn;
 
 typedef struct {
@@ -238,6 +282,284 @@ typedef struct {
 #define PUNCH_QUEUE_SIZE        8
 #define PUNCH_BURST_PACKETS     5
 #define PUNCH_BURST_INTERVAL    3   /* 3 ticks @ 50 Hz ≈ 60 ms */
+
+/* A Bot Host control connection. It holds no tank seat and is never shown to
+ * players; the server sends it the assign, unassign, init table, hint and team
+ * message events on its own CHANNEL_CONTROL. */
+typedef struct {
+    BoloAddr addr;
+    /* Where the host listens for QUERY and INVITE: the join's address with
+     * the listen port the join carries (0 from a host that sent none). */
+    BoloAddr listenAddr;
+    bool     connected;
+    uint64_t connId;
+    char     name[JOIN_BOT_HOST_NAME_LEN];
+    /* Bot seats this server may give the host: the join's count, then each
+     * CTRL_BOT_HOST_SLOTS. A host shared with other servers lowers it as
+     * they take its slots. */
+    uint8_t  slots;
+    /* The rate limit of the "now offers this server N slots" line: the
+     * tick of the last one, whether there was one, and the changes not
+     * logged since. */
+    uint32_t slotsLogTick;
+    bool     slotsLogged;
+    uint32_t slotsUnlogged;
+    /* The host's estimate of its machine's CPU its bots use
+     * (CTRL_BOT_HOST_CPU, bot_host_cpu.h); BOT_HOST_CPU_UNKNOWN until it
+     * sends one, and always from an older host. */
+    uint8_t  cpu;
+    /* The part of its machine's CPU one of its bots uses, in thousandths of
+     * a percent (CTRL_BOT_HOST_CPU_BOT, bot_host_cpu.h). cpuBotHave: the
+     * host sent one (an older host never does); a later unknown keeps the
+     * value it had. */
+    uint32_t cpuBot;
+    bool     cpuBotHave;
+    /* The host's full-budget estimate of one bot's part
+     * (CTRL_BOT_HOST_CPU_BUDGET); cpuBudgetHave: one came (an older host
+     * never sends one). */
+    uint32_t cpuBudget;
+    bool     cpuBudgetHave;
+    /* The host machine's free CPU percent, all cores
+     * (CTRL_BOT_HOST_CPU_FREE, every 5 s), and the tick it came;
+     * BOT_HOST_FREE_UNKNOWN until one comes, and always from an older
+     * host. */
+    uint8_t  cpuFree;
+    uint32_t cpuFreeTick;
+    /* A player's own Bot Host (the one inside that player's client): it
+     * joined with the player's ticket, and it goes when that player's
+     * connection (ownerConnId) goes. */
+    bool     playerHost;
+    uint8_t  ownerSlot;
+    uint64_t ownerConnId;
+    /* The dedicated server's own Bot Host child (ds_bot_child.h): it
+     * joined from loopback with the server's secret. Its lag is 0, it is
+     * never refused by the same-computer rule, the server's own slots go
+     * to it, and the server waits for its bots' moves each tick. */
+    bool     localChild;
+    /* A host of the bot pool: it joined with the pool's proof. It need not
+     * be on the -bothosts list, so its bot connections must come from the
+     * address its join came from. */
+    bool     poolHost;
+    uint32_t lastReceivedTick;
+    uint32_t outSequence;
+    uint16_t pingMs;
+    /* The lag the placement counts (botHostPlaceStep): the round trip to
+     * the player for a player's own host, else to the host, smoothed over
+     * about 10 s. lagKnown is false until a round trip is measured. */
+    double   lagMs;
+    bool     lagKnown;
+    uint32_t lagConnTick;        /* tickCount the host joined */
+    /* Bot Hosts on one computer (bot_host_machine.h). joinSeq: the join
+     * order. machineHash: the host's answer to the salt round machineSeq
+     * (machineHave: it answered one). */
+    uint32_t joinSeq;
+    bool     machineHave;
+    uint32_t machineSeq;
+    uint8_t  machineHash[MACHINE_HASH_LEN];
+    /* CTRL_BOT_HOST_SAME_SERVER went to this player's host: it is on the
+     * server's computer and stopped for this connection, so it is sent no
+     * brain files and is not waited for. */
+    bool     sameServerSent;
+    /* The row's slot override: from the lobby, or locked by
+     * -bothost-slots. */
+    BotHostSlotOverride slotOvr;
+    /* CTRL_BOT_HOST_LIMITS from the host (dynamic slots): limHave once one
+     * came (an older host never sends one, and keeps fixed slots). limStart
+     * and limReserve may be BOT_HOST_LIMIT_NONE: the server's own value.
+     * The ceiling is the host's CTRL_BOT_HOST_SLOTS. */
+    bool     limHave;
+    uint8_t  limStart;
+    uint8_t  limCeil;
+    uint8_t  limReserve;
+    uint8_t  limLess;   /* the host brain's "less capacity" top; 0 none */
+    ChannelMux channelMux;
+
+    /* Brain sync. The manifest and the file pieces go out on this
+     * connection's CHANNEL_BULK through bulk. manifestOwed: the current
+     * manifest is still to be sent. */
+    BulkSender bulk;
+    bool     manifestOwed;
+    /* The lobby's wait for the files (bot_host_link.h): since the current
+     * manifest went out, or since the files were needed, and since the
+     * downloaded bytes last went up. */
+    BotHostSyncWatch syncWatch;
+    uint32_t syncGen;            /* manifest generation the host reported on */
+    uint32_t syncDone;           /* bytes the host has downloaded */
+    uint32_t syncTotal;          /* bytes it has to download */
+    bool     syncReady;          /* it holds every file of syncGen */
+    bool     syncLate;           /* past a sync limit for this gen */
+    /* After a sync limit (the time limit, or no progress) the host takes
+     * no bots for that game: not while botManagerGameStarts is at most
+     * skipUntilStarts. A new manifest in that time does not change it. */
+    bool     skipGame;
+    uint32_t skipUntilStarts;
+    /* Files asked for, as (brain << 16) | file, oldest first. */
+    uint32_t fileReq[32];
+    int      fileReqCount;
+    /* FILE_REQs taken for the current list (a limit on repeats). */
+    int      fileReqTaken;
+    /* Download resets (BRAIN_PACK_CAP_RESET) of the current list: past a
+     * few, a reset leaves fileReqTaken and packReqSeen as they are. */
+    BotHostResetLimit resetLimit;
+    /* The file being sent, a piece per bulk transfer. */
+    bool     fileSending;
+    uint32_t fileId;
+    uint32_t fileOffset;
+    uint32_t fileSize;
+    uint8_t *fileData;
+
+    /* The packed sync (brain_pack.h). capsSeen: the host sent
+     * CTRL_BOT_HOST_SYNC_CAPS. joinTick: tickCount it was accepted, for
+     * the caps wait. manifestV2: the manifest it was sent is the v2 form. */
+    bool     capsSeen;
+    uint8_t  caps;
+    uint32_t joinTick;
+    bool     manifestV2;
+    /* Pack requests waiting, oldest first. */
+    int      packQueue;
+    uint8_t  packQBrain[BRAIN_SYNC_MAX_BRAINS];
+    uint8_t  packQBits[BRAIN_SYNC_MAX_BRAINS][BRAIN_PACK_BITMAP_BYTES];
+    /* Brain b of the current manifest runs from the host's install: its
+     * pack request asked for no file and took every file from there. A
+     * host that runs only official brains (-bothost-code official, or
+     * BRAIN_PACK_CAP_OFFICIAL_ONLY) is given only such brains' bots, and
+     * those brainNote below allows. */
+    bool     brainInPlace[BRAIN_SYNC_MAX_BRAINS];
+    /* Brain b's PACK_REQ was taken for the current list: a repeat is
+     * dropped. */
+    bool     packReqSeen[BRAIN_SYNC_MAX_BRAINS];
+    /* CTRL_BOT_HOST_BRAIN_NOTE from the host in release mode, for each brain
+     * of the current list: brainNoteHave once one came (an older host never
+     * sends one), brainNote its BOT_HOST_BRAIN_NOTE_*, brainNoteName the
+     * brain the host runs for it. */
+    bool     brainNoteHave[BRAIN_SYNC_MAX_BRAINS];
+    uint8_t  brainNote[BRAIN_SYNC_MAX_BRAINS];
+    char     brainNoteName[BRAIN_SYNC_MAX_BRAINS][BOT_HOST_BRAIN_NAME_LEN];
+    /* The stream being sent: its brain, its bitmap, the next file to look
+     * at, the piece count, and the file being read into it. */
+    BrainPackWriter *packW;
+    int      packBrain;
+    uint8_t  packBits[BRAIN_PACK_BITMAP_BYTES];
+    int      packNext;
+    uint32_t packSeq;
+    bool     packFileOpen;
+    uint8_t *packData;
+    uint32_t packSize;
+    uint32_t packOff;
+    /* For the one log line of a generation: the requests in, the files of
+     * the manifest, how many were sent, and how many the host had. */
+    int      packReqs;
+    uint32_t packStartTick;
+    uint32_t packFilesAll;
+    uint32_t packFilesSent;
+    uint32_t packFromInstall;
+    uint32_t packFromCache;
+    uint64_t packRaw;
+    uint64_t packComp;
+    bool     packLogged;
+
+    /* Brain recordings of the host's bots (udp_server_botrec.c). */
+    uint32_t recSentSeq;      /* the block state last told to the host */
+    uint32_t recClearSent;    /* the cleardebug count last told to it */
+    bool     recUploadOwed;   /* an UPLOAD is to be sent (between games) */
+    uint8_t  recState;        /* BOT_HOST_REC_STATE_* the host reported */
+    uint8_t  recPercent;
+    uint8_t  recBotsDone;     /* UPLOADING: bots whose files are sent */
+    uint8_t  recBots;         /* UPLOADING: bots with files to send */
+    uint32_t recSentKiB;      /* UPLOADING: KiB sent (0 from an older host) */
+    uint32_t recTotalKiB;     /* UPLOADING: KiB to send */
+    bool     recLowDiskLogged;
+    bool     recMergeWant;    /* a finished upload waits for the merge */
+    BulkReceiver recRecv;
+    /* The block being received: its staging folder, and the file open. */
+    char     recBlock[BOT_HOST_REC_BLOCK_LEN];
+    char     recStage[600];
+    bool     recNoSession;    /* no finished session folder: nothing written */
+    bool     recBad;          /* a piece was refused: the upload fails */
+    bool     recAlready;      /* with recNoSession: this host's merge of the
+                               * block succeeded before, or it used all its
+                               * merges; its DONE is answered as merged */
+    bool     recAckedEarly;   /* with recBad: the FAILED answer went out when
+                               * the piece was refused, at recRefusedTick */
+    uint32_t recRefusedTick;
+    bool     recCapLogged;    /* the connection-total line was written */
+    FILE    *recFile;
+    char     recFileName[96];
+    uint32_t recFileOffset;
+    uint32_t recFiles;        /* files finished */
+    uint32_t recFilesOpened;  /* files opened: the file cap counts these */
+    uint64_t recBytes;        /* bytes written */
+    bool     recDoneOwed;     /* the host's DONE came; the bytes may not have */
+    uint32_t recDoneFiles;
+    uint64_t recDoneBytes;
+    uint32_t recDoneTick;
+    /* The tick of the upload's last piece, or its start; it does not move
+     * on while a game runs (the host holds its upload then). */
+    uint32_t recLastTick;
+    /* What this connection wrote since its last upload went to the merge.
+     * A piece of another block starts a new upload, but these go on
+     * counting, so switching blocks cannot reset the caps. */
+    uint64_t recConnBytes;
+    uint32_t recConnFiles;
+    uint64_t recDiskCheckAt;  /* recConnBytes at the next free-space check */
+} BotHostConn;
+
+/* Where one bot seat's brain runs.
+ *   LOCAL   - in-process.
+ *   PENDING - an assign went to a host; the brain still runs in-process
+ *             until the host's bot connection binds with the token.
+ *   BOUND   - the bot connection is bound; the brain still runs in-process
+ *             until the first input arrives from the host.
+ *   REMOTE  - the brain runs on the host. */
+enum {
+    BOT_SEAT_LOCAL = 0,
+    BOT_SEAT_PENDING,
+    BOT_SEAT_BOUND,
+    BOT_SEAT_REMOTE
+};
+
+typedef struct {
+    uint8_t  state;
+    int8_t   host;               /* index into botHosts[], -1 when LOCAL */
+    uint8_t  token[JOIN_BOT_SLOT_TOKEN_LEN];
+    uint16_t gen;                /* rises with every assign for the seat */
+    uint32_t sinceTick;          /* tickCount the state was entered */
+    uint64_t sinceMs;            /* SDL_GetTicks() when PENDING began */
+    uint32_t lastPollTick;       /* tickCount of the last settings check */
+    /* The settings the host was last sent, compared by the settings check. */
+    char     brain[BOT_HOST_BRAIN_NAME_LEN];
+    uint8_t  ai;
+    uint8_t  team;
+    char     initArg[BOT_HOST_INIT_ARG_LEN];
+    /* A round started: the host is owed a reload once the bot connection
+     * holds the round's map. */
+    bool     reloadOwed;
+    /* The seat fell back to in-process: it goes back to a host only at the
+     * next round start or in the lobby, or when the host it came back from
+     * leaves (lostHostConn). */
+    bool     noReturn;
+    /* The connId of the host the seat last came back from, 0 for none. */
+    uint64_t lostHostConn;
+    /* Full-view seats: the server's mines are sent to the bot connection
+     * once its map download is done, a column range per tick. */
+    bool     mineSeedDone;
+    uint16_t mineSeedColumn;
+    /* The gen of the assign that placed the seat on its host (the one with
+     * the token): the hosted marker in brainrec.btr names it, and the
+     * host's recording file of the seat carries it too. */
+    uint16_t placeGen;
+    /* Give-backs without fault (a host offers 0 slots, a host leaves) in
+     * the game whose start count is giveBackStarts. Kept by
+     * botSeatReset. Past BOT_HOST_GIVE_BACK_MAX the seat stays in-process
+     * to the next game, so a host cannot make the server build the brain
+     * again and again. */
+    uint8_t  giveBacks;
+    uint32_t giveBackStarts;
+} BotHostSeat;
+
+/* The give-backs without fault one seat may have in one game before it
+ * stays in-process to the next game. */
+#define BOT_HOST_GIVE_BACK_MAX 3
 
 /* Server-side global state */
 typedef struct UdpServerState {
@@ -359,7 +681,7 @@ typedef struct UdpServerState {
      * fired by serverSimRegisterSubscriber, so one carrier datagram
      * packs all replayed events instead of one per event.  Set/cleared
      * by the UDP server around the register call; consumed by the
-     * carrier path (Phase 5).  Unused in Phase 3. */
+     * carrier path. */
     bool                    controlSyncInProgress[MAX_TANKS];
     /* Slots that overflowed their control-event queue inside a deliver
      * callback (mid-publish) and need a deferred disconnect. The disconnect
@@ -489,6 +811,63 @@ typedef struct UdpServerState {
      * without this the only case that matters, the leaver being the one talker,
      * computes back to the same empty set and is never sent. */
     bool voiceTalkingResend;
+
+    /* Bot Host. botHostEnabled is set by -bothostkey, -bothosts or
+     * -botpool; with it off every Bot Host join is refused and no seat ever
+     * leaves the process. With a list only the listed hosts are heard;
+     * with a key a host must give it; with both, both. A host of the bot
+     * pool is taken by the pool's proof alone, whatever the key and the
+     * list say. */
+    bool        botHostEnabled;
+    /* A key, a list or a pool is set: hosts other than the players' own
+     * may join. Without it the only hosts are the players' own. */
+    bool        botHostOpen;
+    /* -noplayerbothosts: the players are sent no ticket. */
+    bool        noPlayerBotHosts;
+    /* The server's own Bot Host child (ds_bot_child.h) is wanted, and the
+     * secret it joins with (dsChildHaveSecret: one is set). */
+    bool        dsChildWanted;
+    bool        dsChildHaveSecret;
+    uint8_t     dsChildSecret[BOT_HOST_TICKET_LEN];
+    /* Each player's ticket, made for its connection (playerTicketConnId),
+     * and the tickCount and game start count it last went out at. */
+    uint8_t     playerTicket[MAX_TANKS][BOT_HOST_TICKET_LEN];
+    uint64_t    playerTicketConnId[MAX_TANKS];
+    uint32_t    playerTicketTick[MAX_TANKS];
+    uint32_t    playerTicketStarts[MAX_TANKS];
+    /* The bots' brain the player's last ticket named: the same ticket goes
+     * again when it changes. */
+    char        playerTicketBrain[MAX_TANKS][BOT_HOST_BRAIN_NAME_LEN];
+    char        botHostKey[JOIN_BOT_HOST_KEY_LEN + 1];
+    int          botHostAllowCount;
+    BotHostAllow botHostAllow[BOT_HOST_LINK_MAX_ADDRS];
+    char         botHostAllowText[BOT_HOST_LINK_MAX_ADDRS][BOT_HOST_LINK_HOST_LEN + 8];
+    /* The last ANNOUNCE from each listed host and when it came (tickCount,
+     * 0: none yet). */
+    BotHostAnnounce botHostAnnounce[BOT_HOST_LINK_MAX_ADDRS];
+    uint32_t     botHostAnnounceTick[BOT_HOST_LINK_MAX_ADDRS];
+    /* Ask every listed host for free slots at the next service. */
+    const char  *botHostQueryWhy;
+    int          botHostLastHumans;
+    /* tickCount since which no bots were wanted, 0 while they are. */
+    uint32_t     botHostUnwantedSince;
+    /* Hosts not on the list that were already logged, so each is logged
+     * once. */
+    BoloAddr     botHostIgnored[32];
+    int          botHostIgnoredCount;
+    BotHostConn botHosts[MAX_BOT_HOSTS];
+    BotHostSeat botSeats[MAX_TANKS];
+    int         botHostLastState; /* serverState seen last tick, -1 at start */
+    uint32_t    botHostLastGameStarts; /* botManagerGameStarts seen last tick */
+    /* The brain files a Bot Host must hold before it takes bots, and the
+     * generation that rises each time they change. Gen 0 is no manifest. */
+    BrainSyncManifest brainManifest;
+    uint32_t    brainManifestGen;
+    uint8_t    *brainManifestBlob;
+    size_t      brainManifestBlobLen;
+    /* The same manifest in the v2 form, for hosts that take packed sync. */
+    uint8_t    *brainManifestBlob2;
+    size_t      brainManifestBlob2Len;
 } UdpServerState;
 
 extern UdpServerState udpServer;
@@ -706,6 +1085,221 @@ bool     udpServerLockedSignInResult(uint32_t jobId, int status,
  * rename notice and the join chat line through the two broadcast helpers. The
  * rest of the file is public API and is declared in transport_udp.h. */
 void serverDisconnectClient(struct ServerSim *sim, int idx, bool graceful);
+
+/* Bot Host connections and the seats they run. Owned by
+ * src/server/udp/udp_server_bothost.c. The join handler hands it the two Bot
+ * Host join kinds; the dispatcher hands it the host's ping, channel frame and
+ * quit and a bot connection's first input and its two Bot Host commands; the
+ * timeout sweep services it once per tick. serverBotSlotLost is what every
+ * path that would tear a player down calls instead for a bot connection: the
+ * seat goes back in-process without a word to anyone. */
+bool serverFillRandomBytes(uint8_t *buf, size_t n);
+int  serverFindBotHost(const BoloAddr *addr);
+/* True for a connected Bot Host that the idle release may let go once no
+ * bot has been wanted for a while: not a player's host, not the dedicated
+ * server's own child, with no seat and no recording to send. */
+bool serverBotHostIdleReleasable(int h);
+/* While the server wants its own Bot Host child (ds_bot_child.c), true
+ * for a source on this computer: a loopback address or one of the
+ * server's own addresses, the same test the child's join takes. The join
+ * handler does not rate-limit such a source. */
+bool serverDsChildJoinSource(const BoloAddr *fromAddr);
+void serverSendBotHostAccept(int h, struct ServerSim *sim);
+void serverAcceptBotHost(struct ServerSim *sim,
+                         const BoloAddr *fromAddr,
+                         const char *name, const uint8_t *extra,
+                         int extraLen, const uint8_t *joinCookie);
+void serverBindBotSlot(struct ServerSim *sim,
+                       const BoloAddr *fromAddr,
+                       const uint8_t *extra, int extraLen,
+                       uint8_t clientType);
+/* serverBindBotSlot's address rule, on its own for the unit tests: may a
+ * bot connection for a seat of host `host` (-1: none) come from fromAddr? */
+bool serverBotSlotAddrAllowed(int host, const BoloAddr *fromAddr);
+bool serverBotHostHandlePing(const uint8_t *buf, int len,
+                             const BoloAddr *fromAddr);
+bool serverBotHostHandleChannel(const uint8_t *buf, int len,
+                                const BoloAddr *fromAddr);
+bool serverBotHostHandleQuit(struct ServerSim *sim,
+                             const BoloAddr *fromAddr);
+/* PACKET_BOT_HOST_ANNOUNCE from any address: invite a listed host with free
+ * slots while this server wants bots run. */
+void serverBotHostHandleAnnounce(struct ServerSim *sim, const uint8_t *buf,
+                                 int len, const BoloAddr *fromAddr);
+bool serverBotSlotOnInput(struct ServerSim *sim, int slot);
+void serverBotSlotLost(struct ServerSim *sim, int slot, const char *why);
+/* Player slot is leaving: the Bot Host inside its client is dropped and its
+ * bots come back in-process. */
+void serverBotHostPlayerGone(struct ServerSim *sim, int slot, const char *why);
+/* The server as one Bot Host: its slots (its own capacity answer) and the
+ * bots whose brains it runs itself now. */
+int serverBotHostServerSlots(struct ServerSim *sim);
+int serverBotHostServerBots(struct ServerSim *sim);
+/* The brain name a bot's brain path gives, as the Bot Hosts know it: the
+ * folder that holds its init.lua, with opt/ read as its parent folder
+ * ("brains/GoalHunter/opt/init.lua" gives "GoalHunter"). */
+void serverBotHostBrainName(const char *path, char *out, size_t sz);
+void serverBotSlotTeamMsg(struct ServerSim *sim, int slot, const char *text);
+void serverBotSlotStats(struct ServerSim *sim, int slot,
+                        const CmdBotStats *st);
+bool serverBotSlotPingAllowed(struct ServerSim *sim, int slot);
+/* Adds one log_BotHostData record to the round log when the server runs
+ * with -record-bothost-data and the log records; else writes nothing.
+ * Returns true when it was written. */
+bool serverBotHostRecordPut(const BotHostRecord *rec);
+void serverServiceBotHosts(struct ServerSim *sim);
+/* The bot pool (udp_server_botpool.c). The key this server's pool hosts
+ * must prove, or NULL when it is in no pool. */
+const struct BotPoolKey *serverBotPoolKey(void);
+/* Each tick: the registration with the tracker and its UPDATEs. */
+void serverBotPoolService(struct ServerSim *sim);
+/* A pool packet: true when it came from the tracker's address and was
+ * given to the registration. */
+bool serverBotPoolHandlePacket(const uint8_t *buf, int len,
+                               const BoloAddr *fromAddr);
+/* BYE, and the pool is off. */
+void serverBotPoolShutdown(void);
+bool serverBotPoolRegistered(void);
+/* The pool was turned on or off: Bot Host connections follow. */
+void serverBotHostPoolChanged(struct ServerSim *sim);
+/* -bothost-code custom is set. */
+bool serverBotHostCodeIsCustom(void);
+/* The numbers of a server's UPDATE to the pool. */
+struct BotPoolServerUpdate;
+void serverBotPoolFillUpdate(struct ServerSim *sim,
+                             struct BotPoolServerUpdate *u);
+/* CTRL_BOT_TIMING to every player and spectator: once a second while the
+ * game has bots, then once with no bots when the last bot goes. Each
+ * server tick. */
+void serverServiceBotTiming(struct ServerSim *sim);
+void serverBotHostsReset(void);
+/* Frees what the Bot Hosts hold on the heap: each host's file and pack
+ * buffers, its open recording upload, and the brain file list with its
+ * two encoded forms. For a caller
+ * about to clear udpServer, which would lose the pointers. Safe on a
+ * cleared udpServer. */
+void serverBotHostsFree(void);
+/* The Bot Host side of transportUdpServerDestroy: the remote hooks come
+ * off the sim, the hosts are dropped and their memory freed. A bot that a
+ * host ran stays marked as a host's bot: the caller destroys the bot
+ * manager next. sim NULL: only the memory and the tables. */
+void serverBotHostsShutdown(struct ServerSim *sim);
+/* The recording side of it: a merge thread that still runs is left to end,
+ * and its answer is sent to no host. */
+void serverBotRecShutdown(void);
+/* One CTRL_BOT_HOST_STATUS per connected Bot Host through deliver: the join
+ * replay's part of the lobby's Bot Host list. serverEnumSpectatorRoster
+ * calls it. */
+void serverEnumBotHostRows(void (*deliver)(void *, const ControlEvent *),
+                           void *deliverCtx);
+/* Tests only: one placement step (the spread over the server and the Bot
+ * Hosts) as serverServiceBotHosts runs it each tick in state st (a
+ * ServerState). */
+void serverBotHostPlaceStepForTest(struct ServerSim *sim, int st);
+/* Tests only: the slot floors of the server and every Bot Host, worked out
+ * as serverServiceBotHosts does each tick. */
+void serverBotHostUpdateFloorsForTest(struct ServerSim *sim);
+/* Tests only: one tick of the players' Bot Host tickets. */
+void serverBotHostServiceTicketsForTest(struct ServerSim *sim);
+/* Tests only: the same-computer salt rounds sent so far; ask for a round
+ * (as a join, lobby or game start does); one tick of the rounds and the
+ * groups, as serverServiceBotHosts runs it; whether Bot Host h's group is
+ * known. */
+uint32_t serverBotHostSaltRoundsForTest(void);
+void serverBotHostMachineRoundForTest(const char *why);
+void serverBotHostMachineTickForTest(void);
+bool serverBotHostMachineKnownGetForTest(int h);
+/* Tests only: the bot manager's Bot Host hooks, as turning Bot Hosts on
+ * sets them. */
+void serverBotHostHooksForTest(struct ServerSim *sim);
+/* Tests only: Bot Host h's computer is known and has no other host or the
+ * server on it, so its slots count (the same-computer groups). */
+void serverBotHostMachineKnownForTest(int h);
+/* Tests only: whether seat s may run on Bot Host h now, from the seat's
+ * kept fit info (bot_host_guard.h). */
+bool serverBotHostSeatMayRunForTest(struct ServerSim *sim, int s, int h);
+/* Tests only: evt as if it came from Bot Host h on its control channel,
+ * encoded and decoded as on the wire. */
+void serverBotHostControlForTest(struct ServerSim *sim, int h,
+                                 const ControlEvent *evt);
+/* How many times a seat's fit info (where it may run) was built since the
+ * last serverBotHostsReset. */
+unsigned serverBotHostFitBuilds(void);
+/* Queue one control event on Bot Host h's control channel. */
+bool serverBotHostSendEvent(int h, const ControlEvent *evt);
+/* The wide bulk receive ring of Bot Host h, as an UPLOAD's a field:
+ * (segment size << 20) | window, or 0 when h has the built-in ring. */
+uint32_t serverBotHostBulkWide(int h);
+/* One tick of the lobby's wait for Bot Host h's brain files at
+ * udpServer.tickCount. needed: the game has a bot and h offers a slot
+ * (botHostSyncNeeded). skipsGame: h sits out this game. The host's bulk
+ * acks count as progress; while not needed the clocks pause. A host past
+ * a limit is marked late (syncLate, skipGame) and the reason is returned;
+ * the caller sets skipUntilStarts. */
+BotHostSyncWait serverBotHostSyncStep(int h, bool needed, bool skipsGame);
+/* A late host (syncLate or skipGame) that now holds every file of the
+ * current generation takes bots again: its late and skip marks are cleared
+ * and a line is logged. Only while inLobby (the game has not started); a
+ * host that is still syncing, or holds an older generation, stays late.
+ * True when the marks were cleared. */
+bool serverBotHostLateBack(int h, bool inLobby);
+/* The BOT_HOST_SYNC_ROW_* state of host h's lobby row, with needed and
+ * skipsGame as for serverBotHostSyncStep. */
+int serverBotHostSyncRow(int h, bool needed, bool skipsGame);
+
+/* Bot Host brain recordings (udp_server_botrec.c). */
+/* CTRL_BOT_HOST_REC from host h. */
+void serverBotRecOnControl(int h, const ControlEvent *evt);
+/* Drain host h's CHANNEL_BULK: its recording pieces. */
+void serverBotRecDrainBulk(int h);
+/* Per tick, under the tick mutex: tell the hosts the block state, run and
+ * finish merges. betweenGames: the server is in its lobby or at game over;
+ * only then are hosts asked to UPLOAD and merges started. */
+void serverBotRecService(struct ServerSim *sim, bool betweenGames);
+/* The betweenGames answer for serverBotRecService. state: the server's
+ * ServerState now. True in the lobby and at game over. With a map rotation
+ * (mapRotate) always true: the rotation starts the next game inside the
+ * tick that ends one, so the server is never seen between games, and a
+ * block that waited for that would never be sent. Such a server uploads
+ * and merges while a game runs, as before uploads waited for a game's
+ * end. */
+bool serverBotRecUploadsNow(int state, bool mapRotate);
+/* The server went back to its lobby: hosts send their finished blocks. */
+void serverBotRecOnLobby(void);
+/* A game started: each host is told to HOLD (stop an upload under way). */
+void serverBotRecOnGameStart(void);
+/* Host h connected (inLobby: the server is in its lobby) or is going. */
+void serverBotRecHostConnected(int h, bool inLobby);
+void serverBotRecHostGone(int h);
+/* The rec state and percent for host h's lobby row. */
+void serverBotRecRow(int h, uint8_t *state, uint8_t *percent,
+                     uint8_t *botsDone, uint8_t *bots);
+/* True while host h sends or waits for a merge: it is not released. */
+bool serverBotRecBusy(int h);
+/* The connection a finished merge answers (udp_server_botrec.c). */
+int  serverBotRecAckTarget(int was, uint64_t connId, bool playerHost,
+                           uint32_t addr, const char *hostSafe,
+                           const char *block);
+/* One recording piece (BULK_KIND_REC_CHUNK) from host h. The bulk sink
+ * calls it; the unit tests call it straight. */
+void serverBotRecPiece(int h, const BulkStreamHeader *hd,
+                       const uint8_t *data);
+/* Note that this server asked host h (by name, kind and address) to record
+ * block, as an OPEN does: an upload is taken only for such a block. For the
+ * unit tests, which send pieces with no OPEN. */
+void serverBotRecNoteAsked(const char *block, int h);
+/* Set the free disk space the server keeps before it takes or merges an
+ * upload, in bytes, and return the value it had (50 GiB when never set).
+ * For the unit tests: each sets what it writes, so its result does not
+ * depend on how full the machine's disk is, and puts the old value back. */
+uint64_t serverBotRecSetDiskFloor(uint64_t bytes);
+/* Note that the bot of seat slot was put on host h with place number gen:
+ * only then is host h's recording of (slot, gen) merged into the block
+ * open now. */
+void serverBotRecNotePlaced(int h, uint8_t slot, uint16_t gen);
+/* srvImpairPeer without the tables of connected hosts and clients: for
+ * senders that run outside the server mutex. */
+bool srvImpairPeerFixed(const NetImpair *ni, const BoloAddr *addr);
 void serverSendServerEnglishBroadcast(struct ServerSim *sim,
                                       const char *message);
 void serverSendServerMessage(struct ServerSim *sim, langid id, int argCount,
@@ -735,7 +1329,7 @@ void udpClientDeliverControl(void *ctx, const ControlEvent *evt);
  * lobbyClientMayEdit is the lobby authority check the upload handlers share.
  * It has no other header declaration: server_command_dispatch.c, over in
  * server_sim_static, carries its own extern, and server_stubs.c stubs it for
- * the targets that link neither file. The two remaining helpers in the same
+ * the targets that do not link this file. The two remaining helpers in the same
  * translation unit, lobbyAnyOtherUploadActive and uploadFilenameIsSafe, are
  * declared in transport_udp.h so the unit tests can reach them. */
 bool lobbyClientMayEdit(struct ServerSim *sim, int clientIdx);
@@ -809,6 +1403,10 @@ void serverDisconnectSpectator(struct ServerSim *sim, int s, bool graceful);
 void serverEnumSpectatorRoster(void *enumCtx,
                                void (*deliver)(void *, const ControlEvent *),
                                void *deliverCtx);
+/* Send a lobby event to every connected player client (bot connections of a
+ * Bot Host left out) and every live spectator, as the spectator roster rows
+ * go. */
+void serverBroadcastLobbyControl(const ControlEvent *evt);
 int  serverFindSpectator(const BoloAddr *addr);
 void serverSendSpectatorAccept(int s, struct ServerSim *sim,
                                const BoloAddr *addr);
@@ -868,5 +1466,17 @@ void udpServerClearReauthPending(BYTE slot);
  * at 0 there, so an entry left by an earlier server on this process would
  * carry a deadline the new tick counter cannot reach for a long time. */
 void udpServerClearAllReauthPending(void);
+
+/* The keep-alive verify of one web slot's join code, run for every
+ * connected slot once a tick from the timeout sweep, in every server state.
+ * Queues a client/verify_join_code when the slot is a web slot with a code
+ * that is neither dead nor keyless, WinBolo.net is running, no verify is out
+ * for the slot, and WBN_WEB_REVERIFY_TICKS have passed since the last one. */
+void udpServerWebKeepAlive(BYTE slot);
+
+/* Clears the join-code state of a web slot: the identity cached from its
+ * code, the code itself and the keep-alive bookkeeping.  Run at every join
+ * and every disconnect, so a new occupant starts with none. */
+void udpServerClearWebIdentity(int idx);
 
 #endif /* TRANSPORT_UDP_SERVER_INTERNAL_H */

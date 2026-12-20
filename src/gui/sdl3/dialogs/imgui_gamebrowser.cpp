@@ -43,6 +43,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "imgui_nav_outline.h"
 #include "imgui_controller_prompt.h"
 #include "dialog_footer.h"
@@ -55,6 +56,7 @@ extern "C" {
 #include "../../../steam/steam_input_actions.h"  /* SI_ACTION_MENU_* names */
 #include "../sdl3draw.h"
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "../flags.h"
 #include "../sdl3imgui.h"
 #include "../../ui_mode.h"
@@ -83,9 +85,10 @@ extern "C" {
  * waits. Hand-declared, as lobby_internal.h declares the reel's fetch. */
 void wasmFinderFetchStart(void);
 int  wasmFinderFetchTake(char **out);
-/* Record the game a Join picked (main_wasm.c); the finder then closes with
- * openUdpJoin and the page starts that game. */
-void wasmFinderJoin(const char *serverKey);
+/* Record the game a Join or Play as guest picked (main_wasm.c), asGuest for
+ * the latter; the finder then closes with openUdpJoin and the page starts
+ * that game. */
+void wasmFinderJoin(const char *serverKey, bool asGuest);
 /* The page's WinBolo.net account (winbolonet_wasm.c), read from
  * /api/v1/me; signing in goes to www.winbolo.net and returns to the finder. */
 bool wasmAccountPending(void);
@@ -154,6 +157,9 @@ struct ServerEntry {
     bool hasLobby;
     bool allowNewPlayers;
     bool autoLock;
+    /* The host lets logged-out web players join. WinBolo.net rows only; a
+     * LAN row leaves it false. */
+    bool allowGuests;
     bool allowSpectators;
     int  spectatorCount;
     bool timeLimit;
@@ -919,6 +925,12 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
      * (non-tracker searches only); both feed broadcastServerCallback, which
      * dedupes by address+port under serversMtx. */
     static std::thread mdnsThread;
+    /* Set to give up on the internet list fetch in flight. Leaving the
+     * finder joins searchThread, and the fetch takes its whole 30 s when
+     * WinBolo.net accepts the connection and then sends nothing; without
+     * this the window stops for that long on Cancel, New Game, Manual or a
+     * quit. The fetch polls it about once a second. */
+    static volatile int searchCancel = 0;
 #endif
     static bool searchResultOk = false;
     static WbnServerList searchResultList = {};
@@ -1009,6 +1021,9 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
         Uint64 frameCapStart = dialogFrameCapBegin();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            /* The 2D/3D switch, as in a game; the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
             dialogHandleGamepadCancelEvent(window, &ev);
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
@@ -1100,6 +1115,7 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                         e.hasLobby = w.hasLobby;
                         e.allowNewPlayers = w.allowNewPlayers;
                         e.autoLock = w.autoLock;
+                        e.allowGuests = w.allowGuests;
                         e.allowSpectators = w.allowSpectators;
                         e.spectatorCount = w.spectatorCount;
                         e.timeLimit = w.timeLimit;
@@ -1484,6 +1500,11 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                 wbnServerListFree(&searchResultList);
                 searchResultOk = false;
                 searching = true;
+#ifndef __EMSCRIPTEN__
+                /* Both workers are joined above, so nothing reads this now.
+                 * The last leave may have set it. */
+                searchCancel = 0;
+#endif
 
 #ifdef __EMSCRIPTEN__
                 /* The page fetches the list; the frame loop above takes the
@@ -1504,7 +1525,8 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                             boloAddrLocalForRoute(AF_INET, &routeAddr) != 0;
                         searchHaveV6Route =
                             boloAddrLocalForRoute(AF_INET6, &routeAddr) != 0;
-                        ret = wbnFetchServerList(&searchResultList);
+                        ret = wbnFetchServerList(&searchResultList,
+                                                 &searchCancel);
                     } else {
                         static BroadcastCbData cbd;
                         cbd.servers = &servers;
@@ -1804,7 +1826,7 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                      * selected. */
                     if (joinActivate && account == FINDER_ACCOUNT_SIGNED_IN &&
                         finderRowJoinable(e)) {
-                        wasmFinderJoin(e.serverKey);
+                        wasmFinderJoin(e.serverKey, false);
                         result = (int)openUdpJoin;
                         running = false;
                     }
@@ -2172,15 +2194,36 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                             SDL_Texture *tex = mapPreviewViewGetTexture(previewView);
                             if (tex != nullptr) {
                                 previewEnlargeReady = !loadedPreviewComp.empty();
+                                ImVec2 imgPos = ImGui::GetCursorScreenPos();
                                 ImGui::Image((ImTextureID)tex,
                                              ImVec2((float)boxW, (float)boxH));
                                 /* Click the thumbnail to open the zoomable
                                  * read-only popup. The popup self-frames from
                                  * the map data on its first offscreen frame,
-                                 * so full-map bounds are fine here. */
-                                if (ImGui::IsItemHovered())
-                                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                                if (ImGui::IsItemClicked() && loadedPreviewOk &&
+                                 * so full-map bounds are fine here. In 3D a
+                                 * drag moves the map and the wheel zooms it,
+                                 * so the click is a press let go in place;
+                                 * flat, the thumbnail stays a still picture
+                                 * and any press opens the popup. */
+                                bool clicked;
+                                ImGui::SetCursorScreenPos(imgPos);
+                                ImGui::SetNextItemAllowOverlap();
+                                ImGui::InvisibleButton("##gbPreview",
+                                                       ImVec2((float)boxW, (float)boxH));
+                                bool hovered = ImGui::IsItemHovered();
+                                if (mapPreviewViewIs3d(previewView)) {
+                                    MapPreviewInputOpts opts = { true, true, true, false };
+                                    mapPreviewViewHandleInput(previewView, hovered, &opts);
+                                    clicked = mapPreviewViewTakeClick(previewView);
+                                } else {
+                                    if (hovered)
+                                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                                    clicked = ImGui::IsItemClicked();
+                                }
+                                if (mapPreviewViewDrawControls(previewView, imgPos.x, imgPos.y,
+                                                               (float)boxW, (float)boxH))
+                                    clicked = false;
+                                if (clicked && loadedPreviewOk &&
                                     !loadedPreviewComp.empty()) {
                                     mapPreviewPopupOpenCompressed(
                                         loadedPreviewComp.data(),
@@ -2630,6 +2673,26 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                     wasmAccountSignInToFinder();
                 }
                 imguiHandOnHover();
+                /* Beside it, Play as guest: for a row that can be joined and
+                 * whose host lets logged-out web players in. The page asks
+                 * for a guest name before it connects. */
+                ImGui::SameLine();
+                const bool canGuest =
+                    selectedItem >= 0 && selectedItem < (int)servers.size() &&
+                    finderRowJoinable(servers[selectedItem]) &&
+                    servers[selectedItem].allowGuests;
+                const char *guestLabel = langGetText(STR_WEB_GUEST_PLAY);
+                float guestW = ImGui::CalcTextSize(guestLabel).x
+                             + ImGui::GetStyle().FramePadding.x * 2.0f;
+                if (guestW < btnW) guestW = btnW;
+                if (!canGuest) ImGui::BeginDisabled();
+                if (ImGui::Button(guestLabel, ImVec2(guestW, btnH))) {
+                    wasmFinderJoin(servers[selectedItem].serverKey, true);
+                    result = (int)openUdpJoin;
+                    running = false;
+                }
+                imguiHandOnHover();
+                if (!canGuest) ImGui::EndDisabled();
             } else {
                 const bool canJoin =
                     account == FINDER_ACCOUNT_SIGNED_IN &&
@@ -2637,7 +2700,7 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                     finderRowJoinable(servers[selectedItem]);
                 if (!canJoin) ImGui::BeginDisabled();
                 if (ImGui::Button(langGetText(STR_DLGTCP_JOIN), ImVec2(btnW, btnH))) {
-                    wasmFinderJoin(servers[selectedItem].serverKey);
+                    wasmFinderJoin(servers[selectedItem].serverKey, false);
                     result = (int)openUdpJoin;
                     running = false;
                 }
@@ -2919,6 +2982,7 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
          * sits on top, before ImGui::Render(). */
         mapPreviewPopupRenderModal(renderer);
 
+        sdl3ImguiView3dSwitchNotice();
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for this dialog's fields */
         ImGui::Render();
@@ -2931,8 +2995,13 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
         }
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        if (dialogPumpPrefsMovedWindow(window)) {
+            dialogSetWindowSize(window, DIALOG_W, DIALOG_H);
+            s = dialogRebuildForWindow(window);
+        }
         dialogFrameCapEnd(frameCapStart);
     }
 
@@ -2946,8 +3015,13 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
      * pool worker so its eventual result is dropped; the workers
      * themselves block on their own ephemeral-port sockets and don't
      * touch port 27500, so they don't need to be joined. The web runs no
-     * search or ping, so there is nothing to stop. */
+     * search or ping, so there is nothing to stop.
+     *
+     * An internet list fetch still in flight is given up on, so the join
+     * below takes about a second at most and not the rest of the fetch's
+     * 30 s. Its result is dropped: the next refresh starts a new one. */
 #ifndef __EMSCRIPTEN__
+    searchCancel = 1;
     discoveryAbortBroadcastSearch();
     discoveryAbortMdnsSearch();
     resetPings();

@@ -22,10 +22,26 @@ add_library(bolo_static STATIC
     bot_manager.c
     bot_mem_report.c
     bot_worker_pool.c
+    brain_capacity.c
+    brain_capacity_lua.c
     brain_data.c
     brain_list.c
     brain_overlay.c
     brain_record.c
+    brain_record_body.c
+    brain_record_io.c
+    brain_record_merge.c
+    brain_record_walk.c
+    brain_sync.c
+    brain_pack.c
+    bot_host_link.c
+    bot_host_pool.c
+    bot_pool_resolver.c
+    bot_host_guard.c
+    machine_cpu_free.c
+    machine_id.c
+    bot_host_machine.c
+    bot_host_lockstep.c
     brain_pathfinder.c
     brain_pathfinder_serial.c
     brain_sandbox.c
@@ -86,6 +102,7 @@ add_library(bolo_static STATIC
     screenbullet.c
     screencalc.c
     screenlgm.c
+    screen_prepare.c
     screentank.c
     scroll.c
     scroll_item_list.c
@@ -107,10 +124,12 @@ add_library(bolo_static STATIC
     treegrow.c
     udppackets.c
     util.c
+    util_dir.c
     viewport.c
     voice_segment.c
     voice_talker_select.c
     wbn_key_codec.c
+    word_filter.c
 )
 
 bolo_apply_include_rules(bolo_static sim_owner)
@@ -172,6 +191,7 @@ target_link_libraries(bolo_static PUBLIC
     SDL3::SDL3
     lua_static
     zlibstatic
+    libzstd_static
     minizip
     utf8proc
 )

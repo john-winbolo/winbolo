@@ -21,14 +21,9 @@
 *Name:          SDL3 Draw Mirror
 *Filename:      sdl3draw.h
 *Purpose:
-*  Phase 1-4 SDL3 mirror renderer. Opens a second window
-*  alongside the Win32/DirectDraw window. Functions are
-*  prefixed sdl3Draw* to avoid symbol collision while
-*  both renderers coexist. Will be renamed draw* once
-*  the Win32 path is removed.
-*
-*  Phase 4 adds sprites (shells/tanks/LGMs), status
-*  panel render targets, bar textures and man-status.
+*  The SDL3 renderer: map tiles, sprites
+*  (shells/tanks/LGMs), status panel render targets, bar
+*  textures, man-status and text.
 *********************************************************/
 
 #ifndef SDL3DRAW_H
@@ -50,9 +45,8 @@ extern "C" {
 #include "screenbullet.h"    /* screenBullets */
 #include "screenlgm.h"       /* screenLgm */
 #include "client_sim.h"
-/* Status / message / HUD renderers extracted in Phase C of
- * plans/ctrailer.md. sdl3draw.h re-exposes them transparently so
- * existing callers compile unchanged. */
+/* Status / message / HUD renderers. Included here so a caller of sdl3draw.h
+ * gets them too. */
 #include "sdl3draw_status.h"
 /* Pure geometry — no SDL, no ImGui — so both the drawing side and the ImGui
  * side can work from the same rectangles. */
@@ -91,8 +85,205 @@ SDL_Texture *sdl3DrawGetTilesTexture(void);
    and a caller then draws its sprites from the sheet. */
 SDL_Texture *sdl3DrawGetSpritesTexture(const SpriteAtlas **atlas);
 
-/* In-window Map Overview mode: the overview fills the game window and the
-   classic 15x15 view and chrome are not drawn. */
+/* The GPU device the window's renderer draws with, for the 3D view to draw
+   with too. NULL when the renderer is not SDL's GPU 2D renderer:
+   WINBOLO_GPU_RENDERER=0 refused it, the build has no 3D view and
+   WINBOLO_GPU_RENDERER=1 was not set, or no GPU device could be made. The
+   renderer owns the device; never destroy it. Render thread only. */
+SDL_GPUDevice *sdl3DrawGetGpuDevice(void);
+/* Makes a texture the window's renderer can draw from a GPU colour texture
+   the 3D view drew into, with no copy: pass scene3dGpuTargetColourTexture
+   and the target's size. The texture shows whatever the last finished 3D
+   frame left there, so make it once per target, not once per frame. Destroy
+   it with SDL_DestroyTexture before the target is destroyed; that does not
+   free the GPU texture. NULL when sdl3DrawGetGpuDevice is NULL.
+
+   Order in one frame: scene3dGpuFrameBegin, the draws, scene3dGpuFrameEnd,
+   then SDL_RenderTexture of this texture anywhere before SDL_RenderPresent.
+   The 2D renderer hands its drawing to the GPU at present time, after the
+   scene, so the picture is the one just drawn. */
+SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
+                                    int height);
+/* The 3D view, which is drawn where the full screen map is: with it set, the
+   in-window frame (sdl3DrawSetOverviewInWindow) shows the 3D scene under the
+   same HUD panels, or, with sdl3DrawSetScene3dInClassic, the classic window
+   shows it in its play field. Available is false unless the window's renderer is the
+   GPU one and the view could be made on its device, which the first call
+   finds out by making it. Setting it on where it is not available does
+   nothing. IsScene3d is true while the 3D scene is what the window shows. The
+   view is NULL while the 3D view is off. */
+struct Scene3dView;
+bool sdl3DrawScene3dAvailable(void);
+/* The same answer without making the view to find out: false where there is
+   no GPU renderer or the view has been tried and could not be made, true
+   otherwise. For a host that makes a view of its own and learns from that
+   whether it can be made (a map preview), so the game's own view is not
+   made, and the window held up for its shaders, just to ask. */
+bool sdl3DrawScene3dMayBeAvailable(void);
+/* The samples a pixel the game's 3D view is made with: its own where it is
+   made, the preparation's while that runs, or what the 3D quality asks for.
+   For a host's view drawn in the game's place (the menu's background game),
+   so that it is made on the pipelines the preparation made. */
+int sdl3DrawScene3dSamples(void);
+/* Why the 3D view is not available. NEXT_START: the window has the plain
+   renderer because WINBOLO_GPU_RENDERER=0 refused the GPU one, so a start
+   without it can bring the view. NEVER: the GPU renderer was tried at this
+   start and could not be made, or the view could not be made on its device; a
+   restart changes nothing. */
+#define SDL3DRAW_SCENE3D_OK         0
+#define SDL3DRAW_SCENE3D_NEXT_START 1
+#define SDL3DRAW_SCENE3D_NEVER      2
+int  sdl3DrawScene3dWhyNot(void);
+/* The first making of the view in a run. With SetPrepareInFrames on (the
+   game, whose screens draw the bar and the loading screen), the first ask
+   of Available where the device's pipelines or the skin's models are still
+   to be made starts the making and says no, and the view is made over the
+   frames after until Available says yes; WhyNot says OK meanwhile and does
+   not start it. AvailableOnPress is Available for an ask that comes from a
+   press of the switch (the key, the menu, the controller, Settings): a
+   making it starts is shown by a slim bar over the 2D picture, which stays
+   up and playable, where Available's is shown by the full loading screen
+   (the setting already on when the menu or a game opened). The pipelines
+   are made on a thread of their own; the rest is done a small slice a
+   frame on this one.
+   Preparing is true while it is under way, and PrepareUnderBar while that
+   is under the bar. PrepareShow is what to draw for it now
+   (SCENE3D_PREP_SHOW_* of scene3d_prep.h). PrepareWant says whether the
+   switch still waits for it: under the bar, false takes the switch back,
+   the bar goes and the making finishes quietly; true brings the bar back.
+   The window's screens call PrepareSlice once a frame, which does the next
+   slice of work (behind the loading screen, none before the screen has
+   been drawn once), and PrepareShown once they have drawn the bar or the
+   screen; from then on until the making ends, and while a screen still
+   draws the loading screen, the keys, presses, text and wheel are dropped
+   from the event queue, and quit and the window's close pass. Under the
+   bar nothing is held back. PrepareStatus is the step under way
+   (SCENE3D_PREP_*, 0 for none) and how much of the whole is done.
+   PrepareTakeFailed is true once after it ended because the view cannot be
+   drawn here. A view that shows calls PrepareGroundDrawn after it draws, so
+   that the loading screen waits for its first ground, which the view
+   builds in its first frame: handing it to the builder's threads behind
+   the screen would take longer, as the frames between would draw both the
+   view and the screen.
+   PrepareLogo is the main menu's logo on the window's renderer, or NULL.
+   PrepareSplash is the picture behind the loading screen: one of the JPEGs
+   in data/splash, picked at random once a run, or NULL where there is
+   none.
+   WINBOLO_DEBUG_3D_PREP_SLOW=<milliseconds> makes each step last at least
+   that long, for watching it on a fast computer. */
+void sdl3DrawScene3dSetPrepareInFrames(bool on);
+bool sdl3DrawScene3dAvailableOnPress(void);
+bool sdl3DrawScene3dPreparing(void);
+bool sdl3DrawScene3dPrepareUnderBar(void);
+int  sdl3DrawScene3dPrepareShow(void);
+void sdl3DrawScene3dPrepareWant(bool wanted);
+void sdl3DrawScene3dPrepareSlice(void);
+void sdl3DrawScene3dPrepareShown(void);
+int  sdl3DrawScene3dPrepareStatus(float *progress);
+bool sdl3DrawScene3dPrepareTakeFailed(void);
+void sdl3DrawScene3dPrepareGroundDrawn(struct Scene3dView *view);
+SDL_Texture *sdl3DrawScene3dPrepareLogo(void);
+SDL_Texture *sdl3DrawScene3dPrepareSplash(void);
+void sdl3DrawSetScene3d(bool on);
+bool sdl3DrawIsScene3d(void);
+struct Scene3dView *sdl3DrawScene3dView(void);
+/* The 3D view in the classic window: with it set, and the scene on while the
+   full screen frame is down, the classic window is drawn in 2D, background,
+   panels and newswire, and the 3D scene is drawn over its 15x15 play field.
+   IsScene3dInClassic is true while that is what the window shows, and
+   GetScene3dClassicRect gives where the scene was last drawn, in renderer
+   coordinates (ImGui's), false while it is not up or not yet drawn. */
+void sdl3DrawSetScene3dInClassic(bool on);
+bool sdl3DrawIsScene3dInClassic(void);
+bool sdl3DrawGetScene3dClassicRect(float *outX, float *outY, float *outW,
+                                   float *outH);
+/* Under Classic Mode and under an overview window of None the 3D picture is
+   kept to the squares the classic view shows at its scroll, read with each
+   snapshot (scene3dViewSetWindow), for a player and not a spectator.
+   IsScene3dWindowed is true while the 3D view is on and kept to them;
+   Scene3dWindowHas says whether a point, in map squares, is in them, and is
+   true for every point while the picture is kept to none. */
+bool sdl3DrawIsScene3dWindowed(void);
+bool sdl3DrawScene3dWindowHas(float mapX, float mapY);
+/* Photo mode's say over the 3D frame (scene3d_photo.h), copied, or NULL, as
+   it starts, for none. While `on` the scene takes the whole window, outside
+   the touch layout, with no panel, ping or marker drawn over it. While
+   `camera` too the camera is photo mode's: at `slide` and `zoom`, turning
+   at once, and straight down only at the top of the slide.
+   `markers` false leaves the gunsight's marker, the base beams and the grid
+   out of the scene. */
+typedef struct Sdl3DrawScene3dPhoto {
+  bool  on;
+  bool  camera;
+  float slide;
+  float zoom;
+  bool  markers;
+} Sdl3DrawScene3dPhoto;
+void sdl3DrawSetScene3dPhoto(const Sdl3DrawScene3dPhoto *photo);
+/* Photo mode's pictures: the 3D scene as the next frame draws it, read back
+   from the GPU over the frames after it and written as a PNG at path on a
+   thread of its own, so no frame waits for it. false, and nothing asked
+   for, while the 3D view is off or a picture is still on its way.
+   TakePhotoShotResult says how the last one went, once: 1 saved, -1 failed,
+   0 nothing to tell yet. */
+bool sdl3DrawScene3dPhotoShot(const char *path);
+int  sdl3DrawScene3dTakePhotoShotResult(void);
+/* The square the 3D view marks as under the mouse; negative for none. Each
+   call puts the mark back to solid. */
+void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
+/* Whether the marked square is drawn faint: a build target locked in with
+   nothing steering it, as the classic view draws its own. */
+void sdl3DrawSetScene3dHoverFaint(bool faint);
+
+/* True while the 3D picture is blacked out for the start delay's countdown,
+ * as the classic view's is, so nothing that marks the scene is drawn over
+ * the black. */
+bool sdl3DrawScene3dBlackedOut(void);
+/* Whether the game is paused, for the 3D view, whose picture of the world
+   stands still while it is (scene3dViewSetPaused). The client sets it each
+   frame, before the frame is drawn. */
+void sdl3DrawSetScene3dPaused(bool paused);
+/* The 3D view's change to the full screen map and back (scene3d_handover.h),
+   as the next frames draw it, copied: the camera turned to look straight
+   down over the middle of the map's picture, from the height at which its
+   squares are the map's size, and the map faded in over it
+   (scene3dHandoverShowOf). From the start of the fade the map has the
+   pointer, the panels are the map's and the 3D scene's own marks are left
+   out. NULL, as it starts, is the 3D view as it is. */
+struct Scene3dHandover;
+void sdl3DrawSetScene3dHandover(const struct Scene3dHandover *h);
+/* The straight down key, as the client has it for the next frames: on, and
+   how far the camera is on its way (0 the player's camera .. 1 the straight
+   down picture, eased). The straight down picture is the one the 2D view in
+   the same place would show, square on square: in the classic window the
+   classic view's fifteen squares at its scroll, and in the full screen
+   layout the full screen map at its camera, which is stepped each frame as
+   it is for the map. Off, as it starts, is the player's camera. */
+void sdl3DrawSetScene3dStraightDown(bool on, float share);
+/* Whether the straight down key is on in the 3D view. */
+bool sdl3DrawIsScene3dStraightDown(void);
+/* The snapshot the 3D scene was drawn from by the last
+   sdl3DrawFlushOverviewInWindow, handed out once, so a host can draw the
+   corner map from the same copy of the sim without filling another. NULL
+   when no 3D scene has been drawn since the last call. The snapshot stays
+   the renderer's own and valid until the next frame fills it. */
+const struct OverviewSnapshot *sdl3DrawScene3dTakeSnapshot(void);
+/* True while the WINBOLO_DEBUG_UI script holds the key with that scancode. */
+bool sdl3DrawDebugUiKeyHeld(int scancode);
+/* Whether a WINBOLO_DEBUG_UI pingdown step is holding that SDL mouse button. */
+bool sdl3DrawDebugUiButtonHeld(int button);
+/* A check for machines with no display to look at: with WINBOLO_FRAME_DUMP
+   set to a .bmp path, saves the picture about to be presented, once, on the
+   180th call. Also runs the WINBOLO_DEBUG_UI script. Both only in a build with
+   the debug switches. Called just before SDL_RenderPresent by the game's loop
+   and by the screens outside a game. */
+void sdl3DrawDebugFrameDump(void);
+/* Saves the picture about to be presented to a .bmp path, now. */
+bool sdl3DrawDebugDumpTo(const char *path);
+
+/* In-window Map Overview mode: the overview, or the 3D view while it is on,
+   fills the game window, and the classic 15x15 view and the panels round it
+   are not drawn. */
 void sdl3DrawSetOverviewInWindow(bool active);
 bool sdl3DrawIsOverviewInWindow(void);
 struct OverviewView *sdl3DrawOverviewInWindowView(void);
@@ -112,6 +303,18 @@ bool sdl3DrawGetOverviewInWindowRect(float *outX, float *outY,
    its hit-testing on the same rectangles the blit used. False when the mode
    is off or no HUD was laid out. */
 bool sdl3DrawGetOverviewHudLayout(OverviewHudLayout *out);
+
+/* The build strip over the 3D view, which the ImGui side draws in the view's
+   own style in place of the classic frame's slice: the five build items'
+   pictures (trees, road, building, pillbox, mine, as the buildSelect enum),
+   drawn by the 3D view from its own models and premultiplied by their alpha;
+   the strip's opacity, 0 to 1, from its transparency setting and the fade
+   under the pointer; and the item selected, as a buildSelect. False, with
+   nothing set, when the last in-window frame drew the classic slice or no
+   strip at all. The textures last until the next in-window frame. */
+#define SDL3DRAW_BUILD_ITEMS 5
+bool sdl3DrawGetScene3dBuildStrip(SDL_Texture *pictures[SDL3DRAW_BUILD_ITEMS],
+                                  float *alpha, int *selected);
 
 /* How see-through each of the full screen map's three HUD panels is drawn:
    the newswire along the bottom, the build items down the left edge and the
@@ -201,6 +404,8 @@ int sdl3DrawGetSheetScale(void);
  * destroys it. A second window has to make its own copy: an SDL texture
  * only works on the renderer that created it. */
 SDL_Texture *sdl3DrawCreateCrosshairTexture(SDL_Renderer *r);
+/* The game window's own copy of it, on the main renderer. */
+SDL_Texture *sdl3DrawGetCrosshairTexture(void);
 
 SDL_Texture *sdl3DrawGetManStatusTexture(bool *ready);
 bool sdl3DrawGetManStatusState(bool *isDead, TURNTYPE *angle);
@@ -306,6 +511,22 @@ void sdl3DrawReloadTiles(void);
 void sdl3DrawReloadBackground(void);
 
 /*********************************************************
+*NAME:          sdl3DrawGetBaseStockIcon
+*PURPOSE:
+*  The icon the status panel draws beside a base bar, for
+*  drawing it elsewhere: item 0 is shells, 1 mines and 2
+*  armour.  Returns the game background the icon is cut
+*  from, loading it first if it is not yet, and fills uv
+*  with the icon's left, top, right and bottom in it as
+*  fractions of its size, and w and h with the icon's
+*  size in the classic frame's pixels.  NULL for any
+*  other item or when no background loads.
+*  Render thread only; a skin change drops the texture
+*  between frames.
+*********************************************************/
+SDL_Texture *sdl3DrawGetBaseStockIcon(int item, float uv[4], int *w, int *h);
+
+/*********************************************************
 *NAME:          sdl3DrawScaleModeForFilter
 *PURPOSE:
 *  Turns the player's texture filter setting into the SDL
@@ -370,7 +591,7 @@ void sdl3DrawRedrawAll(ClientSim *cs, buildSelect value, RECT *rcWindow,
 *NAME:          sdl3DrawDownloadScreen
 *PURPOSE:
 *  Blacks the window and optionally shows a
-*  "Downloading map data..." message (Phase 5).
+*  "Downloading map data..." message.
 *********************************************************/
 void sdl3DrawDownloadScreen(ClientSim *cs, RECT *rcWindow, bool justBlack);
 
@@ -393,7 +614,7 @@ void sdl3DrawReturningToLobby(ClientSim *cs);
 void sdl3DrawMainScreenBlack(RECT *rcWindow);
 
 /* -------------------------------------------------------
- * Phase 4 — Status panel render-target functions
+ * Status panel render-target functions
  * ------------------------------------------------------- */
 
 /* sdl3DrawSetBasesStatusClear / sdl3DrawStatusBase / sdl3DrawCopyBasesStatus
@@ -460,22 +681,16 @@ void sdl3DrawSelectIndentsOff(buildSelect value, int x, int y);
 void sdl3DrawStartDelay(RECT *rcWindow, int32_t srtDelay);
 
 /*********************************************************
-*NAME:          sdl3DrawSetNetFailed
+*NAME:          sdl3DrawSetOwnArmour
 *PURPOSE:
-*  Call with v=true before sdl3DrawMainScreen when
-*  clientSimGetNetStatus(cs)==netFailed so the overlay is drawn
-*  inside the same frame.  Call with v=false otherwise.
+*  The player's own tank's armour and what a full tank
+*  holds, for the smoke from it in the 3D view when it is
+*  damaged. Called by the game's own updates of its tank's
+*  status bars and by nothing else, so what the 3D view
+*  is given is never another tank's. May be called from
+*  the thread the game ticks on.
 *********************************************************/
-void sdl3DrawSetNetFailed(bool v);
-
-/*********************************************************
-*NAME:          sdl3DrawNetFailed
-*PURPOSE:
-*  Renders "Network Failed - Resyncing" text inside the
-*  game area.  Only draws when sdl3DrawSetNetFailed(true)
-*  was called this frame.
-*********************************************************/
-void sdl3DrawNetFailed(void);
+void sdl3DrawSetOwnArmour(BYTE armour, BYTE fullArmour);
 
 /*********************************************************
 *NAME:          sdl3DrawItemInView

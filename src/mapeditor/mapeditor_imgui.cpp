@@ -37,12 +37,17 @@
 #include "mapeditor_stats.h"
 #include "mapeditor_stamp.h"
 #include "mapeditor_wbn_open.h"  /* meWbnOpenAvailable — empty unless MAPEDITOR_WBN_OPEN */
+#ifdef MAPEDITOR_VIEW3D
+#include "../gui/sdl3/view3d_setting.h"  /* the name of the game's 2D/3D key */
+#endif
 #include "tilenum.h"
 #include "../gui/lang.h"
 #include "../gui/tiles.h"
 #include "../gui/sdl3/minimap_render.h"
 #include "../gui/sdl3/dialogs/dialog_footer.h"
 #include "../gui/sdl3/dialogs/imgui_touch.h"
+#include "../gui/sdl3/settings_shortcut.h"  /* SETTINGS_SHORTCUT_LABEL */
+#include "../gui/sdl3/native_dialog.h"      /* the system's file dialogs */
 
 static SDL_Renderer *s_meRenderer = nullptr;
 
@@ -187,6 +192,15 @@ bool mapEditorImguiWantKeyboard(void) {
     return ImGui::GetIO().WantCaptureKeyboard;
 }
 
+bool mapEditorImguiWantTextInput(void) {
+    return ImGui::GetIO().WantTextInput;
+}
+
+bool mapEditorImguiTypingOrPopup(void) {
+    return ImGui::GetIO().WantTextInput ||
+           ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+}
+
 bool mapEditorImguiWantMouse(void) {
     return ImGui::GetIO().WantCaptureMouse;
 }
@@ -203,6 +217,22 @@ void mapEditorImguiNewFrame(void) {
      * in the same frame. The mark is the frame that just ended, which is soon
      * enough: the view has to be clicked into before a character is typed. */
     meApplyScriptTextInput(mapEditorImguiScriptViewDrew());
+}
+
+static bool s_heightsOnly = false;
+
+void mapEditorImguiSetHeightsOnly(bool shown) {
+    s_heightsOnly = shown;
+}
+
+static bool s_view3dOffered = false;
+static bool s_view3dShown = false;
+static const char *s_view3dReason = nullptr;
+
+void mapEditorImguiSetView3d(bool shown, const char *unavailableReason) {
+    s_view3dOffered = true;
+    s_view3dShown = shown;
+    s_view3dReason = unavailableReason;
 }
 
 void mapEditorImguiMenuBar(MapEditorMenuAction *action,
@@ -398,9 +428,32 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
             if (ImGui::MenuItem(langGetText(STR_MAPEDIT_MENU_SHOWPILLRANGES), NULL, &pillRanges)) {
                 action->togglePillRanges = true;
             }
+#ifdef WINBOLO_HEIGHTS
+            bool heightsOnly = s_heightsOnly;
+            if (ImGui::MenuItem(langGetText(STR_MAPEDIT_MENU_HEIGHTS_ONLY), "H", &heightsOnly)) {
+                action->toggleHeightsOnly = true;
+            }
+#endif
+            if (s_view3dOffered) {
+                bool view3d = s_view3dShown;
+#ifdef MAPEDITOR_VIEW3D
+                const char *view3dKey = view3dSettingKeyName();
+#else
+                const char *view3dKey = "F3";
+#endif
+                if (ImGui::MenuItem(langGetText(STR_MAPEDIT_MENU_VIEW3D), view3dKey, &view3d,
+                                    s_view3dReason == nullptr)) {
+                    action->toggleView3d = true;
+                }
+                if (s_view3dReason != nullptr &&
+                    ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("%s", s_view3dReason);
+                }
+            }
             if (hasSettings) {
                 ImGui::Separator();
-                if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS))) {
+                if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),
+                                    SETTINGS_SHORTCUT_LABEL)) {
                     action->wantSettings = true;
                 }
             }
@@ -424,8 +477,12 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
 
 int mapEditorImguiUnsavedModal(void) {
     int result = 0;
+    const char *title = langGetText(STR_MAPEDIT_UNSAVED_TITLE);
+    /* Whether the box was open when this was last called. */
+    static bool s_unsavedShown = false;
+    bool openNow;
     static bool s_unsavedOpen = true; s_unsavedOpen = true;
-    if (ImGui::BeginPopupModal(langGetText(STR_MAPEDIT_UNSAVED_TITLE), &s_unsavedOpen,
+    if (ImGui::BeginPopupModal(title, &s_unsavedOpen,
                                ImGuiWindowFlags_AlwaysAutoResize |
                                ImGuiWindowFlags_NoMove)) {
         ImGui::TextUnformatted(langGetText(STR_MAPEDIT_UNSAVED_BLURB));
@@ -443,13 +500,26 @@ int mapEditorImguiUnsavedModal(void) {
         }
         ImGui::EndPopup();
     }
+    /* A box that was open and now is not, with no button pressed, was closed
+     * some other way: its title-bar X was clicked, or the error box opened
+     * and took its place. Either returns 3, the same as Cancel, so the
+     * caller drops the New, Open or Quit that raised the box. */
+    openNow = ImGui::IsPopupOpen(title);
+    if (result == 0 && s_unsavedShown && !openNow) {
+        result = 3;
+    }
+    s_unsavedShown = openNow;
     return result;
 }
 
 bool mapEditorImguiErrorModal(const char *message) {
     bool dismissed = false;
+    const char *title = langGetText(STR_ERR_TITLE);
+    /* Whether the box was open when this was last called. */
+    static bool s_meErrShown = false;
+    bool openNow;
     static bool s_meErrOpen = true; s_meErrOpen = true;
-    if (ImGui::BeginPopupModal(langGetText(STR_ERR_TITLE), &s_meErrOpen,
+    if (ImGui::BeginPopupModal(title, &s_meErrOpen,
                                ImGuiWindowFlags_AlwaysAutoResize |
                                ImGuiWindowFlags_NoMove)) {
         ImGui::TextWrapped("%s", message);
@@ -461,7 +531,38 @@ bool mapEditorImguiErrorModal(const char *message) {
         }
         ImGui::EndPopup();
     }
+    /* A box that was open and now is not, with OK not pressed, was closed
+     * some other way: its title-bar X was clicked, or the unsaved-changes
+     * box opened and took its place. Either is reported as dismissed, the
+     * same as OK, so the caller clears the error and the next one opens the
+     * box. */
+    openNow = ImGui::IsPopupOpen(title);
+    if (!dismissed && s_meErrShown && !openNow) {
+        dismissed = true;
+    }
+    s_meErrShown = openNow;
     return dismissed;
+}
+
+static int s_hoverHeight = -1;
+
+void mapEditorImguiCanvasNote(const char *text) {
+    if (text == nullptr || text[0] == '\0') return;
+    /* On the background list: over the map, under every panel. */
+    const ImGuiViewport *vp = ImGui::GetMainViewport();
+    ImDrawList *dl = ImGui::GetBackgroundDrawList();
+    ImVec2 size = ImGui::CalcTextSize(text);
+    float pad = ImGui::GetStyle().FramePadding.y * 2.0f + 2.0f;
+    ImVec2 pos(vp->WorkPos.x + (vp->WorkSize.x - size.x) * 0.5f,
+               vp->WorkPos.y + pad * 2.0f);
+    dl->AddRectFilled(ImVec2(pos.x - pad * 2.0f, pos.y - pad),
+                      ImVec2(pos.x + size.x + pad * 2.0f, pos.y + size.y + pad),
+                      IM_COL32(0, 0, 0, 170), pad);
+    dl->AddText(pos, IM_COL32(255, 255, 255, 235), text);
+}
+
+void mapEditorImguiSetHoverHeight(int height) {
+    s_hoverHeight = height;
 }
 
 void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
@@ -490,6 +591,12 @@ void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
         args.number = tileX;
         args.number2 = tileY;
         ImGui::TextUnformatted(langGetTextFmt(STR_MAPEDIT_STATUS_TILE, &args));
+        if (s_hoverHeight >= 0) {
+            ImGui::SameLine(winW * 0.15f);
+            MessageArgs heightArgs = {};
+            heightArgs.number = s_hoverHeight;
+            ImGui::TextUnformatted(langGetTextFmt(STR_MAPEDIT_STATUS_HEIGHT, &heightArgs));
+        }
     } else {
         ImGui::TextUnformatted(langGetText(STR_MAPEDIT_STATUS_TILE_NONE));
     }
@@ -520,6 +627,24 @@ void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
  * ------------------------------------------------------- */
 
 static float s_terrainWindowBottom = 20.0f;
+static float s_terrainWindowTop = 20.0f;
+static float s_terrainWindowRight = 0.0f;
+
+/* The top of the status bar, which mapEditorImguiStatusBar lays along the
+ * bottom of the display. */
+static float meStatusBarTop(void) {
+    return ImGui::GetIO().DisplaySize.y - ImGui::GetFrameHeightWithSpacing();
+}
+
+/* Holds the next panel, whose top is at top, to the status bar's top, so
+ * that the bar's square readout is never under it; a panel with more in it
+ * than fits scrolls. */
+static void meKeepAboveStatusBar(float top) {
+    float most = meStatusBarTop() - top;
+    float least = ImGui::GetFrameHeightWithSpacing() * 3.0f;
+    if (most < least) most = least;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, most));
+}
 
 #include "../gui/sdl3/sprite_positions.h"
 
@@ -560,7 +685,9 @@ bool mapEditorImguiTerrainPalette(void *tilesTex, int tileSize,
     ImGuiCond posCond = s_displayResized ? ImGuiCond_Always : ImGuiCond_Once;
     ImGui::SetNextWindowPos(ImVec2(0, 20), posCond);
     ImGui::SetNextWindowSize(ImVec2(110, 0), ImGuiCond_FirstUseEver);
+    meKeepAboveStatusBar(s_terrainWindowTop);
     ImGui::Begin(langGetText(STR_MAPEDIT_WIN_TERRAIN), p_open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
+    s_terrainWindowTop = ImGui::GetWindowPos().y;
 
     for (int i = 0; i < ME_NUM_TERRAINS; i++) {
         int tile = s_terrainEntries[i].iconTile;
@@ -657,6 +784,7 @@ bool mapEditorImguiTerrainPalette(void *tilesTex, int tileSize,
     }
 
     s_terrainWindowBottom = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y;
+    s_terrainWindowRight = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x;
     ImGui::End();
     return changed;
 }
@@ -748,14 +876,26 @@ bool mapEditorImguiToolbar(int *activeTool,
 
     meLoadToolIcons();
 
-    /* Position below terrain window; reposition on display resize */
+    /* Below the terrain window when all of it fits there above the status
+       bar, and otherwise beside the terrain window at its top; placed again
+       when the display changes size. Its height is the whole of what it
+       holds, as the last frame measured it. */
     static int s_toolsPosFrames = 0;
+    static float s_toolsTop = 20.0f;
+    static float s_toolsFullHeight = 0.0f;
     if (s_toolsPosFrames < 3 || s_displayResized) {
-        ImGui::SetNextWindowPos(ImVec2(0, s_terrainWindowBottom));
+        ImVec2 pos(0, s_terrainWindowBottom);
+        if (s_terrainWindowBottom + s_toolsFullHeight > meStatusBarTop()) {
+            pos = ImVec2(s_terrainWindowRight, s_terrainWindowTop);
+        }
+        ImGui::SetNextWindowPos(pos);
+        s_toolsTop = pos.y;
         if (s_toolsPosFrames < 3) s_toolsPosFrames++;
     }
     ImGui::SetNextWindowSize(ImVec2(120, 0), ImGuiCond_FirstUseEver);
+    meKeepAboveStatusBar(s_toolsTop);
     ImGui::Begin(langGetText(STR_MAPEDIT_WIN_TOOLS), p_open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
+    s_toolsTop = ImGui::GetWindowPos().y;
 
     /* Drawing tools — SVG icon buttons in 2-column grid */
     for (int i = 0; i < ME_NUM_DRAWING_TOOLS; i++) {
@@ -866,6 +1006,49 @@ bool mapEditorImguiToolbar(int *activeTool,
     ImGui::SameLine();
     ImGui::RadioButton(langGetText(STR_MAPEDIT_BRUSH_CIRCLE), brushShape, ME_BRUSH_CIRCLE);
 
+#ifdef WINBOLO_HEIGHTS
+    /* Ground height brushes — use the brush size and shape above */
+    ImGui::Separator();
+    ImGui::TextUnformatted(langGetText(STR_MAPEDIT_HEIGHT));
+    {
+        /* Ids, not text: the lines are looked up as drawn, in the language
+           chosen then. */
+        static const struct { int toolIdx; langid label; langid tip; } heightTools[] = {
+            { ME_TOOL_RAISE, STR_MAPEDIT_HEIGHT_RAISE, STR_MAPEDIT_HEIGHT_RAISE_TIP },
+            { ME_TOOL_LOWER, STR_MAPEDIT_HEIGHT_LOWER, STR_MAPEDIT_HEIGHT_LOWER_TIP },
+            { ME_TOOL_SMOOTH, STR_MAPEDIT_HEIGHT_SMOOTH, STR_MAPEDIT_HEIGHT_SMOOTH_TIP },
+            { ME_TOOL_FLATTEN, STR_MAPEDIT_HEIGHT_FLATTEN, STR_MAPEDIT_HEIGHT_FLATTEN_TIP },
+        };
+        for (int i = 0; i < 4; i++) {
+            ImGui::PushID(300 + i);
+            bool selected = (*activeTool == heightTools[i].toolIdx);
+            if (selected) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.15f, 0.45f, 0.95f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.55f, 1.0f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.35f, 0.85f, 1.0f));
+            }
+            /* As wide as its label needs: a fixed width would cut "Lower"
+               short. */
+            if (ImGui::Button(langGetText(heightTools[i].label), ImVec2(0, btnSize))) {
+                *activeTool = heightTools[i].toolIdx;
+                changed = true;
+            }
+            if (selected) {
+                ImVec2 rMin = ImGui::GetItemRectMin();
+                ImVec2 rMax = ImGui::GetItemRectMax();
+                ImGui::GetWindowDrawList()->AddRect(rMin, rMax,
+                    IM_COL32(80, 160, 255, 255), 0.0f, 0, 2.0f);
+                ImGui::PopStyleColor(3);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", langGetText(heightTools[i].tip));
+            }
+            ImGui::PopID();
+            if (i % 2 == 0) ImGui::SameLine();
+        }
+    }
+#endif /* WINBOLO_HEIGHTS */
+
     /* Object placement tools — icon buttons from tile atlas */
     ImGui::Separator();
     ImGui::TextUnformatted(langGetText(STR_MAPEDIT_WIN_OBJECTS));
@@ -914,6 +1097,8 @@ bool mapEditorImguiToolbar(int *activeTool,
         if (i == 0) ImGui::SameLine();
     }
 
+    s_toolsFullHeight = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y +
+                        ImGui::GetStyle().WindowPadding.y;
     ImGui::End();
     return changed;
 }
@@ -1312,6 +1497,7 @@ void mapEditorImguiObjectList(void *basesPtr, void *pillsPtr,
 void mapEditorImguiOverview(void *minimapTex,
                              int viewCenterX, int viewCenterY,
                              float tilePixels, int screenW, int screenH,
+                             const float *seen,
                              int *navX, int *navY,
                              bool *p_open) {
     *navX = -1;
@@ -1332,10 +1518,19 @@ void mapEditorImguiOverview(void *minimapTex,
     float displaySize = avail.x < avail.y ? avail.x : avail.y;
     if (displaySize < 64) displaySize = 64;
 
+    ImVec2 imgMin = ImGui::GetCursorScreenPos();
     ImGui::Image((ImTextureID)minimapTex, ImVec2(displaySize, displaySize));
 
-    /* Click/drag to navigate */
-    ImVec2 imgMin = ImGui::GetItemRectMin();
+    /* Click/drag to navigate. An image is no item a press can hold, so a
+       button the image's size lies over it: without it a press there drags
+       the window and IsItemActive never says so. */
+    ImGui::SetCursorScreenPos(imgMin);
+    ImGui::InvisibleButton("##overview_nav", ImVec2(displaySize, displaySize));
+    /* The press left the overview with the keyboard, which would keep the
+       arrow keys from the map until a click on it: it goes back. */
+    if (ImGui::IsItemDeactivated()) {
+        ImGui::SetWindowFocus(nullptr);
+    }
     float scale = 256.0f / displaySize;
 
     if (ImGui::IsItemActive() && ImGui::IsMouseDown(0)) {
@@ -1352,6 +1547,23 @@ void mapEditorImguiOverview(void *minimapTex,
 
     /* Draw viewport rectangle */
     ImDrawList *drawList = ImGui::GetWindowDrawList();
+    const ImU32 outline = IM_COL32(255, 255, 255, 255);
+    if (seen != nullptr) {
+        /* The ground the 3D preview shows, which a turned or tilted camera
+           makes no rectangle; held to the map's picture. */
+        float invScale = displaySize / 256.0f;
+        ImVec2 pts[4];
+        for (int i = 0; i < 4; i++) {
+            pts[i] = ImVec2(imgMin.x + seen[i * 2] * invScale,
+                            imgMin.y + seen[i * 2 + 1] * invScale);
+        }
+        drawList->PushClipRect(imgMin, ImVec2(imgMin.x + displaySize,
+                                              imgMin.y + displaySize), true);
+        drawList->AddPolyline(pts, 4, outline, ImDrawFlags_Closed, 2.0f);
+        drawList->PopClipRect();
+        ImGui::End();
+        return;
+    }
     float tilePixelsF = (tilePixels > 0.0f) ? tilePixels : (float)TILE_SIZE_X;
     float tilesW = (float)screenW / tilePixelsF;
     float tilesH = (float)screenH / tilePixelsF;
@@ -1365,7 +1577,7 @@ void mapEditorImguiOverview(void *minimapTex,
     float rectH = tilesH * invScale;
 
     drawList->AddRect(ImVec2(rectX, rectY), ImVec2(rectX + rectW, rectY + rectH),
-                      IM_COL32(255, 255, 255, 255), 0.0f, 0, 2.0f);
+                      outline, 0.0f, 0, 2.0f);
 
     ImGui::End();
 }
@@ -2308,7 +2520,7 @@ bool mapEditorImguiImageImportDialog(bool *open, ImageImportConfig *cfg,
             { "Image Files", "png;bmp;jpg;jpeg;gif;tga" },
             { "All Files", "*" },
         };
-        SDL_ShowOpenFileDialog(imgBrowseCallback, nullptr, nullptr, filters, 2, nullptr, false);
+        nativeDialogShowOpenFile(imgBrowseCallback, nullptr, nullptr, filters, 2, nullptr, false);
     }
 
     /* Show error message if any */
@@ -2695,7 +2907,7 @@ int mapEditorImguiStampLibrary(StampLibrary *lib, void *rendererPtr,
                 { "Stamp Files", "bstamp" },
                 { "All Files", "*" },
             };
-            SDL_ShowOpenFileDialog(stampImportCallback, nullptr, nullptr, filters, 2, nullptr, false);
+            nativeDialogShowOpenFile(stampImportCallback, nullptr, nullptr, filters, 2, nullptr, false);
         }
 
         /* Handle import result */
@@ -2893,7 +3105,7 @@ bool mapEditorImguiExportDialog(bool *open, ExportConfig *cfg,
             };
             s_exportDialogPending = true;
             s_exportDialogGotResult = false;
-            SDL_ShowSaveFileDialog(meExportFileDialogCallback, nullptr, window, filters, 1, nullptr);
+            nativeDialogShowSaveFile(meExportFileDialogCallback, nullptr, window, filters, 1, nullptr);
         }
     } else if (f == WBUI::FOOTER_CANCEL) {
         *open = false;

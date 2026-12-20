@@ -224,7 +224,7 @@ bool mapColourTerrain(BYTE tile, SDL_Color *out) {
         rgb = colourOf(COLOUR_DEEP_SEA);
     } else if (tile >= FOREST_SINGLE && tile <= FOREST_RIGHT) {
         rgb = colourOf(COLOUR_FOREST);
-    } else if (tile >= CRATER_SINGLE && tile <= CRATER_RIGHT) {
+    } else if (tile >= CRATER_SINGLE && tile <= CRATER_MIDDLE) {
         rgb = colourOf(COLOUR_CRATER);
     } else if (tile >= BOAT_0 && tile <= BOAT_8) {
         rgb = colourOf(COLOUR_BOAT);

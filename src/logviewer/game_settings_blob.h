@@ -29,8 +29,8 @@ extern "C" {
 #define LV_GAME_SETTINGS_MIN_LEN 14
 
 /* Payload bytes the current writer emits: the 14 above, the high half of
- * the lock mask, and the settings-flags byte. */
-#define LV_GAME_SETTINGS_FULL_LEN 17
+ * the lock mask, the settings-flags byte and the pauses per player count. */
+#define LV_GAME_SETTINGS_FULL_LEN 18
 
 /* Bits of the settings-flags byte (payload offset 16). Matches
  * LOG_SETTINGS_FLAG_* in src/server/server_dedicated_log.h. */
@@ -57,6 +57,10 @@ typedef struct {
     /* Absent reads as false: positional sound off, which is what a server
      * that predates the bit sent. */
     bool     positionalSound;
+    /* How many times each human player could pause the game in one game,
+     * 0 to 3. Absent reads as 0: players could not pause, which is what a
+     * server that predates the byte allowed. */
+    int      pausesPerPlayer;
 } LvGameSettings;
 
 /* Decode payload[0..len-1] — the framed bytes, with the length byte

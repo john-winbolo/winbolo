@@ -18,6 +18,8 @@
 #include "platform_config.h"
 #include "../../gui/lang.h"
 #include "../../gui/sdl3/dialogs/imgui_wbn_browser.h"
+#include "../../gui/sdl3/view3d_setting.h"  /* the game's 3D View setting and its key */
+#include "../../bolo/public/word_filter.h"
 #include <SDL3/SDL.h>
 
 #include <cfloat>
@@ -52,6 +54,7 @@ extern "C" {
     void lv_soundSetVolume(int pct);
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
+    #include "../game_view3d.h"
 }
 
 static LogViewerState *s_lv = nullptr;
@@ -131,6 +134,9 @@ bool lv_g_show_tank_window = true;
 bool lv_g_tank_show_base = true;
 bool lv_g_tank_show_lag = true;
 bool lv_g_show_chat_window = true;
+/* Off until asked for: the bot placement graphs are for looking into how the
+   server placed its bots, and most recordings have no data for them. */
+bool lv_g_show_bot_hosts_window = false;
 bool lv_g_reset_window_positions = false;
 /* Off until asked for: the outlines sit over the map a recording is watched
    for. */
@@ -146,7 +152,7 @@ static bool s_seek_anim = true;
 static bool s_dns_lookups = false;
 static bool s_mode_information = true;  /* true = Information, false = Select Team */
 
-/* Forward declarations for dialog callbacks (Phase 3) */
+/* Forward declarations for dialog callbacks */
 static void show_team_colours_dialog(void);
 static void show_about_dialog(void);
 
@@ -205,6 +211,9 @@ void lv_imgui_main_menu_init(struct LogViewerState *lv) {
 
     lv_platform_config_get_string("LOGVIEWER", "Window.Chat.Visible", "Yes", val, sizeof(val));
     lv_g_show_chat_window = (val[0] == 'Y' || val[0] == 'y');
+
+    lv_platform_config_get_string("LOGVIEWER", "Window.BotHosts.Visible", "No", val, sizeof(val));
+    lv_g_show_bot_hosts_window = (val[0] == 'Y' || val[0] == 'y');
 
     /* The panel's side in whole pixels. A value that is not a whole number
        keeps the default; the panel raises one under its smallest side and
@@ -269,6 +278,11 @@ void lv_imgui_main_menu_standalone_defaults(void) {
 
 void lv_imgui_main_menu_save(void) {
     lv_imgui_dock_save();
+    /* The offensive word filter. Saved here and read by the standalone
+     * viewers alone, each in its main(): inside WinBolo the setting is the
+     * game's, and reading this there would overrule it. */
+    lv_platform_config_set_string("LOGVIEWER", "Filter Offensive Words",
+                                  wordFilterIsEnabled() ? "Yes" : "No");
     lv_platform_config_set_string("LOGVIEWER", "Tank Centred", s_tank_centred ? "Yes" : "No");
     lv_platform_config_set_string("LOGVIEWER", "Hide Lobby",
                                   lv_screenGetHideLobby() ? "Yes" : "No");
@@ -286,6 +300,7 @@ void lv_imgui_main_menu_save(void) {
     lv_platform_config_set_string("LOGVIEWER", "Window.Tank.Base", lv_g_tank_show_base ? "Yes" : "No");
     lv_platform_config_set_string("LOGVIEWER", "Window.Tank.Lag", lv_g_tank_show_lag ? "Yes" : "No");
     lv_platform_config_set_string("LOGVIEWER", "Window.Chat.Visible", lv_g_show_chat_window ? "Yes" : "No");
+    lv_platform_config_set_string("LOGVIEWER", "Window.BotHosts.Visible", lv_g_show_bot_hosts_window ? "Yes" : "No");
     {
         char side[16];
         snprintf(side, sizeof(side), "%d", lv_imgui_scenario_panel_side());
@@ -362,6 +377,8 @@ void lv_imgui_zoom_label(void) {
     }
     const float alpha = lvZoomLabelAlpha((float)(now - s_changedAt));
     if (alpha <= 0.0f) return;
+    /* The 3D view is not drawn at the 2D map's zoom. */
+    if (lv_view3dHasInput()) return;
 
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     ImFont *font = ImGui::GetFont();
@@ -411,6 +428,28 @@ int lv_imgui_get_seek_anim(void) { return s_seek_anim ? 1 : 0; }
 
 void lv_imgui_toggle_seek_anim(void) { s_seek_anim = !s_seek_anim; }
 
+/* Settings...: whether the host has a settings window, and a pick of the
+ * item not yet taken by the host (lv_imgui_main_menu.h). */
+static bool s_has_settings = false;
+static bool s_settings_requested = false;
+
+void lv_imgui_main_menu_set_has_settings(bool on) {
+    s_has_settings = on;
+    s_settings_requested = false;
+}
+
+bool lv_imgui_main_menu_has_settings(void) { return s_has_settings; }
+
+void lv_imgui_main_menu_request_settings(void) {
+    if (s_has_settings) s_settings_requested = true;
+}
+
+bool lv_imgui_main_menu_take_settings_request(void) {
+    bool requested = s_settings_requested;
+    s_settings_requested = false;
+    return requested;
+}
+
 /* Sets it, so the menu's tick and the screen's flag stay the same thing. */
 void lv_imgui_set_tank_centred(int on) {
     s_tank_centred = on ? true : false;
@@ -428,13 +467,10 @@ int lv_imgui_has_regions(void) {
     return (scripts != NULL && scripts->regionCount > 0) ? 1 : 0;
 }
 
-/* The overview keeps its render target between frames and repaints only the
- * squares marked for it, so turning the outlines off repaints the whole map,
- * and asks for the frame now rather than at the next tick of a paused
- * replay. */
+/* Turns the region outlines on or off, and asks for the frame now rather
+ * than at the next tick of a paused replay. */
 void lv_imgui_toggle_regions(void) {
     lv_g_show_regions = !lv_g_show_regions;
-    lv_drawDirtyScreen();
     lv_windowNeedRedraw();
 }
 
@@ -464,7 +500,6 @@ static int lag_view_toggle_target(bool *on) {
 static void lag_view_apply(int target) {
     lv_clientMutexWaitFor();
     lv_screenLagViewSet(target);
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     lv_windowNeedRedraw();
 }
@@ -499,12 +534,22 @@ static void handle_keyboard_shortcuts(int *clicked) {
 #else
     if (!io.KeyAlt) {
 #endif
+        int steps = 0;
         if (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false)) {
-            zoom_at_center(lv_drawGetZoomStepIndex() + 1);
-            *clicked = 1;
+            steps++;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Minus, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false)) {
-            zoom_at_center(lv_drawGetZoomStepIndex() - 1);
+            steps--;
+        }
+        if (steps != 0 && lv_view3dHasInput()) {
+            /* Over the 3D scene the keys step its zoom, as the game's zoom
+             * keys step its 3D view's. */
+            Scene3dFreeCamInput in = {};
+            in.zoomSteps = steps;
+            lv_view3dCameraInput(&in, 1.0f);
+            *clicked = 1;
+        } else if (steps != 0) {
+            zoom_at_center(lv_drawGetZoomStepIndex() + steps);
             *clicked = 1;
         }
     }
@@ -822,6 +867,71 @@ int lv_imgui_main_menu_bar(void) {
                 clicked = 1;
             }
             sep.end();
+            if (lv_view3dAvailable()) {
+                sep.item();
+#if defined(LV_SCENE3D)
+                const char *view3dKey = view3dSettingKeyName();
+#else
+                const char *view3dKey = nullptr;
+#endif
+                if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D), view3dKey, lv_view3dIsOn(),
+                                    !s_lv->gameView)) {
+                    lvHostSwitchView3d();
+                    clicked = 1;
+                }
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_LV_VIEW3D_FOLLOW), "F4",
+                                    lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW,
+                                    lv_view3dIsOn())) {
+                    lv_view3dSetCameraMode(lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW
+                                               ? LV_VIEW3D_CAMERA_FREE
+                                               : LV_VIEW3D_CAMERA_FOLLOW);
+                    clicked = 1;
+                }
+                sep.item();
+                if (ImGui::BeginMenu(langGetText(STR_LV_VIEW3D_QUALITY))) {
+                    const char *levels[] = { langGetText(STR_BENCH3D_Q_LOW),
+                                             langGetText(STR_BENCH3D_Q_MEDIUM),
+                                             langGetText(STR_BENCH3D_Q_HIGH),
+                                             langGetText(STR_BENCH3D_Q_ULTRA) };
+                    for (int level = 0; level < 4; level++) {
+                        if (ImGui::MenuItem(levels[level], nullptr,
+                                            lv_view3dQuality() == level)) {
+                            lv_view3dSetQuality(level);
+                            clicked = 1;
+                        }
+                    }
+                    ImGui::EndMenu();
+                }
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_LV_VIEW3D_SMOKE), nullptr,
+                                    lv_view3dTankSmoke(), lv_view3dIsOn())) {
+                    lv_view3dSetTankSmoke(!lv_view3dTankSmoke());
+                    clicked = 1;
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("%s", langGetText(STR_LV_VIEW3D_SMOKE_TIP));
+                }
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_PHOTO_MODE), "F8", lvHostPhotoMode(),
+                                    s_lv->isLoaded && !s_lv->gameView)) {
+                    lvHostSetPhotoMode(!lvHostPhotoMode());
+                    clicked = 1;
+                }
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D_PICTURE), "F9", false,
+                                    lv_view3dIsOn())) {
+                    lvHostSavePicture(1);
+                    clicked = 1;
+                }
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_LV_VIEW3D_PICTURE_TWICE), "Shift+F9", false,
+                                    lv_view3dIsOn())) {
+                    lvHostSavePicture(2);
+                    clicked = 1;
+                }
+            }
+            sep.end();
             sep.item();
             if (ImGui::MenuItem(langGetText(STR_LV_USE_TEAM_COLOURS), NULL,
                                 s_lv->useTeamColours != 0,
@@ -978,6 +1088,29 @@ int lv_imgui_main_menu_bar(void) {
                 show_team_colours_dialog();
                 clicked = 1;
             }
+            /* The offensive word filter, where there is no Settings window
+             * to hold its checkbox: the standalone viewer and the live
+             * spectator. In the spectator this changes the game's setting,
+             * which the game saves. */
+            if (!s_has_settings) {
+                sep.end();
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_MENU_FILTER_WORDS), NULL,
+                                    wordFilterIsEnabled() != 0)) {
+                    wordFilterSetEnabled(wordFilterIsEnabled() ? 0 : 1);
+                    clicked = 1;
+                }
+            }
+            /* The game's Settings window, inside WinBolo only. No key: Ctrl+,
+             * steps the replay back. */
+            if (s_has_settings) {
+                sep.end();
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS))) {
+                    lv_imgui_main_menu_request_settings();
+                    clicked = 1;
+                }
+            }
 
             ImGui::EndMenu();
         }
@@ -1040,6 +1173,11 @@ int lv_imgui_main_menu_bar(void) {
             }
             if (ImGui::MenuItem(langGetText(STR_SCNPANEL_SETTINGS_TITLE), NULL, lv_g_show_scenario_panel_window)) {
                 lv_g_show_scenario_panel_window = !lv_g_show_scenario_panel_window;
+                clicked = 1;
+            }
+            /* The server's bot placement for each host (imgui_bothosts.h). */
+            if (ImGui::MenuItem(langGetText(STR_LV_WIN_BOT_HOSTS), NULL, lv_g_show_bot_hosts_window)) {
+                lv_g_show_bot_hosts_window = !lv_g_show_bot_hosts_window;
                 clicked = 1;
             }
             ImGui::Separator();
@@ -1106,7 +1244,7 @@ int lv_imgui_main_menu_bar(void) {
         /* Help Menu */
         if (ImGui::BeginMenu(langGetText(STR_MENU_HELP))) {
             if (ImGui::MenuItem(langGetText(STR_MENU_HELP))) {
-                /* Open help file - Phase 3 */
+                /* Placeholder: opens nothing. */
                 clicked = 1;
             }
             if (ImGui::MenuItem(langGetText(STR_MENU_ABOUT))) {

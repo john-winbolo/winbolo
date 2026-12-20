@@ -78,6 +78,21 @@ typedef enum {
     SIM_RULE_UNIT_CONSTANT_BY_DESIGN
 } SimRuleUnit;
 
+/* The three ground-height rules, as rows of SIM_RULE_LIST below: what
+ * ground height does to movement (the speed a slope costs, and the step that
+ * is too tall to cross) and whether the ground hides what is behind it. A
+ * build without WINBOLO_HEIGHTS has no such rules and the list is empty.
+ * They are the last rows of SIM_RULE_LIST, so every other rule has the same
+ * index in both builds. */
+#ifdef WINBOLO_HEIGHTS
+#define SIM_RULE_HEIGHT_LIST(X)                                              \
+    X(height_slope_speed, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_PERCENT)         \
+    X(height_step_block, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_COUNT)            \
+    X(height_sight, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)
+#else
+#define SIM_RULE_HEIGHT_LIST(X)
+#endif
+
 #define SIM_RULE_LIST(X)                                                     \
     /* Tank */                                                               \
     X(tank_reload_ticks, SIM_RULE_VALUE_INT,                                 \
@@ -302,33 +317,38 @@ typedef enum {
       SIM_RULE_UNIT_CONSTANT_BY_DESIGN)                                      \
     X(tree_weight_mine, SIM_RULE_VALUE_INT,                                  \
       SIM_RULE_UNIT_CONSTANT_BY_DESIGN)                                      \
-    /* Pillbox shell cap. Last rather than with the other pill rules: the  \
-       index is what the wire and a recording name a rule by, so a rule  \
-       added anywhere else would move every rule after it. */            \
+    /* Pillbox shell cap. Down here rather than with the other pill rules:   \
+       the index is what the wire and a recording name a rule by, so a rule  \
+       added among the others would move every rule after it. */             \
     X(pill_shell_cap, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)                \
     X(pill_max_shells_at_tank, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_COUNT)      \
-    /* How pill_base_defend_range is measured. Last for the same reason. */  \
+    /* How pill_base_defend_range is measured. Down here for the same        \
+       reason. */                                                            \
     X(pill_base_defend_shape, SIM_RULE_VALUE_INT,                            \
       SIM_RULE_UNIT_CONSTANT_BY_DESIGN)                                      \
-    /* The Mac Bolo shell push and its armour bonus. Last for the same       \
+    /* The Mac Bolo shell push and its armour bonus. Down here for the same  \
        reason. */                                                            \
     X(tank_slide_mac, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)                \
     X(tank_slide_armour_bonus, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_COUNT)      \
     X(pill_aim_mac, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)                   \
     X(tank_collision_mac, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)            \
-    /* Whether deep sea drowns a tank with no boat. Last for the same        \
+    /* Whether deep sea drowns a tank with no boat. Down here for the same   \
        reason. */                                                            \
     X(tank_deep_sea_safe, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)            \
-    /* Whether a shell that hits a tank sets off a mine on its square. Last  \
-       for the same reason. */                                               \
+    /* Whether a shell that hits a tank sets off a mine on its square. Down  \
+       here for the same reason. */                                          \
     X(tank_hit_sets_off_mines, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)      \
     /* Whether a builder on a dead pillbox's square walks at the speed of    \
-       the terrain under it. Last for the same reason. */                    \
+       the terrain under it. Down here for the same reason. */               \
     X(man_dead_pill_terrain_speed, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)    \
     /* The shape of open ground an explosion catches a builder in: 0 the     \
        half-square circle, 1 the Mac Bolo box, 2 the Mac Bolo equivalent     \
-       area circle. Last for the same reason. */                             \
-    X(lgm_blast_shape, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_CONSTANT_BY_DESIGN)
+       area circle. Down here for the same reason. */                        \
+    X(lgm_blast_shape, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_CONSTANT_BY_DESIGN) \
+    /* Whether pillboxes start the game at the speed the map file holds.     \
+       Down here for the same reason. */                                     \
+    X(pill_start_from_map, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)           \
+    SIM_RULE_HEIGHT_LIST(X)
 
 /* One member per rule, in the struct's own field order. SIM_RULE_COUNT is
  * one past the last, and an index at or above it names no rule. A rule's

@@ -178,9 +178,8 @@ static bool viewportSquareMineVisible(mines *visMines, BYTE xValue, BYTE yValue,
   return returnValue;
 }
 
-BYTE viewportCalcSquarePure(struct GameSim *sim, BYTE myPlayerNum,
-                            BYTE xValue, BYTE yValue, bool *isMine) {
-  baseAlliance ba;
+BYTE viewportCalcGroundPure(struct GameSim *sim, BYTE xValue, BYTE yValue,
+                            bool *isMine) {
   BYTE returnValue;
   BYTE currentPos;
   bool normalised;
@@ -194,14 +193,146 @@ BYTE viewportCalcSquarePure(struct GameSim *sim, BYTE myPlayerNum,
   BYTE belowRight;
 
   *isMine = FALSE;
-  /* Set up Items */
+  currentPos = mapGetPos(&sim->mp, xValue, yValue);
+  normalised = FALSE;
+  if (currentPos >= HALFBUILDING + MINE_SUBTRACT && currentPos != DEEP_SEA) {
+    currentPos = (BYTE)(currentPos - MINE_SUBTRACT);
+    normalised = TRUE;
+  }
+  if (viewportSquareIsMine(xValue, yValue, currentPos) == TRUE) {
+    if (viewportSquareMineVisible(&sim->mns, xValue, yValue, currentPos,
+                                  normalised) == TRUE) {
+      *isMine = TRUE;
+    }
+    if (currentPos != DEEP_SEA) {
+      currentPos = (BYTE)(currentPos - MINE_SUBTRACT);
+    }
+  } else {
+    *isMine = FALSE;
+  }
+
+  if (basesExistPos(&sim->bs, (BYTE)(xValue - 1), (BYTE)(yValue - 1)) == TRUE) {
+    aboveLeft = ROAD;
+  } else {
+    aboveLeft = mapGetPos(&sim->mp, (BYTE)(xValue - 1), (BYTE)(yValue - 1));
+    if (aboveLeft >= MINE_START && aboveLeft <= MINE_END) {
+      aboveLeft = aboveLeft - MINE_SUBTRACT;
+    }
+  }
+
+  if (basesExistPos(&sim->bs, xValue, (BYTE)(yValue - 1)) == TRUE) {
+    above = ROAD;
+  } else {
+    above = mapGetPos(&sim->mp, xValue, (BYTE)(yValue - 1));
+    if (above >= MINE_START && above <= MINE_END) {
+      above = above - MINE_SUBTRACT;
+    }
+  }
+
+  if (basesExistPos(&sim->bs, (BYTE)(xValue + 1), (BYTE)(yValue - 1)) == TRUE) {
+    aboveRight = ROAD;
+  } else {
+    aboveRight = mapGetPos(&sim->mp, (BYTE)(xValue + 1), (BYTE)(yValue - 1));
+    if (aboveRight >= MINE_START && aboveRight <= MINE_END) {
+      aboveRight = aboveRight - MINE_SUBTRACT;
+    }
+  }
+
+  if (basesExistPos(&sim->bs, (BYTE)(xValue - 1), yValue) == TRUE) {
+    leftPos = ROAD;
+  } else {
+    leftPos = mapGetPos(&sim->mp, (BYTE)(xValue - 1), yValue);
+    if (leftPos >= MINE_START && leftPos <= MINE_END) {
+      leftPos = leftPos - MINE_SUBTRACT;
+    }
+  }
+
+  if (basesExistPos(&sim->bs, (BYTE)(xValue + 1), yValue) == TRUE) {
+    rightPos = ROAD;
+  } else {
+    rightPos = mapGetPos(&sim->mp, (BYTE)(xValue + 1), yValue);
+    if (rightPos >= MINE_START && rightPos <= MINE_END) {
+      rightPos = rightPos - MINE_SUBTRACT;
+    }
+  }
+
+  if (basesExistPos(&sim->bs, (BYTE)(xValue - 1), (BYTE)(yValue + 1)) == TRUE) {
+    belowLeft = ROAD;
+  } else {
+    belowLeft = mapGetPos(&sim->mp, (BYTE)(xValue - 1), (BYTE)(yValue + 1));
+    if (belowLeft >= MINE_START && belowLeft <= MINE_END) {
+      belowLeft = belowLeft - MINE_SUBTRACT;
+    }
+  }
+
+  if (basesExistPos(&sim->bs, xValue, (BYTE)(yValue + 1)) == TRUE) {
+    below = ROAD;
+  } else {
+    below = mapGetPos(&sim->mp, xValue, (BYTE)(yValue + 1));
+    if (below >= MINE_START && below <= MINE_END) {
+      below = below - MINE_SUBTRACT;
+    }
+  }
+
+  if (basesExistPos(&sim->bs, (BYTE)(xValue + 1), (BYTE)(yValue + 1)) == TRUE) {
+    belowRight = ROAD;
+  } else {
+    belowRight = mapGetPos(&sim->mp, (BYTE)(xValue + 1), (BYTE)(yValue + 1));
+    if (belowRight >= MINE_START && belowRight <= MINE_END) {
+      belowRight = belowRight - MINE_SUBTRACT;
+    }
+  }
+
+  switch (currentPos) {
+  case ROAD:
+    returnValue = screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case BUILDING:
+    returnValue = screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case FOREST:
+    returnValue = screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case RIVER:
+    returnValue = screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case DEEP_SEA:
+    returnValue = screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case BOAT:
+    returnValue = screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case CRATER:
+    returnValue = screenCalcCrater(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  default:
+    returnValue = currentPos;
+    break;
+  }
+  return returnValue;
+}
+
+BYTE viewportCalcSquarePure(struct GameSim *sim, BYTE myPlayerNum,
+                            BYTE xValue, BYTE yValue, bool *isMine) {
+  *isMine = FALSE;
   /* The remembered answer: a pill this client has lost sight of keeps its tile
    * at the square it was last seen on rather than showing the ground under it.
    * It is no longer solid — that is pillsExistPos's job, which the movement and
    * collision paths ask. */
   if ((pillsViewExistPos(&sim->pb, xValue, yValue)) == TRUE) {
-    returnValue = pillsGetScreenHealth(sim, &sim->pb, xValue, yValue, myPlayerNum);
-  } else if ((basesExistPos(&sim->bs, xValue, yValue)) == TRUE) {
+    return pillsGetScreenHealth(sim, &sim->pb, xValue, yValue, myPlayerNum);
+  }
+  return viewportCalcSquareGround(sim, myPlayerNum, xValue, yValue, isMine);
+}
+
+BYTE viewportCalcSquareGround(struct GameSim *sim, BYTE myPlayerNum,
+                              BYTE xValue, BYTE yValue, bool *isMine) {
+  baseAlliance ba;
+  BYTE returnValue;
+
+  *isMine = FALSE;
+  /* Set up Items */
+  if ((basesExistPos(&sim->bs, xValue, yValue)) == TRUE) {
     ba = basesGetAlliancePos(sim, xValue, yValue, myPlayerNum);
     switch (ba) {
     case baseOwnGood:
@@ -226,122 +357,7 @@ BYTE viewportCalcSquarePure(struct GameSim *sim, BYTE myPlayerNum,
       returnValue = BASE_EVIL;
     }
   } else {
-    currentPos = mapGetPos(&sim->mp, xValue, yValue);
-    normalised = FALSE;
-    if (currentPos >= HALFBUILDING + MINE_SUBTRACT && currentPos != DEEP_SEA) {
-      currentPos = (BYTE)(currentPos - MINE_SUBTRACT);
-      normalised = TRUE;
-    }
-    if (viewportSquareIsMine(xValue, yValue, currentPos) == TRUE) {
-      if (viewportSquareMineVisible(&sim->mns, xValue, yValue, currentPos,
-                                    normalised) == TRUE) {
-        *isMine = TRUE;
-      }
-      if (currentPos != DEEP_SEA) {
-        currentPos = (BYTE)(currentPos - MINE_SUBTRACT);
-      }
-    } else {
-      *isMine = FALSE;
-    }
-
-    if (basesExistPos(&sim->bs, (BYTE)(xValue - 1), (BYTE)(yValue - 1)) == TRUE) {
-      aboveLeft = ROAD;
-    } else {
-      aboveLeft = mapGetPos(&sim->mp, (BYTE)(xValue - 1), (BYTE)(yValue - 1));
-      if (aboveLeft >= MINE_START && aboveLeft <= MINE_END) {
-        aboveLeft = aboveLeft - MINE_SUBTRACT;
-      }
-    }
-
-    if (basesExistPos(&sim->bs, xValue, (BYTE)(yValue - 1)) == TRUE) {
-      above = ROAD;
-    } else {
-      above = mapGetPos(&sim->mp, xValue, (BYTE)(yValue - 1));
-      if (above >= MINE_START && above <= MINE_END) {
-        above = above - MINE_SUBTRACT;
-      }
-    }
-
-    if (basesExistPos(&sim->bs, (BYTE)(xValue + 1), (BYTE)(yValue - 1)) == TRUE) {
-      aboveRight = ROAD;
-    } else {
-      aboveRight = mapGetPos(&sim->mp, (BYTE)(xValue + 1), (BYTE)(yValue - 1));
-      if (aboveRight >= MINE_START && aboveRight <= MINE_END) {
-        aboveRight = aboveRight - MINE_SUBTRACT;
-      }
-    }
-
-    if (basesExistPos(&sim->bs, (BYTE)(xValue - 1), yValue) == TRUE) {
-      leftPos = ROAD;
-    } else {
-      leftPos = mapGetPos(&sim->mp, (BYTE)(xValue - 1), yValue);
-      if (leftPos >= MINE_START && leftPos <= MINE_END) {
-        leftPos = leftPos - MINE_SUBTRACT;
-      }
-    }
-
-    if (basesExistPos(&sim->bs, (BYTE)(xValue + 1), yValue) == TRUE) {
-      rightPos = ROAD;
-    } else {
-      rightPos = mapGetPos(&sim->mp, (BYTE)(xValue + 1), yValue);
-      if (rightPos >= MINE_START && rightPos <= MINE_END) {
-        rightPos = rightPos - MINE_SUBTRACT;
-      }
-    }
-
-    if (basesExistPos(&sim->bs, (BYTE)(xValue - 1), (BYTE)(yValue + 1)) == TRUE) {
-      belowLeft = ROAD;
-    } else {
-      belowLeft = mapGetPos(&sim->mp, (BYTE)(xValue - 1), (BYTE)(yValue + 1));
-      if (belowLeft >= MINE_START && belowLeft <= MINE_END) {
-        belowLeft = belowLeft - MINE_SUBTRACT;
-      }
-    }
-
-    if (basesExistPos(&sim->bs, xValue, (BYTE)(yValue + 1)) == TRUE) {
-      below = ROAD;
-    } else {
-      below = mapGetPos(&sim->mp, xValue, (BYTE)(yValue + 1));
-      if (below >= MINE_START && below <= MINE_END) {
-        below = below - MINE_SUBTRACT;
-      }
-    }
-
-    if (basesExistPos(&sim->bs, (BYTE)(xValue + 1), (BYTE)(yValue + 1)) == TRUE) {
-      belowRight = ROAD;
-    } else {
-      belowRight = mapGetPos(&sim->mp, (BYTE)(xValue + 1), (BYTE)(yValue + 1));
-      if (belowRight >= MINE_START && belowRight <= MINE_END) {
-        belowRight = belowRight - MINE_SUBTRACT;
-      }
-    }
-
-    switch (currentPos) {
-    case ROAD:
-      returnValue = screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case BUILDING:
-      returnValue = screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case FOREST:
-      returnValue = screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case RIVER:
-      returnValue = screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case DEEP_SEA:
-      returnValue = screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case BOAT:
-      returnValue = screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case CRATER:
-      returnValue = screenCalcCrater(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    default:
-      returnValue = currentPos;
-      break;
-    }
+    returnValue = viewportCalcGroundPure(sim, xValue, yValue, isMine);
   }
   return returnValue;
 }

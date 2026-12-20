@@ -17,6 +17,8 @@ These are downloaded and built by CMake — no manual installation needed:
 - Lua 5.4 — used instead of LuaJIT on WebAssembly, where LuaJIT has no
   backend, and when `-DWINBOLO_LUAJIT=OFF` is passed
 - zlib
+- zstd (static library only; compresses brain-debug recordings and the
+  brain files and recordings that pass between a server and a Bot Host)
 - cJSON
 - Opus and SpeexDSP (voice chat)
 - libplum (UPnP / NAT-PMP port mapping)
@@ -366,6 +368,16 @@ module to the system `python3`, which is what the build invokes. The Python
 `brotli` module is **not** needed — the subset fonts stay as `.otf`/`.ttf`, and
 the `brotli` apt package above supplies the CLI used by `wasm-dist`.
 
+The game client's 3D view draws through WebGPU with Emscripten's
+`emdawnwebgpu` port (`webgpu.h` and its JS library). The SDK fetches the port
+into its cache the first time a build uses it, so the first build needs
+network access.
+
+The 3D view's shaders are committed in the forms the web build compiles
+(`scene3d_shaders_wgsl.inc`, `scene3d_shaders_gles.inc`), so building needs no
+shader tools. Regenerating them after changing a shader needs `glslc`, `naga`
+and `spirv-cross`; see [TOOLS.md](TOOLS.md#toolsbuild_scene3d_shaderspy).
+
 ### CJK font subsetting
 
 The bundled Noto Sans CJK and Sarasa Mono Slab fonts are ~163 MB uncompressed
@@ -390,6 +402,15 @@ when a source font, the script, or `imgui_draw.cpp` changes.
 emcmake cmake -B build-wasm-game -S src/wasm -DCMAKE_BUILD_TYPE=Release
 cmake --build build-wasm-game -j$(nproc)
 ```
+
+`-DWINBOLO_WEB_GPU_TESTS=ON` adds the WebGPU test and developer modes: the
+test triangle and scenes, Scene3dShot, the shader test (which puts the 3D
+view's GLSL ES text, about 2.6 MB, in `winbolo.wasm`) and the page parameters
+that start them (`?gpu0`, `?gpu1`, `?gpu3d`, `?shadertest`; see
+[web-hosting.md](web-hosting.md#developer-page-parameters)). It also copies
+`webshader.html` and its scripts into the build directory. It is off by
+default, and a build for the site leaves it off; the player's 3D view is in
+the build either way.
 
 ### Build (log viewer)
 
@@ -457,6 +478,7 @@ Note: The WASM builds do not use libcurl (network features use platform stubs).
 | `LogViewer` | Log file viewer | Windows, Linux, macOS |
 | `MapEditor` | Map and scenario editor | Windows, Linux, macOS |
 | `WinBoloHeadless` | Headless client (no window or sound) that runs a Lua brain | Windows, Linux, macOS |
+| `WinBoloBotHost` | Bot Host: runs a server's bots on another computer. `WinBolo` and `WinBoloDS` also start it as a child process, so each of them builds it and looks for it next to its own program (see [BOT_HOSTS.md](BOT_HOSTS.md)) | Windows, Linux, macOS |
 | `winbolo_gym` | ML training gym (shared lib) | Windows, Linux, macOS |
 | `BrainTest` | Brain debug viewer | Windows, Linux, macOS |
 | `WinBoloUnitTests` | Unit tests (run through ctest; needs `WinBoloHeadless` and `WinBoloDS` built too) | Windows, Linux, macOS |
@@ -484,6 +506,28 @@ time. An iOS build directory configured before iOS used LuaJIT keeps
 `WINBOLO_LUAJIT` cached as `OFF`; reconfigure it with `-DWINBOLO_LUAJIT=ON`
 or configure a new build directory. WebAssembly always uses Lua 5.4. The Android build has no switch; it
 always builds LuaJIT.
+
+### Debug switches
+
+`WINBOLO_DEBUG_SWITCHES` decides whether the desktop programs read the
+environment variables kept for debugging and automated runs: the
+`WINBOLO_DEBUG_*` family (except `WINBOLO_DEBUG_SKIN3D`, which skin authors use
+and every build reads), `WINBOLO_EDITOR_SCRIPT` and `WINBOLO_FRAME_DUMP`. A
+build that does not read them leaves the names out of the programs altogether.
+
+| Value | Effect |
+|-------|--------|
+| empty (the default) | Read in `Debug` and `RelWithDebInfo` builds, not in `Release` or `MinSizeRel`. With a multi-config generator (Visual Studio, Xcode) it is decided for each configuration. |
+| `ON` | Read in every configuration. |
+| `OFF` | Read in none. Use it for every build given to players, `RelWithDebInfo` ones above all (see [Release builds and debug symbols](#release-builds-and-debug-symbols)). |
+
+```bash
+cmake -B build -S . -DWINBOLO_DEBUG_SWITCHES=OFF
+```
+
+The value is cached, so a build directory keeps it until it is set again;
+`-UWINBOLO_DEBUG_SWITCHES` goes back to the default. The iOS, Android and
+WebAssembly builds never read the switches.
 
 ### Port mapping (UPnP / NAT-PMP)
 
@@ -576,16 +620,37 @@ cmake -B build -S . -DENABLE_SENTRY=OFF
 
 Users can also disable crash reporting at runtime with the `-nocrashreporting` flag.
 
+### Bot Hosts
+
+The game client, `WinBoloHeadless` and `WinBoloBotHost` can run a server's
+bots (see [BOT_HOSTS.md](BOT_HOSTS.md)). Four options set what a build
+allows and shows. The web, Android and iOS clients have no Bot Host of
+their own, and these options are not passed to their builds: their lobby
+always draws the server's Bot Hosts list.
+
+| Option | Default | What it does |
+|---|---|---|
+| `WINBOLO_BOTHOST_OFFICIAL_ONLY` | `ON` | `ON`: the Bot Host inside a client never takes brain code from a server. It runs only the brains installed with the game (the rule for a brain that differs from the server's is in [BOT_HOSTS.md](BOT_HOSTS.md#official-brains-only)), and only with the init values on the allowed list. `OFF`: a server may send its own brain code, and the player is asked on each join before any of it runs. The `WinBoloBotHost` program is not changed by this option. |
+| `WINBOLO_BOTHOST_ALLOW_FULL_MAP` | `ON` | `ON`: a Bot Host tells the server that it takes bots that see the whole map, and a player's built-in host runs them. The player's computer then receives the whole map for those bots. `OFF`: a bot that sees the whole map never runs on a player's computer. |
+| `WINBOLO_HIDE_CLIENT_BOT_HOST_MSG` | `OFF` | `ON` hides the newswire message that says how many of the server's bots this computer runs. The Bot Host itself still runs. |
+| `WINBOLO_HIDE_LOBBY_BOT_HOSTS` | `OFF` | `ON` hides the Bot Hosts list in the lobby. The Bot Host max bots setting in Settings stays, and System Info still shows each bot's host. |
+
+```bash
+cmake -B build -S . -DWINBOLO_BOTHOST_OFFICIAL_ONLY=OFF
+```
+
 ## Release builds and debug symbols
 
 Release builds should include debug information so that Sentry crash reports contain symbolicated stack traces. The key is to build with optimizations **and** debug symbols, then upload those symbols to Sentry.
+
+A `RelWithDebInfo` build also reads the debug switches by default (see [Debug switches](#debug-switches)): the environment variables that script the game, the Log Viewer and the Map Editor for testing. A build for players must not read them, so the desktop commands below configure with `-DWINBOLO_DEBUG_SWITCHES=OFF`. The configure step prints `Debug switches: OFF` to confirm it.
 
 ### Windows (MSVC)
 
 Use the `RelWithDebInfo` configuration to get optimized binaries with `.pdb` files:
 
 ```bash
-cmake -B build -S . -DSENTRY_DSN="https://..."
+cmake -B build -S . -DWINBOLO_DEBUG_SWITCHES=OFF -DSENTRY_DSN="https://..."
 cmake --build build --config RelWithDebInfo
 ```
 
@@ -596,7 +661,8 @@ This produces `.exe` files alongside `.pdb` debug symbol files in `build/RelWith
 Build with `RelWithDebInfo` to embed DWARF debug info in the ELF binaries:
 
 ```bash
-cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSENTRY_DSN="https://..."
+cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DWINBOLO_DEBUG_SWITCHES=OFF -DSENTRY_DSN="https://..."
 cmake --build build -j$(nproc)
 ```
 
@@ -607,7 +673,8 @@ The resulting binaries in `build/` contain embedded DWARF sections that `sentry-
 Build with `RelWithDebInfo` to generate `.dSYM` bundles:
 
 ```bash
-cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSENTRY_DSN="https://..."
+cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DWINBOLO_DEBUG_SWITCHES=OFF -DSENTRY_DSN="https://..."
 cmake --build build -j$(sysctl -n hw.ncpu)
 ```
 
@@ -625,6 +692,8 @@ cmake -B build-ios -S . -G Xcode \
 
 Build in Xcode with the Archive action or a Release configuration. The `.dSYM` files will be in the Xcode derived-data `Build/Products/` directory.
 
+The iOS app never reads the debug switches, whatever the configuration, so it needs no `-DWINBOLO_DEBUG_SWITCHES=OFF`.
+
 ### Android
 
 No special build type configuration is needed. The Sentry Gradle plugin (`io.sentry.android.gradle`) automatically uploads native debug symbols (`.so` files for each ABI) during `assembleRelease`:
@@ -635,6 +704,8 @@ cd android
 ```
 
 Ensure `SENTRY_AUTH_TOKEN` is set in the environment or in `~/.sentryclirc` so the plugin can authenticate.
+
+The Android build (`android/app/CMakeLists.txt`) never reads the debug switches, in a debug or a release build.
 
 The runtime crash-reporting DSN is not committed. Supply it via the `SENTRY_DSN`
 environment variable or a `sentry.dsn=` line in `android/local.properties` (both

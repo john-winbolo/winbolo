@@ -38,7 +38,7 @@
 #include "server_sim_join.h"        /* serverSimAssignLobbyStartOnJoin — start reconcile after a map change */
 #include "server_sim_scenario.h"    /* serverSimScenarioListDir — what the public scenario enumeration copies from */
 #include "bolo_rand.h"              /* bolo_rand_below — the rotation's random pick */
-#include "bolo_map_validate.h"      /* boloMapBodyLength — where the preview's read stops */
+#include "bolo_map_validate.h"      /* boloMapIdentityBytes — the part of a map file a client is sent */
 #include "client_sim.h"             /* clientSimGetGameSim — the in-process client map reload */
 #include "client_sim_internal.h"    /* LOBBY_SCENARIO_LIST_MAX — the listing a -mod name is found in */
 #include "../../common/md5.h"       /* the compressed-map hash the preview paths compare */
@@ -95,6 +95,8 @@ bool serverSimRandomMapRegenerate(ServerSim *sim) {
     sim->sim.pb->numPills = 0;
     sim->sim.bs->numBases = 0;
     sim->sim.ss->numStarts = 0;
+    /* The map before this one may have had hills; a flat config raises none. */
+    mapClearHeights(&sim->sim.mp);
     mapGenRun(sim->sim.mp, sim->sim.bs, sim->sim.pb, sim->sim.ss, &cfg);
 
     /* Run generated objects through the same init path as file-loaded maps */
@@ -217,7 +219,8 @@ bool serverSimScanMapDir(const char *dirPath,
     /* Use SDL3's cross-platform directory globbing */
     char **files = SDL_GlobDirectory(dirPath, "*.map", 0, &globCount);
     if (files == NULL || globCount == 0) {
-        fprintf(stderr, "Error: no .map files found in '%s'\n", dirPath);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                         "Error: no .map files found in '%s'", dirPath);
         if (files) SDL_free(files);
         return FALSE;
     }
@@ -235,7 +238,8 @@ bool serverSimScanMapDir(const char *dirPath,
             pillsDestroy(&pb);
             basesDestroy(&bs);
             startsDestroy(&ss);
-            fprintf(stderr, "Warning: skipping invalid map '%s'\n", fullPath);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "Warning: skipping invalid map '%s'", fullPath);
             continue;
         }
         mapDestroy(&mp);
@@ -248,7 +252,8 @@ bool serverSimScanMapDir(const char *dirPath,
             int newCap = tempCapacity == 0 ? 16 : tempCapacity * 2;
             char **newList = realloc(tempList, newCap * sizeof(char *));
             if (newList == NULL) {
-                fprintf(stderr, "Error: out of memory building map list\n");
+                WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                                 "Error: out of memory building map list");
                 break;
             }
             tempList = newList;
@@ -257,17 +262,20 @@ bool serverSimScanMapDir(const char *dirPath,
 
         tempList[tempCount] = SDL_strdup(fullPath);
         if (tempList[tempCount] == NULL) {
-            fprintf(stderr, "Error: out of memory duplicating path\n");
+            WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                             "Error: out of memory duplicating path");
             break;
         }
         tempCount++;
-        fprintf(stderr, "Map directory: validated '%s'\n", files[i]);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Map directory: validated '%s'", files[i]);
     }
 
     SDL_free(files);
 
     if (tempCount == 0) {
-        fprintf(stderr, "Error: no valid .map files found in '%s'\n", dirPath);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                         "Error: no valid .map files found in '%s'", dirPath);
         free(tempList);
         return FALSE;
     }
@@ -304,8 +312,9 @@ bool serverSimMapDirBuild(ServerSim *sim, const char *dirPath) {
         }
     }
 
-    fprintf(stderr, "Map directory: %d valid map(s) loaded from '%s'\n",
-            count, dirPath);
+    WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                    "Map directory: %d valid map(s) loaded from '%s'",
+                    count, dirPath);
     return TRUE;
 }
 
@@ -1150,7 +1159,8 @@ bool serverSimMapDirPickRandom(ServerSim *sim) {
             }
         }
         if (tries >= sim->mapDirCount) {
-            fprintf(stderr, "Error: all maps in directory failed to load\n");
+            WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                             "Error: all maps in directory failed to load");
             return FALSE;
         }
     }
@@ -1203,6 +1213,8 @@ static bool serverSimApplyRandomMapConfig(ServerSim *sim,
     sim->sim.pb->numPills  = 0;
     sim->sim.bs->numBases  = 0;
     sim->sim.ss->numStarts = 0;
+    /* The map before this one may have had hills; a flat config raises none. */
+    mapClearHeights(&sim->sim.mp);
     mapGenRun(sim->sim.mp, sim->sim.bs, sim->sim.pb, sim->sim.ss, cfg);
 
     {
@@ -2444,6 +2456,13 @@ static void serverSimApplyMapChange(ServerSim *sim, bool mapIsNewer) {
        commit to reach it through. */
     serverSimScenarioApplyLobbyRules(sim);
 
+    /* Pillboxes start heated is a choice about one map's pillboxes, so it
+       does not carry over to the next map: back to what the operator
+       started the server with, which is off unless -mappillheat was given. */
+    if (sim->originalLobbySettings.valid) {
+        sim->pillsStartHeated = sim->originalLobbySettings.pillsStartHeated;
+    }
+
     transportUdpServerOnLobbyMapChange(sim);
     {
         ControlEvent evt;
@@ -2501,13 +2520,17 @@ bool serverSimReadMapFile(ServerSim *sim, const char *relPath,
        the over-cap file, which only ever got this far because its front
        might have been a map: with no map in it there is nothing to trim it
        to, so it is refused, as an over-cap file always has been. */
-    size_t bodyLen = 0;
-    if (boloMapBodyLength(buf, got, &bodyLen)) {
-        if (bodyLen < got) {
-            uint8_t *trimmed = (uint8_t *)realloc(buf, bodyLen);
-            if (trimmed != NULL) buf = trimmed;
-        }
-        got = bodyLen;
+    /* The map's ground heights are part of the map, not a chunk beside it:
+       they are kept, straight after the body, so a preview shows the hills
+       and the "server already has this map" check tells a hilly map from its
+       flat copy. boloMapIdentityBytes is the one place that says what those
+       bytes are, and the client hashes the same ones. */
+    unsigned char *identity = NULL;
+    size_t identityLen = 0;
+    if (boloMapIdentityBytes(buf, got, &identity, &identityLen)) {
+        free(buf);
+        buf = identity;
+        got = identityLen;
     } else if (overCap) {
         free(buf);
         return false;

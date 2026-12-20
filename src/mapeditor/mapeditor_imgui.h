@@ -49,6 +49,14 @@ bool mapEditorImguiProcessEvent(const SDL_Event *event);
 /* Returns true if ImGui wants to capture keyboard input this frame. */
 bool mapEditorImguiWantKeyboard(void);
 
+/* Whether a text field has the keyboard. */
+bool mapEditorImguiWantTextInput(void);
+
+/* True while a text box has the caret or a popup (a modal, a menu) is open:
+ * the times the Settings key does nothing. Unlike WantKeyboard it is not
+ * left on by a panel that keyboard navigation has focused. */
+bool mapEditorImguiTypingOrPopup(void);
+
 /* Returns true if ImGui wants to capture mouse input this frame. */
 bool mapEditorImguiWantMouse(void);
 
@@ -72,6 +80,8 @@ typedef struct {
     bool toggleGrid;
     bool toggleMines;
     bool togglePillRanges;
+    bool toggleView3d;  /* Options > 3D Preview */
+    bool toggleHeightsOnly; /* Options > Show Heights Only */
     bool wantCut;
     bool wantCopy;
     bool wantPaste;
@@ -112,6 +122,18 @@ typedef struct {
  * recentFiles/numRecent: array of recent file paths for the submenu.
  * showGrid/showMines: current toggle state for checkmarks.
  * dirty: true if map has unsaved changes (affects exit/new/open prompts). */
+/* The ground height the status bar shows beside the square under the
+ * pointer, or -1 for none. */
+void mapEditorImguiSetHoverHeight(int height);
+
+/* Whether the Options menu's Show Heights Only item is ticked. */
+void mapEditorImguiSetHeightsOnly(bool shown);
+
+/* What the Options menu's 3D Preview item shows: whether the preview is on,
+ * and why it cannot be when it cannot (NULL when it can). The item is left
+ * out of the menu until this has been called. */
+void mapEditorImguiSetView3d(bool shown, const char *unavailableReason);
+
 void mapEditorImguiMenuBar(MapEditorMenuAction *action,
                            const char recentFiles[][ME_PATH_MAX],
                            int numRecent,
@@ -129,11 +151,13 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
 
 /* Render the unsaved changes modal dialog.
  * Must be called every frame after OpenPopup("Unsaved Changes").
- * Returns: 0 = still open, 1 = Yes (save), 2 = No (discard), 3 = Cancel */
+ * Returns: 0 = still open, 1 = Yes (save), 2 = No (discard), 3 = Cancel.
+ * The title-bar X, and the error box opening over this one, return 3. */
 int mapEditorImguiUnsavedModal(void);
 
 /* Render an error modal dialog (e.g. validation errors).
- * Returns true when the user dismisses it. */
+ * Returns true when the user dismisses it with OK or the title-bar X, or
+ * when the unsaved-changes box opens over it. */
 bool mapEditorImguiErrorModal(const char *message);
 
 /* Render the status bar at the bottom of the window.
@@ -143,6 +167,10 @@ bool mapEditorImguiErrorModal(const char *message);
  * startInfo:   optional string like "Start 3/8" (NULL for none) */
 void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
                              bool dirty, const char *startInfo);
+
+/* A line of text on a dark band at the top middle of the map, over the
+ * map and under the panels, for this frame. NULL or "" draws nothing. */
+void mapEditorImguiCanvasNote(const char *text);
 
 /* Tool types */
 #define ME_TOOL_PENCIL      0
@@ -159,7 +187,11 @@ void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
 #define ME_TOOL_MAZE        11
 #define ME_TOOL_GENERATE    12
 #define ME_TOOL_WAND        13
-#define ME_TOOL_COUNT       14
+#define ME_TOOL_RAISE       14  /* brush that raises the ground a unit */
+#define ME_TOOL_LOWER       15  /* brush that lowers the ground a unit */
+#define ME_TOOL_SMOOTH      16  /* brush that evens the ground out with what is around it */
+#define ME_TOOL_FLATTEN     17  /* brush that sets the ground to the height first clicked */
+#define ME_TOOL_COUNT       18
 
 /* Mine pattern modes for the mine tool */
 #define ME_MINE_CHECKER     0   /* Checkerboard pattern */
@@ -168,7 +200,7 @@ void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
 #define ME_MINE_CLEAR       3   /* Remove mines */
 #define ME_MINE_PATTERN_COUNT 4
 
-/* Brush shape modes for pencil/line tools */
+/* Brush shape modes for the pencil, line and height tools */
 #define ME_BRUSH_SQUARE     0
 #define ME_BRUSH_CIRCLE     1
 #define ME_BRUSH_SIZE_COUNT 5
@@ -242,10 +274,14 @@ void mapEditorImguiObjectList(void *bases, void *pills,
  * viewCenterX/Y: camera center in world coords (tile << 8)
  * tilePixels: on-screen size of one map tile, in the same units as screenW/H
  * screenW/H: canvas dimensions in renderer pixels
+ * seen: NULL for the canvas's rectangle, or the ground the 3D preview shows,
+ *   its picture's four corners as map x, y pairs in squares (8 floats),
+ *   outlined in place of the rectangle
  * navX/navY: output tile coords if the user clicked to navigate (-1 if none) */
 void mapEditorImguiOverview(void *minimapTex,
                              int viewCenterX, int viewCenterY,
                              float tilePixels, int screenW, int screenH,
+                             const float *seen,
                              int *navX, int *navY,
                              bool *p_open);
 

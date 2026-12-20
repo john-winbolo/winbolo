@@ -46,6 +46,7 @@ extern "C" {
 #include "../blocks.h"
 #include "../clientmutex.h"
 #include "../tiles.h"
+#include "../game_view3d.h"
 }
 
 /* The size the GIF button's picture is made at. */
@@ -69,6 +70,9 @@ typedef struct LvGifState {
      * nothing, so the capture stops. */
     int         targetW        = 0;
     int         targetH        = 0;
+    /* The capture is of the 3D scene, which was on when it started: its
+     * frames are the scene drawn again for each (lv_view3dCaptureFrame). */
+    bool        scene3d        = false;
     /* Whether the sounds played before the capture, to put back after it. */
     bool        restoreSound   = false;
 
@@ -194,9 +198,7 @@ static void lvGifPause(void *user) {
 static void lvGifSeek(void *user, uint32_t ms) {
     (void)user;
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenSeekToTimeMs(lv_screenWindowStartMs() + ms);
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     if (g_lv != NULL) {
         g_lv->wantScreenUpdate = TRUE;
@@ -208,8 +210,6 @@ static void lvGifSeek(void *user, uint32_t ms) {
  * real time, and their sounds would all play at once). Off: they go back. */
 static void lvGifCaptureMode(void *user, bool on) {
     (void)user;
-    /* The GIF reads the render target, so the shells must be in it. */
-    lv_drawSetShellsInTarget(on);
     if (on) {
         s_gif.restoreSound = (g_lv != NULL && g_lv->isSoundsPlaying);
         if (g_lv != NULL) {
@@ -224,16 +224,29 @@ static void lvGifCaptureMode(void *user, bool on) {
     lv_windowNeedRedraw();
 }
 
-/* The scale the map is drawn at: frame buffer pixels per render-target pixel
- * at the last blit (the zoom times the display's pixel density). 1 before
- * the map has been drawn. */
-static float lvGifScale(void *user) {
+/* Render-target pixels to each pixel of the map at 1x (16 a square): the
+ * map is drawn into the target at more than one when it is zoomed in. The
+ * crop and the view below are in pixels of the map at 1x, so a GIF shows
+ * the same part of the map, at the same size, at every scale. */
+static int lvGifTexelScale(void *user) {
     (void)user;
+    int k = (int)lv_windowGetZoomFactor();
+    return (k > 0) ? k : 1;
+}
+
+/* The scale the map is drawn at: frame buffer pixels per pixel of the map
+ * at 1x at the last blit (the zoom times the display's pixel density). 1
+ * before the map has been drawn. */
+static float lvGifScale(void *user) {
     float src[4], dst[4], pxScale = 1.0f;
+    /* The 3D scene is drawn at the window's own pixels. */
+    if (lv_view3dHasInput()) {
+        return 1.0f;
+    }
     if (!lv_drawGetMapBlit(src, dst, &pxScale) || src[2] <= 0.0f) {
         return 1.0f;
     }
-    return dst[2] / src[2];
+    return dst[2] / (src[2] / (float)lvGifTexelScale(user));
 }
 
 /* The names over a GIF frame, as the blit draws them over the map. */
@@ -241,6 +254,10 @@ static void lvGifDrawNames(void *user, SDL_Renderer *renderer,
                            const SDL_FRect *src, const SDL_FRect *dst) {
     (void)user;
     (void)renderer;
+    /* The 3D scene's names are drawn with the panels, not into the scene. */
+    if (s_gif.scene3d) {
+        return;
+    }
     lv_drawTankLabelsOver(LV_TANK_LABELS_EXPORT, src, dst);
 }
 
@@ -255,6 +272,22 @@ static bool lvGifAdvance(void *user, bool *ended) {
         return false;
     }
     int texW = 0, texH = 0;
+    if (s_gif.scene3d) {
+        /* The log moves on and the scene is drawn again into its copy. */
+        lv_clientMutexWaitFor();
+        for (int i = 0; i < CLIP_GIF_TICKS_PER_FRAME; i++) {
+            lv_screenLogTick();
+        }
+        bool playing3d = g_lv->isPlaying ? true : false;
+        lv_clientMutexRelease();
+        if (!lv_view3dCaptureSize(&texW, &texH) || texW != s_gif.targetW ||
+            texH != s_gif.targetH ||
+            lv_view3dCaptureFrame((float)CLIP_GIF_TICKS_PER_FRAME * 0.02f) == NULL) {
+            return false;
+        }
+        *ended = !playing3d;
+        return true;
+    }
     lv_clientMutexWaitFor();
     for (int i = 0; i < CLIP_GIF_TICKS_PER_FRAME; i++) {
         lv_screenLogTick();
@@ -278,31 +311,65 @@ static bool lvGifTarget(void *user, SDL_Renderer **renderer,
         return false;
     }
     *renderer = g_lv->renderer;
-    *texture  = lv_drawGetGameTexture();
+    /* The copy the last advance drew; a frame of it now when there has been
+     * none yet. */
+    *texture  = s_gif.scene3d ? lv_view3dCaptureFrame(0.0f)
+                              : lv_drawGetGameTexture();
     return *texture != NULL;
 }
 
 static const ClipGifReplay s_lvReplay = {
     NULL, lvGifProgress, lvGifIsPlaying, lvGifPlay, lvGifPause, lvGifSeek,
-    lvGifCaptureMode, lvGifAdvance, lvGifTarget, lvGifScale, lvGifDrawNames
+    lvGifCaptureMode, lvGifAdvance, lvGifTarget, lvGifScale, lvGifDrawNames,
+    lvGifTexelScale
 };
 
 /* ── Save clip ────────────────────────────────────────────────────── */
 
-/* The map as the last blit drew it into the window: the render-target pixels
- * that show in the map area (*slice, see clipGifBlitView), and the box in
+/* The map as the last blit drew it into the window: the pixels of the map at
+ * 1x that show in the map area (*slice, see clipGifBlitView), and the box in
  * window points they are drawn in (*view), which the crop frame is drawn on
  * and is a fraction of. *blitX, *blitY are where the blit's own slice of the
- * render target started. False in the game view, and when no map shows. */
+ * map started. False in the game view, and when no map shows. */
 static bool lvGifMapView(ClipGifRect *slice, ClipGifBox *view, int *blitX,
                          int *blitY) {
     float src[4], dst[4], pxScale = 1.0f;
-    if (g_lv == NULL || !g_lv->isLoaded || g_lv->gameView ||
-        !lv_drawGetMapBlit(src, dst, &pxScale)) {
+    if (g_lv == NULL || !g_lv->isLoaded || g_lv->gameView) {
         return false;
+    }
+    /* lv_drawGetMapBlit gives the slice in render-target pixels. */
+    {
+        const float k = (float)lvGifTexelScale(nullptr);
+        src[0] /= k;
+        src[1] /= k;
+        src[2] /= k;
+        src[3] /= k;
     }
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
     lvHostMapArea(&ax, &ay, &aw, &ah);
+    {
+        /* The 3D scene: all of it shows, over the map's part of the window. */
+        int sceneW = 0, sceneH = 0;
+        if (lv_view3dHasInput()) {
+            if (!lv_view3dCaptureSize(&sceneW, &sceneH)) {
+                return false;
+            }
+            slice->x = 0;
+            slice->y = 0;
+            slice->w = sceneW;
+            slice->h = sceneH;
+            view->x0 = ax;
+            view->y0 = ay;
+            view->x1 = ax + aw;
+            view->y1 = ay + ah;
+            if (blitX != NULL) *blitX = 0;
+            if (blitY != NULL) *blitY = 0;
+            return true;
+        }
+    }
+    if (!lv_drawGetMapBlit(src, dst, &pxScale)) {
+        return false;
+    }
     const ClipGifBox s = { src[0], src[1], src[0] + src[2], src[1] + src[3] };
     const ClipGifBox d = { dst[0], dst[1], dst[0] + dst[2], dst[1] + dst[3] };
     const ClipGifBox a = { ax, ay, ax + aw, ay + ah };
@@ -337,12 +404,24 @@ typedef struct LvGifShown {
     int         blitY;
 } LvGifShown;
 
-/* After the seek: the map drawn again, and the part of the render target
- * that shows, from where the camera is now. */
+/* After the seek: the map drawn again, and the part of the map that shows,
+ * in pixels of the map at 1x, from where the camera is now. */
 static bool lvGifStartView(void *user, ClipGifRect *out, int *texW,
                            int *texH) {
     const LvGifShown *was = (const LvGifShown *)user;
     int srcX = 0, srcY = 0;
+    if (s_gif.scene3d) {
+        if (!lv_view3dCaptureSize(texW, texH)) {
+            return false;
+        }
+        s_gif.targetW = *texW;
+        s_gif.targetH = *texH;
+        out->x = 0;
+        out->y = 0;
+        out->w = *texW;
+        out->h = *texH;
+        return lv_view3dCaptureFrame(0.0f) != NULL;
+    }
     lv_clientMutexWaitFor();
     lv_screenUpdate(redraw);
     lv_screenGetSubOffset(&srcX, &srcY);
@@ -359,8 +438,13 @@ static bool lvGifStartView(void *user, ClipGifRect *out, int *texW,
         srcW = was->shown.w;
         srcH = was->shown.h;
     }
+    /* The target's size in its own pixels, for lvGifAdvance to see a new
+     * target by; the capture is given it in pixels of the map at 1x, the
+     * units of the crop. */
     s_gif.targetW = *texW;
     s_gif.targetH = *texH;
+    *texW /= lvGifTexelScale(nullptr);
+    *texH /= lvGifTexelScale(nullptr);
     out->x = srcX;
     out->y = srcY;
     out->w = srcW;
@@ -379,6 +463,7 @@ static void lvGifStart(void) {
     }
     LvGifShown was = { false, { 0, 0, 0, 0 }, 0, 0 };
     ClipGifBox view = { 0.0f, 0.0f, 0.0f, 0.0f };
+    s_gif.scene3d = lv_view3dHasInput();
     was.have = lvGifMapView(&was.shown, &view, &was.blitX, &was.blitY);
 
     ClipGifStartFrom from = {};
@@ -429,6 +514,16 @@ bool lv_clip_gif_can_make(void) {
     return lv_clip_gif_can_toggle_mode() && !g_lv->gameView;
 }
 
+void lv_clip_gif_debug_make(void) {
+    if (!lv_clip_gif_can_toggle_mode()) {
+        return;
+    }
+    if (!s_gif.mode.on) {
+        lv_clip_gif_toggle_mode();
+    }
+    lvGifStart();
+}
+
 bool lv_clip_gif_active(void) {
     return clipGifCaptureActive(&s_gif.session);
 }
@@ -441,7 +536,7 @@ void lv_clip_gif_capture_step(void) {
 
 /* True when the crop frame shows on the map now (whenever the GIF controls
  * show), with *view the box of the map it is drawn on and *slice the
- * render-target pixels that show in it. */
+ * pixels of the map at 1x that show in it. */
 static bool lvGifFrameView(ClipGifBox *view, ClipGifRect *slice) {
     if (!lv_clip_gif_tools_shown()) {
         return false;

@@ -109,6 +109,12 @@ static int turn_gap_case(uint8_t held, int hold_ticks, int gap_frames,
 	              (long_gap ? gap_frames * 2 - STALL_ADVANCE_DRY_TICKS : 0),
 	              "unexpected ACK during %d-frame gap: %u -> %u", gap_frames,
 	              ack_before_gap, sim->lastProcessedInput[slot]);
+	/* A long gap is only long if the server substituted during it. One that
+	 * ends inside the wait leaves nothing for the late inputs to repeat, and
+	 * the checks below would pass without testing anything. */
+	UT_ASSERT_MSG(!long_gap || sim->lastProcessedInput[slot] > ack_before_gap,
+	              "the %d-frame gap ended before the server substituted, so "
+	              "no turn was there to be run twice", gap_frames);
 
 	for (i = 0; i < pending_count; i++) serverSimApplyInput(sim, &pending[i]);
 	for (frame = 0; frame < 6 && sim->lastProcessedInput[slot] < release_tick; frame++) {
@@ -158,7 +164,11 @@ int run_turn_gap_preserves_ramp(void) {
 }
 
 int run_turn_long_gap_no_duplicate(void) {
-	UT_ASSERT(turn_gap_case(INPUT_BTN_LEFT, 12, 3, 0, TRUE) == 0);
-	UT_ASSERT(turn_gap_case(INPUT_BTN_RIGHT, 12, 3, 0, TRUE) == 0);
+	/* One frame past the wait, so the server substitutes for a frame's worth
+	 * of ticks before the late inputs arrive. The threshold is even, so the
+	 * wait ends on a frame boundary. */
+	int long_gap_frames = STALL_ADVANCE_DRY_TICKS / 2 + 1;
+	UT_ASSERT(turn_gap_case(INPUT_BTN_LEFT, 12, long_gap_frames, 0, TRUE) == 0);
+	UT_ASSERT(turn_gap_case(INPUT_BTN_RIGHT, 12, long_gap_frames, 0, TRUE) == 0);
 	return 0;
 }

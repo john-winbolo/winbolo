@@ -10,10 +10,10 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 ## Bolo graphics and sounds
 
 - Designs copyright 1987-1995 Stuart Cheshire. **Not licensed under the GPL.**
-- WinBolo's versions of them, including the high-resolution redraws, were made
-  by John Morrison from the original Bolo graphics and sounds. Because they
-  reproduce Stuart Cheshire's designs, they cannot be licensed without him,
-  and the GPL does not apply to them.
+- WinBolo's versions of them, including the high-resolution redraws and
+  greyscale versions, were made by John Morrison from the original Bolo
+  graphics and sounds. Because they reproduce Stuart Cheshire's designs, they
+  cannot be licensed without him, and the GPL does not apply to them.
 - Used with the permission of Stuart Cheshire, for distribution as part of
   WinBolo. This permission does not extend to any other use. If you
   distribute WinBolo or a modified version, these files remain Stuart
@@ -24,6 +24,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
   - `data/tile.bmp`, `data/tanks.bmp`, `data/pillbox.bmp`, `data/base.bmp`,
     `data/boats.bmp`, `data/items.bmp` and `data/skin.bmp`
   - every file in `data/svg/` (the high-resolution tiles and sprites)
+  - every image in `data/skins/classic-greyscale/` (the Classic Greyscale skin)
   - the game sounds in `data/sounds/`: `big_explosion_*`, `bubbles`,
     `farming_tree_*`, `hit_tank_*`, `man_building_*`, `man_dying_*`,
     `man_lay_mine_near`, `mine_explosion_*`, `shooting_*`, `shot_building_*`,
@@ -40,7 +41,8 @@ that can be combined with it, except the Steamworks SDK, which is covered by
   that WinBolo loads at run time, not part of the program's code, so they can
   be distributed alongside the GPL program under their own terms.
 - A skin can replace any of the graphics and sounds; see
-  [docs/SKINS.md](docs/SKINS.md).
+  [docs/SKINS.md](docs/SKINS.md). A skin can also replace the 3D view's models; see
+  [docs/SKINS_3D.md](docs/SKINS_3D.md).
 
 ## Bolo community maps
 
@@ -62,18 +64,18 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 ## FetchContent Dependencies (downloaded at build time)
 
 ### SDL3 (Simple DirectMedia Layer)
-- Version: 3.4.14
+- Version: 3.4.22
 - License: Zlib
 - https://github.com/libsdl-org/SDL
 
 ### SDL3_ttf
-- Version: 3.2.0
+- Version: 3.2.2
 - License: Zlib
 - https://github.com/libsdl-org/SDL_ttf
 - Pulls in FreeType (FreeType License) and HarfBuzz (MIT)
 
 ### Dear ImGui
-- Version: v1.92.9b-docking (the wasm client and log viewer track the docking branch)
+- Version: v1.93.1-docking (the wasm client and log viewer track the docking branch)
 - License: MIT
 - https://github.com/ocornut/imgui
 
@@ -90,17 +92,23 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - Runs the bot brains. Not available on wasm or iOS.
 
 ### zlib (includes minizip)
-- Version: 1.3.1
+- Version: 1.4
 - License: Zlib
 - https://github.com/madler/zlib
 
+### Zstandard (zstd)
+- Version: 1.5.7
+- License: BSD 3-Clause (zstd is dual-licensed BSD 3-Clause or GPLv2; WinBolo uses it under BSD 3-Clause)
+- https://github.com/facebook/zstd
+- Compresses the brain recordings and the Bot Host brain packs. Built as a static library from its build/cmake folder.
+
 ### cJSON
-- Version: 1.7.18
+- Version: 1.7.19
 - License: MIT
 - https://github.com/DaveGamble/cJSON
 
 ### libopus
-- Version: 1.5.2
+- Version: 1.6.1
 - License: BSD 3-Clause, with the royalty-free patent licenses listed in its COPYING
 - https://github.com/xiph/opus
 - The voice chat codec, in the desktop and wasm clients. The dedicated server forwards encoded frames without decoding them and does not link it.
@@ -112,12 +120,12 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - Echo cancellation, noise suppression and automatic gain control on captured voice. Desktop client only — the browser gets these from getUserMedia.
 
 ### curl (Windows only; Linux/macOS use system libcurl)
-- Version: 8.12.1
+- Version: 8.23.0
 - License: MIT
 - https://github.com/curl/curl
 
 ### libmaxminddb (optional, for GeoIP)
-- Version: 1.12.2
+- Version: 1.14.1
 - License: Apache 2.0
 - https://github.com/maxmind/libmaxminddb
 
@@ -133,13 +141,13 @@ that can be combined with it, except the Steamworks SDK, which is covered by
   `THIRD_PARTY_NOTICES-onnxruntime.txt`, beside this file.
 
 ### libplum (optional, BOLO_PORTMAP; not built on iOS or wasm)
-- Version: 0.5.3
+- Version: 0.6.0
 - License: Mozilla Public License 2.0
 - https://github.com/paullouisageneau/libplum
 - UPnP / NAT-PMP / PCP port mapping for hosted servers
 
 ### sentry-native (optional, ENABLE_SENTRY; desktop)
-- Version: 0.14.2
+- Version: 0.17.7
 - License: MIT
 - https://github.com/getsentry/sentry-native
 - On Windows (MSVC) and Linux, sentry-native is built with its crashpad
@@ -155,7 +163,7 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - https://github.com/getsentry/mini_chromium
 
 ### sentry-cocoa (optional, ENABLE_SENTRY; iOS)
-- Version: 9.8.0
+- Version: 9.36.1
 - License: MIT
 - https://github.com/getsentry/sentry-cocoa
 
@@ -277,6 +285,20 @@ that can be combined with it, except the Steamworks SDK, which is covered by
   asks for no credit; the entry is here so the file is not taken for WinBolo's
   own code.
 
+### CoreMark
+- Location: src/third_party/coremark/
+- Commit: 1f483d5b8316753a742cbf5590caf5bd0a4e4777 (eembc/coremark)
+- License: Apache 2.0, with the EEMBC Acceptable Use Agreement for the
+  CoreMark name (src/third_party/coremark/LICENSE.md)
+- https://github.com/eembc/coremark
+- Author: EEMBC (Shay Gal-On)
+- The 2 s CPU speed test (-cputest, src/cpu_speed/). Its numbers are for
+  comparing machines. WinBolo calls them the CPU speed score (speed_1t,
+  speed_all); they are not CoreMark scores and do not carry that name.
+- The upstream files are unmodified. WinBolo's own port files are in
+  src/third_party/coremark/winbolo/ in place of CoreMark's port directories;
+  see src/third_party/coremark/WINBOLO_CHANGES.txt.
+
 ## Controller Glyphs
 
 ### Xelu's Free Controller & Key Prompts
@@ -338,6 +360,14 @@ that can be combined with it, except the Steamworks SDK, which is covered by
 - https://github.com/microsoft/vscode-codicons
 - Author: Microsoft Corporation
 - github.svg is the icon as published (src/icons/github.svg), used for the repository link in the About box. github-outline.svg is a modified copy for the main menu: coordinates rounded and shifted on to a 24-unit grid, the cat stroked rather than filled, and the viewBox padded so the mark draws smaller.
+
+### List of Dirty, Naughty, Obscene, and Otherwise Bad Words
+- Location: src/third_party/ldnoobw/ (the lists as published), src/bolo/word_filter_data.inc (the table built from them, compiled into the game and the Log Viewer)
+- License: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+- https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words
+- Author: Shutterstock, Inc. and contributors
+- Version: commit 5faf2ba42d7b1c0977169ec3611df25a3c08eb13
+- The words the Hide Offensive Words setting hides in chat and player names. The files in src/third_party/ldnoobw/ are unmodified. The table is a modified copy, built by tools/gen_word_filter.py: it holds the English list, the lists of the languages the game is translated into, and the Arabic, Persian, Hindi and Thai lists; terms are lower-cased and merged, single Chinese, Japanese and Korean characters are dropped, and the terms in tools/word_filter_remove.txt are taken out.
 
 ### flag-icons
 - Location: data/flags/

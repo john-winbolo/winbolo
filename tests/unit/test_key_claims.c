@@ -4,6 +4,8 @@
  * pop-out — must leave alone, so the player's binding always wins over the
  * window's own shortcut.
  */
+#include <string.h>
+
 #include "key_claims.h"
 #include "test_harness.h"
 
@@ -14,7 +16,7 @@
  * new field takes the next sentinel, so the two orders drift apart as fields
  * are added — only distinctness matters. */
 #define KC_FIRST_SENTINEL 101
-#define KC_FIELD_COUNT    25
+#define KC_FIELD_COUNT    26   /* claimed in every build */
 
 /* An unbound scancode — outside the sentinel block above. */
 #define KC_UNBOUND_SCANCODE 200
@@ -50,12 +52,42 @@ int run_key_claims(void) {
         k.kiQuickWall    = KC_FIRST_SENTINEL + 19;
         k.kiQuickPillbox = KC_FIRST_SENTINEL + 20;
         k.kiQuickMine    = KC_FIRST_SENTINEL + 21;
+        k.kiPause        = KC_FIRST_SENTINEL + 25;
+        k.kiFrameGraph   = KC_FIRST_SENTINEL + 26;
+        k.kiPhotoMode    = KC_FIRST_SENTINEL + 27;
+        k.kiView3d          = KC_FIRST_SENTINEL + 28;
+        k.kiView3dSlideUp   = KC_FIRST_SENTINEL + 29;
+        k.kiView3dSlideDown = KC_FIRST_SENTINEL + 30;
+        k.kiView3dStraightDown = KC_FIRST_SENTINEL + 31;
+        for (i = 0; i < PING_BIND_SLOTS; i++) k.kiPing[i] = 0;
+        for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) k.kiPingDirect[i] = 0;
 
         for (i = 0; i < KC_FIELD_COUNT; i++) {
             UT_ASSERT_MSG(keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + i),
                           "scancode %d is bound to an action and must be "
                           "claimed — a keyItems field is missing from the "
                           "predicate", KC_FIRST_SENTINEL + i);
+        }
+
+        /* The frame graph's key and the 3D view's are claimed only in the
+         * builds that have them: elsewhere nothing acts on those keys. */
+#if defined(WINBOLO_FRAME_GRAPH)
+        UT_ASSERT_MSG(keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + 26),
+                      "the frame graph's key must be claimed");
+#else
+        UT_ASSERT_MSG(!keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + 26),
+                      "no frame graph in this build, so its key is free");
+#endif
+        for (i = 27; i <= 31; i++) {
+#if defined(WINBOLO_SCENE3D)
+            UT_ASSERT_MSG(keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + i),
+                          "the 3D view's key %d must be claimed",
+                          KC_FIRST_SENTINEL + i);
+#else
+            UT_ASSERT_MSG(!keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + i),
+                          "no 3D view in this build, so its key %d is free",
+                          KC_FIRST_SENTINEL + i);
+#endif
         }
 
         /* A scancode bound to nothing is free. */
@@ -104,6 +136,42 @@ int run_key_claims(void) {
         k.kiQuickWall    = 32;   /* SDL_SCANCODE_3      */
         k.kiQuickPillbox = 33;   /* SDL_SCANCODE_4      */
         k.kiQuickMine    = 34;   /* SDL_SCANCODE_5      */
+        k.kiPause        = 72;   /* SDL_SCANCODE_PAUSE  */
+        k.kiFrameGraph   = 59;   /* SDL_SCANCODE_F2     */
+        k.kiPhotoMode    = 65;   /* SDL_SCANCODE_F8     */
+        k.kiView3d          = 60;  /* SDL_SCANCODE_F3       */
+        k.kiView3dSlideUp   = 75;  /* SDL_SCANCODE_PAGEUP   */
+        k.kiView3dSlideDown = 78;  /* SDL_SCANCODE_PAGEDOWN */
+        k.kiView3dStraightDown = 61;  /* SDL_SCANCODE_F4 */
+        for (i = 0; i < PING_BIND_SLOTS; i++) k.kiPing[i] = 0;
+        for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) k.kiPingDirect[i] = 0;
+
+        /* The Pause key pauses a single player game, so the overview must
+         * leave it alone. */
+        UT_ASSERT_MSG(keyIsClaimedByGame(&k, 72),  /* SDL_SCANCODE_PAUSE */
+                      "the Pause key pauses the game by default");
+
+        /* F8 goes into the 3D view's photo mode and F4 takes its camera
+         * straight down and back, so the overview leaves them alone too — in
+         * a build with the 3D view. Without one, F3, F4, F8 and Page Up and
+         * Down do nothing in the game and stay free. */
+#if defined(WINBOLO_SCENE3D)
+        UT_ASSERT_MSG(keyIsClaimedByGame(&k, 65),  /* SDL_SCANCODE_F8 */
+                      "F8 goes into photo mode by default");
+        UT_ASSERT_MSG(keyIsClaimedByGame(&k, 61),  /* SDL_SCANCODE_F4 */
+                      "F4 takes the 3D camera straight down by default");
+#else
+        UT_ASSERT_MSG(!keyIsClaimedByGame(&k, 61), /* SDL_SCANCODE_F4 */
+                      "F4 is free without the 3D view");
+        UT_ASSERT_MSG(!keyIsClaimedByGame(&k, 65), /* SDL_SCANCODE_F8 */
+                      "F8 is free without the 3D view");
+        UT_ASSERT_MSG(!keyIsClaimedByGame(&k, 60), /* SDL_SCANCODE_F3 */
+                      "F3 is free without the 3D view");
+        UT_ASSERT_MSG(!keyIsClaimedByGame(&k, 75), /* SDL_SCANCODE_PAGEUP */
+                      "Page Up is free without the 3D view");
+        UT_ASSERT_MSG(!keyIsClaimedByGame(&k, 78), /* SDL_SCANCODE_PAGEDOWN */
+                      "Page Down is free without the 3D view");
+#endif
 
         /* The arrows the overview pans with are the game's scroll bindings, so
          * the overview does without them; keypad plus is the game's, and no
@@ -141,6 +209,64 @@ int run_key_claims(void) {
                       "home is unbound and still centres the overview");
         UT_ASSERT_MSG(!keyIsClaimedByGame(&k, 86),  /* SDL_SCANCODE_KP_MINUS */
                       "keypad minus is unbound by default");
+    }
+
+    /* A default key a newer build brought in gives way to a key the player
+     * had already bound to something else, and only then: the player's own
+     * binding is never changed, and a key the player set is kept. */
+    {
+        keyItems k;
+        memset(&k, 0, sizeof(k));
+        k.kiTankView   = 60;   /* SDL_SCANCODE_F3: the player's tank view */
+        k.kiPushToTalk = 75;   /* SDL_SCANCODE_PAGEUP: the player's talk key */
+
+        /* Not named in the player's file and already taken: unbound. */
+        k.kiView3d = 60;
+        UT_ASSERT_MSG(keyDefaultGiveWay(&k, &k.kiView3d, false),
+                      "a default on the player's tank view key gives way");
+        UT_ASSERT_MSG(k.kiView3d == 0, "kiView3d is %d, not 0", k.kiView3d);
+        UT_ASSERT_MSG(k.kiTankView == 60, "kiTankView is %d, not 60", k.kiTankView);
+
+        /* A voice key counts as a binding too. */
+        k.kiView3dSlideUp = 75;
+        UT_ASSERT_MSG(keyDefaultGiveWay(&k, &k.kiView3dSlideUp, false),
+                      "a default on the player's talk key gives way");
+        UT_ASSERT_MSG(k.kiView3dSlideUp == 0, "kiView3dSlideUp is %d, not 0", k.kiView3dSlideUp);
+        UT_ASSERT_MSG(k.kiPushToTalk == 75, "kiPushToTalk is %d, not 75", k.kiPushToTalk);
+
+        /* Named in the player's file: kept, clash and all. */
+        k.kiView3d = 60;
+        UT_ASSERT_MSG(!keyDefaultGiveWay(&k, &k.kiView3d, true),
+                      "a key the player set is kept");
+        UT_ASSERT_MSG(k.kiView3d == 60, "kiView3d is %d, not 60", k.kiView3d);
+
+        /* A free default is kept, and does not find itself. */
+        k.kiPhotoMode = 65;    /* SDL_SCANCODE_F8 */
+        UT_ASSERT_MSG(!keyDefaultGiveWay(&k, &k.kiPhotoMode, false),
+                      "a default on a free key is kept");
+        UT_ASSERT_MSG(k.kiPhotoMode == 65, "kiPhotoMode is %d, not 65", k.kiPhotoMode);
+
+        /* The straight down key's F4 on a key the player gave to another
+         * action gives way the same way; F4 free, it is kept. */
+        k.kiQuickMine = 61;    /* SDL_SCANCODE_F4: the player's quick mine */
+        k.kiView3dStraightDown = 61;
+        UT_ASSERT_MSG(keyDefaultGiveWay(&k, &k.kiView3dStraightDown, false),
+                      "a default on the player's quick mine key gives way");
+        UT_ASSERT_MSG(k.kiView3dStraightDown == 0, "kiView3dStraightDown is %d, not 0",
+                      k.kiView3dStraightDown);
+        UT_ASSERT_MSG(k.kiQuickMine == 61, "kiQuickMine is %d, not 61", k.kiQuickMine);
+        k.kiQuickMine = 0;
+        k.kiView3dStraightDown = 61;
+        UT_ASSERT_MSG(!keyDefaultGiveWay(&k, &k.kiView3dStraightDown, false),
+                      "a free F4 is kept");
+        UT_ASSERT_MSG(k.kiView3dStraightDown == 61, "kiView3dStraightDown is %d, not 61",
+                      k.kiView3dStraightDown);
+
+        /* An unbound field stays unbound. */
+        k.kiView3dSlideDown = 0;
+        UT_ASSERT_MSG(!keyDefaultGiveWay(&k, &k.kiView3dSlideDown, false),
+                      "an unbound key has nothing to give way");
+        UT_ASSERT_MSG(k.kiView3dSlideDown == 0, "kiView3dSlideDown is %d, not 0", k.kiView3dSlideDown);
     }
 
     return 0;

@@ -161,8 +161,8 @@ void lv_imgui_game_view_update_camera(LogViewerState *lv) {
     }
 }
 
-/* Phase A: body intentionally empty. Pixel-identical SDL render lands
- * in Phase D — see plans/ctrailer.md. */
+/* Intentionally empty: game_view.c draws the game view with SDL, not
+ * ImGui. */
 void lv_imgui_render_game_view(LogViewerState *lv) {
     (void)lv;
 }
@@ -180,7 +180,7 @@ void lv_imgui_render_game_menu_bar(LogViewerState *lv) {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(langGetText(STR_MENU_WINBOLO))) {
-            /* Phase E: zoom selector. Mirrors the SDLK_1..4 hotkeys in
+            /* Zoom selector. Mirrors the SDLK_1..4 hotkeys in
              * logviewer.c. ASCII labels — the trailer build doesn't
              * extend lang.h with new STR_* entries. */
             int currentZoom = lv_drawGameViewGetZoom();

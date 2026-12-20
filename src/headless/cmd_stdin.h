@@ -56,6 +56,26 @@ typedef enum {
   CMD_OP_REAPPLY_ALLIANCES,
   CMD_OP_SHUTDOWN,
   CMD_OP_EXIT,
+  /* The manual pause of the bots or of the whole game, and a status line
+   * on stderr. WinBoloDS applies all five to its own sim. WinBoloHeadless
+   * refuses the four pause ops with an error line in both modes: --server
+   * because a server takes pause commands only from its own console or its
+   * own -cmd-stdin, and --fast because it ticks the sim with no pause step.
+   * pause_status is taken by WinBoloHeadless only in --fast. In WinBoloDS,
+   * and in WinBoloHeadless --server while the server's game is paused, the
+   * tick stands still, so every queued line is taken at once, whatever its
+   * tick (cmdStdinLineDue). */
+  CMD_OP_PAUSE_BOTS,
+  CMD_OP_RESUME_BOTS,
+  CMD_OP_PAUSE_GAME,
+  CMD_OP_RESUME_GAME,
+  CMD_OP_PAUSE_STATUS,
+  /* The player's own pause and resume of the whole game (CMD_PLAYER_PAUSE),
+   * sent by WinBoloHeadless --server for its own player, under the server's
+   * Pauses per player rules. Refused in --fast, which has no server to send
+   * to, and by WinBoloDS, whose own stream has no player. */
+  CMD_OP_PLAYER_PAUSE,
+  CMD_OP_PLAYER_RESUME,
   CMD_OP__COUNT
 } CmdOp;
 
@@ -92,6 +112,12 @@ bool cmdStdinPeek(CmdStdin *cs, CmdLine *out);
 /* Drop the next pending command. Caller invokes after the peek-
  * returned command has been dispatched. */
 void cmdStdinConsume(CmdStdin *cs);
+
+/* Whether a queued line is due. A line is due when the game tick has
+ * reached its tick. While the whole game is paused the tick stands
+ * still, so every queued line is due at once, in file order; a script
+ * that wants game time between two lines puts the resume_game first. */
+bool cmdStdinLineDue(uint32_t lineTick, uint32_t nowTick, bool gamePaused);
 
 /* Convert a CmdOp to a stable string. Used for error messages
  * and (sparingly) for stderr diagnostics in scenarios that

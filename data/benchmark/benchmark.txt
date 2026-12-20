@@ -1,0 +1,57 @@
+# The recorded game the 3D benchmark plays (benchmark.wbv, beside this file)
+# and where its camera looks. To change the recording, put another .wbv in
+# its place under the same name and edit or delete this file: without it the
+# camera follows player 0 and the runs play a part chosen by the recording's
+# length. src/gui/sdl3/bench3d_play.h describes every line.
+#
+# Times are seconds of the recording as the Log Viewer shows them.
+#
+# What happens, from the Log Viewer's dump of the recording ("Log Viewer"
+# -dump benchmark.wbv -tick 3000 -span 3000):
+#   3.5-8.3   Turing (player 0) and EDFP110C fight at 128-134,148-152; both
+#             die (8.0, 8.3) and their wrecks blow up in chains east and
+#             west until 10 s, leaving craters at 141,148 and 120,152 that
+#             the river floods from 10.0 to 10.5.
+#   20-27     Turing shells the base at 126,152 and EDFP110C's builder
+#             (lost at 21.1, at 129,148); takes the base at 28.7.
+#   26.7-28.5 Rosalind is killed at 174,122, between two neutral pillboxes,
+#             and her wreck blows up in a chain south to 176,129, cratering
+#             it at 28.3.
+#   32.5-38.5 EFA8 shells pillbox 16 and the buildings at 173,136-144 down to
+#             rubble (33.1 to 36.2); takes the pillbox at 42.5.
+#   35.3-38.0 Turing sets off the line of thirteen mines at x 114, from y 147
+#             north to y 135, one every 0.22 s; water floods each crater
+#             about 0.3 s later, the last at 38.4.
+
+name Everard Island, six computer players
+
+# What each length of run measures: from, to, and the game's own speed
+# ("real"). As long as the fixed scene's runs (8 s and 20 s, the automatic
+# quality check 2.25 s), so the box's "about 10 s / 25 s" holds for both.
+# A number in place of "real" moves on that many of the game's 20 ms ticks
+# every frame instead, so two builds draw exactly the same frames.
+quick 31   39    real
+full  19   39    real
+check 35.6 37.85 real
+
+# camera TIME look X Y FACING TILT ZOOM [GLIDE]
+# camera TIME follow SLOT TILT ZOOM [GLIDE]
+# Before the runs: behind Turing for the opening fight.
+camera 0    follow 0 0.3 1.0 0
+camera 8.6  look 131 151 0 0.75 1.5 1.5
+camera 13.3 follow 0 0.3 1.0 1.5
+# Full's warm-up: low behind the base Turing is shelling, facing north east.
+camera 14.8 look 124 151 63 chase 1.1 1.2
+# Across the island at the chase camera's height, past Turing shooting the
+# builder, to Rosalind's death and the chain of explosions after it.
+camera 19   look 170 128 63 chase 1.1 8
+# The turn about, rising to straight down over her craters and EFA8, who
+# starts shelling the pillbox and the buildings south of them at 32.5.
+camera 27.6 look 171 134 243 top 1.4 3
+# Back across from above, coming down over the mine line as it goes off.
+camera 32.4 look 114.5 144 243 top 0.75 2.85
+# Straight down over the mine line, following the explosions and the flood
+# north.
+camera 35.3 look 114.5 139.5 243 top 0.7 3.1
+# After the runs: EFA8 taking the pillbox.
+camera 39.5 look 172 141 0 0.5 1.2 2.5

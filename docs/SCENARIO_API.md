@@ -18,6 +18,7 @@ bug worth reporting.
 
 - [Where a scenario lives](#where-a-scenario-lives)
 - [Packaging](#packaging)
+- [How a brain or scenario becomes official](#how-a-brain-or-scenario-becomes-official)
 - [Mods](#mods)
 - [The script list](#the-script-list)
 - [Uploads](#uploads)
@@ -385,6 +386,12 @@ there the console says once that the loose script is what runs and the packed
 one is not. Delete the loose script and the next reload hands the map back to
 its own chunk. When you are done, pack it and take the loose script away: a
 server that has both runs the loose one.
+
+---
+
+## How a brain or scenario becomes official
+
+See [How a brain or scenario becomes official](BOT_HOSTS.md#how-a-brain-or-scenario-becomes-official) in BOT_HOSTS.md, with the init tokens a scenario may pass to bots.
 
 ---
 
@@ -1295,7 +1302,7 @@ there is nothing for a return to reach. See [Triggers](#triggers).
 
 | Hook | When |
 |---|---|
-| `on_setup()` | Once, after the scenario's rules are applied and before the round's first tick. Every write is available except the six roster ops — `spawn_bot`, `remove_bot`, `set_team` and the three `lobby_*` calls — which answer `SCN_OP_WRONG_STATE` here. This is where the map gets ready. |
+| `on_setup()` | Once, after the scenario's rules are applied and before the round's first tick. Every write is available except the six roster ops — `spawn_bot`, `remove_bot`, `set_team` and the three `lobby_*` calls — which answer `SCN_OP_WRONG_STATE` here. This is where the map gets ready. Every pillbox the map starts faster than `pill_attack_ticks` has already been put back at it by this point, unless the rule `pill_start_from_map` or the lobby option Pillboxes start heated keeps the map's speeds, so a speed written here is the one the game starts with. |
 | `on_start()` | The round's first running tick. The tanks exist and the roster has settled, so this is the first moment a scenario can ask who is playing. |
 | `on_tick(tick)` | Once per frame, fifty times a second. The `tick` it is handed goes up by **2** each time, not by 1 — see [Three clocks](#three-clocks). With more than one script on the list, the scripts' `on_tick` run bottom to top, so the top script writes last and its `set_modifiers`, `set_rule` and other writes stand (see [The script list](#the-script-list)). A tick that spends the shared per-tick budget drops the rest of its calls, and for `on_tick` those are the top scripts. **Prefer not to declare this.** Timers and the hooks below cover nearly everything, and a handler that runs fifty times a second is a handler that has to be cheap. |
 | `on_end()` | The round has just ended, for any reason. |
@@ -1422,7 +1429,7 @@ rather than left to misbehave quietly.
 
 | Function | Asked | Answer |
 |---|---|---|
-| `allow_extra_teams()` | When a host would put a seat on a team no other seat is on. | `true` to allow. Ordinary rule: yes. |
+| `allow_extra_teams()` | When a host would put a seat on a team no other seat is on. | `true` to allow. Ordinary rule: yes. On `false`, a host's Add Bot onto that team is refused whole: no bot is made and no seat is taken. A move of a seat onto that team is refused too, and the seat stays where it was. The host sees "The map's scenario does not allow new teams" for both. |
 | `allow_base_win()` | Before the round checks whether one side owns every base. | `false` takes that ending out of the round and leaves every other ending alone. Ordinary rule: yes. |
 | `can_respawn(p)` | On the last tick of a dead tank's wait. | `false` holds the tank where it is, and the question is asked again next tick. Ordinary rule: yes. |
 | `can_build(p, action, x, y, n)` | Before a builder order goes ahead. `action` is the order as given — `"trees"`, `"road"`, `"building"`, `"pill"`, `"mine"` or `"boat"` — before the engine decides whether the square makes it a repair. `n` is the pillbox for a pill order and `nil` otherwise. | `false` refuses the order. Ordinary rule: yes. |
@@ -1817,7 +1824,7 @@ refused with `SCN_OP_BAD_SQUARE`, the same answer as a square off the map.
 |---|---|
 | `game.set_pill_owner(n[, p])` | Hands a pillbox to a seat, or to nobody with `game.NEUTRAL` or with no seat named. A pillbox in a tank answers to whoever is carrying it, so this is refused with `SCN_OP_CARRIED` until it is dropped. |
 | `game.set_pill_armour(n, a)` | How much a pillbox has left. 0 is a dead pillbox on the ground. |
-| `game.set_pill_speed(n, s)` | The ticks between a pillbox's shots, counted the way a `_ticks` rule is — about fifty to the second, so 50 is a shot a second. Kept between the rules `pill_attack_min_ticks` and `pill_attack_ticks`; outside them it is refused with `SCN_OP_RANGE`. |
+| `game.set_pill_speed(n, s)` | The ticks between a pillbox's shots, counted the way a `_ticks` rule is — about fifty to the second, so 50 is a shot a second. Kept between the rules `pill_attack_min_ticks` and `pill_attack_ticks`; outside them it is refused with `SCN_OP_RANGE`. A speed under `pill_attack_ticks` cools back to it a tick at a time, as an angry pillbox does; a speed written at `pill_attack_ticks` stops the cooldown. To keep the speeds the map file holds at the start of a game, set the rule `pill_start_from_map` instead of writing them here. |
 | `game.move_pill(n, x, y)` | Puts a pillbox on another square. |
 | `game.set_base_owner(n[, p[, keep_stock]])` | Hands a base to a seat, or to nobody with `game.NEUTRAL` or with no seat named. `keep_stock` leaves what it holds; without it a base changing hands is emptied, as it is in play. |
 | `game.set_base_stock(n[, armour[, shells[, mines]]])` | What a base holds. A stock left out is left alone, and one past the cap is held there. |
@@ -2634,11 +2641,26 @@ element is its name, with the operands after it in the order below:
 | `sprite` | `{ "sprite", x, y, tile }` | One tile from the skin's own sheet, by its `tilenum.h` id: terrain, a pillbox, a base, a tank frame. |
 | `bar` | `{ "bar", x, y, w, h, colour, value, max }` | A horizontal bar filled to `value` over `max`, outlined. Both are 16-bit, so a bar can show a real total. |
 | `timer` | `{ "timer", x, y, colour, size, align, mode, tick }` | Minutes and seconds counting down to, or up from, a game tick. The client works it out against its own clock, so a countdown is one message rather than one a tick. |
+| `rose` | `{ "rose", x, y, r, colour, north }` | A compass ring of radius `r` round `x`, `y`, with an N just inside it in the `north` colour. The client turns the N to wherever north is in the player's view, and nothing of the rose is drawn past `r`. |
+| `needle` | `{ "needle", x, y, r, colour, dx, dy }` | An arrow of length `r` from `x`, `y`, pointing the way across the map that `dx` squares east and `dy` squares south go. Only the way is sent, to 1/256 of a turn, and the client turns it with the player's view. |
+| `needle_to` | `{ "needle_to", x, y, r, colour, wx, wy }` | An arrow of length `r` from `x`, `y`, pointing from the player's own tank to the place `wx`, `wy` in world units. The client works the way out each frame, so the arrow follows the player as they drive and one list serves everybody. |
 
 `size` is `"small"`, `"normal"` or `"large"`, 8, 11 and 16 panel units high.
 A client from before `"large"` draws a large item at normal size. `align` is
 `"left"`, `"centre"` or `"right"`, and says which way the text sits about its `x`. A timer's `mode` is
 `"down"` or `"up"`, and its `tick` is a tick on `game.tick()`'s clock.
+
+`rose`, `needle` and `needle_to` are drawn turned to the player's view rather
+than with north at the top of the panel: in the classic view, which always has
+north up, they are drawn as they are written, and in the 3D view they turn as
+the camera turns, so the N and the arrows agree with the picture. `dx` and
+`dy` may have fractions, as the way from one tank to another does, and both 0
+is refused: it is no way at all. A world unit is a 256th of a map square, so a
+square's middle is `x * 256 + 128`, and a tank's `wx` and `wy` from
+`game.tank(p)` can be passed as they are; each runs 0 to 65535. A `needle_to`
+draws nothing for a player with no tank on the field, or one within half a
+square of the place. Because the client works it out, a `needle_to` sends the
+place itself to every player the list goes to.
 
 ```lua
 game.panel(0, {
@@ -2649,6 +2671,13 @@ game.panel(0, {
 })
 
 game.panel(0, {})            -- take it away again
+
+-- A compass that points every player at one pillbox, sent once to everybody.
+local pb = game.pill(1)
+game.panel(0, {
+  { "rose",      64, 64, 24, "grey_dark", "grey" },
+  { "needle_to", 64, 64, 24, "green", pb.x * 256 + 128, pb.y * 256 + 128 },
+})
 ```
 
 A list holds up to 128 primitives and is refused with `SCN_OP_TOO_BIG` past
@@ -2870,6 +2899,7 @@ they are impassable by terrain type rather than by having no speed.
 | `lgm_boat_leave_offset` | 144 | 0 to 255 | Not a distance he steps. While the tank is on a boat, this is the half-width of a box around it, in world units on each axis. Inside the box a builder setting out ignores the terrain and walks at `man_speed_refuel_base`, which is how he gets off the boat over water. |
 | `lgm_boat_return_offset` | 160 | 0 to 255 | The same box for a builder coming back to a tank on a boat, which is how he gets back across the water to it. |
 | `lgm_blast_shape` | 2 | 0 to 2 | The area of open ground round an explosion that kills a builder, measured from the explosion to the builder. 0, "Half-square circle", is the old WinBolo rule: a circle of radius 128 world units, half a square, edge included. 1, "Mac Bolo box", is the Mac Bolo rule: a box that reaches under 128 from the explosion on each axis, so a builder 127 across and 127 down, about 180 off, dies. 2, "Mac Bolo equivalent area circle", the classic table, is a circle of radius 144, edge included, about the same area as the box. An explosion on a building, a half building, a pillbox or a base still kills only a builder on that square, whatever the value. Every shape also stops at `pill_range`: a builder further than `pill_range` from the explosion is safe. That changes a shape only when `pill_range` is under its reach (128, about 180 and 144). The Mac Bolo Rules mod sets 1. |
+| `pill_start_from_map` | 0 | 0 to 1 | Whether pillboxes start the game at the speed the map file gives them. 0, the classic table, starts every pillbox at `pill_attack_ticks`, whatever the map says: many maps hold a faster speed nobody chose, and their pillboxes fired at about twice the normal rate for the first half minute. 1 starts each pillbox at the map's speed, and one faster than `pill_attack_ticks` cools down from there as an angry pillbox does. A map whose author means its speeds sets 1 in the `scenario.rules` of the script it brings. The lobby option Pillboxes start heated, and the server's `-mappillheat`, keep the map's speeds too, whatever this rule says. The speeds are set before `on_setup` runs, so a script can still write its own there. |
 
 **A fast parachute needs no wider `lgm_arrive_tolerance`.** The drop flies
 straight at the tank and counts as landed once both axes are inside the
@@ -2891,8 +2921,8 @@ tolerance to match the speed. One that still does keeps working.
 | `pill_shell_damage` | 1 | 1 and up, at most `pill_max_armour` | What one shell takes off a pillbox. Setting it to the cap is a pillbox killed by a single hit. |
 | `pill_angry_divisor` | 2 | 1 to 255 | What a pillbox divides its firing interval by each time it is angered, held at `pill_attack_min_ticks`. It applies again on every hit, so at the classic 2 each hit halves the interval again. 1 does not make a pillbox that never gets angry: a hit leaves the interval where it is, but the cooldown still eases it back a step, past `pill_attack_ticks`. A pillbox hit again and again at 1 fires slower and slower. In principle the interval can wrap past 255 and leave it firing every frame, but that takes about 155 hits, each followed by a full cooldown, so a pillbox only gets there if it is repaired between hits or angered by fire on a nearby base. |
 | `pill_fire_length` | 8.375 | 0.5 to 127.0 | How far a pillbox's shell flies, in map squares. It is multiplied by `shell_life` to give the shell's life in ticks, with any fraction dropped, and the shell flies one tick more than that. At the classic `shell_life` and `shell_speed` it lands an eighth of a square past this number, so the classic 8.375 lands 8.5 squares from the middle of the pillbox, and only whole eighths change anything. WinBolo used to play 8.5, an eighth of a square further; 8.375 is the nearest the rule comes to Mac Bolo's range. |
-| `pill_base_defend_range` | 9 | 0 to 255 | How near a base being shot at has to be to anger an allied pillbox, in map squares. `pill_base_defend_shape` says how it is measured. |
-| `pill_base_defend_shape` | 0 | 0 to 1 | How `pill_base_defend_range` is measured. 0, the classic WinBolo table, is a square: a pillbox up to the range away on each axis is angered, so 0 range is a pillbox that answers only for a base on its own square. 1 is a circle, as Mac Bolo measures it: the range is a radius and a pillbox exactly that far off is not angered, so 0 range is a pillbox that never answers for a base. Mac Bolo plays it as a circle of 7. |
+| `pill_base_defend_range` | 7 | 0 to 255 | How near a base being shot at has to be to anger an allied pillbox, in map squares. `pill_base_defend_shape` says how it is measured. |
+| `pill_base_defend_shape` | 1 | 0 to 1 | How `pill_base_defend_range` is measured. 0 is a square, as WinBolo used to measure it: a pillbox up to the range away on each axis is angered, so 0 range is a pillbox that answers only for a base on its own square. 1, the classic table, is a circle, as Mac Bolo measures it: the range is a radius and a pillbox exactly that far off is not angered, so 0 range is a pillbox that never answers for a base. Mac Bolo plays it as a circle of 7, and so does the classic table; a square of 9 gives the old WinBolo rule. |
 | `pill_aim_iterations` | 200 | 1 to 65535 | The step budget the aim solver gets to lead a moving target. 1 is a pillbox that never leads and fires at where the target is standing now. |
 | `pill_massage_range` | 0 | 0 to 65535 | How near a tank has to be for a pillbox to aim with the legacy forward prediction rather than the solver, an approximation of the Mac Bolo pill massage which misses a tank circling it. Zero, the classic table, is a pillbox that always leads its target properly; 384 is a square and a half, the distance the old build-time switch used. Not read while `pill_aim_mac` is 1, which replaces this approximation with the original calculation. |
 | `pill_massage_cosine` | 0.5 | 0.0 to 1.0 | How straight at a close pillbox a tank has to be driving to be aimed at properly anyway, as the cosine of the angle between its heading and the line to the pillbox. One aims sloppily at every tank inside `pill_massage_range`, zero at none of them. Does nothing while that rule is zero or `pill_aim_mac` is 1. |

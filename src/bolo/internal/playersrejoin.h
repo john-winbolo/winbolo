@@ -55,6 +55,9 @@ typedef struct {
   bool signedIn;                    /* The player was signed in to WinBolo.net when leaving */
   BoloAddr addr;                    /* The player's address when leaving, empty when
                                        not known. Matched by host, never port. */
+  bool wasWeb;                      /* The player was a web client. A browser joins
+                                       through a relay, so its address names the
+                                       relay and not the player. */
   int timeOut;                     /* Time left */
 } playerRejoinInfo;
 
@@ -121,16 +124,18 @@ void playersRejoinAddPlayer(char *playerName, PlayerBitMap pills, PlayerBitMap b
 *NAME:          playersRejoinSetAddress
 *PURPOSE:
 * Puts the address the player had when leaving in the record
-* for that name and signed-in state. Does nothing when there
-* is no such record. playersRejoinAddPlayer empties the
-* address, so call this after it, with the same signedIn.
+* for that name and signed-in state, and whether the player
+* was a web client. Does nothing when there is no such
+* record. playersRejoinAddPlayer empties both, so call this
+* after it, with the same signedIn.
 *
 *ARGUMENTS:
 *  playerName - The player name
 *  signedIn   - The signed-in state the record was added with
 *  addr       - The address, NULL or empty for not known
+*  wasWeb     - The player was a web client
 *********************************************************/
-void playersRejoinSetAddress(const char *playerName, bool signedIn, const BoloAddr *addr);
+void playersRejoinSetAddress(const char *playerName, bool signedIn, const BoloAddr *addr, bool wasWeb);
 
 /*********************************************************
 *NAME:          playersRejoinGetAddress
@@ -145,6 +150,20 @@ void playersRejoinSetAddress(const char *playerName, bool signedIn, const BoloAd
 *  out        - Where the address goes
 *********************************************************/
 bool playersRejoinGetAddress(const char *playerName, BoloAddr *out);
+
+/*********************************************************
+*NAME:          playersRejoinWasWeb
+*PURPOSE:
+* Returns TRUE when the record for that name was left by a
+* web client. A web client's address is its relay's, which
+* every other web player shares, so such a record's address
+* says nothing about who is rejoining. FALSE when there is no
+* record. Leaves the record in place.
+*
+*ARGUMENTS:
+*  playerName - The player name
+*********************************************************/
+bool playersRejoinWasWeb(const char *playerName);
 
 /*********************************************************
 *NAME:          playersRejoinGetTeam

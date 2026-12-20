@@ -119,7 +119,23 @@
     X(PACKET_PLAYER_MUTE, "PLAYER_MUTE") \
     X(PACKET_VOICE_STATE, "VOICE_STATE") \
     X(PACKET_MAP_PING, "MAP_PING") \
-    X(PACKET_PLAYER_PING_MUTE, "PLAYER_PING_MUTE")
+    X(PACKET_PLAYER_PING_MUTE, "PLAYER_PING_MUTE") \
+    X(PACKET_PAUSE_SET, "PAUSE_SET") \
+    X(PACKET_PLAYER_PAUSE, "PLAYER_PAUSE") \
+    X(PACKET_BOT_TEAM_MSG, "BOT_TEAM_MSG") \
+    X(PACKET_BOT_STATS, "BOT_STATS") \
+    X(PACKET_BOT_HOST_ANNOUNCE, "BOT_HOST_ANNOUNCE") \
+    X(PACKET_BOT_HOST_QUERY, "BOT_HOST_QUERY") \
+    X(PACKET_BOT_HOST_INVITE, "BOT_HOST_INVITE") \
+    X(PACKET_BOT_POOL_HELLO, "BOT_POOL_HELLO") \
+    X(PACKET_BOT_POOL_CHALLENGE, "BOT_POOL_CHALLENGE") \
+    X(PACKET_BOT_POOL_REGISTER, "BOT_POOL_REGISTER") \
+    X(PACKET_BOT_POOL_REGISTERED, "BOT_POOL_REGISTERED") \
+    X(PACKET_BOT_POOL_UPDATE, "BOT_POOL_UPDATE") \
+    X(PACKET_BOT_POOL_UPDATE_ACK, "BOT_POOL_UPDATE_ACK") \
+    X(PACKET_BOT_POOL_SERVERS, "BOT_POOL_SERVERS") \
+    X(PACKET_BOT_POOL_BYE, "BOT_POOL_BYE") \
+    X(PACKET_BOT_POOL_ERROR, "BOT_POOL_ERROR")
 
 int run_packet_type_names(void) {
     /* Every mapped type returns its exact name. */
@@ -160,9 +176,9 @@ int run_packet_type_names(void) {
         }
     }
 
-    /* 250 is not a defined PACKET_* (the ids in use top out at 227), so it
+    /* 255 is not a defined PACKET_* (the ids in use top out at 254), so it
      * resolves to the default case. */
-    UT_ASSERT_MSG(strcmp(packetTypeName(250), "UNKNOWN") == 0,
+    UT_ASSERT_MSG(strcmp(packetTypeName(255), "UNKNOWN") == 0,
                   "unmapped packet type should be UNKNOWN");
     return 0;
 }

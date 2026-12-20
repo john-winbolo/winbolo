@@ -2916,6 +2916,165 @@ int run_scenario_lua_panel_refusals(void) {
     return 0;
 }
 
+/* ── 21a. The turned primitives ───────────────────────────────────── */
+
+/* A rose, two needles and a needle_to, written the way an author would. The
+ * second needle's vector has fractions, which the bearing keeps. */
+static const char *const kSlArrows =
+    "ok = game.panel(0, {\n"
+    "  { \"rose\",      64, 50, 24, \"grey_dark\", \"grey\" },\n"
+    "  { \"needle\",    64, 50, 24, \"cyan\", 3, 0 },\n"
+    "  { \"needle\",    64, 50, 24, 10, -1.5, 1.5 },\n"
+    "  { \"needle_to\", 10, 20, 12, \"yellow\", 2688, 1280 },\n"
+    "})\n";
+
+/* The bytes that list is: the needles carry a bearing byte, 64 for due east
+ * and 160 for south-west, and the needle_to its world point big-endian. */
+static const uint8_t kSlArrowsBytes[] = {
+    /* rose      */ 8, 64, 50, 24, 4, 3,
+    /* needle    */ 9, 64, 50, 24, 10, 64,
+    /* needle    */ 9, 64, 50, 24, 10, 160,
+    /* needle_to */ 10, 10, 20, 12, 8, 0x0A, 0x80, 0x05, 0x00
+};
+
+int run_scenario_lua_panel_arrows(void) {
+    ServerSim       *sim = ut_make_running_sim("Seat0");
+    ScenarioManifest m;
+    ScnLuaCtx        ctx;
+    lua_State       *L;
+    SlCapture        cap;
+    ScnPanelList     back;
+    char             err[512];
+
+    if (sim == NULL) UT_FAIL("could not build a running sim");
+    memset(&m, 0, sizeof(m));
+    L = slVm(&ctx, sim, &m);
+    UT_ASSERT(L != NULL);
+    slWatch(sim, &cap);
+
+    UT_ASSERT_MSG(slRun(L, kSlArrows, err, sizeof(err)),
+                  "the chunk would not run: %s", err);
+    UT_ASSERT_MSG(slGlobalBool(L, "ok"), "the list was not taken");
+    UT_ASSERT_MSG(cap.panels == 1, "the arm published %d panels, expected 1",
+                  cap.panels);
+    UT_ASSERT_MSG(cap.panel.u.scnPanel.len == sizeof(kSlArrowsBytes),
+                  "the list is %u bytes, expected %u",
+                  (unsigned)cap.panel.u.scnPanel.len,
+                  (unsigned)sizeof(kSlArrowsBytes));
+    UT_ASSERT_MSG(memcmp(cap.panel.u.scnPanel.bytes, kSlArrowsBytes,
+                         sizeof(kSlArrowsBytes)) == 0,
+                  "the bytes are not the ones the list spells");
+
+    memset(&back, 0, sizeof(back));
+    UT_ASSERT(scnPanelParse(cap.panel.u.scnPanel.bytes,
+                            cap.panel.u.scnPanel.len, &back) == SCN_PANEL_OK);
+    UT_ASSERT(back.count == 4);
+    UT_ASSERT(back.items[0].op == SCN_PANEL_OP_ROSE);
+    UT_ASSERT(back.items[1].op == SCN_PANEL_OP_NEEDLE &&
+              back.items[1].u.needle.bearing == 64);
+    UT_ASSERT(back.items[2].u.needle.bearing == 160);
+    UT_ASSERT(back.items[3].op == SCN_PANEL_OP_NEEDLE_TO &&
+              back.items[3].u.needleTo.wx == 2688 &&
+              back.items[3].u.needleTo.wy == 1280);
+
+    lua_close(L);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* What the turned primitives are refused for, and what they raise for. */
+int run_scenario_lua_panel_arrow_refusals(void) {
+    ServerSim       *sim = ut_make_running_sim("Seat0");
+    ScenarioManifest m;
+    ScnLuaCtx        ctx;
+    lua_State       *L;
+    SlCapture        cap;
+    char             err[512];
+    char             code[64];
+    char             detail[256];
+    char             raised[256];
+    const char      *range = scenarioLuaResultName(SCN_OP_RANGE);
+    static const struct {
+        const char *chunk;
+        const char *names;   /* a word the refusal's detail has to hold */
+    } kRefused[] = {
+        { "res, code, detail = game.panel(0, { { \"needle\", 64, 50, 24, "
+          "\"red\", 0, 0 } })\n", "both 0" },
+        { "res, code, detail = game.panel(0, { { \"needle\", 64, 50, 24, "
+          "\"red\", 1/0, 1 } })\n", "dx" },
+        { "res, code, detail = game.panel(0, { { \"needle\", 64, 50, 24, "
+          "\"red\", 1, 0/0 } })\n", "dy" },
+        { "res, code, detail = game.panel(0, { { \"rose\", 64, 50, 24, "
+          "\"grey\", 16 } })\n", "north" },
+        { "res, code, detail = game.panel(0, { { \"rose\", 64, 50, 256, "
+          "\"grey\", \"grey\" } })\n", "r" },
+        { "res, code, detail = game.panel(0, { { \"needle_to\", 64, 50, 24, "
+          "\"red\", 65536, 0 } })\n", "wx" },
+        { "res, code, detail = game.panel(0, { { \"needle_to\", 64, 50, 24, "
+          "\"red\", 0, -1 } })\n", "wy" },
+    };
+    size_t i;
+
+    if (sim == NULL) UT_FAIL("could not build a running sim");
+    memset(&m, 0, sizeof(m));
+    L = slVm(&ctx, sim, &m);
+    UT_ASSERT(L != NULL);
+    slWatch(sim, &cap);
+
+    for (i = 0; i < sizeof(kRefused) / sizeof(kRefused[0]); i++) {
+        UT_ASSERT_MSG(slRun(L, "res, code, detail = nil, nil, nil\n", err,
+                            sizeof(err)), "reset: %s", err);
+        UT_ASSERT_MSG(slRun(L, kRefused[i].chunk, err, sizeof(err)),
+                      "case %u would not run: %s", (unsigned)i, err);
+        UT_ASSERT_MSG(slGlobalIsNil(L, "res"), "case %u was taken",
+                      (unsigned)i);
+        slGlobalStr(L, "code", code, sizeof(code));
+        UT_ASSERT_MSG(strcmp(code, range) == 0, "case %u answered '%s'",
+                      (unsigned)i, code);
+        slGlobalStr(L, "detail", detail, sizeof(detail));
+        UT_ASSERT_MSG(strstr(detail, kRefused[i].names) != NULL,
+                      "case %u's refusal does not name '%s': %s", (unsigned)i,
+                      kRefused[i].names, detail);
+    }
+    UT_ASSERT_MSG(cap.panels == 0, "a refused list was published");
+
+    /* Written wrong: a vector given as a word, a missing operand, and a
+       colour that is not a word the palette has. */
+    UT_ASSERT_MSG(slRun(L,
+                        "word_ok, word_err = pcall(function()\n"
+                        "  return game.panel(0, { { \"needle\", 1, 2, 3, "
+                        "\"red\", \"east\", 0 } })\n"
+                        "end)\n"
+                        "short_ok, short_err = pcall(function()\n"
+                        "  return game.panel(0, { { \"needle\", 1, 2, 3, "
+                        "\"red\", 1 } })\n"
+                        "end)\n"
+                        "teal_ok, teal_err = pcall(function()\n"
+                        "  return game.panel(0, { { \"rose\", 1, 2, 3, "
+                        "\"red\", \"teal\" } })\n"
+                        "end)\n",
+                        err, sizeof(err)),
+                  "the raising chunk would not run: %s", err);
+    UT_ASSERT(!slGlobalBool(L, "word_ok"));
+    slGlobalStr(L, "word_err", raised, sizeof(raised));
+    UT_ASSERT_MSG(strstr(raised, "dx") != NULL &&
+                      strstr(raised, "not a number") != NULL,
+                  "the raise does not name dx: %s", raised);
+    UT_ASSERT(!slGlobalBool(L, "short_ok"));
+    slGlobalStr(L, "short_err", raised, sizeof(raised));
+    UT_ASSERT_MSG(strstr(raised, "dy") != NULL &&
+                      strstr(raised, "entry 1") != NULL,
+                  "the raise names neither the entry nor dy: %s", raised);
+    UT_ASSERT(!slGlobalBool(L, "teal_ok"));
+    slGlobalStr(L, "teal_err", raised, sizeof(raised));
+    UT_ASSERT_MSG(strstr(raised, "north") != NULL,
+                  "the raise does not name north: %s", raised);
+
+    lua_close(L);
+    serverSimDestroy(sim);
+    return 0;
+}
+
 /* ── 21b. The large size ──────────────────────────────────────────── */
 
 /* "large" is a word the list takes, as is its number 2, and it goes out as

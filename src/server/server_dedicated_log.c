@@ -43,12 +43,12 @@
 
 #include "server_lifecycle.h"
 #include "server_dedicated_log.h"
+#include "../common/wb_log.h"
 
-/* Module-private log state. Formerly extern globals owned by
- * servermain.c (fileName/isLogging/dontSendLog); made private in Phase 2a
- * so the module is self-contained and linkable outside WinBoloDS. The GUI
- * client defines its own unrelated fileName[], so these must NOT be
- * externs. servermain reads s_isLogging/s_logFileName back through
+/* Module-private log state, so the module is self-contained and linkable
+ * outside WinBoloDS. The GUI client defines its own unrelated fileName[], so
+ * these must NOT be externs. servermain reads s_isLogging/s_logFileName
+ * back through
  * serverDedicatedLogIsActive()/serverDedicatedLogCurrentFile() for its
  * teardown upload; s_dontSendLog arrives via serverDedicatedLogInstall(). */
 static char s_logFileName[512];
@@ -135,8 +135,7 @@ static bool s_lastSettingsValid = FALSE;
 static void serverDedicatedLogRenameForMap(ServerSim *sim);
 
 /* Generate a log file name from the current time and map name into
- * outFileName ("YYYYMMDDtHHMMSS_<map>", spaces → underscores). Moved from
- * servermain.c in Phase 2a so the module owns its own auto-naming. */
+ * outFileName ("YYYYMMDDtHHMMSS_<map>", spaces → underscores). */
 static void serverDedicatedLogMakeAutoName(char *outFileName, const char *mapName) {
     time_t t;
     struct tm *tmt;
@@ -242,10 +241,10 @@ static void serverDedicatedLogFlushPending(bool queued) {
             if (!queued ||
                 winbolonetThreadAddUpload(s_pendingUploadFile, key) == 0) {
                 if (queued) {
-                    fprintf(stderr,
-                            "WinBolo.net worker refused the round-log upload "
-                            "of %s; sending it on this thread\n",
-                            s_pendingUploadFile);
+                    WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                                    "WinBolo.net worker refused the round-log upload "
+                                    "of %s; sending it on this thread",
+                                    s_pendingUploadFile);
                 }
                 httpSendLogFile(s_pendingUploadFile, key, FALSE);
             }
@@ -330,7 +329,8 @@ static void serverDedicatedLogRenameForMap(ServerSim *sim) {
     if (SDL_RenamePath(s_logFileName, newFileName)) {
         strncpy(s_logFileName, newFileName, 512 - 1);
         s_logFileName[512 - 1] = '\0';
-        fprintf(stderr, "Renamed log to %s (played map)\n", s_logFileName);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Renamed log to %s (played map)", s_logFileName);
     }
 }
 
@@ -405,7 +405,8 @@ static void handleLobbyEnter(ServerSim *sim) {
                 }
             }
         }
-        fprintf(stderr, "Logging to %s (lobby)\n", s_logFileName);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Logging to %s (lobby)", s_logFileName);
     } else {
         /* logStart failed — drop the flag so a later no-lobby
          * handleGameStart logStart isn't poisoned. */
@@ -498,7 +499,7 @@ static void handleGameStart(ServerSim *sim) {
          * is written all the same, so a reader finds the round's map in one
          * place whether or not a lobby ran. */
         logAddMapName(sim);
-        fprintf(stderr, "Logging to %s\n", s_logFileName);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "Logging to %s", s_logFileName);
     }
 }
 
@@ -616,6 +617,10 @@ void serverDedicatedLogSetServeMode(int mode) {
         return;
     }
     s_serveMode = mode;
+}
+
+void serverDedicatedLogSetBotHostData(bool on) {
+    transportUdpServerSetBotHostRecord(on);
 }
 
 /* RoundLogSource::serveEnabled. Auto resolves here rather than at install

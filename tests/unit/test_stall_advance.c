@@ -79,16 +79,18 @@ int run_stall_advances_processed_tick(void) {
 
     /* The first STALL_ADVANCE_DRY_TICKS dry half-steps wait without movement
      * (brief-trough handling), so the substitute only starts advancing
-     * once the dry run passes the threshold. Prime two empty frames to
-     * clear the wait window before measuring the steady +2-per-frame
-     * advance below. */
-    serverSimTick(sim);  /* dry 1,2: both wait */
-    serverSimTick(sim);  /* dry 3,4: both wait */
+     * once the dry run passes the threshold. Prime empty frames, two dry
+     * half-steps each and both waiting, to clear the wait window before
+     * measuring the steady +2-per-frame advance below. The threshold is
+     * even, so the window ends on a frame boundary. */
+    int n = 5, i;
+    for (i = 0; i < STALL_ADVANCE_DRY_TICKS / 2; i++) {
+        serverSimTick(sim);
+    }
 
     /* Empty frames: each serverSimTick is two half-steps, each of which
      * substitutes one held tick, so lastProcessedInput climbs by 2. */
     uint32_t before = sim->lastProcessedInput[SA_SLOT];
-    int n = 5, i;
     for (i = 0; i < n; i++) {
         uint32_t pre = sim->lastProcessedInput[SA_SLOT];
         serverSimTick(sim);
@@ -243,7 +245,10 @@ int run_stall_mine_duplicate_not_relaid(void) {
 }
 
 /* 4. Fire is excluded from carry-forward: a stale-dropped fire-only entry
- *    creates no pending state, but the marker still advances to its tick. */
+ *    creates no pending state and leaves the action marker where it was. The
+ *    marker moves only for an entry that had a mine or build order to take:
+ *    one that moved for nothing would hide an order on a lower-numbered
+ *    entry dequeued after it. */
 int run_stall_fire_not_harvested(void) {
     ServerSim *sim = ut_make_running_sim("FireDrop");
     UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim returned NULL");
@@ -266,7 +271,7 @@ int run_stall_fire_not_harvested(void) {
      * rebase can take and the slot is left where the stall put it. That
      * keeps 14 at or below lastProcessedInput, so it drops as stale and goes
      * through the harvest path, where fire is excluded: nothing is made
-     * pending, but 14 > lastActionAppliedTick so the marker advances to 14.
+     * pending, and with nothing taken from it the marker stays at 0.
      * 15 applies fresh and is a keys (odd) tick, which never moves the
      * marker. */
     sa_feed(sim, 14, 0, INPUT_ACTION_FIRE, 0, 0, 0);
@@ -276,8 +281,9 @@ int run_stall_fire_not_harvested(void) {
                   "fire must not be harvested into pending actions");
     UT_ASSERT_MSG(sim->pendingHarvestBuildAction[SA_SLOT] == 0,
                   "no pending build from a fire-only entry");
-    UT_ASSERT_MSG(sim->lastActionAppliedTick[SA_SLOT] == 14,
-                  "marker must advance to the dropped fire tick, got %u",
+    UT_ASSERT_MSG(sim->lastActionAppliedTick[SA_SLOT] == 0,
+                  "a stale entry with nothing to harvest must not move the "
+                  "marker, got %u",
                   sim->lastActionAppliedTick[SA_SLOT]);
 
     serverSimDestroy(sim);
@@ -408,5 +414,78 @@ int run_stall_long_dry_advances(void) {
                   "— stall-advance failed to consume the ticks under real loss");
 
     serverSimDestroy(sim);
+    return 0;
+}
+
+/* A Bot Host bot whose host sends nothing (a frozen laptop): after
+ * -bothost-stale-keys-ms (500) of no input the server lets go of its keys,
+ * and the next input brings control back. A player's slot, and the option
+ * at 0, keep the held keys. */
+static uint32_t sa_dry_frames(ServerSim *sim, int frames) {
+    int i;
+    for (i = 0; i < frames; i++) serverSimTick(sim);
+    return sim->inputDryTicks[SA_SLOT];
+}
+
+int run_stall_bothost_stale_keys(void) {
+    ServerSim *sim;
+    uint32_t t, dry;
+    UT_ASSERT(serverSimGetBotHostStaleKeysMs() ==
+              BOT_HOST_STALE_KEYS_MS_DEFAULT);
+
+    /* 1. A hosted bot: held keys until 500 ms, then none. */
+    sim = ut_make_running_sim("StaleKeys");
+    UT_ASSERT(sim != NULL);
+    t = sa_establish(sim, INPUT_BTN_LEFT | INPUT_BTN_ACCEL, 0);
+    sim->botMgr.bots[SA_SLOT].active = true;
+    sim->botMgr.bots[SA_SLOT].remote = true;
+    /* 20 frames: 40 half-steps, 400 ms. */
+    dry = sa_dry_frames(sim, 20);
+    UT_ASSERT_MSG(dry == 40, "dry %u", (unsigned)dry);
+    UT_ASSERT(sim->lastInputButtons[SA_SLOT] ==
+              (INPUT_BTN_LEFT | INPUT_BTN_ACCEL));
+    /* 5 more: 50 half-steps, 500 ms. */
+    dry = sa_dry_frames(sim, 5);
+    UT_ASSERT_MSG(dry == 50, "dry %u", (unsigned)dry);
+    UT_ASSERT_MSG(sim->lastInputButtons[SA_SLOT] == 0,
+                  "keys %u after 500 ms with no input",
+                  (unsigned)sim->lastInputButtons[SA_SLOT]);
+    (void)sa_dry_frames(sim, 10);
+    UT_ASSERT(sim->lastInputButtons[SA_SLOT] == 0);
+    /* New input: control again. */
+    t = sim->lastProcessedInput[SA_SLOT] + 1;
+    sa_feed(sim, t, INPUT_BTN_RIGHT, 0, 0, 0, 0);
+    sa_feed(sim, t + 1, INPUT_BTN_RIGHT, 0, 0, 0, 0);
+    serverSimTick(sim);
+    UT_ASSERT(sim->inputDryTicks[SA_SLOT] == 0);
+    UT_ASSERT_MSG(sim->lastInputButtons[SA_SLOT] == INPUT_BTN_RIGHT,
+                  "keys %u after new input",
+                  (unsigned)sim->lastInputButtons[SA_SLOT]);
+    sim->botMgr.bots[SA_SLOT].remote = false;
+    sim->botMgr.bots[SA_SLOT].active = false;
+    serverSimDestroy(sim);
+
+    /* 2. A player's slot keeps its held keys (the stall-advance rule). */
+    sim = ut_make_running_sim("StaleHuman");
+    UT_ASSERT(sim != NULL);
+    (void)sa_establish(sim, INPUT_BTN_LEFT, 0);
+    (void)sa_dry_frames(sim, 30);
+    UT_ASSERT(sim->lastInputButtons[SA_SLOT] == INPUT_BTN_LEFT);
+    serverSimDestroy(sim);
+
+    /* 3. 0: off. */
+    serverSimSetBotHostStaleKeysMs(0);
+    sim = ut_make_running_sim("StaleOff");
+    UT_ASSERT(sim != NULL);
+    (void)sa_establish(sim, INPUT_BTN_LEFT, 0);
+    sim->botMgr.bots[SA_SLOT].active = true;
+    sim->botMgr.bots[SA_SLOT].remote = true;
+    (void)sa_dry_frames(sim, 30);
+    UT_ASSERT(sim->lastInputButtons[SA_SLOT] == INPUT_BTN_LEFT);
+    sim->botMgr.bots[SA_SLOT].remote = false;
+    sim->botMgr.bots[SA_SLOT].active = false;
+    serverSimDestroy(sim);
+    serverSimSetBotHostStaleKeysMs(BOT_HOST_STALE_KEYS_MS_DEFAULT);
+    (void)t;
     return 0;
 }

@@ -32,6 +32,7 @@
 #include <string.h>
 #include "server_sim.h"
 #include "messages.h"
+#include "../common/wb_log.h"
 
 void serverMessageSetQuietMode(ServerSim *sim, bool modeOn) {
   serverSimSetQuiet(sim, modeOn);
@@ -60,7 +61,7 @@ void serverMessageConsoleMessage(ServerSim *sim, char *msg) {
   FILE *fp;
   if (!serverSimIsQuiet(sim)) {
     if (!serverSimGetServerMessageUseLogFile(sim)) {
-      fprintf(stderr, "%s\n", msg);
+      WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "%s", msg);
     } else {
       fp = fopen(serverSimGetServerMessageLogFile(sim), "a");
       if (fp) {

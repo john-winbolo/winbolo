@@ -25,13 +25,16 @@
 #include <string.h>
 
 #include "global.h"
+#include "client_command.h"         /* VIEW_KIND_* */
 #include "server_sim.h"
 #include "server_sim_internal.h"   /* serverSimBuildViewports / ViewportRect / view state */
 #include "game_sim.h"
+#include "bolo_map.h"              /* mapSetPos — a square a pill can land on */
 #include "tank.h"
 #include "pillbox.h"
 #include "bases.h"
 #include "players.h"
+#include "shells.h"                /* shellsAddItem */
 #include "view_policy.h"
 #include "test_harness.h"
 
@@ -757,8 +760,9 @@ int run_view_pill_pos_allied(void) {
                       (unsigned)move.data[1], (unsigned)move.data[2]);
     }
 
-    /* Slot 1, a plain computer player allied to slot 0, keeps the old rule:
-     * slot 0's pill is out of its view areas, so its square stays withheld. */
+    /* Slot 1, a plain computer player allied to slot 0, keeps the view-area
+     * rule. Under the stock key policy its view areas take in every allied
+     * pillbox's screen, so slot 0's pill is in view and its square is sent. */
     sim->botMgr.bots[1].active = true;
     sim->botMgr.bots[1].ai     = aiYes;
     UT_ASSERT_MSG(serverSimIsBot(sim, 1), "slot 1 is not seen as a bot");
@@ -766,14 +770,47 @@ int run_view_pill_pos_allied(void) {
     gs->pb->item[0].x = 210; gs->pb->item[0].y = 210;
     serverSimPillShadowTick(sim);
     vp_build_snapshot(sim, 1, &hdr, po, ev);
+    UT_ASSERT_MSG(po[0].x == 210 && po[0].y == 210 &&
+                      pillPosCurrentFromByte(po[0].pillFlags),
+                  "under key a bot was shown its ally's pill at %u,%u, not "
+                  "the real square 210,210 marked current",
+                  (unsigned)po[0].x, (unsigned)po[0].y);
+
+    /* With pill view off the bot gets no pillbox screens, so a pill moved
+     * out of its own view stays withheld: the bot is still sent the square
+     * it holds, 210,210, not marked current. */
+    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyOff,
+                           VIEW_DECAY_DEFAULT_SECS);
+    gs->pb->item[0].x = 212; gs->pb->item[0].y = 212;
+    serverSimPillShadowTick(sim);
+    vp_build_snapshot(sim, 1, &hdr, po, ev);
     UT_ASSERT_MSG(!pillPosCurrentFromByte(po[0].pillFlags) &&
-                      !(po[0].x == 210 && po[0].y == 210),
+                      po[0].x == 210 && po[0].y == 210,
                   "a bot was shown its ally's out-of-view pill at %u,%u",
                   (unsigned)po[0].x, (unsigned)po[0].y);
 
     sim->botMgr.bots[1].active = false;
     serverSimDestroy(sim);
     return 0;
+}
+
+/* Stands in for a scenario's on_tick that puts a carried pill straight back
+ * down: pill 1, where it was lifted from. */
+static void vp_put_pill_1_down(void *ctx) {
+    GameSim *gs = (GameSim *)ctx;
+    gs->pb->item[1].inTank = FALSE;
+}
+
+/* Whether the stand-in below got its pill back onto the map. */
+static bool vp_pill_1_relaid;
+
+/* Another stand-in for a scenario's tick hook: pill 1 handed to slot 1's tank
+ * and put straight back on the square it came from, which is what
+ * game.give_pill followed by game.drop_pill runs. */
+static void vp_lift_and_relay_pill_1(void *ctx) {
+    GameSim *gs = (GameSim *)ctx;
+    tankTakePill(gs, &gs->tanks[1], 2);
+    vp_pill_1_relaid = (tankDropPillAt(gs, &gs->tanks[1], 2, 120, 120) != FALSE);
 }
 
 /* 11. A pill that moved while out of a player's view areas asks for a full
@@ -803,6 +840,10 @@ int run_view_pill_reveal_full_sync(void) {
     serverSimPillShadowSeed(sim, 1);
     serverSimPillShadowTick(sim);
 
+    SnapshotHeader hdr;
+    PillSnapshot po[MAX_SNAPSHOT_PILLS];
+    GameEvent ev[MAX_SNAPSHOT_EVENTS];
+
     /* Pill 0 is carried away out of sight. */
     gs->pb->item[0].x = 200;
     gs->pb->item[0].y = 200;
@@ -811,23 +852,42 @@ int run_view_pill_reveal_full_sync(void) {
                   "a pill that moved unseen should be marked for reveal");
     UT_ASSERT_MSG(!sim->clientPillRevealDue[0][1],
                   "a pill that did not move must not be marked for reveal");
+    /* The full sync says so: the square the player holds, marked as one the
+     * pill has left. The pill that did not move carries no such mark. */
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(po[0].x == 55 && po[0].y == 55 &&
+                      !pillPosCurrentFromByte(po[0].pillFlags) &&
+                      pillPosLeftFromByte(po[0].pillFlags),
+                  "the moved pill went out at %u,%u with flags 0x%02x, not the "
+                  "held square marked left", (unsigned)po[0].x,
+                  (unsigned)po[0].y, (unsigned)po[0].pillFlags);
+    UT_ASSERT_MSG(!pillPosLeftFromByte(po[1].pillFlags),
+                  "a pill that did not move went out marked left");
 
-    /* Carried back unseen to the square the player holds: no reveal due.
-     * The tank goes over to pill 1 first so 55,55 is out of its view. */
+    /* Carried back unseen to the square the player holds: the reveal stays
+     * due, because the client was told the pill had left and draws it nowhere
+     * until it is sent a square marked current. The tank goes over to pill 1
+     * first so 55,55 is out of its view. */
     vp_place_tank(gs, 0, 120, 120);
     gs->pb->item[0].x = 55;
     gs->pb->item[0].y = 55;
     serverSimPillShadowTick(sim);
-    UT_ASSERT_MSG(!sim->clientPillRevealDue[0][0],
-                  "a pill back on the square the player holds should not "
-                  "stay marked for reveal");
+    UT_ASSERT_MSG(sim->clientPillRevealDue[0][0],
+                  "a pill back on the square the player holds should stay "
+                  "marked for reveal until that square is sent as current");
+    /* And it still goes out marked left, so the mark cannot be read as "it is
+     * back where you last saw it". */
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(pillPosLeftFromByte(po[0].pillFlags),
+                  "a pill put back on the held square out of sight went out "
+                  "unmarked, which tells the client where it is");
 
-    /* Out again: marked again. */
+    /* Out again: still marked. */
     gs->pb->item[0].x = 200;
     gs->pb->item[0].y = 200;
     serverSimPillShadowTick(sim);
     UT_ASSERT_MSG(sim->clientPillRevealDue[0][0],
-                  "a pill that moved unseen again should be marked again");
+                  "a pill that moved unseen again should still be marked");
 
     /* Drive over to the pill that never moved: no full sync. */
     sim->lastFullSyncTick[0] = 77;
@@ -856,7 +916,413 @@ int run_view_pill_reveal_full_sync(void) {
     UT_ASSERT_MSG(sim->lastFullSyncTick[0] == 88,
                   "a pill sitting in view asked for a full sync again");
 
+    /* Pill 1, now out of view, is lifted into a tank and put down again on
+     * the very square it came from. The client saw the in-tank flag come and
+     * go and stopped drawing it, so the reveal is due all the same, and
+     * driving back into view asks for the full sync that confirms it. */
+    gs->pb->item[1].inTank = TRUE;
+    serverSimPillShadowTick(sim);
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(!pillPosLeftFromByte(po[1].pillFlags),
+                  "a carried pill went out marked left — it is on no square");
+    gs->pb->item[1].inTank = FALSE;
+    serverSimPillShadowTick(sim);
+    UT_ASSERT_MSG(sim->clientPillRevealDue[0][1],
+                  "a pill lifted and put back unseen should be marked for "
+                  "reveal");
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(pillPosLeftFromByte(po[1].pillFlags),
+                  "a pill lifted and put back unseen went out unmarked");
+    sim->lastFullSyncTick[0] = 77;
+    vp_place_tank(gs, 0, 120, 120);
+    serverSimPillShadowTick(sim);
+    UT_ASSERT_MSG(sim->lastFullSyncTick[0] == 0 &&
+                      !sim->clientPillRevealDue[0][1],
+                  "the pill put back on its square came into view and no full "
+                  "sync was asked for (lastFullSyncTick %u)",
+                  (unsigned)sim->lastFullSyncTick[0]);
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(po[1].x == 120 && po[1].y == 120 &&
+                      pillPosCurrentFromByte(po[1].pillFlags) &&
+                      !pillPosLeftFromByte(po[1].pillFlags),
+                  "the pill back in view went out at %u,%u with flags 0x%02x, "
+                  "not its square marked current", (unsigned)po[1].x,
+                  (unsigned)po[1].y, (unsigned)po[1].pillFlags);
+
+    /* Lifted, and put straight back on its square by a scenario before the
+     * frame ends, with the player away again. The shadow tick never sees it
+     * carried, but the clients are told it was, so the reveal is due. */
+    sim->botMgr.bots[1].active = false;
+    vp_place_tank(gs, 0, 200, 200);
+    serverSimPillShadowTick(sim);
+    UT_ASSERT_MSG(!sim->clientPillRevealDue[0][1],
+                  "pill 1 is marked for reveal before anything has happened "
+                  "to it");
+    gs->pb->item[1].inTank = TRUE;
+    sim->scenarioTick    = vp_put_pill_1_down;
+    sim->scenarioTickCtx = gs;
+    serverSimTick(sim);
+    sim->scenarioTick    = NULL;
+    sim->scenarioTickCtx = NULL;
+    UT_ASSERT_MSG(gs->pb->item[1].inTank == FALSE,
+                  "the stand-in scenario hook did not put the pill down");
+    UT_ASSERT_MSG(sim->clientPillRevealDue[0][1],
+                  "a pill lifted and put back inside one frame should be "
+                  "marked for reveal");
+
+    /* Lifted and put back inside the scenario's hook itself, which runs after
+     * both of the frame's pill comparisons: nothing ever sees the pill in a
+     * tank. It is marked all the same, or it would go out unmarked where one
+     * put down a square away goes out as having left. The pill is made dead
+     * and slot 1's own first, and a frame run to settle that, so the lift and
+     * drop leave its record exactly as it was — the case in which no pill
+     * comparison has anything to report. The mark from the case above is then
+     * cleared by driving over to the pill and away again, and the square is
+     * made one a pill can land on whatever the map has there. */
+    gs->pb->item[1].owner  = 1;
+    gs->pb->item[1].armour = 0;
+    serverSimTick(sim);
+    vp_place_tank(gs, 0, 120, 120);
+    serverSimPillShadowTick(sim);
+    vp_place_tank(gs, 0, 200, 200);
+    serverSimPillShadowTick(sim);
+    UT_ASSERT_MSG(!sim->clientPillRevealDue[0][1],
+                  "pill 1 is still marked for reveal after being seen on its "
+                  "square");
+    mapSetPos(gs, &gs->mp, 120, 120, GRASS, TRUE, TRUE);
+    vp_pill_1_relaid     = false;
+    sim->scenarioTick    = vp_lift_and_relay_pill_1;
+    sim->scenarioTickCtx = gs;
+    serverSimTick(sim);
+    sim->scenarioTick    = NULL;
+    sim->scenarioTickCtx = NULL;
+    UT_ASSERT_MSG(vp_pill_1_relaid && gs->pb->item[1].inTank == FALSE &&
+                      gs->pb->item[1].x == 120 && gs->pb->item[1].y == 120,
+                  "the stand-in scenario hook did not put the pill back on "
+                  "120,120");
+    UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, gs->pb->item[1].owner, 0) != TRUE,
+                  "slot 0 is allied to the pill's new owner, so it is never "
+                  "out of its sight");
+    UT_ASSERT_MSG(sim->clientPillRevealDue[0][1],
+                  "a pill lifted and put back inside the scenario hook should "
+                  "be marked for reveal");
+    vp_build_snapshot(sim, 0, &hdr, po, ev);
+    UT_ASSERT_MSG(po[1].x == 120 && po[1].y == 120 &&
+                      !pillPosCurrentFromByte(po[1].pillFlags) &&
+                      pillPosLeftFromByte(po[1].pillFlags),
+                  "the pill put back inside the hook went out at %u,%u with "
+                  "flags 0x%02x, not the held square marked left",
+                  (unsigned)po[1].x, (unsigned)po[1].y,
+                  (unsigned)po[1].pillFlags);
+
+    /* The player is not left waiting for a full sync to hear it: the next
+     * frame's pill comparison sends an update for the pill although nothing
+     * in its record differs, and that update goes to slot 0 marked left. */
+    serverSimTick(sim);
+    {
+        ViewportRect vps[MAX_VIEWPORTS];
+        int numVps = serverSimBuildViewports(sim, 0, vps, MAX_VIEWPORTS);
+        const GameEvent *frame = serverSimGetEvents(sim);
+        int frameCount = (int)serverSimGetEventCount(sim);
+        bool sent = false;
+        int e;
+
+        for (e = 0; e < frameCount; e++) {
+            GameEvent fogged;
+
+            if (frame[e].type != EVENT_PILL_UPDATE || frame[e].data[0] != 1) {
+                continue;
+            }
+            fogged = frame[e];
+            serverSimFogPillUpdateEvent(sim, 0, &fogged, vps, numVps);
+            UT_ASSERT_MSG(!pillPosCurrentFromByte(fogged.data[4]) &&
+                              pillPosLeftFromByte(fogged.data[4]),
+                          "the update for the pill put back inside the hook "
+                          "reached slot 0 with flags 0x%02x, not marked left",
+                          (unsigned)fogged.data[4]);
+            sent = true;
+        }
+        UT_ASSERT_MSG(sent,
+                      "no pill update followed a lift and drop that left the "
+                      "record unchanged, so slot 0 waits for a full sync");
+    }
+
+    /* A pill update is queued by a pill comparison and filtered when the
+     * frame is over, and a scenario can lift the pill in between. The update
+     * still says the pill is on the map, so it has to be marked for a pill on
+     * the map: read off the pill as it stands by then, in a tank, it went out
+     * with neither bit, which tells the client the pill is on the square it
+     * holds. The other way round, an update that says the pill is carried is
+     * never marked, whatever the pill has done since. */
+    {
+        ViewportRect vps[MAX_VIEWPORTS];
+        int numVps = serverSimBuildViewports(sim, 0, vps, MAX_VIEWPORTS);
+        GameEvent queued;
+        GameEvent fogged;
+
+        UT_ASSERT_MSG(sim->clientPillRevealDue[0][1] &&
+                          !serverSimPillPosVisible(sim, 0, 1, vps, numVps),
+                      "pill 1 should still be out of slot 0's sight with its "
+                      "reveal due");
+        memset(&queued, 0, sizeof(queued));
+        queued.type    = EVENT_PILL_UPDATE;
+        queued.data[0] = 1;
+        queued.data[1] = gs->pb->item[1].x;
+        queued.data[2] = gs->pb->item[1].y;
+        queued.data[3] = gs->pb->item[1].owner;
+        queued.data[4] = pillSetInTank(0, false);
+
+        gs->pb->item[1].inTank = TRUE;
+        fogged = queued;
+        serverSimFogPillUpdateEvent(sim, 0, &fogged, vps, numVps);
+        UT_ASSERT_MSG(!pillPosCurrentFromByte(fogged.data[4]) &&
+                          pillPosLeftFromByte(fogged.data[4]),
+                      "an update queued for a pill on the map and filtered "
+                      "after it was lifted went out with flags 0x%02x, not "
+                      "marked left", (unsigned)fogged.data[4]);
+
+        gs->pb->item[1].inTank = FALSE;
+        queued.data[4] = pillSetInTank(0, true);
+        fogged = queued;
+        serverSimFogPillUpdateEvent(sim, 0, &fogged, vps, numVps);
+        UT_ASSERT_MSG(!pillPosCurrentFromByte(fogged.data[4]) &&
+                          !pillPosLeftFromByte(fogged.data[4]),
+                      "an update that says the pill is carried went out with "
+                      "flags 0x%02x — a carried pill is on no square to have "
+                      "left", (unsigned)fogged.data[4]);
+
+        /* And a scenario can move the pill into the player's view in between.
+         * The square that goes out marked current has to be the one the pill
+         * was found visible on: the queued one is where it stood before, which
+         * the player may never have been told. */
+        {
+            ViewportRect seen;
+
+            seen.minMX = seen.maxMX = gs->pb->item[1].x;
+            seen.minMY = seen.maxMY = gs->pb->item[1].y;
+            queued.data[1] = (BYTE)(gs->pb->item[1].x + 40);
+            queued.data[2] = (BYTE)(gs->pb->item[1].y + 40);
+            queued.data[4] = pillSetInTank(0, false);
+            fogged = queued;
+            serverSimFogPillUpdateEvent(sim, 0, &fogged, &seen, 1);
+            UT_ASSERT_MSG(pillPosCurrentFromByte(fogged.data[4]) &&
+                              fogged.data[1] == gs->pb->item[1].x &&
+                              fogged.data[2] == gs->pb->item[1].y,
+                          "an update queued before the pill moved into view "
+                          "went out as %u,%u with flags 0x%02x, not the square "
+                          "it is on marked current", (unsigned)fogged.data[1],
+                          (unsigned)fogged.data[2], (unsigned)fogged.data[4]);
+        }
+    }
+
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* Whether a built snapshot's tank array carries a full entry for slot. A slot
+ * culled away is sent as a one-byte stub with TANK_SNAPSHOT_HIDDEN_FLAG set,
+ * which does not count. */
+static bool vp_tank_entry_sent(const TankSnapshot *tk, int count, BYTE slot) {
+    int i;
+    for (i = 0; i < count; i++) {
+        if (tk[i].playerNum == slot) return true;
+    }
+    return false;
+}
+
+/* Build slot's snapshot and say whether it carries hostile slot's tank as a
+ * full entry rather than the hidden stub. When shellSent is not NULL it also
+ * says whether the snapshot carries a shell fired by hostile. */
+static bool vp_snapshot_sends_tank(ServerSim *sim, BYTE slot, BYTE hostile,
+                                   bool *shellSent) {
+    static TankSnapshot tk[MAX_TANKS];
+    static ShellSnapshot sh[MAX_SNAPSHOT_SHELLS];
+    static TkExplosionSnapshot te[MAX_SNAPSHOT_TK_EXPLOSIONS];
+    static BaseSnapshot bo[MAX_SNAPSHOT_BASES];
+    static PillSnapshot po[MAX_SNAPSHOT_PILLS];
+    static GameEvent ev[MAX_SNAPSHOT_EVENTS];
+    SnapshotHeader hdr;
+    int i;
+
+    memset(&hdr, 0, sizeof(hdr));
+    serverSimBuildSnapshot(sim, slot, &hdr, tk, MAX_TANKS, sh, MAX_SNAPSHOT_SHELLS,
+                           te, MAX_SNAPSHOT_TK_EXPLOSIONS, bo, MAX_SNAPSHOT_BASES,
+                           po, MAX_SNAPSHOT_PILLS, ev, MAX_SNAPSHOT_EVENTS,
+                           false);
+    if (shellSent != NULL) {
+        *shellSent = false;
+        for (i = 0; i < (int)hdr.shellCount; i++) {
+            if (sh[i].owner == hostile) *shellSent = true;
+        }
+    }
+    return vp_tank_entry_sent(tk, (int)hdr.tankCount, hostile);
+}
+
+/* The scene shared by the bot pill view cases below. Slot 0 is a human and
+ * slot 1 a plain computer player, allied to each other; slot 2 is hostile to
+ * both. The human sits at 50,50 and the bot at 20,20, both far from the team's
+ * one pillbox (pill 0, owned by the human) at 200,200. The hostile tank is two
+ * squares off that pillbox on open grass, so no tree hides it. Nothing touches
+ * the view policies, so pills are on the stock key policy. */
+static int vp_setup_bot_ally_scene(ServerSim **out) {
+    ServerSim *sim = ut_make_running_sim("P0");
+    GameSim *gs;
+
+    *out = sim;
+    UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim returned NULL");
+    serverSimAddPlayer(sim, 1, "Bot", false);
+    serverSimAddPlayer(sim, 2, "P2", false);
+
+    gs = serverSimGetGameSim(sim);
+    UT_ASSERT_MSG(gs != NULL, "serverSimGetGameSim returned NULL");
+    UT_ASSERT_MSG(pillsGetNumPills(&gs->pb) >= 1, "this case needs one pill");
+    UT_ASSERT_MSG(gs->tanks[0] != NULL && gs->tanks[1] != NULL &&
+                      gs->tanks[2] != NULL,
+                  "slots 0-2 need tanks for positioning");
+    UT_ASSERT_MSG(serverSimGetViewPolicy(sim, viewCategoryPill) == viewPolicyKey,
+                  "a fresh server's pill policy is %d, expected key",
+                  (int)serverSimGetViewPolicy(sim, viewCategoryPill));
+
+    sim->botMgr.bots[1].active = true;
+    sim->botMgr.bots[1].ai     = aiYes;
+    UT_ASSERT_MSG(serverSimIsBot(sim, 1), "slot 1 is not seen as a bot");
+    UT_ASSERT_MSG(!serverSimIsBot(sim, 0), "slot 0 must be a human");
+
+    playersAcceptAlliance(gs, &gs->plyrs, NEUTRAL, 0, 1, TRUE);
+    UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, 0, 1) == TRUE,
+                  "players 0 and 1 should be allied for this case");
+    UT_ASSERT_MSG(playersIsAllie(&gs->plyrs, 0, 2) != TRUE &&
+                      playersIsAllie(&gs->plyrs, 1, 2) != TRUE,
+                  "player 2 must stay hostile to both");
+
+    vp_clear_owners(gs);
+    vp_place_tank(gs, 0, 50, 50);
+    vp_place_tank(gs, 1, 20, 20);
+    vp_place_pill(gs, 0, 0, 200, 200);
+    mapSetPos(gs, &gs->mp, 202, 202, GRASS, FALSE, TRUE);
+    vp_place_tank(gs, 2, 202, 202);
+    UT_ASSERT_MSG(sim->viewKind[0] == VIEW_KIND_TANK &&
+                      sim->viewKind[1] == VIEW_KIND_TANK,
+                  "neither recipient should be watching a pillbox");
+    return 0;
+}
+
+static void vp_teardown_bot_ally_scene(ServerSim *sim) {
+    if (sim == NULL) return;
     sim->botMgr.bots[1].active = false;
     serverSimDestroy(sim);
+}
+
+/* 11. A bot never picks a pill view, so under the stock key policy the server
+ *     sends a bot every allied pillbox's screen on its own. A hostile tank
+ *     beside an allied pillbox and far outside the bot's own tank screen
+ *     arrives as a full entry for the bot, and so does a shell it fires there,
+ *     while a human recipient on the same team, watching nothing, is still
+ *     sent only the hidden stub and no shell. With pill view off the bot gets
+ *     neither. */
+int run_view_bot_ally_pill_sends_tank(void) {
+    ServerSim *sim = NULL;
+    GameSim *gs;
+    bool shellSent = false;
+
+    if (vp_setup_bot_ally_scene(&sim) != 0) {
+        vp_teardown_bot_ally_scene(sim);
+        return 1;
+    }
+    gs = serverSimGetGameSim(sim);
+
+    /* A shell from the hostile tank, one square off the pillbox. */
+    shellsAddItem(gs, &gs->shs, vp_world(201), vp_world(201), 0, 8, 2, NEUTRAL,
+                  DMG_NO_PILL, FALSE);
+
+    /* (a) The bot is sent the tank and its shell by its ally's pillbox. */
+    UT_ASSERT_MSG(vp_snapshot_sends_tank(sim, 1, 2, &shellSent),
+                  "under stock key the bot was not sent the hostile tank "
+                  "beside its allied pillbox");
+    UT_ASSERT_MSG(shellSent, "under stock key the bot was not sent the "
+                  "hostile shell beside its allied pillbox");
+
+    /* (b) The human is not: key with nothing watched grants no pill screen. */
+    {
+        ViewportRect vps[MAX_VIEWPORTS];
+        int n = serverSimBuildViewports(sim, 0, vps, MAX_VIEWPORTS);
+        UT_ASSERT_MSG(n == 1, "the human should get its tank screen alone, "
+                      "got %d rects", n);
+    }
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2, &shellSent),
+                  "under stock key the human was sent the hostile tank "
+                  "beside the allied pillbox");
+    UT_ASSERT_MSG(!shellSent, "under stock key the human was sent the "
+                  "hostile shell beside the allied pillbox");
+
+    /* (c) Pill view off: the bot gets no pillbox screens either. */
+    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyOff,
+                           VIEW_DECAY_DEFAULT_SECS);
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 1, 2, &shellSent),
+                  "with pill view off the bot was sent the hostile tank");
+    UT_ASSERT_MSG(!shellSent,
+                  "with pill view off the bot was sent the hostile shell");
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2, NULL),
+                  "with pill view off the human was sent the hostile tank");
+
+    vp_teardown_bot_ally_scene(sim);
+    return 0;
+}
+
+/* 12. Under decay a bot is sent every allied pillbox's screen without the
+ *     decay window: neither recipient has ever been near the pillbox, so its
+ *     proximity clock is 0 for both. The bot is still sent the hostile tank
+ *     beside it; the human, whose window is shut, gets the hidden stub. */
+int run_view_bot_ally_pill_decay_bypass(void) {
+    ServerSim *sim = NULL;
+
+    if (vp_setup_bot_ally_scene(&sim) != 0) {
+        vp_teardown_bot_ally_scene(sim);
+        return 1;
+    }
+    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyDecay,
+                           VIEW_DECAY_DEFAULT_SECS);
+    UT_ASSERT_MSG(sim->pillNearTick[0][0] == 0 && sim->pillNearTick[1][0] == 0,
+                  "neither recipient should have been near the pillbox");
+
+    UT_ASSERT_MSG(vp_snapshot_sends_tank(sim, 1, 2, NULL),
+                  "under decay the bot was not sent the hostile tank beside "
+                  "an allied pillbox outside its decay window");
+    UT_ASSERT_MSG(!vp_snapshot_sends_tank(sim, 0, 2, NULL),
+                  "under decay the human was sent the hostile tank beside an "
+                  "allied pillbox outside its decay window");
+
+    vp_teardown_bot_ally_scene(sim);
+    return 0;
+}
+
+/* 13. Under always the normal sweep already gives every recipient each allied
+ *     pillbox's screen, and the bot path adds nothing on top: the bot gets its
+ *     tank screen and exactly one screen for the one allied pillbox. */
+int run_view_bot_ally_pill_always_one_rect(void) {
+    ServerSim *sim = NULL;
+    ViewportRect vps[MAX_VIEWPORTS];
+    int n, i, onPill = 0;
+
+    if (vp_setup_bot_ally_scene(&sim) != 0) {
+        vp_teardown_bot_ally_scene(sim);
+        return 1;
+    }
+    serverSimSetViewPolicy(sim, viewCategoryPill, viewPolicyAlways,
+                           VIEW_DECAY_DEFAULT_SECS);
+
+    n = serverSimBuildViewports(sim, 1, vps, MAX_VIEWPORTS);
+    UT_ASSERT_MSG(n == 2, "under always the bot should get its tank screen "
+                  "and one pillbox screen, got %d rects", n);
+    for (i = 0; i < n; i++) {
+        if (vps[i].minMX <= 200 && vps[i].maxMX >= 200 &&
+            vps[i].minMY <= 200 && vps[i].maxMY >= 200) {
+            onPill++;
+        }
+    }
+    UT_ASSERT_MSG(onPill == 1, "under always %d of the bot's rects cover the "
+                  "pillbox, expected exactly one", onPill);
+
+    vp_teardown_bot_ally_scene(sim);
     return 0;
 }

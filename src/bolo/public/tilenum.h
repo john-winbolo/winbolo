@@ -321,7 +321,12 @@
 #define FOREST_LEFT 171
 #define FOREST_RIGHT 172
 
-/* Craters */
+/* Craters. Each joined piece is named for the sides it opens onto (another
+ * crater, river, deep sea or a boat), the way the forest pieces are:
+ * CRATER_BR opens below and to the right. A crater with every side closed
+ * draws as the plain CRATER tile; CRATER_SINGLE is its
+ * look again, kept for the map editor's palette icon. The EDGE pieces sit on
+ * one side of a block and are closed on that side only. */
 #define CRATER_SINGLE 173
 #define CRATER_BR 174
 #define CRATER_BL 175
@@ -331,6 +336,13 @@
 #define CRATER_BELOW 179
 #define CRATER_LEFT 180
 #define CRATER_RIGHT 181
+#define CRATER_HORZ 182
+#define CRATER_VERT 183
+#define CRATER_EDGE_ABOVE 184
+#define CRATER_EDGE_BELOW 185
+#define CRATER_EDGE_LEFT 186
+#define CRATER_EDGE_RIGHT 187
+#define CRATER_MIDDLE 188
 
 /* Boats */
 #define BOAT_0 138

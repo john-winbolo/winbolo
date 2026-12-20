@@ -134,6 +134,50 @@ int wb_log_parse_category(const char *s);
 const char *wb_log_category_name(int category);
 
 /* ------------------------------------------------------------------ */
+/* Console lines                                                       */
+/* ------------------------------------------------------------------ */
+/*
+ * Write one operator line to stderr and to the log file.
+ *
+ * stderr always gets the formatted message followed by one newline,
+ * exactly the text given with no prefix, whether or not wb_log_init has
+ * run or WINBOLO_LOG is set. The log file gets the same line in its usual
+ * format (timestamp, thread, category, priority) when a file is open and
+ * SDL_GetLogPriority(category) lets this priority through.
+ *
+ * The line does not go through SDL_LogMessage, so it is printed on the
+ * console once, never a second time by SDL's default output.
+ *
+ * Use it for lines a console program (WinBoloDS, WinBoloBotHost) must
+ * show without WINBOLO_LOG. Use WB_LOG_* for diagnostics that only matter
+ * when someone has turned logging on. Safe to call from any thread.
+ */
+void wb_log_console(int category, SDL_LogPriority priority,
+                    SDL_PRINTF_FORMAT_STRING const char *fmt, ...)
+    SDL_PRINTF_VARARG_FUNC(3);
+
+/* Turn console output off or back on, for wb_log_console and for the
+   WB_LOG_* lines that SDL prints when WINBOLO_LOG is set. When off,
+   priorities below ERROR are not printed; ERROR and above still are. The
+   log file does not change. On by default. */
+void wb_log_set_console(bool on);
+bool wb_log_console_enabled(void);
+
+/* Test-only: make the next wb_log_init open its file in `dir` instead of
+   the pref or base path. NULL or "" goes back to the normal choice. */
+void wb_log_test_set_dir(const char *dir);
+
+/* WB_CONSOLE_* are not removed by WB_LOG_LEVEL, unlike WB_LOG_* below:
+   the stderr half is operator output and must print in every build, and
+   the arguments are always evaluated. */
+#define WB_CONSOLE_INFO(cat, ...)  \
+    wb_log_console((int)(cat), SDL_LOG_PRIORITY_INFO, __VA_ARGS__)
+#define WB_CONSOLE_WARN(cat, ...)  \
+    wb_log_console((int)(cat), SDL_LOG_PRIORITY_WARN, __VA_ARGS__)
+#define WB_CONSOLE_ERROR(cat, ...) \
+    wb_log_console((int)(cat), SDL_LOG_PRIORITY_ERROR, __VA_ARGS__)
+
+/* ------------------------------------------------------------------ */
 /* Macros                                                              */
 /* ------------------------------------------------------------------ */
 #if WB_LOG_LEVEL <= WB_LOG_LEVEL_TRACE

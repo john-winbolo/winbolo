@@ -32,14 +32,17 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "imgui_nav_outline.h"
 #include "imgui_controller_prompt.h"
 #include "imgui_server_address.h"
 #include "dialog_footer.h"
 #include "../imgui_steam_nav.h"
+#include "../settings_shortcut.h"  /* Ctrl+, / Cmd+, — opens Settings */
 #include "../glyphs.h"   /* glyphForActionAuto — controller footer legend */
 
 #include "lobby/lobby_internal.h"
+#include "imgui_report_player.h"  /* reportPlayerCloseIfNotDrawn */
 #include "../wbn_map_source.h"  /* wbnMapSourceResetDownload — drops a WinBolo.net map fetch left in flight */
 extern "C" {
 #include "../../../steam/steam_input_actions.h"  /* SI_ACTION_MENU_* names */
@@ -52,19 +55,26 @@ extern "C" {
 #include "server_sim.h"          /* serverSim* T1 wrappers for SP-host paths */
 #include "../../../server/server_lifecycle.h"
 #include "../sdl3imgui.h"
+#include "../view3d_switch.h"
 #include "../../ui_mode.h"
 #include "../../../bolo/public/wire_limits.h"
 
 #include "../map_preview_popup.h"
+#if defined(WINBOLO_SCENE3D)
+#include "../map_preview_3d.h"  /* mapPreview3dSetLobbyShown */
+#endif
 #include "../../lang.h"
 #include "imgui_lobby.h"
 #include "imgui_keyboard.h"
+#include "imgui_settings.h"
+#include "imgui_display_mode.h"  /* a kind of full screen the Display tab picked */
 #include "imgui_keysetup.h"  /* the Key Setup popup, drawn and fed from this loop */
 #include "imgui_messagebox.h"
 #if defined(WINBOLO_VOICE)
 #include "../../voice.h"
 #include "../input.h"  /* inputPushToTalkPoll — the lobby reads the key itself */
 #endif
+#include "../../../common/debug_switches.h"
 
 }
 
@@ -163,6 +173,10 @@ char *lobbyFrameChatInput(void) {
 static void lobbyFrameInitState(ClientSim *cs) {
     SDL_Window *window = sdl3DrawGetWindow();
 
+    /* A lobby is opened or joined: the CPU speed test starts in the
+     * background when no result is stored for this version. */
+    lobbyCpuSpeedOpen();
+
     int screenW = 1024, screenH = 768;
     if (window) {
         SDL_GetWindowSize(window, &screenW, &screenH);
@@ -232,6 +246,10 @@ static void lobbyFrameInitState(ClientSim *cs) {
 static void lobbyBotAnnounceReset(void);
 
 extern "C" void imguiLobbyFrameReset(void) {
+    /* The game starts or the player leaves: a CPU speed test still running
+     * stops and stores nothing. */
+    lobbyCpuSpeedClose();
+
     if (s_lf.mapPreviewTex) {
         SDL_DestroyTexture(s_lf.mapPreviewTex);
         s_lf.mapPreviewTex = NULL;
@@ -241,6 +259,7 @@ extern "C" void imguiLobbyFrameReset(void) {
 
     lobbyChooserReset();
     lobbyScenarioChooserReset();
+    lobbySettingsPanelReset();
 
     lobbyChatReset();
 
@@ -282,6 +301,44 @@ extern "C" void imguiLobbyFrameReset(void) {
     lobbyBotAnnounceReset();
 
     s_lf.active = false;
+}
+
+/* The width of the cog that opens Settings. */
+static float lobbySettingsCogWidth(void) {
+    return ImGui::GetFrameHeight() * 1.4f;
+}
+
+/* The cog that opens Settings, with its top right corner at topRight. Drawn
+ * after the header row it ends, and leaves the cursor below both. Greyed while
+ * the scenario chooser is up: that window leaves the lobby round it open to
+ * clicks. */
+static void lobbyRenderSettingsCog(SDL_Renderer *renderer, float s, ImVec2 topRight) {
+    lobbyLoadStatusIconsOnce(renderer, s);
+    SDL_Texture *icon = lobbyIcons()->settings;
+    const ImVec2 size(lobbySettingsCogWidth(), ImGui::GetFrameHeight());
+    const ImVec2 pos(topRight.x - size.x, topRight.y);
+    const ImVec2 after = ImGui::GetCursorScreenPos();
+
+    ImGui::SetCursorScreenPos(pos);
+    ImGui::BeginDisabled(lobbyScenarioChooserIsOpen());
+    if (ImGui::Button(icon ? "###lobbySettings" : "...###lobbySettings", size)) {
+        lobbySettingsPanelOpen();
+    }
+    if (icon) {
+        const float  px = ImGui::GetFontSize();
+        const ImVec2 at(pos.x + (size.x - px) * 0.5f, pos.y + (size.y - px) * 0.5f);
+        ImGui::GetWindowDrawList()->AddImage(
+            (ImTextureID)icon, at, ImVec2(at.x + px, at.y + px),
+            ImVec2(0, 0), ImVec2(1, 1), ImGui::GetColorU32(ImGuiCol_Text));
+    }
+    ImGui::EndDisabled();
+    if (!BOLO_MOBILE && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s (%s)", langGetText(STR_DLGSETTINGS_TITLE),
+                          SETTINGS_SHORTCUT_LABEL);
+    }
+    /* The button's own line can end below a header one line of text high. */
+    const ImVec2 below = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(after.x, SDL_max(after.y, below.y)));
 }
 
 #if defined(WINBOLO_VOICE)
@@ -426,6 +483,9 @@ static void lobbyBotAnnouncePoll(ClientSim *cs) {
 extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
     if (!s_lf.active) { lobbyFrameInitState(cs); s_lf.active = true; }
 
+    /* Report's window, left open by a players list that is no longer drawn. */
+    reportPlayerCloseIfNotDrawn();
+
 #if BOLO_RECAP_WBN_RATING
     /* Before anything draws, so a round that has ended takes its rating and
      * comments with it whether or not the recap is the view on screen. */
@@ -441,6 +501,16 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
     /* Same place, same reason: a bot that has just joined your team says what
        its brain can do, once, in team chat. */
     lobbyBotAnnouncePoll(cs);
+
+    /* A CPU speed test that has ended gives its result to the brains. */
+    lobbyCpuSpeedPoll();
+    /* A game this client hosts: its server's bot capacity, which the
+       Server max bots line shows (gameFrontPollHostedBotCapacity). */
+    gameFrontPollHostedBotCapacity();
+    /* The saved mutes, applied to whoever holds each slot. The blocking
+       lobby runs its own loop and never reaches the game's pump, which makes
+       the same call, so it is made here for both hosts. */
+    sdl3ImguiSyncMutes(cs);
 
     SDL_Window   *window   = sdl3DrawGetWindow();
     SDL_Renderer *renderer = sdl3DrawGetRenderer();
@@ -771,6 +841,14 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
         /* --- Header: Server info line --- */
         {
+            /* The cog has the right hand end of the header. The text before it
+               is cut off short of it, and the badge ends there. */
+            const ImVec2 cogTopRight(ImGui::GetCursorScreenPos().x +
+                                         ImGui::GetContentRegionAvail().x,
+                                     ImGui::GetCursorScreenPos().y);
+            const float cogRoom = lobbySettingsCogWidth() + 8.0f * s;
+            ImGui::PushClipRect(ImVec2(0.0f, 0.0f),
+                                ImVec2(cogTopRight.x - cogRoom, (float)winH), true);
             /* Server address (loopback->LAN and host external-NAT
              * substitution) plus async reverse-DNS and the clickable
              * join-link are all handled by the shared GUI helper. */
@@ -829,7 +907,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             static float s_hdrSummaryW[3];
             const float hdrGap   = 16.0f;
             const float hdrRight = ImGui::GetCursorScreenPos().x +
-                                   ImGui::GetContentRegionAvail().x;
+                                   ImGui::GetContentRegionAvail().x - cogRoom;
             bool hdrFirst = true;
             auto hdrPlace = [&](float w) {
                 if (hdrFirst) {
@@ -887,7 +965,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             hdrSummary(2, lobbyRenderVisibilitySummary);
             if (serverInstanceIsNatPunchActive()) {
                 hdrPlace(lobbyConnectivityBadgeWidth(s));
-                lobbyRenderConnectivityBadge(renderer, s);
+                lobbyRenderConnectivityBadge(renderer, s, cogRoom);
             }
 #else
             /* Leave button sits at the top-left, before the Server: line.
@@ -919,7 +997,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 #ifdef __APPLE__
                   || (ImGui::IsKeyPressed(ImGuiKey_Period) && ImGui::GetIO().KeySuper)
 #endif
-                 ) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) {
+                 ) && !lobbySettingsPanelIsOpen() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) {
                 wantLeaveConfirm = true;
             }
             if (!uiShouldUseControllerMode()) {
@@ -959,7 +1037,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             ImGui::SameLine(0, 16);
             lobbyRenderVisibilitySummary(cs, s);
 
-            /* Layout A — connectivity badge in the top-right corner.
+            /* Layout A — connectivity badge at the right, before the cog.
              * Only meaningful when this client is also hosting AND
              * the host instance is actively NAT-punching (i.e. not
              * passed -no-natpunch / LAN-only). Skipping it covers SP,
@@ -970,9 +1048,11 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                  * remaining horizontal space, so we just SameLine onto
                  * the status row and let it absorb the slack. */
                 ImGui::SameLine();
-                lobbyRenderConnectivityBadge(renderer, s);
+                lobbyRenderConnectivityBadge(renderer, s, cogRoom);
             }
 #endif
+            ImGui::PopClipRect();
+            lobbyRenderSettingsCog(renderer, s, cogTopRight);
         }
 
         ImGui::Spacing();
@@ -1086,8 +1166,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             /* And while the details dialog is up. It is a modal, so it holds
                the pointer and the keyboard on its own, but a shoulder button
                is read here as a raw key and would cycle the tabs behind it. */
+            /* And while Settings is up, whose own tabs they step. */
             if (!lobbyChooser()->open && !lobbyScenarioChooserIsOpen() &&
-                !lobbyScenarioDetailsIsOpen()) {
+                !lobbyScenarioDetailsIsOpen() && !lobbySettingsPanelIsOpen()) {
                 const ClientLobbySlot *myTabSlot =
                     clientSimGetLobbySlot(cs, myPlayerNum);
                 bool onTeam = !spectator && myTabSlot && myTabSlot->teamNumber != 0;
@@ -1253,12 +1334,19 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                 if (botsAllowed && hasTransport) {
                                     char btnId[64];
                                     SDL_snprintf(btnId, sizeof(btnId), "%s##%d", langGetText(STR_DLGLOBBY_ADDBOT), i);
-                                    bool pending = lobbyAddBotPending(cs);
+                                    const char *offReason = lobbyAddBotOffReason(cs);
+                                    bool pending = lobbyAddBotPending(cs) || offReason != NULL;
                                     if (pending) ImGui::BeginDisabled();
                                     if (ImGui::SmallButton(btnId)) {
                                         lobbySendAddBotDebounced(cs, -1, 0);
                                     }
                                     if (pending) ImGui::EndDisabled();
+                                    /* The capacity warning is worked out only on mouse-over. */
+                                    if (offReason != NULL) {
+                                        lobbyAddBotTooltip(offReason);
+                                    } else if (ImGui::IsItemHovered()) {
+                                        lobbyAddBotTooltip(lobbyAddBotWarning(cs));
+                                    }
                                 }
                             }
                         }
@@ -1383,56 +1471,82 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                         if (offsetX > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offsetX);
                         ImGui::SetCursorPosY(boxTopY + gapPx);
                         ImVec2 imgScreen = ImGui::GetCursorScreenPos();
-                        /* Fill the inset gap with deep-water blue. */
-                        ImGui::GetWindowDrawList()->AddRectFilled(
-                            ImVec2(imgScreen.x - gapPx, imgScreen.y - gapPx),
-                            ImVec2(imgScreen.x + innerSize + gapPx, imgScreen.y + innerSize + gapPx),
-                            IM_COL32(0, 0, 80, 255));
-                        /* Same magnified 1-px-per-square art as the
-                         * two-column path — point-sample it. */
-                        imguiPushNearestSampling();
-                        ImGui::Image((ImTextureID)mapPreviewTex, ImVec2(innerSize, innerSize), uv0, uv1);
-                        imguiPopNearestSampling();
-                        ImVec2 miniMin = ImGui::GetItemRectMin();
-                        /* The two-team compass sits over the image, so it
-                         * gets the mouse first; when it has it, the start
-                         * claim/drag layer and the zoom popup stay out. */
-                        bool compassHot = lobbyPreviewCompassHot(cs, effHostMap,
-                                                miniMin, innerSize, gapPx, s);
-                        bool miniConsumed = compassHot ||
-                                            lobbyPreviewInteract(cs, (int)myPlayerNum,
-                                                effHostMap, miniMin, innerSize,
-                                                bx0, by0, bx1, by1);
-                        lobbyDrawPreviewStartOverlay(cs, myPlayerNum, miniMin, innerSize,
-                                                     bx0, by0, bx1, by1);
-                        /* Painted last so the rose sits over any start label in its corner. */
-                        lobbyDrawPreviewCompass(cs, effHostMap, miniMin, innerSize, gapPx, s);
-                        /* Controller-reachable entry to the start picker: a
-                         * focusable activation over the preview that opens the
-                         * popup (which in controller mode shows the start list).
-                         * The pad has no click, so the mouse onClick path below
-                         * can't reach it; Space/A on this item does. */
-                        if (uiShouldUseControllerMode() && lobbyMapPreview()->popupCompressedData) {
-                            ImGui::SetCursorScreenPos(miniMin);
-                            ImGui::SetNextItemAllowOverlap();
-                            if (ImGui::InvisibleButton("##openStartPicker",
-                                                       ImVec2(innerSize, innerSize))) {
-                                mapPreviewPopupOpenCompressed(lobbyMapPreview()->popupCompressedData,
-                                                              lobbyMapPreview()->popupCompressedLen,
-                                                              mapBounds.minX, mapBounds.minY,
-                                                              mapBounds.maxX, mapBounds.maxY);
+                        /* In 3D the whole box is the picture, its own sea
+                         * round the land; starts are picked on it as on the
+                         * flat one and wear its labels, and the compass is
+                         * left to the flat view and the popup. */
+                        ImVec2 box3dMin(imgScreen.x - gapPx, imgScreen.y - gapPx);
+                        bool clicked3d = false;
+                        bool drew3d = lobbyPreview3dDraw(cs, (int)myPlayerNum, effHostMap, renderer,
+                                                         box3dMin, previewSize, &clicked3d);
+                        bool miniConsumed = false;
+                        bool flatClicked = false;
+                        if (!drew3d) {
+                            ImGui::SetCursorScreenPos(imgScreen);
+                            /* Fill the inset gap with deep-water blue. */
+                            ImGui::GetWindowDrawList()->AddRectFilled(
+                                ImVec2(imgScreen.x - gapPx, imgScreen.y - gapPx),
+                                ImVec2(imgScreen.x + innerSize + gapPx, imgScreen.y + innerSize + gapPx),
+                                IM_COL32(0, 0, 80, 255));
+                            /* Same magnified 1-px-per-square art as the
+                             * two-column path — point-sample it. */
+                            imguiPushNearestSampling();
+                            ImGui::Image((ImTextureID)mapPreviewTex, ImVec2(innerSize, innerSize), uv0, uv1);
+                            imguiPopNearestSampling();
+                            ImVec2 miniMin = ImGui::GetItemRectMin();
+                            /* The two-team compass sits over the image, so it
+                             * gets the mouse first; when it has it, the start
+                             * claim/drag layer and the zoom popup stay out. */
+                            bool compassHot = lobbyPreviewCompassHot(cs, effHostMap,
+                                                    miniMin, innerSize, gapPx, s);
+                            miniConsumed = compassHot ||
+                                           lobbyPreviewInteract(cs, (int)myPlayerNum,
+                                               effHostMap, miniMin, innerSize,
+                                               bx0, by0, bx1, by1);
+                            lobbyDrawPreviewStartOverlay(cs, myPlayerNum, miniMin, innerSize,
+                                                         bx0, by0, bx1, by1);
+                            /* Painted last so the rose sits over any start label in its corner. */
+                            lobbyDrawPreviewCompass(cs, effHostMap, miniMin, innerSize, gapPx, s);
+                            /* Controller-reachable entry to the start picker: a
+                             * focusable activation over the preview that opens the
+                             * popup (which in controller mode shows the start list).
+                             * The pad has no click, so the mouse onClick path below
+                             * can't reach it; Space/A on this item does. */
+                            if (uiShouldUseControllerMode() && lobbyMapPreview()->popupCompressedData) {
+                                ImGui::SetCursorScreenPos(miniMin);
+                                ImGui::SetNextItemAllowOverlap();
+                                if (ImGui::InvisibleButton("##openStartPicker",
+                                                           ImVec2(innerSize, innerSize))) {
+                                    mapPreviewPopupOpenCompressed(lobbyMapPreview()->popupCompressedData,
+                                                                  lobbyMapPreview()->popupCompressedLen,
+                                                                  mapBounds.minX, mapBounds.minY,
+                                                                  mapBounds.maxX, mapBounds.maxY);
+                                }
                             }
+                            /* IsItemClicked asks about the last item drawn,
+                             * so it is read before the start menu and the 3D
+                             * switch below draw theirs. */
+                            flatClicked = ImGui::IsItemClicked();
+                            /* A right click on a start opens its menu. */
+                            lobbyPreviewStartMenu(cs, (int)myPlayerNum, effHostMap);
                         }
+                        bool onSwitch = lobbyPreview3dSwitch(box3dMin, previewSize);
                         /* Reserve the full box so the gap also sits below. */
                         ImGui::SetCursorPosY(boxTopY + previewSize);
                         tabMapBelowTopY = ImGui::GetCursorPosY();
                         /* A click that didn't land on a start opens the zoomed
-                         * popup (clicking a free start moves you there). */
-                        if (lobbyMapPreview()->popupCompressedData && !miniConsumed &&
-                            !uiShouldUseControllerMode()) {
-                            mapPreviewPopupOnClick(lobbyMapPreview()->popupCompressedData, lobbyMapPreview()->popupCompressedLen,
-                                                   mapBounds.minX, mapBounds.minY,
-                                                   mapBounds.maxX, mapBounds.maxY);
+                         * popup (clicking a free start moves you there); in
+                         * 3D, a click that neither moved the map nor took a
+                         * start, from the pad too, since the popup lists the
+                         * starts. */
+                        if (lobbyMapPreview()->popupCompressedData && !onSwitch &&
+                            (drew3d ? clicked3d
+                                    : (flatClicked && !miniConsumed &&
+                                       !uiShouldUseControllerMode()))) {
+                            mapPreviewPopupOpenCompressed(lobbyMapPreview()->popupCompressedData,
+                                                          lobbyMapPreview()->popupCompressedLen,
+                                                          mapBounds.minX, mapBounds.minY,
+                                                          mapBounds.maxX, mapBounds.maxY);
                         }
                         /* The reserve above only moved the cursor; ImGui wants
                            an item after such a move when it is the last thing
@@ -1523,9 +1637,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
                         ImGui::BeginChild("##ChatHistory", ImVec2(0, chatHistH), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
                         lobbyRenderChatHistory(clientSimGetLobbyChatHistory(cs));
-                        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                            ImGui::SetScrollHereY(1.0f);
-                        }
                         ImGui::EndChild();
 
                         lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s, 0xFF);
@@ -1563,9 +1674,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
                             ImGui::BeginChild("##TeamChatHistory", ImVec2(0, chatHistH), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
                             lobbyRenderChatHistory(clientSimGetLobbyTeamChatHistory(cs));
-                            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                                ImGui::SetScrollHereY(1.0f);
-                            }
                             ImGui::EndChild();
 
                             lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s,
@@ -1614,7 +1722,17 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                               ? lobbyComputeRankedEligibility(cs)
                                               : LobbyRankedEligibility{true, 0, 0, 0};
                 bool rankedBlocksReady = rankedActive && !readyRe.sizesEligible;
-                bool canReady = clientSimIsMapDownloadComplete(cs) && !rankedBlocksReady;
+                /* While a Bot Host gets the server's brain files the lobby
+                 * waits for it: Ready is off (Unready stays on) until it
+                 * holds them or the server stops waiting (after 60 s, or
+                 * 10 s with no progress). The server never shows a host as
+                 * syncing when the game has no bot or the host offers 0
+                 * slots. */
+                int botHostSyncPct = 0;
+                bool botHostBlocksReady = !myReady &&
+                    clientSimBotHostSyncing(cs, &botHostSyncPct);
+                bool canReady = clientSimIsMapDownloadComplete(cs) && !rankedBlocksReady &&
+                                !botHostBlocksReady;
 
                 /* Controller mode draws each action's bound glyph inline, just
                  * left of the button it triggers (A = Ready, B = Leave); the
@@ -1649,7 +1767,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                 glyphInline(SI_ACTION_MENU_ACCEPT);
                 /* One-shot initial focus for controller players — only once
                  * Ready is enabled, so we don't try to focus a disabled item. */
-                if (focusReadyPending && canReady) {
+                if (focusReadyPending && canReady && !lobbySettingsPanelIsOpen()) {
                     /* Unless the player has already put the caret somewhere —
                      * the chat box, most likely, while a map was still coming
                      * down. Their choice wins, and the seed is dropped rather
@@ -1672,6 +1790,12 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                 if (rankedBlocksReady &&
                     ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                     lobbyRankedShapeTooltip(readyRe);
+                } else if (botHostBlocksReady &&
+                           ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    MessageArgs syncArgs = {};
+                    syncArgs.number = botHostSyncPct;
+                    ImGui::SetTooltip("%s", langGetTextFmt(STR_DLGLOBBY_READY_BOTHOST_SYNC_FMT,
+                                                           &syncArgs));
                 }
                 }  /* close !spectator: Ready button */
 
@@ -1688,7 +1812,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 #ifdef __APPLE__
                       || (ImGui::IsKeyPressed(ImGuiKey_Period) && ImGui::GetIO().KeySuper)
 #endif
-                     ) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) {
+                     ) && !lobbySettingsPanelIsOpen() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))) {
                     wantLeaveConfirm = true;
                 }
 #if BOLO_MOBILE
@@ -2027,12 +2151,19 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                         if (botsAllowed && hasTransport) {
                             char btnId[16];
                             SDL_snprintf(btnId, sizeof(btnId), "Add Bot##%d", i);
-                            bool pending = lobbyAddBotPending(cs);
+                            const char *offReason = lobbyAddBotOffReason(cs);
+                            bool pending = lobbyAddBotPending(cs) || offReason != NULL;
                             if (pending) ImGui::BeginDisabled();
                             if (ImGui::SmallButton(btnId)) {
                                 lobbySendAddBotDebounced(cs, -1, 0);
                             }
                             if (pending) ImGui::EndDisabled();
+                            /* The capacity warning is worked out only on mouse-over. */
+                            if (offReason != NULL) {
+                                lobbyAddBotTooltip(offReason);
+                            } else if (ImGui::IsItemHovered()) {
+                                lobbyAddBotTooltip(lobbyAddBotWarning(cs));
+                            }
                         }
                     }
                 }
@@ -2087,9 +2218,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                             chatHeight = ImGui::GetTextLineHeightWithSpacing() * 3.4f;
                         ImGui::BeginChild("##ChatHistory", ImVec2(0, chatHeight), ImGuiChildFlags_Borders);
                         lobbyRenderChatHistory(clientSimGetLobbyChatHistory(cs));
-                        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                            ImGui::SetScrollHereY(1.0f);
-                        }
                         ImGui::EndChild();
                         lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s, 0xFF);
                         ImGui::EndTabItem();
@@ -2115,9 +2243,6 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                 chatHeight = ImGui::GetTextLineHeightWithSpacing() * 3.4f;
                             ImGui::BeginChild("##TeamChatHistory", ImVec2(0, chatHeight), ImGuiChildFlags_Borders);
                             lobbyRenderChatHistory(clientSimGetLobbyTeamChatHistory(cs));
-                            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
-                                ImGui::SetScrollHereY(1.0f);
-                            }
                             ImGui::EndChild();
                             lobbyRenderChatInputAndSend(cs, chatInput, myPlayerNum, hasTransport, s,
                                                         (BYTE)(CHAT_DEST_TEAM_BASE + myTeam));
@@ -2158,7 +2283,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                     ImVec2(splitPos.x + kSplitterW * 0.5f, splitPos.y + leftFillH),
                     ImGui::GetColorU32(splitActive ? ImGuiCol_SeparatorActive
                                                    : ImGuiCol_SeparatorHovered),
-                    ImMax(2.0f, 2.0f * s));
+                    ImMax(2.0f, 2.0f * s), ImDrawFlags_StrokeLegacy);
             }
             if (splitActive) {
                 /* Mouse delta is real pixels; the offset is logical. Moves
@@ -2295,44 +2420,68 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                 if (offsetX > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offsetX);
                 ImGui::SetCursorPosY(boxTopY + gapPx);
                 ImVec2 imgScreen = ImGui::GetCursorScreenPos();
-                /* Fill the inset gap with deep-water blue (matches the minimap
-                 * DEEP_SEA colour) so the surround reads as sea, not panel. */
-                ImGui::GetWindowDrawList()->AddRectFilled(
-                    ImVec2(imgScreen.x - gapPx, imgScreen.y - gapPx),
-                    ImVec2(imgScreen.x + innerSize + gapPx, imgScreen.y + innerSize + gapPx),
-                    IM_COL32(0, 0, 80, 255));
-                /* 1 px per map square cropped to the bounding box and blown
-                 * up over the panel — a 5-7x magnification that bilinear
-                 * turns to mush. Point-sample it; the surrounding UI goes
-                 * back to LINEAR straight after. */
-                imguiPushNearestSampling();
-                ImGui::Image((ImTextureID)mapPreviewTex, ImVec2(innerSize, innerSize), uv0, uv1);
-                imguiPopNearestSampling();
-                ImVec2 miniMin = ImGui::GetItemRectMin();
-                /* The two-team compass sits over the image, so it gets the
-                 * mouse first; when it has it, the start claim/drag layer
-                 * and the zoom popup stay out. */
-                bool compassHot = lobbyPreviewCompassHot(cs, effHostMap,
-                                        miniMin, innerSize, gapPx, s);
-                bool miniConsumed = compassHot ||
-                                    lobbyPreviewInteract(cs, (int)myPlayerNum,
-                                        effHostMap, miniMin, innerSize,
-                                        bx0, by0, bx1, by1);
-                lobbyDrawPreviewStartOverlay(cs, myPlayerNum, miniMin, innerSize,
-                                             bx0, by0, bx1, by1);
-                /* Painted last so the rose sits over any start label in its corner. */
-                lobbyDrawPreviewCompass(cs, effHostMap, miniMin, innerSize, gapPx, s);
+                /* In 3D the whole box is the picture, its own sea round the
+                 * land; starts are picked on it as on the flat one and wear
+                 * its labels, and the compass is left to the flat view and
+                 * the popup. */
+                ImVec2 box3dMin(imgScreen.x - gapPx, imgScreen.y - gapPx);
+                bool clicked3d = false;
+                bool drew3d = lobbyPreview3dDraw(cs, (int)myPlayerNum, effHostMap, renderer,
+                                                 box3dMin, previewSize, &clicked3d);
+                bool miniConsumed = false;
+                bool flatClicked = false;
+                if (!drew3d) {
+                    ImGui::SetCursorScreenPos(imgScreen);
+                    /* Fill the inset gap with deep-water blue (matches the minimap
+                     * DEEP_SEA colour) so the surround reads as sea, not panel. */
+                    ImGui::GetWindowDrawList()->AddRectFilled(
+                        ImVec2(imgScreen.x - gapPx, imgScreen.y - gapPx),
+                        ImVec2(imgScreen.x + innerSize + gapPx, imgScreen.y + innerSize + gapPx),
+                        IM_COL32(0, 0, 80, 255));
+                    /* 1 px per map square cropped to the bounding box and blown
+                     * up over the panel — a 5-7x magnification that bilinear
+                     * turns to mush. Point-sample it; the surrounding UI goes
+                     * back to LINEAR straight after. */
+                    imguiPushNearestSampling();
+                    ImGui::Image((ImTextureID)mapPreviewTex, ImVec2(innerSize, innerSize), uv0, uv1);
+                    imguiPopNearestSampling();
+                    ImVec2 miniMin = ImGui::GetItemRectMin();
+                    /* The two-team compass sits over the image, so it gets the
+                     * mouse first; when it has it, the start claim/drag layer
+                     * and the zoom popup stay out. */
+                    bool compassHot = lobbyPreviewCompassHot(cs, effHostMap,
+                                            miniMin, innerSize, gapPx, s);
+                    miniConsumed = compassHot ||
+                                   lobbyPreviewInteract(cs, (int)myPlayerNum,
+                                       effHostMap, miniMin, innerSize,
+                                       bx0, by0, bx1, by1);
+                    lobbyDrawPreviewStartOverlay(cs, myPlayerNum, miniMin, innerSize,
+                                                 bx0, by0, bx1, by1);
+                    /* Painted last so the rose sits over any start label in its corner. */
+                    lobbyDrawPreviewCompass(cs, effHostMap, miniMin, innerSize, gapPx, s);
+                    /* IsItemClicked asks about the last item drawn, so it is
+                     * read before the start menu and the 3D switch below draw
+                     * theirs. */
+                    flatClicked = ImGui::IsItemClicked();
+                    /* A right click on a start opens its menu. */
+                    lobbyPreviewStartMenu(cs, (int)myPlayerNum, effHostMap);
+                }
+                bool onSwitch = lobbyPreview3dSwitch(box3dMin, previewSize);
                 /* Reserve the full box so the gap also sits below the map. */
                 ImGui::SetCursorPosY(boxTopY + previewSize);
                 mapPanelBelowTopY = ImGui::GetCursorPosY();
                 /* A click that didn't land on a start opens the zoomed popup
-                 * (clicking a free start moves you there instead). Mouse only;
-                 * this two-column layout is never used in controller mode. */
-                if (lobbyMapPreview()->popupCompressedData && !miniConsumed &&
-                    !uiShouldUseControllerMode()) {
-                    mapPreviewPopupOnClick(lobbyMapPreview()->popupCompressedData, lobbyMapPreview()->popupCompressedLen,
-                                           mapBounds.minX, mapBounds.minY,
-                                           mapBounds.maxX, mapBounds.maxY);
+                 * (clicking a free start moves you there instead); in 3D, a
+                 * click that neither moved the map nor took a start. Mouse
+                 * only; this
+                 * two-column layout is never used in controller mode. */
+                if (lobbyMapPreview()->popupCompressedData && !onSwitch &&
+                    !uiShouldUseControllerMode() &&
+                    (drew3d ? clicked3d : (flatClicked && !miniConsumed))) {
+                    mapPreviewPopupOpenCompressed(lobbyMapPreview()->popupCompressedData,
+                                                  lobbyMapPreview()->popupCompressedLen,
+                                                  mapBounds.minX, mapBounds.minY,
+                                                  mapBounds.maxX, mapBounds.maxY);
                 }
 
                 /* Choose Map button — sits directly under the preview so
@@ -2413,7 +2562,17 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                                               ? lobbyComputeRankedEligibility(cs)
                                               : LobbyRankedEligibility{true, 0, 0, 0};
                 bool rankedBlocksReady = rankedActive && !readyRe.sizesEligible;
-                bool canReady = clientSimIsMapDownloadComplete(cs) && !rankedBlocksReady;
+                /* While a Bot Host gets the server's brain files the lobby
+                 * waits for it: Ready is off (Unready stays on) until it
+                 * holds them or the server stops waiting (after 60 s, or
+                 * 10 s with no progress). The server never shows a host as
+                 * syncing when the game has no bot or the host offers 0
+                 * slots. */
+                int botHostSyncPct = 0;
+                bool botHostBlocksReady = !myReady &&
+                    clientSimBotHostSyncing(cs, &botHostSyncPct);
+                bool canReady = clientSimIsMapDownloadComplete(cs) && !rankedBlocksReady &&
+                                !botHostBlocksReady;
 
                 /* No legacy Balance Teams button in the right column —
                  * the Balance-from-WBN affordance lives next to the
@@ -2432,7 +2591,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                 }
                 /* One-shot initial focus for controller players — only once
                  * Ready is enabled, so we don't try to focus a disabled item. */
-                if (focusReadyPending && canReady) {
+                if (focusReadyPending && canReady && !lobbySettingsPanelIsOpen()) {
                     /* Unless the player has already put the caret somewhere —
                      * the chat box, most likely, while a map was still coming
                      * down. Their choice wins, and the seed is dropped rather
@@ -2455,6 +2614,12 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                 if (rankedBlocksReady &&
                     ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                     lobbyRankedShapeTooltip(readyRe);
+                } else if (botHostBlocksReady &&
+                           ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    MessageArgs syncArgs = {};
+                    syncArgs.number = botHostSyncPct;
+                    ImGui::SetTooltip("%s", langGetTextFmt(STR_DLGLOBBY_READY_BOTHOST_SYNC_FMT,
+                                                           &syncArgs));
                 }
                 }  /* close !spectator: Ready button */
             }
@@ -2642,7 +2807,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             lobbyChooser()->focusedOnce = false;
         }
 
-        /* Map chooser sub-window (Phase 1). Rendered after the main
+        /* Map chooser sub-window. Rendered after the main
          * lobby End() so it's a top-level ImGui window that the user
          * can drag around freely. Only renders when s_chooser.open is
          * true, set by the "Choose Map" button on the Map tab.
@@ -2662,6 +2827,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
          * dialog from either would lose it the moment the player changed tab
          * or folded the settings header away. */
         lobbyScenarioChooserRenderWindow(cs, s, winW, winH);
+
+        /* Settings, over everything above. */
+        lobbySettingsPanelRender(cs, s, winW, winH);
 
 #if BOLO_LOBBY_REEL
     /* The reel outlives any single body render. Once the summary is gone (the
@@ -2759,6 +2927,38 @@ static float lobbyComputeUiScale(SDL_Window *window) {
     return s;
 }
 
+/* Read the scale, the style metrics scaled with it, the fonts both were
+ * rasterised for and the safe insets again, for a lobby whose window changed
+ * surface or whose language needs other glyphs. Between a present and the next
+ * NewFrame only, and only in imguiLobbyShow's own ImGui context. */
+static void lobbyRebuildPresentation(SDL_Window *window) {
+    const float s = lobbyComputeUiScale(window);
+    /* Clear first: the font loaders only append. Reset the style to a clean
+       base too -- ScaleAllSizes compounds, so re-running dialogApplyScaling
+       over an already-scaled style would double-count every metric. Same
+       order as the entry setup, so the UI font stays atlas font 0 and the
+       countdown font 1. */
+    ImGui::GetIO().Fonts->Clear();
+    ImGui::GetStyle() = ImGuiStyle();
+    ImGui::StyleColorsDark();
+    imguiApplyBoloTheme();
+    dialogApplyScaling(s);
+    s_lf.s                 = s;
+    s_lf.countdownFontSize = (s <= 1.05f) ? 54.0f : 60.0f * s;
+    s_lf.countdownFont     = imguiLoadBoloFontSized(s_lf.countdownFontSize);
+    s_lf.safeInsets        = dialogGetSafeInsets(window);
+}
+
+extern "C" bool imguiLobbyOpenSettings(void) {
+    if (!s_lf.active) return false;
+    lobbySettingsPanelOpen();
+    return true;
+}
+
+extern "C" bool imguiLobbyIsTyping(void) {
+    return s_lf.active && ImGui::GetIO().WantTextInput;
+}
+
 #if defined(WINBOLO_VOICE)
 /*********************************************************
 *NAME:          imguiLobbyPushToTalkPoll
@@ -2810,6 +3010,12 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
     SDL_Window *window = sdl3DrawGetWindow();
     SDL_Renderer *renderer = sdl3DrawGetRenderer();
     if (!window || !renderer) return 0;
+
+#if defined(WINBOLO_SCENE3D)
+    /* The map previews in the lobby build a new map at the pace they keep
+     * beside a game, not at the menu's. */
+    mapPreview3dSetLobbyShown(true);
+#endif
 
     /* Save logical presentation */
     int savedLogW = 0, savedLogH = 0;
@@ -2924,8 +3130,105 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
      * address current. */
     gameFrontSetSteamPresenceLobby(cs);
 
+    int debugAutoStartFrames = 0;
+    int debugScriptFrame = 0;
+    static int debugLobbyVisit = 0;
+    debugLobbyVisit++;
+    /* The two scripts below, read once for this lobby. */
+    const char *debugScript = debugSwitchGet("WINBOLO_DEBUG_LOBBY");
+    const char *debugAutoStart = debugSwitchGet("WINBOLO_DEBUG_AUTOSTART");
     while (running) {
         Uint64 frameCapStart = dialogFrameCapBegin();
+        /* WINBOLO_DEBUG_LOBBY works the lobby with nobody at it. It is a
+           list of "frame:step" joined by ';', each step done on that frame
+           of the lobby, counted from 1:
+             shot=<file.bmp>  writes the frame as it is presented
+             click=x,y        a left click at that pixel of the picture
+             press=x,y        the left button down there
+             move=x,y         the pointer moved there
+             release          the left button up
+             rpress=x,y       the right button down there
+             rrelease         the right button up
+             keydown=n        the key with ImGuiKey number n down, and
+             keyup=n          that key up
+             wheel=n          the wheel turned n steps
+             start            starts the game, as WINBOLO_DEBUG_AUTOSTART
+                              does on its own when this is not set
+           A click is the button down on its frame and up on the next.
+           "frame@n:step" is done only in the n-th lobby of the run, counted
+           from 1, so a script can start a game from the first lobby and take
+           its pictures in the one the round comes back to. "start" is not
+           done in a network game. */
+        const char *debugShotPath = nullptr;
+        size_t debugShotLen = 0;
+        if (debugScript != nullptr && debugScript[0] != '\0') {
+            ImGuiIO &dio = ImGui::GetIO();
+            float sx = dio.DisplayFramebufferScale.x > 0.0f ? dio.DisplayFramebufferScale.x : 1.0f;
+            float sy = dio.DisplayFramebufferScale.y > 0.0f ? dio.DisplayFramebufferScale.y : 1.0f;
+            debugAutoStartFrames = -1;
+            debugScriptFrame++;
+            for (const char *p = debugScript; p != nullptr && *p != '\0';) {
+                const char *end = SDL_strchr(p, ';');
+                size_t len = end != nullptr ? (size_t)(end - p) : SDL_strlen(p);
+                int frame = SDL_atoi(p);
+                const char *op = SDL_strchr(p, ':');
+                const char *visit = SDL_strchr(p, '@');
+                if (visit != nullptr && op != nullptr && visit < op &&
+                    SDL_atoi(visit + 1) != debugLobbyVisit) {
+                    op = nullptr;
+                }
+                float x = 0.0f, y = 0.0f;
+                if (op != nullptr && op < p + len) {
+                    op++;
+                    size_t opLen = len - (size_t)(op - p);
+                    bool click = SDL_strncmp(op, "click=", 6) == 0;
+                    if (click && frame + 1 == debugScriptFrame) {
+                        dio.AddMouseButtonEvent(0, false);
+                    }
+                    if (frame == debugScriptFrame) {
+                        if ((click || SDL_strncmp(op, "press=", 6) == 0) &&
+                            SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
+                            dio.AddMousePosEvent(x / sx, y / sy);
+                            dio.AddMouseButtonEvent(0, true);
+                        } else if (SDL_strncmp(op, "move=", 5) == 0 &&
+                                   SDL_sscanf(op + 5, "%f,%f", &x, &y) == 2) {
+                            dio.AddMousePosEvent(x / sx, y / sy);
+                        } else if (SDL_strncmp(op, "rpress=", 7) == 0 &&
+                                   SDL_sscanf(op + 7, "%f,%f", &x, &y) == 2) {
+                            dio.AddMousePosEvent(x / sx, y / sy);
+                            dio.AddMouseButtonEvent(1, true);
+                        } else if (SDL_strncmp(op, "rrelease", 8) == 0) {
+                            dio.AddMouseButtonEvent(1, false);
+                        } else if (SDL_strncmp(op, "keydown=", 8) == 0) {
+                            dio.AddKeyEvent((ImGuiKey)SDL_atoi(op + 8), true);
+                        } else if (SDL_strncmp(op, "keyup=", 6) == 0) {
+                            dio.AddKeyEvent((ImGuiKey)SDL_atoi(op + 6), false);
+                        } else if (SDL_strncmp(op, "release", 7) == 0) {
+                            dio.AddMouseButtonEvent(0, false);
+                        } else if (SDL_strncmp(op, "wheel=", 6) == 0) {
+                            dio.AddMouseWheelEvent(0.0f, (float)SDL_atof(op + 6));
+                        } else if (SDL_strncmp(op, "start", 5) == 0) {
+                            if (clientSimIsSinglePlayer(cs)) lobbySendReadyToggle(cs, true);
+                        } else if (SDL_strncmp(op, "shot=", 5) == 0) {
+                            debugShotPath = op + 5;
+                            debugShotLen = opLen - 5;
+                        }
+                    }
+                }
+                p = end != nullptr ? end + 1 : nullptr;
+            }
+        }
+        /* WINBOLO_DEBUG_AUTOSTART (winbolo.c): a single-player lobby starts
+           its game a moment after it opens, with nobody to click Start. */
+        if (debugAutoStartFrames >= 0 && clientSimIsSinglePlayer(cs)) {
+            const char *autoStart = debugAutoStart;
+            if (autoStart == nullptr || autoStart[0] == '\0') {
+                debugAutoStartFrames = -1;
+            } else if (++debugAutoStartFrames == 45) {
+                lobbySendReadyToggle(cs, true);
+                debugAutoStartFrames = -1;
+            }
+        }
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
 #if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
@@ -2934,29 +3237,12 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                may be sitting in, and this keystroke is not for the field.
                The lobby holds a live chat buffer, a map preview and a recap
                view, so it cannot leave and come back the way the welcome
-               screen does; instead it rebuilds the chrome that was read off
-               the old surface -- the scale, the style metrics scaled with it,
-               the font atlas both were rasterised for, and the safe insets. */
+               screen does; instead it rebuilds what was read off the old
+               surface. */
             if (dialogIsFullScreenToggleEvent(window, &ev)) {
                 windowFullScreenChoose(
                     (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
-                s = lobbyComputeUiScale(window);
-                /* Clear first: the font loaders only append. Reset the style
-                   to a clean base too -- ScaleAllSizes compounds, so re-running
-                   dialogApplyScaling over an already-scaled style would
-                   double-count every metric. Same order as the entry setup, so
-                   the UI font stays atlas font 0 and the countdown font 1. */
-                io.Fonts->Clear();
-                ImGui::GetStyle() = ImGuiStyle();
-                ImGui::StyleColorsDark();
-                imguiApplyBoloTheme();
-                dialogApplyScaling(s);
-                countdownFontSize = (s <= 1.05f) ? 54.0f : 60.0f * s;
-                countdownFont     = imguiLoadBoloFontSized(countdownFontSize);
-                s_lf.s                 = s;
-                s_lf.countdownFont     = countdownFont;
-                s_lf.countdownFontSize = countdownFontSize;
-                s_lf.safeInsets        = dialogGetSafeInsets(window);
+                lobbyRebuildPresentation(window);
                 continue;
             }
 #endif
@@ -2992,16 +3278,36 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                     continue;
                 }
             }
+            /* The 2D/3D switch, as in a game: the replay follows the setting
+               it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
+            /* Ctrl+, (Cmd+, on Apple) opens Settings, as the cog
+               does. A key being bound was taken above. */
+            if (ev.type == SDL_EVENT_KEY_DOWN &&
+                ev.key.windowID == SDL_GetWindowID(window) &&
+                settingsShortcutMatches(ev.key.scancode == SDL_SCANCODE_COMMA,
+                                        ev.key.mod, ev.key.repeat,
+                                        ImGui::GetIO().WantTextInput,
+                                        imguiKeySetupIsCapturingInGameKey())) {
+                imguiLobbyOpenSettings();
+            }
 #if BOLO_MOBILE
 #if BOLO_LOBBY_REEL
-            lobbyReelPinchEvent(&ev);  /* two-finger zoom on the Last round reel */
+            /* two-finger zoom on the Last round reel */
+            if (!lobbySettingsPanelIsOpen()) lobbyReelPinchEvent(&ev);
 #endif
             /* The same gesture on the Map tab's zoom popup and the chooser's
                preview, which take their input through map_preview_view. */
             mapPreviewViewTouchPinchEvent(&ev);
 #endif
-            dialogHandleGamepadCancelEvent(window, &ev);
+            /* The controller's cancel button closes Settings, and leaves the
+               lobby only when Settings is not up. */
+            if (dialogHandleGamepadCancelEvent(window, &ev) &&
+                lobbySettingsPanelIsOpen()) {
+                lobbySettingsPanelClose();
+                continue;
+            }
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
             /* Position goes to gameFrontDialogX/Y (shared with every other
              * dialog — it is the one dialog window); the size is the lobby's
@@ -3032,6 +3338,8 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
          * does not reach the server until the game starts. */
         voiceTick(cs);
 #endif
+        /* This computer's Bot Host, as in the game loop. */
+        gameFrontBotHostService(cs);
 
 #if BOLO_RECAP_CLIP_GIF
         /* Lets the gallery free its preview when the recap that draws it is
@@ -3042,7 +3350,11 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
         /* Check for game start */
         if (clientSimGetNetStatus(cs) == netRunning) {
-            soundPlayEffect(lobbyGameStart);
+            /* Not in single player: it starts silently, as it has no
+             * countdown sound either. */
+            if (clientSimWantsLobbyStartCue(cs)) {
+                soundPlayEffect(lobbyGameStart);
+            }
             result = 1;
             running = false;
             break;
@@ -3101,6 +3413,7 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
            its two checkboxes from a live tank when it is given one, and a
            lobby has no tank, only an idle slot. */
         imguiKeySetupRenderInGamePopup(NULL);
+        sdl3ImguiView3dSwitchNotice();
 
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for this dialog's fields */
@@ -3108,8 +3421,38 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
         SDL_SetRenderDrawColor(renderer, 30, 30, 30, 255);
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        if (debugShotPath != nullptr && debugShotLen > 0 && debugShotLen < FILENAME_MAX) {
+            char path[FILENAME_MAX];
+            SDL_memcpy(path, debugShotPath, debugShotLen);
+            path[debugShotLen] = '\0';
+            SDL_Surface *shot = SDL_RenderReadPixels(renderer, NULL);
+            if (shot != nullptr) {
+                SDL_SaveBMP(shot, path);
+                SDL_DestroySurface(shot);
+            }
+        }
+        sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+
+        /* What Settings changed that the frame could not apply itself: the
+           draw data just presented used the old fonts and tile sheet. */
+        LobbyPendingWork work;
+        imguiLobbyTakePendingWork(&work);
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+        /* The Display tab's kind of full screen, set on the window before the
+           flag so that full screen goes straight to it. */
+        const bool displayModeSet = imguiDisplayModeApplyPending();
+#else
+        const bool displayModeSet = false;
+#endif
+        if (work.fullScreen >= 0) windowFullScreenChoose(work.fullScreen != 0);
+        if (work.fullScreen >= 0 || displayModeSet || work.atlasRebuild) {
+            lobbyRebuildPresentation(window);
+        }
+        if (work.skinReload) gameFrontReloadSkins();
+
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        if (dialogPumpPrefsMovedWindow(window)) lobbyRebuildPresentation(window);
         dialogFrameCapEnd(frameCapStart);
     }
 
@@ -3122,6 +3465,12 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
      * a dialog left open does not reappear over the game and an armed row does
      * not swallow the game's first keystroke. */
     imguiKeySetupCancelInGame();
+
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+    /* Over with the Keep this display mode? box up: the last display mode
+     * goes back, as when the menu's Settings closes under it. */
+    imguiDisplayModeDialogClosed();
+#endif
 
     /* The lobby closing is the last chance to write a move / resize / split
      * drag that landed inside the debounce window — there is no further
@@ -3143,5 +3492,8 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
     SDL_FlushEvent(SDL_EVENT_QUIT);
 
+#if defined(WINBOLO_SCENE3D)
+    mapPreview3dSetLobbyShown(false);
+#endif
     return result;
 }

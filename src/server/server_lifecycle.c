@@ -326,7 +326,7 @@ static int              manualProbeWaitTicks = 0;
 #define MANUAL_PROBE_TIMEOUT_TICKS 100   /* 2 s @ 50 Hz */
 
 /* 1500 slices @ ~50Hz (SERVER_TICK_LENGTH = 20ms) ≈ 30s.  After this many
- * ticks without a successful libplum mapping, give up and let Phase 2d's
+ * ticks without a successful libplum mapping, give up and let the
  * lobby UI surface the "could not open port automatically" state. */
 #define NAT_PORTMAP_TIMEOUT_TICKS 1500
 
@@ -368,6 +368,27 @@ static bool         s_overrunConsolePrint = FALSE;
  * most recent tick, plus its EWMA. Same seeding rule as above. */
 static double s_lastSimMs = 0.0;
 static double s_simMsEwma = 0.0;
+
+/* serverLifecycleGetBusyNs's total. The tick's thread adds to it and the
+ * client's System Info panel reads it from the main thread, so both go
+ * through the spin lock: a 64-bit value is not read or written in one
+ * step everywhere. */
+static uint64_t    s_busyNs = 0;
+static SDL_SpinLock s_busyLock = 0;
+
+uint64_t serverLifecycleGetBusyNs(void) {
+  uint64_t ns;
+  SDL_LockSpinlock(&s_busyLock);
+  ns = s_busyNs;
+  SDL_UnlockSpinlock(&s_busyLock);
+  return ns;
+}
+
+static void serverLifecycleAddBusyNs(uint64_t ns) {
+  SDL_LockSpinlock(&s_busyLock);
+  s_busyNs += ns;
+  SDL_UnlockSpinlock(&s_busyLock);
+}
 
 void serverLifecycleRecordTickMs(double ms) {
   s_lastTickMs = ms;
@@ -474,6 +495,97 @@ uint32_t serverTickCatchUp(uint32_t nowMs, uint32_t *oldTick, uint32_t *ticks,
   return ran;
 }
 
+/* WINBOLO_DS_TICK_STATS=1: the time of each running tick and of the wait
+ * for the server's own Bot Host child, printed at the end (mean, p95,
+ * max). A test aid: it compares the child with -bots-in-process. */
+#define TICK_STATS_MAX 131072
+static float *s_tickStatsAll;
+static float *s_tickStatsWait;
+static int s_tickStatsCount;
+static int s_tickStatsOn = -1;
+
+static void serverLifecycleTickStatsAdd(double tickMs, double waitMs) {
+  if (s_tickStatsOn < 0) {
+    const char *e = getenv("WINBOLO_DS_TICK_STATS");
+    s_tickStatsOn = (e != NULL && e[0] != '\0' && e[0] != '0') ? 1 : 0;
+    if (s_tickStatsOn) {
+      s_tickStatsAll = (float *)calloc(TICK_STATS_MAX, sizeof(float));
+      s_tickStatsWait = (float *)calloc(TICK_STATS_MAX, sizeof(float));
+      if (s_tickStatsAll == NULL || s_tickStatsWait == NULL) {
+        s_tickStatsOn = 0;
+      }
+    }
+  }
+  if (!s_tickStatsOn || s_tickStatsCount >= TICK_STATS_MAX) return;
+  s_tickStatsAll[s_tickStatsCount] = (float)tickMs;
+  s_tickStatsWait[s_tickStatsCount] = (float)waitMs;
+  s_tickStatsCount++;
+}
+
+static int tickStatsCmp(const void *a, const void *b) {
+  float x = *(const float *)a, y = *(const float *)b;
+  return x < y ? -1 : (x > y ? 1 : 0);
+}
+
+static void tickStatsLine(const char *what, float *v, int n) {
+  double sum = 0.0;
+  int i;
+  if (n <= 0) return;
+  for (i = 0; i < n; i++) sum += v[i];
+  qsort(v, (size_t)n, sizeof(float), tickStatsCmp);
+  WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                  "[tickstats] %s: mean %.3f ms, p95 %.3f ms, max %.3f ms",
+                  what, sum / n, (double)v[(int)((n - 1) * 0.95)], (double)v[n - 1]);
+}
+
+static void serverLifecycleTickStatsPrint(void) {
+  float *without;
+  int i, n = s_tickStatsCount;
+  uint32_t armed = 0, met = 0, late = 0;
+  double waitMs = 0.0;
+  if (s_tickStatsOn != 1 || n <= 0) return;
+  without = (float *)calloc((size_t)n, sizeof(float));
+  if (without == NULL) return;
+  for (i = 0; i < n; i++) {
+    float w = s_tickStatsAll[i] - s_tickStatsWait[i];
+    without[i] = w > 0.0f ? w : 0.0f;
+  }
+  transportUdpServerLockstepStats(&armed, &met, &late, &waitMs);
+  WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                  "[tickstats] %d running ticks; child waits %u (met %u, "
+                  "late %u, %.1f ms in all)", n, (unsigned)armed, (unsigned)met,
+                  (unsigned)late, waitMs);
+  {
+    /* The 3 slowest ticks, with their running tick number (0 = first). */
+    int top[3] = {-1, -1, -1};
+    int k, j;
+    for (i = 0; i < n; i++) {
+      for (k = 0; k < 3; k++) {
+        if (top[k] < 0 || s_tickStatsAll[i] > s_tickStatsAll[top[k]]) {
+          for (j = 2; j > k; j--) top[j] = top[j - 1];
+          top[k] = i;
+          break;
+        }
+      }
+    }
+    /* One line, built here and printed once. */
+    char line[160];
+    size_t len = (size_t)snprintf(line, sizeof(line),
+                                  "[tickstats] slowest ticks:");
+    for (k = 0; k < 3 && top[k] >= 0 && len < sizeof(line); k++) {
+      len += (size_t)snprintf(line + len, sizeof(line) - len,
+                              " #%d %.1f ms (wait %.1f)", top[k],
+                              (double)s_tickStatsAll[top[k]],
+                              (double)s_tickStatsWait[top[k]]);
+    }
+    WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "%s", line);
+  }
+  tickStatsLine("tick", s_tickStatsAll, n);
+  tickStatsLine("tick without the child wait", without, n);
+  tickStatsLine("child wait", s_tickStatsWait, n);
+  free(without);
+}
+
 static void serverLifecycleRecordSimMs(double ms) {
   s_lastSimMs = ms;
   if (s_simMsEwma <= 0.0) {
@@ -531,26 +643,30 @@ void serverLifecycleSlowTickGap(uint64_t tickStart, uint64_t tickEnd, double fre
   if (outPauseMs) *outPauseMs = pauseMs;
 }
 
-/* The log_SlowTick record for the frame that has just ended, when it took
- * more than 20 ms or started late (slowTickRecordReason). Called after the
- * frame's end is measured, so the record's own write is not part of the
- * time it reports; that cost falls in the next frame's "other". A normal
- * frame costs a few subtractions and two compares here. */
-static void serverLifecycleSlowTickCheck(uint32_t tick, Uint64 tickStart,
-                                         Uint64 tickEnd, double freq,
-                                         const SlowTickParts *parts) {
+bool serverLifecycleSlowTickCheck(uint32_t tick, uint64_t tickStart,
+                                  uint64_t tickEnd, double freq, bool gamePaused,
+                                  const SlowTickParts *parts) {
   double totalMs = serverLifecycleCountsMs(tickEnd - tickStart, freq);
   double gapMs;
   double pauseMs;
   uint8_t flags;
 
   if (!s_slowTickRecordOn) {
-    return;
+    return false;
   }
   serverLifecycleSlowTickGap(tickStart, tickEnd, freq, &gapMs, &pauseMs);
+  /* A frame of a paused game runs no tick, and only the tick's log write
+   * empties the event buffer, so a record added now would stay there for
+   * the whole pause. The frame is still the frame before for the next one
+   * (the gap call above), so the first frame after the resume is measured
+   * from the last paused frame and not from the last frame before the
+   * pause. */
+  if (gamePaused) {
+    return false;
+  }
   flags = slowTickRecordReason(totalMs, gapMs, pauseMs);
   if (flags == 0 || !logIsRecording()) {
-    return;
+    return false;
   }
   {
     SlowTickRecord rec;
@@ -562,8 +678,10 @@ static void serverLifecycleSlowTickCheck(uint32_t tick, Uint64 tickStart,
       threadsWaitForMutex();
       logAddEvent(log_SlowTick, 0, 0, 0, 0, (unsigned short)len, (char *)payload);
       threadsReleaseMutex();
+      return true;
     }
   }
+  return false;
 }
 
 /* The live delayed-stream ring for this instance, NULL when spectating is
@@ -799,6 +917,12 @@ bool serverInstanceStartup(ServerSim *sim, const ServerInstanceConfig *cfg) {
  * for us. serverDedicatedLogStashCurrentRound is idempotent (no-ops once the
  * log is stopped), so an extra call is harmless. */
 static void serverLifecycleRotateRound(ServerSim *sim) {
+  /* An empty server's rotation leaves a running round without the game-over
+   * edge, so the round's result for WinBolo.net is built here, before the
+   * world it reads is reset. After a win the edge has reported it already
+   * and this does nothing. */
+  serverSimReportGameOver(sim, RETURN_REASON_SERVER_EMPTY);
+
   /* Boot everyone first — the round is over and nobody carries forward. */
   if (instanceAcceptRemoteClients) {
     transportUdpServerDisconnectAll(sim);
@@ -816,10 +940,13 @@ static void serverLifecycleRotateRound(ServerSim *sim) {
    * freshly-loaded world, recreate their tanks and reset brain state. Mirrors
    * the countdown->running transition's botManagerOnGameStart call — the
    * no-lobby rotation path skips that transition, so it must do this itself, or
-   * a -maprotate -bots server would keep stale round-1 bot state. */
-  if (serverSimGetNumBots(sim) > 0) {
-    botManagerOnGameStart(sim);
-  }
+   * a -maprotate -bots server would keep stale round-1 bot state. Called with
+   * no bots too: it counts the game start (botManagerGameStarts), which the
+   * server's Bot Host child waits for after it was lost for a game. The bots
+   * that left the last game with that child come back first, so they are
+   * armed with the rest. */
+  serverSimReAddLostBots(sim);
+  botManagerOnGameStart(sim);
 
   /* WBN session rotation around the round-log upload. End the finished round's
    * session (server/quit) so WBN accepts the upload against the still-live
@@ -904,7 +1031,15 @@ static unsigned long long serverLifecycleFreeDiskBytes(void) {
  * DEBUG_SESSION_DIR + resets print2 on every bot so their logs land in the new
  * block. Stamps the block start time. */
 static void serverLifecycleOpenBraindbgBlock(ServerSim *sim) {
+  /* The block being closed, if this is a 15-minute roll: its logs are
+   * compressed once the bots write to the new one. */
+  char oldDir[FILENAME_MAX];
+  oldDir[0] = '\0';
+  if (s_braindbgSessionOpen && brainRecordGetSessionDir() != NULL) {
+    SDL_strlcpy(oldDir, brainRecordGetSessionDir(), sizeof(oldDir));
+  }
   brainRecordEndGame();   /* close the prior block's .btr + reset recorder state */
+  transportUdpServerRecClose();   /* Bot Hosts: the prior block is finished */
 
   char dir[FILENAME_MAX];
   /* Optional label is appended AFTER the block number so the leading
@@ -917,8 +1052,9 @@ static void serverLifecycleOpenBraindbgBlock(ServerSim *sim) {
     snprintf(dir, sizeof(dir), "debug_sessions/%s_%d", s_braindbgBaseTS, s_braindbgBlockNum);
   }
   if (!SDL_CreateDirectory(dir)) {
-    fprintf(stderr, "brain_record: couldn't create %s (%s); recording off\n",
-            dir, SDL_GetError());
+    WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                    "brain_record: couldn't create %s (%s); recording off",
+                    dir, SDL_GetError());
     return;
   }
   brainRecordSetSessionDir(dir);
@@ -930,9 +1066,21 @@ static void serverLifecycleOpenBraindbgBlock(ServerSim *sim) {
     serverSimBotExecLua(sim, (BYTE)i, setSession);
     serverSimBotExecLua(sim, (BYTE)i,
         "local ok,p=pcall(require,'print2'); if ok and p.reset_log then p.reset_log() end");
+    /* The brain's jsonl moves with it; without this it stayed in block 1. */
+    serverSimBotExecLua(sim, (BYTE)i,
+        "local ok,l=pcall(require,'logger'); "
+        "if ok and type(l)=='table' and l.reopen_in_session_dir then l.reopen_in_session_dir() end");
   }
   s_braindbgBlockStartMs = SDL_GetTicks();
-  fprintf(stderr, "brain_record: recording block -> %s\n", dir);
+  /* Bot Hosts record their bots into a block of the same name. */
+  transportUdpServerRecOpen(dir, (uint32_t)serverSimGetTick(sim));
+  WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "brain_record: recording block -> %s", dir);
+  /* Every bot now writes to the new block: compress the finished one's logs
+   * (and a block a game over left behind) in the background. */
+  if (oldDir[0] != '\0' && strcmp(oldDir, dir) != 0) {
+    brainRecordCompressLogsAsync(oldDir);
+  }
+  brainRecordRunDeferredLogCompress();
 }
 
 /* Start a new game's recording at block 1: stamp the base timestamp (the game's
@@ -984,7 +1132,11 @@ static void serverLifecycleStartBrainDebugSession(ServerSim *sim) {
 static void lifecycleCloseBraindbgBlock(void) {
   if (s_braindbgSessionOpen) {
     brainRecordEndGame();
+    /* The bots can still write here until the next block opens, so its logs
+     * are compressed then, or at shutdown. */
+    brainRecordDeferLogCompress(brainRecordGetSessionDir());
     brainRecordSetSessionDir(NULL);
+    transportUdpServerRecClose();
     s_braindbgSessionOpen = false;
   }
 }
@@ -1078,6 +1230,12 @@ void serverInstanceTick(ServerSim *sim) {
   } else {
     transportUdpServerRecv(sim);
   }
+  /* The server's own Bot Host child: wait (a short time at most) for the
+   * moves of its bots to the snapshot the last tick sent. */
+  double lockWaitMs = 0.0;
+  if (instanceAcceptRemoteClients) {
+    lockWaitMs = transportUdpServerLockstepWait(sim);
+  }
 
   /* Run deferred removals for slots force-disconnected mid-publish (control
    * queue overflow). Done here, after recv processing and outside any
@@ -1114,7 +1272,8 @@ void serverInstanceTick(ServerSim *sim) {
       /* First running tick of this game → open recording block 1, unless the
        * disk is already below the floor. */
       if (serverLifecycleFreeDiskBytes() < BRAINDBG_DISK_FLOOR_BYTES) {
-        fprintf(stderr, "brain_record: LOW DISK (<50 GB free) — recording NOT started\n");
+        WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                        "brain_record: LOW DISK (<50 GB free) — recording NOT started");
         brainRecordSetEnabled(false);
       } else {
         serverLifecycleStartBrainDebugSession(sim);
@@ -1127,7 +1286,8 @@ void serverInstanceTick(ServerSim *sim) {
       if (nowMs - s_braindbgLastDiskCheckMs >= BRAINDBG_DISK_CHECK_MS) {
         s_braindbgLastDiskCheckMs = nowMs;
         if (serverLifecycleFreeDiskBytes() < BRAINDBG_DISK_FLOOR_BYTES) {
-          fprintf(stderr, "brain_record: LOW DISK (<50 GB free) — stopping recording\n");
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "brain_record: LOW DISK (<50 GB free) — stopping recording");
           lifecycleCloseBraindbgBlock();
           brainRecordSetEnabled(false);
           for (int i = 0; i < MAX_TANKS; i++) {
@@ -1183,6 +1343,7 @@ void serverInstanceTick(ServerSim *sim) {
     if (sim->state == serverStateRunning) {
       if (instanceAcceptRemoteClients) {
         transportUdpServerSend(sim);
+        transportUdpServerLockstepArm(sim);
       }
     }
     partSend += SDL_GetPerformanceCounter() - partStart;
@@ -1227,14 +1388,18 @@ void serverInstanceTick(ServerSim *sim) {
 
   /* Auto-close / empty-rotation check — works in any state but game over.
    * The shared serverSimCheckAutoClose latches hadPlayersEver and fires once
-   * the server empties after having had players. In map-rotation mode an empty
+   * the server has no human player after having had one; bots and
+   * spectators do not count. In map-rotation mode an empty
    * server rotates to a fresh round instead of shutting down; otherwise
    * -autoclose forces a no-lobby shutdown (no players to return to a lobby
    * for). Skipped in game over because the shutdown this triggers is already
    * under way: the console loop only notices serverSimIsTerminalGameOver on
    * its next poll, and without the skip every tick until then re-enters
-   * serverSimEnterGameOver and repeats its message. */
+   * serverSimEnterGameOver and repeats its message. Skipped with
+   * -pausewhenempty too: there the last human player leaving starts the
+   * empty time below, and the quit or the rotation happens when it is up. */
   if (sim->state != serverStateGameOver &&
+      !serverSimPauseWhenEmptyIsOn(sim) &&
       (sim->autoCloseOnEmpty || serverSimIsMapRotateEnabled(sim)) &&
       serverSimCheckAutoClose(sim)) {
     if (serverSimIsMapRotateEnabled(sim)) {
@@ -1245,7 +1410,35 @@ void serverInstanceTick(ServerSim *sim) {
       serverLifecycleRotateRound(sim);
     } else {
       sim->lobbyEnabled = FALSE;
+      sim->returnToLobbyReason = RETURN_REASON_SERVER_EMPTY;
       serverSimEnterGameOver(sim);
+    }
+  }
+
+  /* -pausewhenempty on a no-lobby server: the empty time after the last
+   * human player left a game that had one. The check above does not run
+   * with it on, so this is where -autoclose and -maprotate act. When the
+   * time is up, -autoclose (without -maprotate) quits the server the way
+   * the check above does. Otherwise a new game starts the way the
+   * empty-server rotation above starts one: the next -mapdir map with
+   * -maprotate, the same map loaded again without it. The new game is at
+   * tick 0 with no human player, so the next frame's serverSimPauseFrame
+   * makes it wait. With -noemptyreset and no quit, the check pauses the
+   * game where it stands and returns false. Empty here means no human
+   * player, so bots playing on do not stop the count. The lobby empty
+   * reset below needs a lobby and this needs none, so the two never both
+   * run. */
+  if (serverSimPauseWhenEmptyCheck(sim)) {
+    if (serverSimPauseWhenEmptyQuits(sim)) {
+      serverSimConsoleMessage("No human players. Closing the server.");
+      sim->lobbyEnabled = FALSE;
+      sim->returnToLobbyReason = RETURN_REASON_SERVER_EMPTY;
+      serverSimEnterGameOver(sim);
+    } else {
+      serverSimConsoleMessage("No human players. Starting a new game.");
+      /* As for the rotation above: no game-over hook on this path. */
+      lifecycleCloseBraindbgBlock();
+      serverLifecycleRotateRound(sim);
     }
   }
 
@@ -1274,6 +1467,9 @@ void serverInstanceTick(ServerSim *sim) {
     botManagerReleaseParkedRunners(sim);
     /* The same for the recording block: no game-over hook on this path. */
     lifecycleCloseBraindbgBlock();
+    /* And for the round's result for WinBolo.net, before the reset clears
+     * what it reads. The rotation below posts it ahead of the quit. */
+    serverSimReportGameOver(sim, RETURN_REASON_SERVER_EMPTY);
     serverSimResetGameWorld(sim);
     sim->state = serverStateLobby;
     sim->gameLength = sim->originalGameLength;
@@ -1292,6 +1488,9 @@ void serverInstanceTick(ServerSim *sim) {
         sim->scenarioLobbySeated = wasSeated;
       }
     }
+    /* The bots that left because the server's Bot Host child was lost for
+     * the game, after the scenario's seats of the new map. */
+    serverSimReAddLostBots(sim);
     /* End the WBN session, upload the round's log against the just-
      * quit key, then begin a new session for the next round. Same
      * sandwich as the game-over → lobby site (see comment there). */
@@ -1407,6 +1606,14 @@ void serverInstanceTick(ServerSim *sim) {
   double freq = (double)SDL_GetPerformanceFrequency();
   double tickMs = (double)(tickEnd - tickStart) * 1000.0 / freq;
   serverLifecycleRecordTickMs(tickMs);
+  if (preTickState == serverStateRunning) {
+    serverLifecycleTickStatsAdd(tickMs, lockWaitMs);
+  }
+  {
+    Uint64 busy = tickEnd - tickStart;
+    busy = (busy > partLock) ? busy - partLock : 0;
+    serverLifecycleAddBusyNs((uint64_t)((double)busy * 1e9 / freq));
+  }
 
   /* The log_SlowTick record, for a frame that took more than 20 ms or
    * started late. The sim part is the two simulation steps less the
@@ -1431,15 +1638,26 @@ void serverInstanceTick(ServerSim *sim) {
     parts.scenario  = scenarioMs;
     parts.recording = serverLifecycleCountsMs(partRecording, freq) + logMs;
     parts.netSend   = serverLifecycleCountsMs(partSend, freq);
-    serverLifecycleSlowTickCheck(frameTick, tickStart, tickEnd, freq, &parts);
+    /* A frame of a paused game adds no record. The pause is read here, at
+     * the end of the frame, as the overrun check below reads it, so a pause
+     * turned on or off in this frame's receive step counts as its state at
+     * the end. That is right both ways: the frame that turned the pause on
+     * ran no tick and wrote no entry, and the frame that turned it off ran
+     * one. */
+    serverLifecycleSlowTickCheck(frameTick, tickStart, tickEnd, freq,
+                                 preTickState == serverStateRunning &&
+                                     serverSimIsGamePaused(sim),
+                                 &parts);
   }
 
   /* The overrun lines on the console, once a minute into the round and then
    * every five minutes, and the overrun record in the round log, every 30
    * seconds of the round. After the tick's own time is recorded, so they
    * include this frame and the work is not part of the time they report.
-   * Only a frame that ran the round counts. */
-  if (preTickState == serverStateRunning && sim->state == serverStateRunning) {
+   * Only a frame that ran the round counts, so a frame of a paused game,
+   * which ran no tick and wrote no log entry, does not. */
+  if (preTickState == serverStateRunning && sim->state == serverStateRunning &&
+      !serverSimIsGamePaused(sim)) {
     if (serverLifecycleCountRoundFrame()) {
       threadsWaitForMutex();
       serverLifecycleReportOverrunStats(sim);
@@ -1448,7 +1666,22 @@ void serverInstanceTick(ServerSim *sim) {
   }
 }
 
+void serverInstanceReportClosingRound(ServerSim *sim) {
+  if (sim == NULL) {
+    return;
+  }
+  /* A round still running when the server closes has a result for
+   * WinBolo.net too, and so has one the server ended outside the tick (an
+   * emptied server with -autoclose), which never passed the game-over edge.
+   * A round whose result was reported at the edge is not reported again,
+   * and with no round running or just ended there is nothing to report. */
+  serverSimReportGameOver(sim, sim->state == serverStateGameOver
+                                 ? sim->returnToLobbyReason
+                                 : RETURN_REASON_SHUTDOWN);
+}
+
 void serverInstanceShutdown(ServerSim *sim) {
+  serverLifecycleTickStatsPrint();
   /* A second game hosted in this process must not see this game's last
    * frame as its frame before. */
   serverLifecycleSlowTickForget();
@@ -1462,6 +1695,8 @@ void serverInstanceShutdown(ServerSim *sim) {
     natPortMapRelease(&instancePortMap);
   }
   if (instanceUseWbn) {
+    /* winbolonetDestroy posts the result ahead of the session's quit. */
+    serverInstanceReportClosingRound(sim);
     winbolonetDestroy(TRUE);
   }
   if (instanceAcceptRemoteClients) {
@@ -1472,6 +1707,13 @@ void serverInstanceShutdown(ServerSim *sim) {
     serverSimEmptyScriptSessionDir(sim);
   }
   botManagerDestroy(sim);
+  /* -brain-debug: the bots are gone, so nothing writes the open block's logs
+   * any more. Compress it with any block still waiting, and wait for all of
+   * it before the process ends. */
+  if (s_braindbgSessionOpen) {
+    brainRecordDeferLogCompress(brainRecordGetSessionDir());
+  }
+  brainRecordFinishLogCompress();
   instanceAcceptRemoteClients = FALSE;
   instanceUseWbn = FALSE;
   instanceUseTracker = FALSE;

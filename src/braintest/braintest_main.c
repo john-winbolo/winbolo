@@ -72,6 +72,7 @@
 #include "global.h"
 #include "../common/prefs.h"
 #include "../common/crash_handler.h"
+#include "../common/frame_fallback.h"
 #include "everard_map.h"
 #include "tank.h"
 #include "players.h"
@@ -95,7 +96,7 @@
 #include "brain_overlay.h"
 #include "brain_record.h"
 #include "braintest_loadbrowser.h"
-#include <zlib.h>
+#include "brain_record_io.h"
 #include <time.h>
 #include "braintest_viz_registry.h"
 #include "braintest_vizwindow.h"
@@ -257,8 +258,7 @@ typedef struct {
 
     /* Goal info for scrubber tick markers. The scrubber detects
      * replan ticks by diffing consecutive frames' goal info, so no
-     * explicit wasReplan flag — this branch's BrainGoalInfo doesn't
-     * carry one. */
+     * explicit wasReplan flag — BrainGoalInfo doesn't carry one. */
     BrainGoalInfo goalInfo;
     bool          goalInfoValid;
 
@@ -723,28 +723,71 @@ static void recordingReconstructMap(RecordingBuffer *rb, int targetFrame) {
 }
 
 /* ================================================================== */
-/* Session loading: read a winbolods brainrec.btr (gzipped) into the   */
+/* Session loading: read a winbolods brainrec.btr (zstd or gzip) into */
 /* recording buffer so the existing playback/scrub machinery replays   */
 /* it. See src/bolo/brain_record.c and src/bolo/public/brain_record.h  */
 /* for the on-disk format, and BRAINREC_VERSION for the one version    */
 /* this build reads.                                                   */
 /* ================================================================== */
 
-static uint8_t  bt_gz_u8 (gzFile g){ uint8_t v=0;  gzread(g,&v,1); return v; }
-static uint16_t bt_gz_u16(gzFile g){ uint16_t v=0; gzread(g,&v,2); return v; }
-static uint32_t bt_gz_u32(gzFile g){ uint32_t v=0; gzread(g,&v,4); return v; }
-static float    bt_gz_f32(gzFile g){ float v=0;    gzread(g,&v,4); return v; }
+/* Set when a read or skip comes back short: the file ended, or it could
+ * not be read or decoded. A .btr can come from another computer, so every
+ * count in it is untrusted; the loaders clear this before they start and
+ * test it in every loop whose count comes from the file, so a file that
+ * claims more records than it holds stops the loop at its end. */
+static bool g_btReadShort = false;
+
+static void bt_gz_read(BrainRecIn *g, void *dst, size_t n) {
+    if (brainRecInRead(g, dst, n) != n) g_btReadShort = true;
+}
+static void bt_gz_skip(BrainRecIn *g, uint64_t n) {
+    if (!brainRecInSkip(g, n)) g_btReadShort = true;
+}
+
+static uint8_t  bt_gz_u8 (BrainRecIn *g){ uint8_t v=0;  bt_gz_read(g,&v,1); return v; }
+static uint16_t bt_gz_u16(BrainRecIn *g){ uint16_t v=0; bt_gz_read(g,&v,2); return v; }
+static uint32_t bt_gz_u32(BrainRecIn *g){ uint32_t v=0; bt_gz_read(g,&v,4); return v; }
+static float    bt_gz_f32(BrainRecIn *g){ float v=0;    bt_gz_read(g,&v,4); return v; }
+
+/* The longest JSON blob (the legend, a bot's pool data) a .btr may hold.
+ * The recorder's own blobs are a few KB. */
+#define BT_BLOB_MAX (16u * 1024u * 1024u)
+
+/* The most overlay commands one bot's block in one frame may hold: four
+ * for every square of the map. A brain that draws a value on every square
+ * writes one per square. A larger count is damage, and it would make the
+ * loader reserve room for it before reading a byte. */
+#define BT_OVERLAY_CMDS_MAX (4u * MAP_ARRAY_SIZE * MAP_ARRAY_SIZE)
+
+/* Bytes in the terrain map; a map delta offset must be below this. */
+#define BT_MAP_BYTES ((uint32_t)MAP_ARRAY_SIZE * (uint32_t)MAP_ARRAY_SIZE)
+
+/* Read a len-byte blob and end it with a NUL. NULL when len is over
+ * BT_BLOB_MAX, memory runs out, or the file ends first. */
+static char *bt_gz_blob(BrainRecIn *g, uint32_t len) {
+    char *p;
+    if (len > BT_BLOB_MAX) return NULL;
+    p = (char *)malloc((size_t)len + 1u);
+    if (p == NULL) return NULL;
+    if (brainRecInRead(g, p, len) != len) {
+        g_btReadShort = true;
+        free(p);
+        return NULL;
+    }
+    p[len] = '\0';
+    return p;
+}
 
 /* Peek a session header (+ first frame) to learn the map name and how many
  * bot slots it used — needed BEFORE the sim/bots are created at startup.
  * Returns true on a valid, version-matching brainrec.btr. */
 static bool btPeekSession(const char *path, char mapNameOut[64], int *numBotsOut,
                           bool deepScan) {
-    gzFile g = gzopen(path, "rb");
+    BrainRecIn *g = brainRecInOpen(path);
     if (!g) return false;
     BrainRecHeader hdr;
-    if (gzread(g, &hdr, (unsigned)sizeof hdr) != (int)sizeof hdr
-        || !brainRecMagicMatches(&hdr)) { gzclose(g); return false; }
+    if (brainRecInRead(g, &hdr, sizeof hdr) != sizeof hdr
+        || !brainRecMagicMatches(&hdr)) { brainRecInClose(g); return false; }
     if (!brainRecVersionReadable(&hdr)) {
         /* Say which version it is rather than reading it: the frame bodies
            of a file older than v6 are raw snapshot structs of a different
@@ -753,12 +796,13 @@ static bool btPeekSession(const char *path, char mapNameOut[64], int *numBotsOut
                         "record the session again\n",
                 path, (unsigned)hdr.version, (unsigned)BRAINREC_VERSION_MIN_READ,
                 (unsigned)BRAINREC_VERSION);
-        gzclose(g);
+        brainRecInClose(g);
         return false;
     }
     if (mapNameOut) { memcpy(mapNameOut, hdr.mapName, 64); mapNameOut[63] = '\0'; }
+    g_btReadShort = false;
     uint32_t llen = bt_gz_u32(g);
-    if (llen) gzseek(g, llen, SEEK_CUR);
+    if (llen) bt_gz_skip(g, llen);
     /* Bot roster: shallow scan reads the FIRST frame only (cheap — good
      * enough for the session browser's count column). deepScan walks
      * EVERY frame and unions the slots: bots that only exist mid-game
@@ -766,37 +810,48 @@ static bool btPeekSession(const char *path, char mapNameOut[64], int *numBotsOut
      * sizing playback off the first frame locked the followed-bot cycle
      * out of the enemy team entirely. */
     int maxSlot = -1;
+    /* A count over its limit, or a file that ends early, stops the scan:
+     * the slots seen up to there are the answer. btLoadSession refuses
+     * the same frame. */
     uint32_t fm = bt_gz_u32(g);
-    while (fm == BRAINREC_FRAME_MAGIC) {
+    while (fm == BRAINREC_FRAME_MAGIC && !g_btReadShort) {
+        bool bad = false;
         bt_gz_u32(g); /* tick */
-        uint8_t tc = bt_gz_u8(g); gzseek(g, (z_off_t)tc * (int)sizeof(TankSnapshot),  SEEK_CUR);
-        uint8_t sc = bt_gz_u8(g); gzseek(g, (z_off_t)sc * (int)sizeof(ShellSnapshot), SEEK_CUR);
-        uint8_t bc = bt_gz_u8(g); gzseek(g, (z_off_t)bc * (int)sizeof(BaseSnapshot),  SEEK_CUR);
-        uint8_t pc = bt_gz_u8(g); gzseek(g, (z_off_t)pc * (int)sizeof(PillSnapshot),  SEEK_CUR);
+        uint8_t tc = bt_gz_u8(g); bt_gz_skip(g, (uint64_t)tc * sizeof(TankSnapshot));
+        uint8_t sc = bt_gz_u8(g); bt_gz_skip(g, (uint64_t)sc * sizeof(ShellSnapshot));
+        uint8_t bc = bt_gz_u8(g); bt_gz_skip(g, (uint64_t)bc * sizeof(BaseSnapshot));
+        uint8_t pc = bt_gz_u8(g); bt_gz_skip(g, (uint64_t)pc * sizeof(PillSnapshot));
         uint8_t kf = bt_gz_u8(g);
-        if (kf) gzseek(g, MAP_ARRAY_SIZE * MAP_ARRAY_SIZE, SEEK_CUR);
-        else { uint32_t nd = bt_gz_u32(g); gzseek(g, (z_off_t)nd * 5, SEEK_CUR); }
-        uint8_t nbot = bt_gz_u8(g);
-        for (int b = 0; b < nbot; b++) {
-            uint8_t slot = bt_gz_u8(g);
-            if (slot > maxSlot) maxSlot = slot;
-            gzseek(g, 4, SEEK_CUR);                 /* thinkMs */
-            gzseek(g, 32 + 12 + 32, SEEK_CUR);      /* goalinfo head */
-            uint16_t nc = bt_gz_u16(g); gzseek(g, (z_off_t)nc * (int)sizeof(BrainRecCandidate), SEEK_CUR);
-            uint32_t oc = bt_gz_u32(g);
-            for (uint32_t k = 0; k < oc; k++) {     /* packed overlay: 28 + textLen */
-                gzseek(g, 27, SEEK_CUR);
-                uint8_t tl = bt_gz_u8(g);
-                if (tl) gzseek(g, tl, SEEK_CUR);
-            }
-            uint32_t pl = bt_gz_u32(g); if (pl) gzseek(g, pl, SEEK_CUR);
+        if (kf) bt_gz_skip(g, BT_MAP_BYTES);
+        else {
+            uint32_t nd = bt_gz_u32(g);
+            if (nd > BT_MAP_BYTES) break;
+            bt_gz_skip(g, (uint64_t)nd * 5);
         }
-        gzseek(g, MAX_TANKS * 4, SEEK_CUR);   /* v5 per-player alliance words */
-        if (hdr.version >= 7u) gzseek(g, 8, SEEK_CUR);   /* v7 on-map masks */
+        uint8_t nbot = bt_gz_u8(g);
+        for (int b = 0; b < nbot && !g_btReadShort; b++) {
+            uint8_t slot = bt_gz_u8(g);
+            /* A slot past the tank table is damage, not a bot. */
+            if (slot < MAX_TANKS && slot > maxSlot) maxSlot = slot;
+            bt_gz_skip(g, 4);                 /* thinkMs */
+            bt_gz_skip(g, 32 + 12 + 32);      /* goalinfo head */
+            uint16_t nc = bt_gz_u16(g); bt_gz_skip(g, (uint64_t)nc * sizeof(BrainRecCandidate));
+            uint32_t oc = bt_gz_u32(g);
+            if (oc > BT_OVERLAY_CMDS_MAX) { bad = true; break; }
+            for (uint32_t k = 0; k < oc && !g_btReadShort; k++) {     /* packed overlay: 28 + textLen */
+                bt_gz_skip(g, 27);
+                uint8_t tl = bt_gz_u8(g);
+                if (tl) bt_gz_skip(g, tl);
+            }
+            uint32_t pl = bt_gz_u32(g); if (pl) bt_gz_skip(g, pl);
+        }
+        if (bad || g_btReadShort) break;
+        bt_gz_skip(g, MAX_TANKS * 4);   /* v5 per-player alliance words */
+        if (hdr.version >= 7u) bt_gz_skip(g, 8);   /* v7 on-map masks */
         if (!deepScan) break;
         fm = bt_gz_u32(g);
     }
-    gzclose(g);
+    brainRecInClose(g);
     if (numBotsOut) *numBotsOut = (maxSlot >= 0) ? maxSlot + 1 : 1;
     return true;
 }
@@ -847,6 +902,10 @@ static bool btDrawLoadProgress(BrainTestApp *app, double pct, int frames) {
     return true;
 }
 
+/* The highest last-frame tick btLoadProfileTicks builds its tick table
+ * for: 24 hours at 100 ticks a second. */
+#define BT_PROFILE_TICK_MAX (24u * 60u * 60u * 100u)
+
 /* Load winbolods profiling: performance.ticks.log holds, per tick+bot, the
  * exact get_capacity_state_json() the live "Y" (Capacity tiers) panel renders.
  * Inject each line's `data` object into the matching frame's recordedPanels slot
@@ -890,8 +949,24 @@ static void btLoadProfileTicks(BrainTestApp *app, const char *btrPath) {
     RecordingBuffer *rb = &app->recording;
     if (rb->count <= 0) { free(buf); return; }
 
+    /* The tick comes from the .btr, so it is untrusted. frameForTick has
+     * one entry per tick up to the last frame's, so refuse a tick past
+     * BT_PROFILE_TICK_MAX: 24 hours at 100 ticks a second, an array of
+     * about 35 MB. */
     uint32_t maxTick = rb->frames[rb->count - 1].tick;
-    int *frameForTick = (int *)malloc((size_t)(maxTick + 1) * sizeof(int));
+    if (maxTick > BT_PROFILE_TICK_MAX) {
+        fprintf(stderr, "Load session: tier profiling skipped (last frame's tick %u "
+                        "is over %u)\n", (unsigned)maxTick, (unsigned)BT_PROFILE_TICK_MAX);
+        free(buf);
+        return;
+    }
+    int *frameForTick = (int *)malloc((size_t)(maxTick + 1u) * sizeof(int));
+    if (!frameForTick) {
+        fprintf(stderr, "Load session: tier profiling skipped (OOM, %u ticks)\n",
+                (unsigned)maxTick + 1u);
+        free(buf);
+        return;
+    }
     for (uint32_t t = 0; t <= maxTick; t++) frameForTick[t] = -1;
     for (int fi = 0; fi < rb->count; fi++) {
         uint32_t t = rb->frames[fi].tick;
@@ -965,12 +1040,179 @@ static void btParseLegendPairs(const char *lj, uint8_t remap[256]) {
     }
 }
 
+/* Read one frame body (everything after its magic) into f, which the
+ * caller has zeroed. Returns NULL when the frame is whole, or a phrase
+ * saying what is wrong with it; the caller then frees f with
+ * recordingFreeFrame and stops. Every count, length and offset here comes
+ * from the file and is checked before it sizes a buffer or indexes one. */
+static const char *btLoadFrame(BrainRecIn *g, RecordingFrame *f, uint32_t version,
+                               uint8_t (*vizRemap)[256], const int *poolPanelForBot,
+                               long *poolPjCount) {
+    f->tick = bt_gz_u32(g);
+
+    /* World snapshot. */
+    f->tankCount = bt_gz_u8(g);
+    if (f->tankCount > MAX_TANKS) return "has more tanks than a frame holds";
+    if (f->tankCount)  bt_gz_read(g, f->tanks,      f->tankCount  * sizeof(TankSnapshot));
+    f->shellCount = bt_gz_u8(g);
+    if (f->shellCount > MAX_SNAPSHOT_SHELLS) return "has more shells than a frame holds";
+    if (f->shellCount) bt_gz_read(g, f->snapShells, f->shellCount * sizeof(ShellSnapshot));
+    f->baseCount = bt_gz_u8(g);
+    if (f->baseCount > MAX_SNAPSHOT_BASES) return "has more bases than a frame holds";
+    if (f->baseCount)  bt_gz_read(g, f->snapBases,  f->baseCount  * sizeof(BaseSnapshot));
+    uint8_t pc = bt_gz_u8(g);
+    if (pc > MAX_SNAPSHOT_PILLS) return "has more pillboxes than a frame holds";
+    f->pillCount = pc;
+    for (int i = 0; i < pc; i++) {
+        PillSnapshot ps; bt_gz_read(g, &ps, sizeof ps);
+        f->snapPills[i].x      = ps.x;
+        f->snapPills[i].y      = ps.y;
+        f->snapPills[i].owner  = ps.owner;
+        f->snapPills[i].armour = ps.armour;
+        f->snapPills[i].inTank = (uint8_t)(pillInTankFromByte(ps.pillFlags) ? 1 : 0);
+        f->snapPills[i].speed  = 0;
+    }
+    if (g_btReadShort) return "is cut short";
+
+    /* Terrain: keyframe or delta. A delta offset indexes the playback map
+     * (recordingReconstructMap), so one at or past BT_MAP_BYTES is refused
+     * here; more deltas than map bytes is damage too. */
+    uint8_t kf = bt_gz_u8(g);
+    if (kf) {
+        f->isKeyframe = true;
+        f->fullMap = (BYTE *)malloc(BT_MAP_BYTES);
+        if (!f->fullMap) return "could not be held (out of memory)";
+        bt_gz_read(g, f->fullMap, BT_MAP_BYTES);
+    } else {
+        uint32_t nd = bt_gz_u32(g);
+        if (nd > BT_MAP_BYTES) return "has more map changes than the map has squares";
+        if (nd) {
+            f->mapDeltas = (ByteDelta *)malloc((size_t)nd * sizeof(ByteDelta));
+            if (!f->mapDeltas) return "could not be held (out of memory)";
+            for (uint32_t d = 0; d < nd; d++) {
+                uint32_t off = bt_gz_u32(g);
+                uint8_t  val = bt_gz_u8(g);
+                if (g_btReadShort) return "is cut short";
+                if (off >= BT_MAP_BYTES) return "has a map change off the map";
+                f->mapDeltas[d].offset = off;
+                f->mapDeltas[d].oldVal = 0;
+                f->mapDeltas[d].newVal = val;
+                f->mapDeltaCount = (int)d + 1;
+            }
+        }
+    }
+    if (g_btReadShort) return "is cut short";
+
+    /* Per-bot: think-ms, goal info, overlays, pool JSON. */
+    uint8_t nbot = bt_gz_u8(g);
+    for (int b = 0; b < nbot; b++) {
+        uint8_t slot = bt_gz_u8(g);
+        f->thinkMs = bt_gz_f32(g);   /* HUD shows followed bot; close enough */
+        char kind[32], substate[32];
+        bt_gz_read(g, kind, 32);
+        int gmx = (int)bt_gz_u32(g), gmy = (int)bt_gz_u32(g), gtgt = (int)bt_gz_u32(g);
+        bt_gz_read(g, substate, 32);
+        uint16_t nc = bt_gz_u16(g);
+        if (g_btReadShort) return "is cut short";
+        bool useGoal = (slot == 0);   /* scrubber markers track bot 0 */
+        if (useGoal) {
+            memcpy(f->goalInfo.kind, kind, 32); f->goalInfo.kind[31] = '\0';
+            memcpy(f->goalInfo.substate, substate, 32); f->goalInfo.substate[31] = '\0';
+            f->goalInfo.mx = gmx; f->goalInfo.my = gmy; f->goalInfo.target_id = gtgt;
+            f->goalInfo.num_candidates = (nc > BRAIN_GOAL_MAX_CANDIDATES) ? BRAIN_GOAL_MAX_CANDIDATES : nc;
+            f->goalInfoValid = true;
+        }
+        for (uint16_t c = 0; c < nc; c++) {
+            BrainRecCandidate cand; bt_gz_read(g, &cand, sizeof cand);
+            if (g_btReadShort) return "is cut short";
+            if (useGoal && c < BRAIN_GOAL_MAX_CANDIDATES) {
+                memcpy(f->goalInfo.candidates[c].desc, cand.desc, sizeof cand.desc);
+                f->goalInfo.candidates[c].desc[sizeof cand.desc - 1] = '\0';
+                f->goalInfo.candidates[c].cost         = cand.cost;
+                f->goalInfo.candidates[c].winner       = cand.winner != 0;
+                f->goalInfo.candidates[c].phase_weight = cand.phase_weight;
+            }
+        }
+
+        /* Keep overlays PACKED in RAM (~28 B/cmd) rather than inflating to a
+         * 160-byte OverlayCmd each — that 5.7x expansion across every frame
+         * is what ballooned memory. botOverlayCmds[slot] holds the raw packed
+         * bytes (viz_idx remapped in place); the playback patch decodes just
+         * the current frame on demand. A text length from the file can be
+         * up to 255, but OverlayCmd.text holds OVERLAY_TEXT_MAX bytes with
+         * its NUL: keep at most OVERLAY_TEXT_MAX - 1 of them, store that
+         * length in the packed record, and skip the rest of the file's text
+         * so the next record is read from the right place. */
+        uint32_t oc = bt_gz_u32(g);
+        if (oc > BT_OVERLAY_CMDS_MAX) return "has more overlay commands than a frame holds";
+        bool keepBot = (slot < MAX_TANKS);
+        uint8_t *pk = NULL; size_t pcap = 0, plen = 0;
+        for (uint32_t k = 0; k < oc; k++) {
+            if (plen + 28 + OVERLAY_TEXT_MAX > pcap) {
+                size_t ncap = pcap ? pcap * 2 : (size_t)oc * 30u + 512u;
+                uint8_t *npk = (uint8_t *)realloc(pk, ncap);
+                if (!npk) { free(pk); return "could not be held (out of memory)"; }
+                pk = npk; pcap = ncap;
+            }
+            bt_gz_read(g, pk + plen, 28);                        /* 27 fixed + textLen */
+            pk[plen + 26] = vizRemap[keepBot ? slot : 0][pk[plen + 26]];  /* remap viz_idx, this slot's table */
+            uint8_t tl = pk[plen + 27];
+            uint8_t keep = tl < OVERLAY_TEXT_MAX ? tl : (uint8_t)(OVERLAY_TEXT_MAX - 1);
+            pk[plen + 27] = keep;
+            if (keep) bt_gz_read(g, pk + plen + 28, keep);
+            if (tl > keep) bt_gz_skip(g, (uint64_t)(tl - keep));
+            if (g_btReadShort) { free(pk); return "is cut short"; }
+            plen += 28u + keep;
+        }
+        if (keepBot && pk) {
+            /* A slot named twice in one frame: the later block wins. */
+            free(f->botOverlayCmds[slot]);
+            f->botOverlayCmds[slot]     = (OverlayCmd *)pk;  /* packed; decoded at render */
+            f->botOverlayCmdCount[slot] = (int)oc;
+        } else if (pk) {
+            free(pk);
+        }
+
+        uint32_t pl = bt_gz_u32(g);
+        if (g_btReadShort) return "is cut short";
+        char *pj = NULL;
+        if (pl) {
+            pj = bt_gz_blob(g, pl);
+            if (pj == NULL) return "has a pool blob that is too long or cut short";
+            (*poolPjCount)++;
+        }
+        if (keepBot && pj && poolPanelForBot[slot] >= 0) {
+            free(f->recordedPanels[poolPanelForBot[slot]]);
+            f->recordedPanels[poolPanelForBot[slot]] = pj;
+        } else if (pj) {
+            free(pj);
+        }
+    }
+
+    /* Per-player alliance bitmaps (v5), written by the recorder right after
+     * the per-bot block. */
+    for (int i = 0; i < MAX_TANKS; i++) {
+        f->allie[i] = bt_gz_u32(g);
+    }
+    /* Which pills and bases are on the map (v7). A v6 file has none:
+     * treat every item as there. */
+    if (version >= 7u) {
+        f->pillsOnMap = bt_gz_u32(g);
+        f->basesOnMap = bt_gz_u32(g);
+    } else {
+        f->pillsOnMap = 0xFFFFFFFFu;
+        f->basesOnMap = 0xFFFFFFFFu;
+    }
+    if (g_btReadShort) return "is cut short";
+    return NULL;
+}
+
 static int btLoadSession(BrainTestApp *app, const char *path) {
-    gzFile g = gzopen(path, "rb");
+    BrainRecIn *g = brainRecInOpen(path);
     if (!g) return -1;
     BrainRecHeader hdr;
-    if (gzread(g, &hdr, (unsigned)sizeof hdr) != (int)sizeof hdr
-        || !brainRecMagicMatches(&hdr)) { gzclose(g); return -1; }
+    if (brainRecInRead(g, &hdr, sizeof hdr) != sizeof hdr
+        || !brainRecMagicMatches(&hdr)) { brainRecInClose(g); return -1; }
     if (!brainRecVersionReadable(&hdr)) {
         /* Same refusal as the peek above, and for the same reason: a file
            older than v6 has frames of a size this build cannot walk. */
@@ -978,7 +1220,7 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
                         "record the session again\n",
                 path, (unsigned)hdr.version, (unsigned)BRAINREC_VERSION_MIN_READ,
                 (unsigned)BRAINREC_VERSION);
-        gzclose(g);
+        brainRecInClose(g);
         return -1;
     }
 
@@ -991,10 +1233,17 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
      * slot's table, then each slot's own map overrides it. */
     static uint8_t vizRemap[MAX_TANKS][256];
     memset(vizRemap, OVERLAY_VIZ_IDX_NONE, sizeof vizRemap);
+    g_btReadShort = false;
     uint32_t llen = bt_gz_u32(g);
     if (llen) {
-        char *lj = (char *)malloc(llen + 1);
-        gzread(g, lj, llen); lj[llen] = '\0';
+        char *lj = bt_gz_blob(g, llen);
+        if (lj == NULL) {
+            fprintf(stderr, "%s: the legend (%u bytes) is too long or cut "
+                            "short; the file is damaged\n", path,
+                    (unsigned)llen);
+            brainRecInClose(g);
+            return -1;
+        }
         char *slots = strstr(lj, "\"slots\"");
         /* Global part: everything before "slots" (or the whole blob). */
         {
@@ -1023,6 +1272,7 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
                 if (slot >= 0 && slot < MAX_TANKS) {
                     size_t ol = (size_t)(oe - ob + 1);
                     char *one = (char *)malloc(ol + 1);
+                    if (!one) break;   /* out of memory: keep the global table */
                     memcpy(one, ob, ol); one[ol] = '\0';
                     memset(vizRemap[slot], OVERLAY_VIZ_IDX_NONE, 256);
                     btParseLegendPairs(one, vizRemap[slot]);
@@ -1055,23 +1305,23 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
 
     RecordingBuffer *rb = &app->recording;
     int loaded = 0;
-    /* Progress = compressed bytes consumed (gzoffset) vs the .btr file size.
+    /* Progress = compressed bytes consumed vs the .btr file size.
      * Roughly linear, good enough for a 15-minute load bar. */
     Sint64 gzTotal = 0;
     { SDL_PathInfo pi; if (SDL_GetPathInfo(path, &pi)) gzTotal = (Sint64)pi.size; }
     Uint64 lastDrawMs = 0;
     for (;;) {
         uint32_t fm = bt_gz_u32(g);
-        if (gzeof(g) || fm != BRAINREC_FRAME_MAGIC) break;
+        if (fm != BRAINREC_FRAME_MAGIC) break;
 
         Uint64 nowMs = SDL_GetTicks();
         if (nowMs - lastDrawMs >= 50) {   /* ~20 fps; keeps load overhead tiny */
             lastDrawMs = nowMs;
             double pct = gzTotal > 0
-                ? (double)gzoffset(g) * 100.0 / (double)gzTotal : -1.0;
+                ? (double)brainRecInCompressedPos(g) * 100.0 / (double)gzTotal : -1.0;
             if (!btDrawLoadProgress(app, pct, rb->count)) {
                 /* Window closed during load — cancel cleanly. */
-                gzclose(g);
+                brainRecInClose(g);
                 fprintf(stderr, "Load session: canceled by user at %d frames.\n", rb->count);
                 exit(0);
             }
@@ -1081,132 +1331,39 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
             int nc = rb->capacity ? rb->capacity * 2 : 1024;
             if (nc > MAX_RECORDING_FRAMES) nc = MAX_RECORDING_FRAMES;
             if (rb->count >= nc) break;
-            rb->frames = (RecordingFrame *)realloc(rb->frames, nc * sizeof(RecordingFrame));
+            RecordingFrame *nf = (RecordingFrame *)realloc(rb->frames, (size_t)nc * sizeof(RecordingFrame));
+            if (!nf) {
+                fprintf(stderr, "Load session: out of memory after %d frames.\n", loaded);
+                break;
+            }
+            rb->frames = nf;
             rb->capacity = nc;
         }
         RecordingFrame *f = &rb->frames[rb->count];
         memset(f, 0, sizeof *f);
-        f->tick = bt_gz_u32(g);
-
-        /* World snapshot. */
-        f->tankCount  = bt_gz_u8(g); if (f->tankCount)  gzread(g, f->tanks,      f->tankCount  * (unsigned)sizeof(TankSnapshot));
-        f->shellCount = bt_gz_u8(g); if (f->shellCount) gzread(g, f->snapShells, f->shellCount * (unsigned)sizeof(ShellSnapshot));
-        f->baseCount  = bt_gz_u8(g); if (f->baseCount)  gzread(g, f->snapBases,  f->baseCount  * (unsigned)sizeof(BaseSnapshot));
-        uint8_t pc = bt_gz_u8(g); f->pillCount = pc;
-        for (int i = 0; i < pc; i++) {
-            PillSnapshot ps; gzread(g, &ps, (unsigned)sizeof ps);
-            f->snapPills[i].x      = ps.x;
-            f->snapPills[i].y      = ps.y;
-            f->snapPills[i].owner  = ps.owner;
-            f->snapPills[i].armour = ps.armour;
-            f->snapPills[i].inTank = (uint8_t)(pillInTankFromByte(ps.pillFlags) ? 1 : 0);
-            f->snapPills[i].speed  = 0;
-        }
-
-        /* Terrain: keyframe or delta. */
-        uint8_t kf = bt_gz_u8(g);
-        if (kf) {
-            f->isKeyframe = true;
-            f->fullMap = (BYTE *)malloc(MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
-            gzread(g, f->fullMap, MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
-        } else {
-            uint32_t nd = bt_gz_u32(g);
-            f->mapDeltaCount = (int)nd;
-            if (nd) {
-                f->mapDeltas = (ByteDelta *)malloc(nd * sizeof(ByteDelta));
-                for (uint32_t d = 0; d < nd; d++) {
-                    f->mapDeltas[d].offset = bt_gz_u32(g);
-                    f->mapDeltas[d].oldVal = 0;
-                    f->mapDeltas[d].newVal = bt_gz_u8(g);
-                }
-            }
-        }
-
-        /* Per-bot: think-ms, goal info, overlays, pool JSON. */
-        uint8_t nbot = bt_gz_u8(g);
-        for (int b = 0; b < nbot; b++) {
-            uint8_t slot = bt_gz_u8(g);
-            f->thinkMs = bt_gz_f32(g);   /* HUD shows followed bot; close enough */
-            char kind[32], substate[32];
-            gzread(g, kind, 32);
-            int gmx = (int)bt_gz_u32(g), gmy = (int)bt_gz_u32(g), gtgt = (int)bt_gz_u32(g);
-            gzread(g, substate, 32);
-            uint16_t nc = bt_gz_u16(g);
-            bool useGoal = (slot == 0);   /* scrubber markers track bot 0 */
-            if (useGoal) {
-                memcpy(f->goalInfo.kind, kind, 32); f->goalInfo.kind[31] = '\0';
-                memcpy(f->goalInfo.substate, substate, 32); f->goalInfo.substate[31] = '\0';
-                f->goalInfo.mx = gmx; f->goalInfo.my = gmy; f->goalInfo.target_id = gtgt;
-                f->goalInfo.num_candidates = (nc > BRAIN_GOAL_MAX_CANDIDATES) ? BRAIN_GOAL_MAX_CANDIDATES : nc;
-                f->goalInfoValid = true;
-            }
-            for (uint16_t c = 0; c < nc; c++) {
-                BrainRecCandidate cand; gzread(g, &cand, (unsigned)sizeof cand);
-                if (useGoal && c < BRAIN_GOAL_MAX_CANDIDATES) {
-                    memcpy(f->goalInfo.candidates[c].desc, cand.desc, sizeof cand.desc);
-                    f->goalInfo.candidates[c].desc[sizeof cand.desc - 1] = '\0';
-                    f->goalInfo.candidates[c].cost         = cand.cost;
-                    f->goalInfo.candidates[c].winner       = cand.winner != 0;
-                    f->goalInfo.candidates[c].phase_weight = cand.phase_weight;
-                }
-            }
-
-            /* Keep overlays PACKED in RAM (~28 B/cmd) rather than inflating to a
-             * 160-byte OverlayCmd each — that 5.7x expansion across every frame
-             * is what ballooned memory. botOverlayCmds[slot] holds the raw packed
-             * bytes (viz_idx remapped in place); the playback patch decodes just
-             * the current frame on demand. */
-            uint32_t oc = bt_gz_u32(g);
-            bool keepBot = (slot < MAX_TANKS);
-            uint8_t *pk = NULL; size_t pcap = 0, plen = 0;
-            for (uint32_t k = 0; k < oc; k++) {
-                if (plen + 28 + OVERLAY_TEXT_MAX > pcap) {
-                    pcap = pcap ? pcap * 2 : (size_t)oc * 30u + 512u;
-                    pk = (uint8_t *)realloc(pk, pcap);
-                }
-                gzread(g, pk + plen, 28);                    /* 27 fixed + textLen */
-                pk[plen + 26] = vizRemap[keepBot ? slot : 0][pk[plen + 26]];  /* remap viz_idx, this slot's table */
-                uint8_t tl = pk[plen + 27];
-                if (tl) gzread(g, pk + plen + 28, tl);
-                plen += 28u + tl;
-            }
-            if (keepBot && pk) {
-                f->botOverlayCmds[slot]     = (OverlayCmd *)pk;  /* packed; decoded at render */
-                f->botOverlayCmdCount[slot] = (int)oc;
-            } else if (pk) {
-                free(pk);
-            }
-
-            uint32_t pl = bt_gz_u32(g);
-            char *pj = NULL;
-            if (pl) { pj = (char *)malloc(pl + 1); gzread(g, pj, pl); pj[pl] = '\0';
-                      poolPjCount++; }
-            if (keepBot && pj && poolPanelForBot[slot] >= 0) {
-                f->recordedPanels[poolPanelForBot[slot]] = pj;
-            } else if (pj) {
-                free(pj);
-            }
-        }
-
-        /* Per-player alliance bitmaps (v5), written by the recorder right after
-         * the per-bot block. */
-        for (int i = 0; i < MAX_TANKS; i++) {
-            f->allie[i] = bt_gz_u32(g);
-        }
-        /* Which pills and bases are on the map (v7). A v6 file has none:
-         * treat every item as there. */
-        if (hdr.version >= 7u) {
-            f->pillsOnMap = bt_gz_u32(g);
-            f->basesOnMap = bt_gz_u32(g);
-        } else {
-            f->pillsOnMap = 0xFFFFFFFFu;
-            f->basesOnMap = 0xFFFFFFFFu;
+        /* A count larger than its array, an offset off the map, a blob too
+         * long, a file that ends inside the frame, or memory running out:
+         * the load stops before this frame. */
+        const char *why = btLoadFrame(g, f, hdr.version, vizRemap,
+                                      poolPanelForBot, &poolPjCount);
+        if (why) {
+            fprintf(stderr, "Load session: frame %d %s; the file is damaged "
+                            "there, loaded the %d frames before it.\n",
+                    rb->count, why, loaded);
+            recordingFreeFrame(f);
+            break;
         }
 
         rb->count++;
         loaded++;
     }
-    gzclose(g);
+    if (brainRecInTruncated(g))
+        fprintf(stderr, "Load session: the recording ends inside a compressed block "
+                        "(the server did not close it); loaded the %d frames before that.\n",
+                loaded);
+    else if (brainRecInError(g))
+        fprintf(stderr, "Load session: decode error after %d frames.\n", loaded);
+    brainRecInClose(g);
 
     if (poolPjCount > 0)
         fprintf(stderr, "Load session: pool data — %ld blobs from .btr\n", poolPjCount);
@@ -1255,8 +1412,11 @@ static int decodeLoadedOverlays(BYTE oi, const uint8_t *p, int count) {
         c->anchor = q[25]; c->viz_idx = q[26];
         uint8_t tl = q[27];
         if (tl) {
+            /* btLoadFrame stores at most OVERLAY_TEXT_MAX - 1 bytes of text,
+             * so tl is already in range; clamp here too so the copy can
+             * never pass the end of c->text. */
             int rl = tl < OVERLAY_TEXT_MAX ? tl : OVERLAY_TEXT_MAX - 1;
-            memcpy(c->text, q + 28, (size_t)tl);
+            memcpy(c->text, q + 28, (size_t)rl);
             c->text[rl] = '\0';
         }
         q += 28 + tl;
@@ -1283,7 +1443,7 @@ static int btParseDirTime(const char *name) {
 /* Scan debug_sessions/ for recordings. Loadable = has a version-matching
  * brainrec.btr. Length is wall-clock: btr mtime minus the dir-name timestamp. */
 /* Peek cache: the O dialog rescans on every press, and each entry's peek
- * gz-decompresses a first frame. With a couple of hundred sessions that was
+ * decompresses a first frame. With a couple of hundred sessions that was
  * seconds of main-thread stall per press. Keyed on dir name + brainrec
  * size + mtime, so a session that changed on disk is peeked again. */
 typedef struct {
@@ -4827,8 +4987,7 @@ static void renderControlBar(BrainTestApp *app, int screenW, int screenH) {
     SDL_RenderLine(app->renderer, L.trackL, L.trackY, fillX, L.trackY);
 
     /* Goal-change tick markers (yellow vertical lines). Detected by
-     * diffing consecutive frames' goalInfo — simpler than the
-     * optimize branch which had an explicit wasReplan flag. */
+     * diffing consecutive frames' goalInfo. */
     SDL_SetRenderDrawColor(app->renderer, 255, 220, 50, 200);
     for (int i = 1; i < app->recording.count; i++) {
         if (!app->recording.frames[i].goalInfoValid) continue;
@@ -7368,8 +7527,9 @@ int main(int argc, char *argv[]) {
         /* Render */
         appRender(&app);
 
-        /* Cap at ~60fps (vsync should handle this but just in case) */
-        SDL_Delay(1);
+        /* Vsync paces this loop; this waits only when the presents did not
+         * (frame_fallback.h). */
+        frameFallbackWait(false);
     }
 
     /* Cleanup */

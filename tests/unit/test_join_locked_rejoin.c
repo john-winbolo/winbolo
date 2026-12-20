@@ -45,6 +45,8 @@
  *                                            and no match: the reject
  *   join_locked_rejoin_unlocked_unchanged  — not locked: no address check
  *                                            and no WinBolo.net check
+ *   join_locked_rejoin_web_record_no_address — a record a web player left
+ *                                            is never matched by address
  */
 
 #include <stdint.h>
@@ -321,7 +323,7 @@ static BoloAddr lrAddr(const char *addr) {
 static void lrAddRecord(bool signedIn, const char *addr) {
     BoloAddr a = lrAddr(addr);
     playersRejoinAddPlayer(LR_NAME, 0, 0, LR_TEAM, signedIn);
-    playersRejoinSetAddress(LR_NAME, signedIn, &a);
+    playersRejoinSetAddress(LR_NAME, signedIn, &a, FALSE);
 }
 
 /* True when the record for LR_NAME is still as lrAddRecord made it. */
@@ -444,6 +446,68 @@ int run_join_locked_rejoin_no_match_rejects(void) {
     threadsWaitForMutex();
     serverSimSetAllowNewPlayers(h.sim, true);
     threadsReleaseMutex();
+    lrStop(&h);
+    return 0;
+}
+
+/* A record a web player left is never matched by address: every browser
+ * joins through a relay, so the record's address is the relay's and any
+ * other web player comes from it too. A joiner from that same address gets
+ * the game-locked reject, and the record stays. The same record left by a
+ * native player still seats it, which is the address rejoin the lock
+ * allows. The decision is the record's: the joiner here declares no web
+ * client type. */
+int run_join_locked_rejoin_web_record_no_address(void) {
+    LoopbackHarness h;
+    LrReply r;
+    BoloAddr a;
+    int seats, now;
+
+    UT_ASSERT_MSG(lrStart(&h, true), "harness start failed");
+    a = lrAddr("127.0.0.1");
+    playersRejoinAddPlayer(LR_NAME, 0, 0, LR_TEAM, FALSE);
+    playersRejoinSetAddress(LR_NAME, FALSE, &a, /*wasWeb*/ TRUE);
+    seats = lrSeats(&h);
+    if (!lrJoin(&h, LR_WBN_FLAGS, &r)) {
+        lrStop(&h);
+        UT_FAIL("web record: the JOIN drew no cookie challenge");
+    }
+    if (!r.reject || r.langid != STR_REJECT_GAME_LOCKED || r.accept) {
+        lrStop(&h);
+        UT_FAIL("web record: expected the game-locked reject, got accept=%d "
+                "reject=%d langid=%u signIn=%d", (int)r.accept, (int)r.reject,
+                (unsigned)r.langid, (int)r.signIn);
+    }
+    now = lrSeats(&h);
+    if (now != seats) {
+        lrStop(&h);
+        UT_FAIL("web record: %d seats after the reject, was %d", now, seats);
+    }
+    if (playersRejoinGetAge(LR_NAME) < 0 || !playersRejoinWasWeb(LR_NAME)) {
+        lrStop(&h);
+        UT_FAIL("web record: the record did not stay as it was");
+    }
+
+    /* The same record, left by a native player: the address seats it. */
+    playersRejoinCreate();
+    playersRejoinAddPlayer(LR_NAME, 0, 0, LR_TEAM, FALSE);
+    playersRejoinSetAddress(LR_NAME, FALSE, &a, /*wasWeb*/ FALSE);
+    seats = lrSeats(&h);
+    if (!lrJoin(&h, LR_WBN_FLAGS, &r)) {
+        lrStop(&h);
+        UT_FAIL("native record: the JOIN drew no cookie challenge");
+    }
+    if (!r.accept) {
+        lrStop(&h);
+        UT_FAIL("native record: the address rejoin was not accepted "
+                "(reject=%d langid=%u)", (int)r.reject, (unsigned)r.langid);
+    }
+    now = lrSeats(&h);
+    if (now != seats + 1) {
+        lrStop(&h);
+        UT_FAIL("native record: %d seats after the rejoin, was %d", now,
+                seats);
+    }
     lrStop(&h);
     return 0;
 }
@@ -688,7 +752,7 @@ int run_join_locked_rejoin_wbn_timeout_rejects(void) {
     /* The owner comes back from the address the record has. */
     {
         BoloAddr loop = lrAddr("127.0.0.1");
-        playersRejoinSetAddress(LR_NAME, TRUE, &loop);
+        playersRejoinSetAddress(LR_NAME, TRUE, &loop, FALSE);
     }
     if (!lrJoin(&h, LR_WBN_FLAGS, &r) || !r.accept) {
         lrStop(&h);

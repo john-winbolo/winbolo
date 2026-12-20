@@ -90,8 +90,30 @@ void          overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
                                           const struct OverviewSnapshot *snap,
                                           bool ownsWindow);
 SDL_Texture  *overviewViewGetTexture(const OverviewView *v);
+
 void          overviewViewGetSize(const OverviewView *v, int *outW, int *outH);
 OverviewCamera *overviewViewCamera(OverviewView *v);
+
+/* Whether following keeps the player's tank in the middle of the picture
+   whatever the fog mode. Off, which is how a view starts, a fog mode that
+   places its live block from the classic view is followed on that block. */
+void          overviewViewSetFollowTank(OverviewView *v, bool on);
+
+/* A zoom rung (an index into the camera's ladder) that zooming in stops at,
+   for a host that hands the zoom on to something else past it: from that
+   rung on, a zoom in by the wheel or the zoom in key leaves the camera where
+   it is and is kept for overviewViewTakeZoomPast, which says once that one
+   was asked for. -1, as a view starts, is no stop, and drops any kept. */
+void          overviewViewSetZoomStop(OverviewView *v, int zoomIndex);
+bool          overviewViewTakeZoomPast(OverviewView *v);
+
+/* Whether the camera drives a picture another view draws over it, square
+   on square (the 3D view's straight down key): overviewViewHandleInput then
+   zooms, pans with the keys, follows and centres the camera as ever, but a
+   right drag does not pan it, and the square under the pointer, the build
+   click and the build cursor are left to the other view. Off as a view
+   starts. */
+void          overviewViewSetCameraOnly(OverviewView *v, bool on);
 
 /* View pixels off each edge that the host draws its own panels over — the
    status column, the build strip and the newswire in full screen. The view

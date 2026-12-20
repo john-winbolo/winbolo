@@ -63,8 +63,7 @@ int run_spec_seed_load_real(void) {
   lv_screenSetSizeX(30);
   lv_screenSetSizeY(30);
 
-  /* NULL info — the production spectatorRun path passes NULL (the live game-info
-     handshake is a later slice). */
+  /* NULL info — the production spectatorRun path passes NULL. */
   loaded = lv_specSeedLoad(NULL, seed, seedLen);
   free(seed);
   UT_ASSERT_MSG(loaded == TRUE,

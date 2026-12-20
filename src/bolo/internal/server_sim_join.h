@@ -38,7 +38,7 @@ void fillAndPublishPlayerJoin(ServerSim *sim, BYTE slot);
 
 /* A person who joins a running round is put on a side of their own: the
  * lowest team id nobody is on and no rejoin record holds
- * (serverSimFreeTeam), or no team when every id has somebody (#424, D3). A
+ * (serverSimFreeTeam), or no team when every id has somebody (#424). A
  * rejoin is a join and takes the same path; only the pills and bases that
  * are neutral now come back. A rejoiner whose old team has nobody on it
  * goes straight back onto it, because the rejoin record held the number. A
@@ -87,6 +87,12 @@ void serverSimRejoinSignedIn(ServerSim *sim, BYTE slot);
  * removed, so the record has the address the player had when leaving.
  * Defined in server_sim_players.c. */
 void serverSimSetRejoinAddress(ServerSim *sim, BYTE slot, const BoloAddr *addr);
+
+/* Tells the sim the person in slot verified a web join code. The rejoin
+ * record made when the seat leaves is then marked as a web player's, as it
+ * is for any seat whose client type is web, and a rejoin on a locked game is
+ * never matched to it by address. Defined in server_sim_players.c. */
+void serverSimSetRejoinWeb(ServerSim *sim, BYTE slot, bool web);
 
 /* Gives the lobby host role to a person who has just joined, when
  * -firstjoinhost is on and the slot holding the role holds a bot or holds

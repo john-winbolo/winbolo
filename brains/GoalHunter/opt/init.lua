@@ -144,15 +144,16 @@ local function _flatten_init_table(t)
     -- waves 1, 3 and 5) must stay k=v, or the parser drops it on the floor
     -- and the wave plays with the default. Found on the first wave, Sep 15.
     if _INIT_FLAG_WORDS[k] then
-      if v == true or v == "1" or v == "" then
+      if v == true or v == "1" or v == "" or v == "true" then
         toks[#toks + 1] = k
-      elseif v == false or v == "0" then
+      elseif v == false or v == "0" or v == "false" then
         -- off: no token
       else
         toks[#toks + 1] = k .. "=" .. v
       end
-    elseif v == false then
-      -- a non-flag written false: nothing to say
+    elseif v == false or v == "false" then
+      -- a non-flag written false: nothing to say. The server sends every
+      -- value as a string, so a false arrives as "false".
     else
       toks[#toks + 1] = k .. "=" .. v
     end
@@ -425,6 +426,13 @@ local ORD = require("orders")
 lgm_registry.init()
 
 local Brain = {}
+
+-- How many GoalHunter bots this machine can run (capacity.lua). The engine
+-- calls it once when the brain loads. Set here, not in Brain.think, which is
+-- at the 60-upvalue cap.
+Brain.capacity = require("capacity").capacity
+-- Its two answers (full, less) for the lobby's capacity bands.
+Brain.capacity_bands = require("capacity").capacity_bands
 
 -- Manual control state (must be before Brain.think so it captures the upvalue)
 local manual_active = false
@@ -2874,34 +2882,18 @@ function Brain.think(info)
   -- take (ws_*) and hardline firing — anything where the tank holds/maneuvers
   -- at the spot. Leaving/transient states (disengage/post_engage/loiter/
   -- curve_away/reposition) and non-combat lifecycle states stay excluded.
-  local ALLY_COMBAT_SUBS = {
-    plan_position=true, approach=true, gather_trees=true,
-    aim=true, charge=true, engage=true, shoot_pill=true, swerve=true,
-    in_range_position=true, in_range_aim=true, in_range_aim_pre=true,
-    in_range_aim_finetune=true, build_walls=true, detree=true,
-    blitz_wait=true,
-    ws_prebuild=true, ws_prewait=true, ws_engage=true,
-    ws_advance=true, ws_rebuild=true, ws_retreat=true,
-    kill_hardline=true,
-  }
+  -- The three sets are built once, in constants.lua.
+  local ALLY_COMBAT_SUBS = C.ALLY_COMBAT_SUBS
   -- At-spot blitz substates: the ally is PARKED at its standoff, so its BROADCAST
   -- standoff is a reliable position proxy when we can't see its tank (trees / view
   -- limit) — exactly when converging blitzers most need to avoid each other.
-  local ALLY_AT_SPOT_SUBS = {
-    blitz_wait = true, aim = true, shoot_pill = true,
-    in_range_position = true, in_range_aim = true, in_range_aim_pre = true,
-    in_range_aim_finetune = true, ws_engage = true, ws_rebuild = true,
-    kill_hardline = true,
-  }
+  local ALLY_AT_SPOT_SUBS = C.ALLY_AT_SPOT_SUBS
   -- Substates where the ally is LOCKED ON and firing (or about to / just did),
   -- so shells are crossing the lane to its target pill. Friendly fire kills any
   -- tank in that lane regardless of blitz vs solo, so we stamp the bullet path
   -- as avoid cost in these subs for BOTH take styles. Excludes pure travel/setup
   -- (approach/gather_trees/detree/build_walls/blitz_wait/ws_pre*) where no shells fly.
-  local FIRING_SUBS = {
-    charge = true, engage = true, shoot_pill = true,
-    kill_hardline = true, ws_engage = true,
-  }
+  local FIRING_SUBS = C.ALLY_FIRING_SUBS
   local ALLY_AVOID_RADIUS = 2  -- 5x5 block around the ally tank itself
   local ALLY_AVOID_COST   = C.ALLY_AVOID_COST or 800
   local ALLY_BLITZ_TILE_COST = C.ALLY_BLITZ_TILE_COST or 12000  -- single exact tile of a blitz participant
@@ -6390,10 +6382,7 @@ function Brain.think(info)
   -- capture_base/capture_pill: captured on drive-over, no need to stop.
   -- explore: tile marked visited on entry (expl.update), drive through.
   -- flee_pill: escaping, keep momentum toward next objective.
-  local lookahead_kinds = {
-    capture_pill = true,
-    explore = true, flee_pill = true,
-  }
+  local lookahead_kinds = C.LOOKAHEAD_GOAL_KINDS
   if lookahead_kinds[state.goal.kind] and not state.command_goal then
     local gdist = U.wdist(info.tankx, info.tanky, state.goal.wx, state.goal.wy)
     if gdist < C.LOOKAHEAD_DIST and gdist > 0 then

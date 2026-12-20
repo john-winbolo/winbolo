@@ -27,6 +27,7 @@
  *  include bot_manager.h itself.
  *********************************************************/
 
+#include <stdio.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>          /* SDL_GetPathInfo — the warm's brain-path test */
@@ -34,6 +35,7 @@
 #include "server_sim_internal.h"
 #include "server_sim_shared.h"  /* serverSimSetActive — the fielding path's tank build */
 #include "bot_manager.h"
+#include "server_sim_lifecycle.h" /* serverSimReAddLostBots */
 #include "bot_worker_pool.h"   /* botWorkerPoolDestroy */
 #include "server_sim_join.h"   /* addPlayerInternal, fillAndPublishPlayerJoin, serverSimAssignLobbyStartOnJoin */
 #include "server_sim_scenario.h"  /* serverSimAddUnfieldedSeat and
@@ -101,7 +103,11 @@ bool serverSimAddBot(ServerSim *sim, BYTE playerNum,
 
     sim->lobbyPlayers[playerNum].isBot      = true;
     sim->lobbyPlayers[playerNum].ready      = true;
-    sim->lobbyPlayers[playerNum].teamNumber = cfg->teamNumber;
+    /* SERVER_SIM_BOT_TEAM_DEFAULT keeps the team addPlayerInternal just
+     * gave the seat by the join rule. */
+    if (cfg->teamNumber != SERVER_SIM_BOT_TEAM_DEFAULT) {
+        sim->lobbyPlayers[playerNum].teamNumber = cfg->teamNumber;
+    }
     /* Re-pick the reservation now the bot's final team is known — the
      * earlier pick in addPlayerInternal ran while it still held the
      * default team. In the lobby the slot republishes on its next lobby
@@ -112,7 +118,8 @@ bool serverSimAddBot(ServerSim *sim, BYTE playerNum,
      * team the bot is on, since nothing else in a round publishes it. The
      * round start does both for a bot added in the lobby. */
     if (sim->state == serverStateRunning) {
-        if (cfg->teamNumber > 0 && cfg->teamNumber < MAX_TANKS) {
+        BYTE team = sim->lobbyPlayers[playerNum].teamNumber;
+        if (team > 0 && team < MAX_TANKS) {
             serverSimReapplyTeamAlliances(sim);
         }
         serverSimPublishLobbySlot(sim, playerNum);
@@ -431,6 +438,18 @@ bool serverSimIsBot(ServerSim *sim, BYTE playerNum) {
     return sim->playerConnected[playerNum] && sim->lobbyPlayers[playerNum].isBot;
 }
 
+uint16_t serverSimHeldBotSeats(ServerSim *sim) {
+    uint16_t held = 0;
+    int s;
+    if (sim == NULL) return 0;
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (!sim->playerConnected[s] || !sim->lobbyPlayers[s].isBot) continue;
+        if (botManagerIsBot(sim, (BYTE)s)) continue;
+        held |= (uint16_t)(1u << s);
+    }
+    return held;
+}
+
 double serverSimGetBotLastThinkMs(ServerSim *sim, BYTE playerNum) {
     return botManagerGetLastThinkMs(sim, playerNum);
 }
@@ -485,4 +504,95 @@ void serverSimSetBotBrainPath(ServerSim *sim, const char *path) {
     }
     strncpy(sim->botBrainPath, path, sizeof(sim->botBrainPath) - 1);
     sim->botBrainPath[sizeof(sim->botBrainPath) - 1] = '\0';
+}
+
+/* Whether a bot may come back onto this team: the scenario's word on new
+ * teams, as the lobby's Add Bot asks it. A team somebody is on is no new
+ * team. */
+static bool reAddTeamAllowed(ServerSim *sim, BYTE slot, BYTE team) {
+    BYTE i;
+    bool allow;
+    if (team == 0 || team >= MAX_TANKS) return false;
+    if (sim->scenarioPolicy == NULL ||
+        sim->scenarioPolicy->allowExtraTeams == NULL) {
+        return true;
+    }
+    for (i = 0; i < MAX_TANKS; i++) {
+        if (i != slot && sim->playerConnected[i] &&
+            sim->lobbyPlayers[i].teamNumber == team) {
+            return true;
+        }
+    }
+    serverSimScenarioPolicyEnter(sim);
+    allow = sim->scenarioPolicy->allowExtraTeams(sim->scenarioPolicy->ctx);
+    serverSimScenarioPolicyLeave(sim);
+    return allow;
+}
+
+void serverSimReAddLostBots(ServerSim *sim) {
+    int i, n;
+    if (sim == NULL) return;
+    n = botManagerLostCount(sim);
+    for (i = 0; i < n; i++) {
+        const BotLostSeat *e = botManagerLostGet(sim, i);
+        LobbyBotConfig *cfg;
+        char name[PLAYER_NAME_LEN];
+        int slot;
+        if (e == NULL) continue;
+        /* Never a second tank of one name: a player who joined, or a bot
+           added, while it was out may have taken it. The Add Bot and the
+           join refuse a name in use too. */
+        SDL_strlcpy(name, e->name, sizeof(name));
+        if (name[0] == '\0' || playersNameTaken(&sim->sim.plyrs, name)) {
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "[bothost] bot \"%s\" stays out: another player "
+                            "or bot has its name now", e->name);
+            continue;
+        }
+        /* Never in front of anyone: the same seat only when nobody took it. */
+        slot = e->slot;
+        if (slot >= MAX_TANKS || sim->playerConnected[slot] ||
+            botManagerIsBot(sim, (BYTE)slot)) {
+            slot = serverSimFindFreeSlot(sim, true);
+        }
+        /* No test of the game bot limit: it limits the lobby's Add Bot and
+           not the -bots or scenario bots these mostly are, and it says no
+           only while the CPU test runs, which would keep a bot out for
+           good over a few seconds. */
+        if (slot < 0) {
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "[bothost] bot \"%s\" stays out: no slot is "
+                            "free for it", e->name);
+            continue;
+        }
+        /* Mode and difficulty go in before the brain is built: the build
+           reads them for its init tokens. */
+        serverSimSetBotConfigQuiet(sim, (BYTE)slot, e->cfg.mode,
+                                   e->cfg.difficulty);
+        cfg = serverSimGetBotConfigMut(sim, (BYTE)slot);
+        if (cfg != NULL) cfg->personality = e->cfg.personality;
+        if (!botManagerAddBot(sim, (BYTE)slot, e->brainPath, e->name, e->ai,
+                              gameTypeGet(&sim->sim.game),
+                              sim->sim.hiddenMines,
+                              SERVER_SIM_BOT_TEAM_DEFAULT, &e->init)) {
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "[bothost] bot \"%s\" stays out: it could not "
+                            "be added again", e->name);
+            continue;
+        }
+        transportUdpServerSetBotName((BYTE)slot, e->name);
+        if (reAddTeamAllowed(sim, (BYTE)slot, e->team)) {
+            serverSimSetTeam(sim, (BYTE)slot, e->team);
+        }
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "[bothost] bot %d \"%s\" is back: it left the last "
+                        "game when the server's Bot Host child was lost",
+                        slot, e->name);
+        /* The seat is connected now, so the bot-config event goes out. */
+        serverSimSetBotConfigQuiet(sim, (BYTE)slot, e->cfg.mode,
+                                   e->cfg.difficulty);
+        serverSimPublishLobbySlot(sim, (BYTE)slot);
+        serverSimPublishLobbyBotBrain(sim, (BYTE)slot);
+    }
+    botManagerLostClear(sim);
 }

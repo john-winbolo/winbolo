@@ -30,6 +30,10 @@ static const int ICON_SIZE = 48;
 static bool         s_open        = false;
 static bool         s_pendingOpen = false;
 static bool         s_pendingClose = false;
+/* The box was closed without its button while the pad was still gone: another
+   popup opened in its place (Key Setup on Ctrl+K, for one). It is shown again
+   once no popup is open, and counts as open until then. */
+static bool         s_reshow      = false;
 static bool         s_focusBtn    = false;
 /* Loaded lazily on first render (renderer may not exist when Open is
    requested); kept for the lifetime of the process. */
@@ -42,14 +46,19 @@ void controllerDisconnectOpen(void) {
 
 void controllerDisconnectClose(void) {
     s_pendingOpen = false;
+    s_reshow      = false;
     if (s_open) s_pendingClose = true;   /* processed inside the popup scope */
 }
 
 bool controllerDisconnectIsOpen(void) {
-    return s_open || s_pendingOpen;
+    return s_open || s_pendingOpen || s_reshow;
 }
 
 bool controllerDisconnectRender(void) {
+    if (s_reshow && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        s_reshow      = false;
+        s_pendingOpen = true;
+    }
     if (s_pendingOpen) {
         ImGui::OpenPopup(langGetText(STR_CTRL_DISC_TITLE));
         ImGui::SetNavCursorVisible(true);
@@ -120,7 +129,13 @@ bool controllerDisconnectRender(void) {
         ImGui::PopStyleVar();
         ImGui::EndPopup();
     } else {
+        /* Closed without its button: another popup opened in its place. The
+           pad is still gone, so the player still needs the box, and a solo
+           game stays paused: show it again once that popup has gone. Not if
+           a reconnect asked for it to close. */
         s_open = false;
+        if (!s_pendingClose) s_reshow = true;
+        s_pendingClose = false;
     }
 
     return keyboardChosen;

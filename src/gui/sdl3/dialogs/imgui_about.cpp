@@ -496,7 +496,7 @@ static void renderAboutModalBody(void) {
         default: SDL_strlcpy(verBuf, "Copied!", sizeof(verBuf)); break;
     }
     if (ImGui::Selectable(verBuf, false,
-                          ImGuiSelectableFlags_DontClosePopups)) {
+                          ImGuiSelectableFlags_NoAutoClosePopups)) {
         if (s_verStage == 0) {
             s_verStage = 1;
         } else if (s_verStage == 1) {
@@ -674,7 +674,9 @@ static void renderMarkdownPopupBody(const char *titleLabel,
     if (ImGui::BeginChild("##body", ImVec2(0.0f, -footerH), false,
                           ImGuiWindowFlags_HorizontalScrollbar)) {
         if (!md.empty()) {
+            ImGui::GetWindowDrawList()->PushDrawFlag(ImDrawFlags_StrokeLegacy, true);
             ImGui::Markdown(md.c_str(), md.size(), markdownConfig());
+            ImGui::GetWindowDrawList()->PopDrawFlag();
         }
     }
     ImGui::EndChild();

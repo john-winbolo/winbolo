@@ -97,8 +97,8 @@ struct GameSim;
 /* Speed the parachute flies at, in world units a tick. Not always a whole
    number: the lgm_helicopter_speed rule is a float. */
 #define LGM_HELICOPTER_SPEED 3.0f
-/* The frame number for the helicopter */
-#define LGM_HELICOPTER_FRAME 3
+/* The frame number for the helicopter, LGM_HELICOPTER_FRAME, is in
+   public/global.h, where the log viewer can read it too. */
 
 /* 20 ticks to builds something */
 #define LGM_BUILD_TIME 20

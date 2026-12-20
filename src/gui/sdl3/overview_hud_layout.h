@@ -101,6 +101,12 @@ typedef struct OverviewHudLayout {
 bool overviewHudLayout(int viewW, int viewH, bool wantVoice,
                        OverviewHudLayout *out);
 
+/* The same layout with the caller's own smallest scale in place of the one
+   overviewHudLayout holds to. For a view that has no other place to show the
+   panels, and so takes them small over not at all. */
+bool overviewHudLayoutMinScale(int viewW, int viewH, bool wantVoice,
+                               float minScale, OverviewHudLayout *out);
+
 /* The on-screen rect of one build-select item, 0..4 top to bottom, matching
    the buildSelect enum. False for an out-of-range index. Coordinates are
    relative to the map rect, like every other rect in the layout. */

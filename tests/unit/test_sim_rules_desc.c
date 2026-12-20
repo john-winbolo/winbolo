@@ -53,18 +53,11 @@ static const langid srdDescIds[] = {
 #undef SRD_ID_ROW
 
 /* The stretches of ids the descriptions were given, either end of each
- * included. They are eight rather than one because the first eleven rules'
- * numbers were taken by the fog style strings and moved to the end of the
- * file, because the rules the table gained later were numbered on from
- * there, because the pillmassage pair start again past the map editor's
- * scenario strings, and because the pill shell cap pair,
- * pill_base_defend_shape and then the Mac Bolo shell push pair took the next
- * free numbers after everything else, tank_deep_sea_safe took the next
- * free one after those, tank_hit_sets_off_mines took the next free one at
- * the end of the file after that, man_dead_pill_terrain_speed took the
- * next free one at the end of the file after that, and lgm_blast_shape took
- * 3478, with 3429 to 3477 left free. See the block comment
- * in lang.h. */
+ * included. They are more than one because other strings' numbers lie
+ * between them: a rule added to the table takes a free number at the end of
+ * lang.h, not one beside the other rules. The ninth stretch is the three
+ * height rules (3955 to 3957), which only a build with WINBOLO_HEIGHTS has;
+ * without them it is empty. See the block comment in lang.h. */
 #define SRD_FIRST_ID  2345u
 #define SRD_LAST_ID   2425u
 #define SRD_FIRST_ID2 2486u
@@ -81,6 +74,14 @@ static const langid srdDescIds[] = {
 #define SRD_LAST_ID7  3428u
 #define SRD_FIRST_ID8 3478u
 #define SRD_LAST_ID8  3478u
+#define SRD_FIRST_ID9 3955u
+#ifdef WINBOLO_HEIGHTS
+#define SRD_LAST_ID9  3957u
+#else
+#define SRD_LAST_ID9  3954u /* empty */
+#endif
+#define SRD_FIRST_ID10 4004u
+#define SRD_LAST_ID10  4004u
 
 /* ── 1. A description id per rule ──────────────────────────────────────── */
 
@@ -112,16 +113,21 @@ int run_sim_rules_desc_table(void) {
                           (srdDescIds[i] >= SRD_FIRST_ID7 &&
                            srdDescIds[i] <= SRD_LAST_ID7) ||
                           (srdDescIds[i] >= SRD_FIRST_ID8 &&
-                           srdDescIds[i] <= SRD_LAST_ID8),
+                           srdDescIds[i] <= SRD_LAST_ID8) ||
+                          (srdDescIds[i] >= SRD_FIRST_ID9 &&
+                           srdDescIds[i] <= SRD_LAST_ID9) ||
+                          (srdDescIds[i] >= SRD_FIRST_ID10 &&
+                           srdDescIds[i] <= SRD_LAST_ID10),
                       "%s has id %u, outside the %u..%u, %u..%u, %u..%u, "
-                      "%u..%u, %u..%u, %u..%u, %u..%u and %u..%u the "
-                      "descriptions were given",
+                      "%u..%u, %u..%u, %u..%u, %u..%u, %u..%u, %u..%u and "
+                      "%u..%u the descriptions were given",
                       name, srdDescIds[i], SRD_FIRST_ID, SRD_LAST_ID,
                       SRD_FIRST_ID2, SRD_LAST_ID2, SRD_FIRST_ID3,
                       SRD_LAST_ID3, SRD_FIRST_ID4, SRD_LAST_ID4,
                       SRD_FIRST_ID5, SRD_LAST_ID5, SRD_FIRST_ID6,
                       SRD_LAST_ID6, SRD_FIRST_ID7, SRD_LAST_ID7,
-                      SRD_FIRST_ID8, SRD_LAST_ID8);
+                      SRD_FIRST_ID8, SRD_LAST_ID8, SRD_FIRST_ID9,
+                      SRD_LAST_ID9, SRD_FIRST_ID10, SRD_LAST_ID10);
         UT_ASSERT_MSG(desc != NULL, "%s answered a NULL description", name);
         UT_ASSERT_MSG(desc[0] != '\0', "%s answered an empty description",
                       name);

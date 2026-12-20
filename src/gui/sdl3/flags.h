@@ -91,6 +91,25 @@ SDL_Texture *flagsGetTextureFor(SDL_Renderer *renderer,
  *********************************************************/
 SDL_Surface *flagsGetSurface(const char countryCode[2]);
 
+/*********************************************************
+ *NAME:          flagsRasterize
+ *PURPOSE:
+ *  Rasterize a flag afresh at the size a caller asks for,
+ *  into width * height pixels of R, G, B, A (top row
+ *  first, not premultiplied): as big as fits, in the
+ *  middle, and see-through where it does not reach. For a
+ *  picture bigger than flagsGetSurface's, such as the flag
+ *  a tank flies in the 3D view. Nothing is cached. False,
+ *  with rgba left alone, where the flag cannot be loaded
+ *  or flagsCreate has not been called.
+ *ARGUMENTS:
+ *  countryCode - 2-char ISO 3166-1 alpha-2 code (e.g. "US")
+ *  width, height - the size of rgba, in pixels
+ *  rgba        - width * height * 4 bytes
+ *********************************************************/
+bool flagsRasterize(const char countryCode[2], int width, int height,
+                    uint8_t *rgba);
+
 #ifdef __cplusplus
 }
 #endif

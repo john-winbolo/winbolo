@@ -51,6 +51,10 @@
 
 #include "../../common/wb_log.h"
 #include "../../common/prefs.h"
+#include "../../common/debug_switches.h"
+#if !defined(__EMSCRIPTEN__) && !defined(__IPHONEOS__) && !defined(__ANDROID__)
+#include "display_mode_window.h"  /* the kind of full screen set at start */
+#endif
 #include "bolo_rand.h"
 #include "brain_list.h"   /* BrainModes, brainListLoadModesForPath — bot modes */
 #include "client_frontend_connect.h"
@@ -60,6 +64,7 @@
 #include "discovery.h"
 #include "global.h"
 #include "util.h"
+#include "word_filter.h"
 #include "../scn_panel_prefs.h"
 #include "gui_message.h"
 #include "frontend.h"
@@ -69,6 +74,7 @@
 #include "../../scenario/scenario_host.h"
 #include "../../server/threads.h"
 #include "../input.h"
+#include "key_claims.h"  /* keyDefaultGiveWay */
 #include "../lang.h"
 #include "../sound.h"
 #include "../ui_mode.h"
@@ -85,8 +91,17 @@
 #include "bg_game.h"
 #include "tutorial_maps.h"
 #include "client_frontend_common.h"  /* clientFrontTellScenarioPlayer */
+#include "frame_pacing.h"  /* FrameLimit, frameLimitFromPref, frameLimitToPref */
+/* Desktop only: iOS and Android build this file but not frame_limit.c. */
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__) && !defined(__EMSCRIPTEN__)
+#include "frame_limit.h"   /* frameLimitEnter, frameLimitEnterSpectator, frameLimitLeave */
+#endif
 #include "skin_source.h"
 #include "gfx_settings.h"
+#include "gfx_prefs.h"
+#include "view3d_detail.h"
+#include "auto_quality.h"
+#include "frame_graph.h"
 
 #include "everard_map.h"
 #include "lobby_bot_pools.h"
@@ -95,6 +110,9 @@
 #include "server_text.h"   /* serverTextSanitize — the hosting server name / description */
 #include "client_net.h"
 #include "../../server/server_lifecycle.h"
+#ifdef WINBOLO_CPU_SPEED_TEST
+#include "../../server/server_bot_capacity.h" /* a hosted game's bot capacity */
+#endif
 #include "../../server/server_dedicated_log.h"
 #include "../../winbolonet/winbolonet_client.h"
 #include "../../winbolonet/winbolonet_core.h"
@@ -104,7 +122,7 @@
 #include "../../common/prefs_doc.h"
 #include "../../steam/steam_wrapper.h"
 #include "../../mapeditor/mapeditor.h"
-#include "dialogs/imgui_settings.h"  /* imguiSettingsShowInEditor */
+#include "dialogs/imgui_settings.h"  /* imguiSettingsShowInTool */
 #include "mapgen.h"
 /* Forward declaration only — don't include logviewer.h to avoid type conflicts
    between src/logviewer/ and src/bolo/ headers (both define map, bases, etc.) */
@@ -113,13 +131,14 @@ void logViewerRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
 void logViewerRunFromMemory(struct SDL_Window *window, struct SDL_Renderer *renderer,
                             uint8_t *zipData, size_t zipLen, bool fromMainMenu);
 bool logViewerAppQuitRequested(void);
+/* logViewerSetSettingsHandler: the one viewer header that can be included
+   here, as it brings in no other. */
+#include "../../logviewer/logviewer_settings.h"
 bool spectatorRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
                   void *cs, const char *serverHost, uint16_t serverPort);
 
 #include "dialogs/imgui_wbn_browser.h"
-#if defined(__IPHONEOS__) || defined(__ANDROID__)
 #include "dialogs/imgui_connecting.h"
-#endif
 #if defined(__IPHONEOS__)
 #include "../ios/ios_drops.h"  /* iosDropsTakeLog */
 #elif defined(__ANDROID__)
@@ -127,6 +146,9 @@ bool spectatorRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
 #endif
 #include "dialogs/imgui_onboarding.h"
 #include "dialogs/imgui_lobby.h"
+
+#include "../../bothost/bothost_embed.h" /* botHostEmbedService / Leave */
+#include "../../bothost/bothost_optout.h" /* botHostMaxParse */
 
 #if defined(WINBOLO_VOICE)
 #include "../voice.h"
@@ -272,6 +294,8 @@ bool gameFrontUseNatTraversal = TRUE;
  * hard-coded listen-server behaviour plus the newly-exposed knobs. */
 unsigned short gameFrontHostingPort            = DEFAULT_UDP_PORT;
 bool           gameFrontHostingAllowSpec       = TRUE;
+bool           gameFrontHostingAllowGuests     = TRUE;
+int            gameFrontHostingPausesPerPlayer = SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
 bool           gameFrontHostingScripts         = TRUE;
 int            gameFrontHostingMaxSpec         = 16;
 int            gameFrontHostingSpecDelay       = HOSTING_SPEC_DELAY_DEFAULT_SECS;
@@ -304,14 +328,18 @@ int            gameFrontHostingVoiceMode      = serverVoiceOn;
  * what a client host was before the setting existed, shows the address. */
 char           gameFrontHostingServerName[SERVER_NAME_LEN] = "";
 char           gameFrontHostingServerDesc[SERVER_DESC_LEN] = "";
+char           gameFrontHostingBotHosts[SERVER_BOT_HOSTS_TEXT_LEN] = "";
+char           gameFrontHostingBotHostKey[SERVER_BOT_HOST_KEY_MAX + 1] = "";
+bool           gameFrontHostingBotHostCustom = false;
 /* The lobby's title names the server it is for. Set at each join. */
 char           gameFrontLobbyServerName[SERVER_NAME_LEN] = "";
 
 /* Visibility rules a hosted game starts with ([GAME OPTIONS] section).
- * The stock set from view_policy.h, the same one serverSimInit writes —
- * a pillbox shows only while it is watched, bases and allied tanks not
- * at all — so hosting with an untouched INI leaves the sim exactly as
- * it was created. */
+ * These are the values before the preferences are read: the stock set from
+ * view_policy.h, the same one serverSimInit writes — a pillbox shows only
+ * while it is watched, bases and allied tanks not at all.
+ * gameFrontGetPrefs then puts a new player on the "Line of sight" preset
+ * and everyone else on what their file holds. */
 int gameFrontViewPillPolicy    = VIEW_POLICY_STOCK_PILL;
 int gameFrontViewBasePolicy    = VIEW_POLICY_STOCK_BASE;
 int gameFrontViewAllyPolicy    = VIEW_POLICY_STOCK_ALLY;
@@ -334,7 +362,7 @@ int gameFrontLineOfSight       = LINE_OF_SIGHT_STOCK;
 static bool gameFrontShowTutorialButton = TRUE;
 
 /* Persisted BCP-47 language code (e.g. "en", "de", "pt-br"). Empty
- * string means the user has not picked one yet — Phase 5 startup runs
+ * string means the user has not picked one yet — startup runs
  * langAutoDetect() in that case. */
 static char gameFrontLanguageCode[32] = "";
 
@@ -435,6 +463,7 @@ bool  gameFrontShowMapOverview = FALSE;
 
 /* App full screen mode, and with it the in-window Full Screen Map view. */
 bool  gameFrontFullScreen = FALSE;
+#include "view3d_prefs.inc"
 
 /* Dialog states */
 openingStates dlgState = openStart;
@@ -478,6 +507,20 @@ static bool s_isLanOnly = FALSE;
  * they can pick a different game / tweak their name. Cleared the
  * moment the outer loop notices it. */
 static bool s_joinAttemptFailed = FALSE;
+
+/* Every way a join attempt ends without joining comes through here. A
+ * Rejoin button asks for a rejoin for the one attempt it starts
+ * (gameFrontEnableRejoin), so the request ends with that attempt: left set,
+ * the next plain Join would ask the server for a rejoin too. */
+static void gameFrontJoinAttemptFailed(void) {
+  s_joinAttemptFailed = TRUE;
+  wantRejoin = FALSE;
+}
+
+/* The Manual Connect screen New was pressed on. All three lead to the one
+ * openUdpSetup state, so a host attempt the player gives up there needs this
+ * to go back to the right one. */
+static openingStates s_udpSetupFrom = openInternetManual;
 
 /* The platform's network kind query (gamefront.h). NULL: unknown. */
 static GameFrontNetPathQuery s_netPathQuery = NULL;
@@ -526,6 +569,16 @@ static SubscriberHandle spHumanSubHandle = SUBSCRIBER_HANDLE_INVALID;
 
 static bool spServerSimActive = FALSE;
 static SDL_TimerID hostedServerTimerID = 0;
+#ifdef WINBOLO_CPU_SPEED_TEST
+/* A game this client hosts (Local or Internet -> New) finds its host bot
+ * capacity as WinBoloDS does (server_bot_capacity.h): the CPU speed test
+ * and the bot brain's answer go into the sim, which sends them to every
+ * lobby with the Server max bots. True from the hosted start until the
+ * server shuts down. A single-player game never sets it: its lobby works
+ * the numbers out itself (lobbyAddBotState). iOS and Android have no CPU
+ * speed test, so a game they host sends no number. */
+static bool spHostedBotCapacity = false;
+#endif
 
 /* Set true by gameFrontShutdownServer the moment shutdown begins so
  * any in-flight or already-scheduled callback bails out and returns 0
@@ -582,6 +635,12 @@ void gameFrontSetServerPaused(bool paused) {
    * which is where the tick writes the times this forgets. */
   if (spServerPaused && !paused) {
     serverLifecycleSlowTickForget();
+  }
+  /* The recording's log_Pause and log_Resume of the freeze, on each edge.
+   * Every freeze reason comes through here, and a call that repeats the
+   * value writes nothing. */
+  if (spServerPaused != (paused ? true : false)) {
+    serverSimNoteSoloFreeze(spServerSim, paused);
   }
   spServerPaused = paused ? true : false;
   threadsReleaseMutex();
@@ -870,6 +929,9 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
    * before each join, at shutdown and when the app goes to the background
    * (gameFrontPrefsLifecycleWatch). */
   prefsSetAutosaveDebounce(15000);
+  /* This computer's Bot Host: a child process or a thread, and the child's
+   * limits ([BOT HOST] in WinBolo.json, bothost_embed.h). */
+  botHostEmbedLoadPrefs();
   {
     static bool s_prefsWatchAdded = false;
     if (!s_prefsWatchAdded) {
@@ -905,6 +967,8 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
                  "built-in assets; the choice is kept and applies once the "
                  "files are there", gameFrontSkinId);
   }
+  /* Where that skin's files are, for the standalone Log Viewer. */
+  gfxPrefsWriteSkinPath();
 
   /* Push the saved texture filter to the draw layer. There is no sheet
      yet; the mode is kept and applied when one is built. */
@@ -972,6 +1036,10 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
       if (sdl3DrawSetup(zf) == FALSE) {
         OKStart = FALSE;
       }
+      /* Every screen of the game draws the 3D view's loading screen
+         (sdl3ImguiView3dSwitchNotice and the game's frame), so the view is
+         made the first time over frames behind it. */
+      sdl3DrawScene3dSetPrepareInFrames(true);
     }
 
 /* Compiled on iOS and Android as well, as it always has been; neither shows
@@ -989,6 +1057,15 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
        switch to finish; otherwise the first dialog frames draw at the
        windowed size and the menu background jumps when the size changes.
        The dialogs' own SDL_ShowWindow is then a no-op. */
+#if !defined(__IPHONEOS__) && !defined(__ANDROID__)
+    /* The kind of full screen chosen in Settings (the desktop's own, or a
+       resolution of the player's) is set on the window before anything takes
+       it full screen, here or later from a key or a menu. A saved resolution
+       the display no longer offers falls back to the desktop's own. */
+    if (OKStart && !uiModeIsTablet() && !uiModeIsSteamDeck()) {
+      displayModeWindowStartup(sdl3DrawGetWindow());
+    }
+#endif
     if (OKStart && gameFrontFullScreen && !uiModeIsTablet() &&
         !uiModeIsSteamDeck() && !steam_is_big_picture()) {
       SDL_Window *win = sdl3DrawGetWindow();
@@ -1025,7 +1102,15 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
       BgGame *bg = (BgGame *)SDL_calloc(1, sizeof(BgGame));
       if (bg != NULL) {
         char mapPath[512];
-        if (pickRandomMap(mapPath, sizeof(mapPath)) &&
+        /* A check for machines with nobody at them: WINBOLO_DEBUG_BG_MAP
+         * names the map the menu's game is played on. */
+        const char *debugMap = debugSwitchGet("WINBOLO_DEBUG_BG_MAP");
+        bool picked = pickRandomMap(mapPath, sizeof(mapPath));
+        if (debugMap != NULL && debugMap[0] != '\0') {
+          SDL_strlcpy(mapPath, debugMap, sizeof(mapPath));
+          picked = TRUE;
+        }
+        if (picked &&
             bgGameCreate(bg, mapPath, sdl3DrawGetRenderer())) {
           bgGameSetShared(bg);
         } else {
@@ -1100,8 +1185,19 @@ void gameFrontSaveCurrentPrefs(void) {
 /* -------------------------------------------------------
  * gameFrontEnd — shutdown game subsystems
  * ------------------------------------------------------- */
+/* The Bot Host inside this program: it runs the server's bots while the
+ * player is in a game on a server (a UDP join), and stops when there is
+ * none. Once a frame, on the main thread. */
+void gameFrontBotHostService(ClientSim *cs) {
+  botHostEmbedService((udpTransportActive && cs != NULL && cs == humanSim)
+                          ? cs : NULL);
+}
+
 void gameFrontEnd(keyItems *keys, bool gamePlayed, bool isQuiting) {
   steam_clear_rich_presence();
+  /* The player leaves: this computer's Bot Host stops first, so the
+   * server takes its bots back before the player's own quit. */
+  botHostEmbedLeave("the player left the game");
   clientMutexWaitFor();
   /* No tank-readback here. The keys dialog persists useAutoslow /
    * useAutohide directly to INI on OK (immediate-flush) and nothing
@@ -1335,6 +1431,75 @@ static bool pickRandomMap(char *out, size_t outLen) {
 #endif
 }
 
+#if !defined(__EMSCRIPTEN__)
+/* The Log Viewer and the live spectator run loops of their own on the game's
+ * window and renderer. On the desktop those loops follow the Frame rate
+ * setting, as the game loop does: the setting is entered before the session
+ * and left when it returns, which turns vsync back on for the menus, the
+ * WinBolo.net log browser and the lobby. The viewer's loops make the wait
+ * through logViewerFrameEndHook, which winbolo.c sets. Changing the choice in
+ * the Settings window opened from the viewer applies at once
+ * (windowSetFrameRate).
+ *
+ * A recording played from a file is not held at all with the choice
+ * Unlimited. A game watched as a spectator is held to the display's refresh
+ * rate with that choice (frameLimitEnterSpectator): its loop pumps the
+ * network client once or twice per frame, and that client counts its calls
+ * as time, so the loop must not run unheld.
+ *
+ * These run from the menus only, never from inside the game loop, which has
+ * left the setting before the menus are shown: neither enter function may be
+ * called while already entered. Every session the game starts goes through
+ * one of the three run functions below, so none can miss the leave.
+ *
+ * iOS and Android have viewers of their own (src/gui/mobile) and no Frame
+ * rate setting, so there the three calls are not compiled. */
+static void gameFrontViewerFrameLimitEnter(void) {
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+  frameLimitEnter((FrameLimit)frameRate);
+#endif
+}
+
+static void gameFrontSpectatorFrameLimitEnter(void) {
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+  frameLimitEnterSpectator((FrameLimit)frameRate);
+#endif
+}
+
+static void gameFrontViewerFrameLimitLeave(void) {
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+  frameLimitLeave();
+#endif
+}
+
+/* logViewerRun on the game's window. logPath NULL opens no recording. */
+static void gameFrontRunLogViewer(const char *logPath) {
+  gameFrontViewerFrameLimitEnter();
+  logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), logPath, true);
+  gameFrontViewerFrameLimitLeave();
+}
+
+/* logViewerRunFromMemory on the game's window. The viewer takes ownership of
+ * zipData. */
+static void gameFrontRunLogViewerFromMemory(uint8_t *zipData, size_t zipLen) {
+  gameFrontViewerFrameLimitEnter();
+  logViewerRunFromMemory(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
+                         zipData, zipLen, true);
+  gameFrontViewerFrameLimitLeave();
+}
+
+/* spectatorRun on the game's window; returns what it returns. */
+static bool gameFrontRunSpectator(ClientSim *spectatorSim,
+                                  const char *serverHost, uint16_t serverPort) {
+  bool liveResumed;
+  gameFrontSpectatorFrameLimitEnter();
+  liveResumed = spectatorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
+                             spectatorSim, serverHost, serverPort);
+  gameFrontViewerFrameLimitLeave();
+  return liveResumed;
+}
+#endif /* !__EMSCRIPTEN__ */
+
 static bool gameFrontDialogs(void) {
   bool done = FALSE;
   bool userQuit = FALSE;
@@ -1380,6 +1545,44 @@ static bool gameFrontDialogs(void) {
     switch (dlgState) {
     case openStart:
       dlgState = openWelcome;
+      /* A check for machines with nobody at them: WINBOLO_DEBUG_WATCH_LOG is
+       * a recording, opened in the viewer as "Watch a Log" opens one, with
+       * no list of WinBolo.net's games before it. WinBolo quits when the
+       * viewer closes. */
+      {
+        const char *watch = debugSwitchGet("WINBOLO_DEBUG_WATCH_LOG");
+        if (watch != NULL && watch[0] != '\0') {
+          char watchPath[FILENAME_MAX];
+          SDL_strlcpy(watchPath, watch, sizeof(watchPath));
+          logViewerSetSettingsHandler(imguiSettingsShowInTool);
+          /* The welcome screen, which shows the window, has not run. A
+           * window still hidden is given no picture to present and so no
+           * wait for the display: the viewer's frames would then be drawn
+           * as fast as they can be made, and pile up on a graphics driver
+           * slower than that. */
+          SDL_ShowWindow(sdl3DrawGetWindow());
+          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), watchPath, true);
+          done = TRUE;
+          userQuit = TRUE;
+        }
+      }
+#if !defined(__EMSCRIPTEN__)
+      /* The same for the map editor: WINBOLO_DEBUG_EDITOR=1 opens it in the
+       * game's window as the welcome screen's Map Editor button does, where
+       * the editor's own WINBOLO_EDITOR_SCRIPT can drive it. WinBolo quits
+       * when the editor closes. */
+      {
+        const char *editor = debugSwitchGet("WINBOLO_DEBUG_EDITOR");
+        if (!done && editor != NULL && SDL_strcmp(editor, "1") == 0) {
+          mapEditorSetSettingsHandler(imguiSettingsShowInTool);
+          /* Shown first, as for the viewer above. */
+          SDL_ShowWindow(sdl3DrawGetWindow());
+          mapEditorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
+          done = TRUE;
+          userQuit = TRUE;
+        }
+      }
+#endif
       break;
     case openWelcome: {
       const DialogBackend *db = dialogBackendGet();
@@ -1411,6 +1614,9 @@ static bool gameFrontDialogs(void) {
        * the link to Single Player as its map name. */
       if (strncmp(fileName, "winbolo://", 10) == 0) {
         fileName[0] = '\0';
+      }
+      if (dlgState == openUdpSetup) {
+        s_udpSetupFrom = prev;  /* New was pressed */
       }
       /* dlgState already updated by gameFrontSetDlgState inside the dialog
        * (OnJoin/OnNew/OnCancel all call gameFrontSetDlgState before EndModal).
@@ -1532,7 +1738,7 @@ static bool gameFrontDialogs(void) {
    welcome screen offers it; Android links stubs and offers none of these. */
 #if !defined(__EMSCRIPTEN__)
     case openMapEditor:
-      mapEditorSetSettingsHandler(imguiSettingsShowInEditor);
+      mapEditorSetSettingsHandler(imguiSettingsShowInTool);
       mapEditorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
       /* The editor runs its own loop in WinBolo's window, so a quit taken
        * there stops with it.  Leaving the editor comes back to the welcome
@@ -1541,6 +1747,9 @@ static bool gameFrontDialogs(void) {
       dlgState = openWelcome;
       break;
     case openLogViewer: {
+      /* Settings in the viewer's menu opens the game's Settings window over
+       * the viewer, as it does over the map editor. */
+      logViewerSetSettingsHandler(imguiSettingsShowInTool);
       /* The browser opens again after the local viewer closes, so Open File
        * is a step inside the browser. Only iOS and Android return OPEN_LOCAL:
        * their logViewerRun with no path is the list of recordings on the
@@ -1556,7 +1765,7 @@ static bool gameFrontDialogs(void) {
         bool haveDropped = androidDropsTakeLog(dropped, sizeof(dropped));
 #endif
         if (haveDropped) {
-          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), dropped, true);
+          gameFrontRunLogViewer(dropped);
         }
       }
 #endif
@@ -1570,14 +1779,13 @@ static bool gameFrontDialogs(void) {
          * entry and restores it on exit, so no wrapping is needed here. */
         switch (wbnResult.action) {
         case WBN_BROWSER_PLAY_FILE:
-          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), wbnResult.filePath, true);
+          gameFrontRunLogViewer(wbnResult.filePath);
           break;
         case WBN_BROWSER_PLAY_MEMORY:
-          logViewerRunFromMemory(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
-                                 wbnResult.memoryData, wbnResult.memorySize, true);
+          gameFrontRunLogViewerFromMemory(wbnResult.memoryData, wbnResult.memorySize);
           break;
         case WBN_BROWSER_OPEN_LOCAL:
-          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
+          gameFrontRunLogViewer(NULL);
           reopenBrowser = true;
           break;
         case WBN_BROWSER_CLOSE:
@@ -1680,9 +1888,8 @@ static bool gameFrontDialogs(void) {
             for (;;) {
               if (clientSimSpectatorIsLiveLobby(spectatorSim)) {
                 if (imguiLobbyShow(spectatorSim) != 1) break;
-              } else if (!spectatorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(),
-                                       spectatorSim, gameFrontUdpAddress,
-                                       gameFrontTargetUdp)) {
+              } else if (!gameFrontRunSpectator(spectatorSim, gameFrontUdpAddress,
+                                                gameFrontTargetUdp)) {
                 break;
               }
             }
@@ -1796,12 +2003,14 @@ static void gameFrontApplyWbnValidate(bool ok, bool tokenRejected,
       gameFrontSetPlayerName((char *)playerName);
     }
   } else if (tokenRejected) {
-    fprintf(stderr, "[gameFront] WBN token validation failed: %s\n", errorMsg);
+    WB_CONSOLE_WARN(WB_LOG_CAT_GUI,
+                    "[gameFront] WBN token validation failed: %s", errorMsg);
     gameFrontClearWinbolonetToken();
   } else {
     /* No answer from WinBolo.net: keep the token for the next try rather
      * than signing the player out over a dropped connection. */
-    fprintf(stderr, "[gameFront] WBN token not checked: %s\n", errorMsg);
+    WB_CONSOLE_INFO(WB_LOG_CAT_GUI,
+                    "[gameFront] WBN token not checked: %s", errorMsg);
   }
 }
 
@@ -1856,6 +2065,188 @@ static void gameFrontValidateWbnBeforeJoin(void) {
 }
 
 /* -------------------------------------------------------
+ * gameFrontCheckWbnBeforeJoin — the check
+ * gameFrontValidateWbnBeforeJoin makes, without holding the
+ * window while WinBolo.net answers. The request runs on a
+ * thread of its own. For the first quietMs nothing is drawn,
+ * so a check answered in the usual half second looks as it
+ * always has; after that the "Connecting to <host>..."
+ * screen (imgui_connecting.cpp) waits, with its Cancel.
+ * WinBolo.net can take the request's whole 30 s: it has
+ * been seen to accept the connection and then send nothing.
+ * The join does not wait that long. With no answer after
+ * WBN_JOIN_CHECK_GIVE_UP_MS it goes ahead as the check made
+ * in place does when WinBolo.net does not answer: the token
+ * is kept and nothing else changes.
+ *
+ * Returns FALSE when the player cancelled or quit, and the
+ * join or the game being hosted is then given up. TRUE
+ * otherwise, whatever the answer was or with none, as for
+ * the check made in place.
+ * ------------------------------------------------------- */
+
+/* How long the check may run with nothing drawn. A check on a fresh
+ * connection has been measured at about 600 ms from Britain and up to about
+ * 950 ms from Australia (see WBN_SLOW_CALL_WARN_MS_ON_WORKER in http.c). */
+#define WBN_JOIN_CHECK_QUIET_MS 1500
+
+/* How long the join or the new game waits for the check, from its start,
+ * before going ahead without the answer. Several times what a healthy
+ * WinBolo.net takes, so it only cuts off one that is in trouble. The answer
+ * decides nothing about the join itself: it refreshes the name, rank and
+ * stats shown, and drops a token WinBolo.net no longer accepts. */
+#define WBN_JOIN_CHECK_GIVE_UP_MS 5000
+
+/* Whichever of the thread and the waiting screen finishes with the job last
+ * frees it: the thread when the player cancelled or the wait was given up
+ * first (the request cannot be stopped), the screen otherwise. */
+enum { WBN_CHECK_RUNNING = 0, WBN_CHECK_DONE, WBN_CHECK_ABANDONED };
+
+typedef struct {
+  SDL_AtomicInt state;
+  Uint64 giveUpAtMs;     /* SDL_GetTicks() at which the wait ends unanswered */
+  bool steam;            /* a Steam sign-in; otherwise a check of token */
+  char token[256];
+  char ticketHex[2049];
+  /* The answer */
+  char tokenOut[256], expiryOut[256];
+  char playerName[PLAYER_NAME_LEN];
+  char errorMsg[512];
+  int rank, rankTotal;
+  WbnStats stats;
+  bool ok, tokenRejected;
+} WbnCheckJob;
+
+static int SDLCALL wbnCheckThread(void *data) {
+  WbnCheckJob *job = (WbnCheckJob *)data;
+  if (job->steam) {
+    job->ok = winbolonetAuthSteam(job->ticketHex, job->tokenOut, job->expiryOut,
+                                  job->playerName, &job->rank, &job->rankTotal,
+                                  &job->stats, job->errorMsg);
+  } else {
+    job->ok = winbolonetAuthValidateEx(job->token, job->playerName, &job->rank,
+                                       &job->rankTotal, &job->stats,
+                                       job->errorMsg, &job->tokenRejected);
+  }
+  if (!SDL_CompareAndSwapAtomicInt(&job->state, WBN_CHECK_RUNNING, WBN_CHECK_DONE)) {
+    SDL_free(job);  /* the screen gave up on it */
+  }
+  return 0;
+}
+
+static ConnectingStep wbnCheckStep(void *ctx, const char **stageOut,
+                                   float *progressOut) {
+  WbnCheckJob *job = (WbnCheckJob *)ctx;
+  *stageOut = langGetText(STR_DLGWBN_CHECKING);
+  *progressOut = -1.0f;
+  /* Done too when the wait has run out; the caller tells the two apart. */
+  if (SDL_GetAtomicInt(&job->state) == WBN_CHECK_DONE ||
+      SDL_GetTicks() >= job->giveUpAtMs) {
+    return CONNECTING_STEP_DONE;
+  }
+  return CONNECTING_STEP_WAITING;
+}
+
+static bool gameFrontCheckWbnBeforeJoin(const char *host, Uint32 quietMs) {
+  char token[256], expiry[256];
+  WbnCheckJob *job;
+  SDL_Thread *thread;
+  Uint64 startMs;
+  bool steam;
+
+  gameFrontGetWinbolonetToken(token, expiry);
+  job = (WbnCheckJob *)SDL_calloc(1, sizeof(WbnCheckJob));
+  if (job == NULL) {
+    gameFrontValidateWbnBeforeJoin();
+    return TRUE;
+  }
+  job->rank = -1;
+  job->stats.valid = FALSE;
+  /* The same choice gameFrontValidateWbnBeforeJoin makes: check a stored
+   * token; with none, sign in through Steam unless the player signed out. */
+  if (token[0] != '\0') {
+    SDL_strlcpy(job->token, token, sizeof(job->token));
+  } else if (!gameFrontGetWbnSignedOut() &&
+             gameFrontGetSteamTicketHex(job->ticketHex, sizeof(job->ticketHex))) {
+    job->steam = TRUE;
+  } else {
+    SDL_free(job);
+    return TRUE;  /* nothing to ask WinBolo.net */
+  }
+  /* Kept apart from the job, which the thread may free as soon as the wait
+   * is given up. */
+  steam = job->steam;
+
+  /* Started here so the WinBolo.net host is read from the preferences on
+   * this thread: they have no lock, and the start the request makes on its
+   * own thread then reuses that host. */
+  (void)httpCreate();
+
+  SDL_SetAtomicInt(&job->state, WBN_CHECK_RUNNING);
+  startMs = SDL_GetTicks();
+  job->giveUpAtMs = startMs + WBN_JOIN_CHECK_GIVE_UP_MS;
+  thread = SDL_CreateThread(wbnCheckThread, "WbnJoinCheck", job);
+  if (thread != NULL) {
+    SDL_DetachThread(thread);
+  } else {
+    wbnCheckThread(job);  /* no thread to run it on: ask in place */
+  }
+
+  /* Events are pumped so the system does not take the window for hung, and
+   * left in the queue for whichever screen comes next. */
+  while (SDL_GetAtomicInt(&job->state) != WBN_CHECK_DONE &&
+         SDL_GetTicks() - startMs < quietMs) {
+    SDL_PumpEvents();
+    SDL_Delay(5);
+  }
+  if (SDL_GetAtomicInt(&job->state) != WBN_CHECK_DONE &&
+      !imguiConnectingRun(host, wbnCheckStep, job)) {
+    /* Cancelled, or the application is quitting. A Steam ticket is done
+     * with either way. */
+    if (steam) {
+      steam_cancel_auth_ticket();
+    }
+    if (!SDL_CompareAndSwapAtomicInt(&job->state, WBN_CHECK_RUNNING,
+                                     WBN_CHECK_ABANDONED)) {
+      SDL_free(job);  /* it had already finished */
+    }
+    return FALSE;
+  }
+
+  /* No answer in time: go ahead without one. The thread is left to finish
+   * and free the job, unless it finished this instant, in which case its
+   * answer is used after all. */
+  if (SDL_CompareAndSwapAtomicInt(&job->state, WBN_CHECK_RUNNING,
+                                  WBN_CHECK_ABANDONED)) {
+    WB_LOG_WARN(WB_LOG_CAT_NET,
+                "WinBolo.net sign-in check not answered in %d ms: going ahead without it",
+                WBN_JOIN_CHECK_GIVE_UP_MS);
+    if (steam) {
+      steam_cancel_auth_ticket();
+    }
+    return TRUE;
+  }
+
+  if (steam) {
+    if (job->ok) {
+      gameFrontApplySteamAuthResult(job->tokenOut, job->expiryOut,
+                                    job->playerName, job->rank, job->rankTotal,
+                                    &job->stats);
+    } else {
+      WB_LOG_WARN(WB_LOG_CAT_PLATFORM, "[Steam] WBN Steam auth failed: %s",
+                  job->errorMsg);
+    }
+    steam_cancel_auth_ticket();
+  } else {
+    gameFrontApplyWbnValidate(job->ok, job->tokenRejected, job->playerName,
+                              job->rank, job->rankTotal, &job->stats,
+                              job->errorMsg);
+  }
+  SDL_free(job);
+  return TRUE;
+}
+
+/* -------------------------------------------------------
  * The steps of a join, shared by the blocking join below
  * and the iOS join screen (gameFrontMobileJoin), which waits
  * for each without blocking.
@@ -1890,7 +2281,7 @@ static bool gameFrontJoinPreflight(const DiscoveryPingResult *dpr,
                       IMGUI_MSG_ERROR, IMGUI_MSG_OK);
     gameFrontShutdownServer();
     dlgState = prevState;
-    s_joinAttemptFailed = TRUE;
+    gameFrontJoinAttemptFailed();
     return FALSE;
   }
   /* Already sanitised by the reader; "" from a server that sent none. */
@@ -1910,7 +2301,7 @@ static bool gameFrontJoinPreflight(const DiscoveryPingResult *dpr,
   if (dpr->password && !gameFrontAskJoinPassword(FALSE)) {
     gameFrontShutdownServer();
     dlgState = prevState;
-    s_joinAttemptFailed = TRUE;
+    gameFrontJoinAttemptFailed();
     return FALSE;
   }
   return TRUE;
@@ -1943,8 +2334,9 @@ static void gameFrontJoinStartClient(void) {
    * WinBolo.net first. The client answers that itself, while the join
    * screen waits. */
   clientSimSetSignInFirst(humanSim, !spServerSimActive);
-  fprintf(stderr, "[gameFront] openUdpJoin: addr=%s port=%u myPort=%u\n",
-          gameFrontUdpAddress, (unsigned)gameFrontTargetUdp, (unsigned)gameFrontMyUdp);
+  WB_CONSOLE_INFO(WB_LOG_CAT_GUI,
+                  "[gameFront] openUdpJoin: addr=%s port=%u myPort=%u",
+                  gameFrontUdpAddress, (unsigned)gameFrontTargetUdp, (unsigned)gameFrontMyUdp);
   fflush(stderr);
 
   /* Create UDP client transport. The transport drives the JOIN
@@ -2089,13 +2481,6 @@ typedef struct {
   unsigned short port;
   DiscoveryPingResult dpr;
   bool pingOk;
-  /* Token check */
-  char token[256];
-  char playerName[PLAYER_NAME_LEN];
-  char errorMsg[512];
-  int rank, rankTotal;
-  WbnStats stats;
-  bool validateOk, tokenRejected;
 } MobileJoinJob;
 
 /* Called by the job when its work is done. */
@@ -2119,16 +2504,6 @@ static int SDLCALL mobileJoinPingThread(void *data) {
   return 0;
 }
 
-static int SDLCALL mobileJoinValidateThread(void *data) {
-  MobileJoinJob *job = (MobileJoinJob *)data;
-  job->validateOk = winbolonetAuthValidateEx(job->token, job->playerName,
-                                             &job->rank, &job->rankTotal,
-                                             &job->stats, job->errorMsg,
-                                             &job->tokenRejected);
-  mobileJoinJobFinish(job);
-  return 0;
-}
-
 /* Starts fn on a thread with a fresh job; NULL if the thread would not
  * start. */
 static MobileJoinJob *mobileJoinJobStart(SDL_ThreadFunction fn, const char *name,
@@ -2146,8 +2521,7 @@ static MobileJoinJob *mobileJoinJobStart(SDL_ThreadFunction fn, const char *name
 static ConnectingStep mobileJoinWaitJobStep(void *ctx, const char **stageOut,
                                          float *progressOut) {
   MobileJoinJob *job = (MobileJoinJob *)ctx;
-  *stageOut = (job->token[0] != '\0') ? langGetText(STR_DLGWBN_CHECKING)
-                                       : langGetText(STR_DLGCONNECTING_PING);
+  *stageOut = langGetText(STR_DLGCONNECTING_PING);
   *progressOut = -1.0f;
   return (SDL_GetAtomicInt(&job->state) == MOBILE_JOB_DONE) ? CONNECTING_STEP_DONE
                                                          : CONNECTING_STEP_WAITING;
@@ -2224,7 +2598,7 @@ static bool mobileJoinCancelled(openingStates prevState) {
   }
   gameFrontShutdownServer();
   dlgState = prevState;
-  s_joinAttemptFailed = TRUE;
+  gameFrontJoinAttemptFailed();
   return FALSE;
 }
 
@@ -2255,7 +2629,7 @@ static bool gameFrontMobileJoin(openingStates prevState) {
                         IMGUI_MSG_ERROR, IMGUI_MSG_OK);
       gameFrontShutdownServer();
       dlgState = prevState;
-      s_joinAttemptFailed = TRUE;
+      gameFrontJoinAttemptFailed();
       return FALSE;
     }
     if (!gameFrontJoinPreflight(&dpr, prevState)) {
@@ -2264,33 +2638,12 @@ static bool gameFrontMobileJoin(openingStates prevState) {
   }
 
   prefsFlush();
-  {
-    /* With no token, gameFrontValidateWbnBeforeJoin only tries Steam, which
-     * mobile does not have, so it returns at once. */
-    char token[256], expiry[256];
-    gameFrontGetWinbolonetToken(token, expiry);
-    MobileJoinJob *job = NULL;
-    if (token[0] != '\0') {
-      job = (MobileJoinJob *)SDL_calloc(1, sizeof(MobileJoinJob));
-    }
-    if (job == NULL) {
-      gameFrontValidateWbnBeforeJoin();
-    } else {
-      SDL_strlcpy(job->token, token, sizeof(job->token));
-      job->rank = -1;
-      job->stats.valid = FALSE;
-      job = mobileJoinJobStart(mobileJoinValidateThread, "JoinValidate", job);
-      if (job == NULL) {
-        gameFrontValidateWbnBeforeJoin();
-      } else if (!mobileJoinWaitJob(job)) {
-        return mobileJoinCancelled(prevState);
-      } else {
-        gameFrontApplyWbnValidate(job->validateOk, job->tokenRejected,
-                                  job->playerName, job->rank, job->rankTotal,
-                                  &job->stats, job->errorMsg);
-        SDL_free(job);
-      }
-    }
+  /* The host joining its own server was checked before the server started
+   * (the hosting branch of gameFrontSetDlgState). The screen is already up
+   * from the info reply above, so it carries straight on. */
+  if (!spServerSimActive &&
+      !gameFrontCheckWbnBeforeJoin(gameFrontUdpAddress, 0)) {
+    return mobileJoinCancelled(prevState);
   }
 
   /* One pass per join attempt, as in the blocking join. */
@@ -2317,7 +2670,7 @@ static bool gameFrontMobileJoin(openingStates prevState) {
     if (gameFrontJoinFailedAskAgain(failFallback)) continue;
     gameFrontShutdownServer();
     dlgState = prevState;
-    s_joinAttemptFailed = TRUE;
+    gameFrontJoinAttemptFailed();
     return FALSE;
   }
 }
@@ -2388,7 +2741,7 @@ bool gameFrontSetDlgState(openingStates newState) {
                           IMGUI_MSG_ERROR, IMGUI_MSG_OK);
         gameFrontShutdownServer();
         dlgState = prevState;
-        s_joinAttemptFailed = TRUE;
+        gameFrontJoinAttemptFailed();
         return FALSE;
       }
       if (!gameFrontJoinPreflight(&dpr, prevState)) {
@@ -2397,7 +2750,17 @@ bool gameFrontSetDlgState(openingStates newState) {
     }
 
     prefsFlush();
-    gameFrontValidateWbnBeforeJoin();
+    /* The host joining its own server was checked before the server started
+     * (the hosting branch below). Cancel ends the attempt quietly, as at the
+     * password prompt. */
+    if (!spServerSimActive &&
+        !gameFrontCheckWbnBeforeJoin(gameFrontUdpAddress,
+                                     WBN_JOIN_CHECK_QUIET_MS)) {
+      gameFrontShutdownServer();
+      dlgState = prevState;
+      gameFrontJoinAttemptFailed();
+      return FALSE;
+    }
     /* One pass per join attempt. The loop only repeats when the server
      * rejected the password and the player typed another one; every other
      * outcome leaves through a break. */
@@ -2422,7 +2785,7 @@ bool gameFrontSetDlgState(openingStates newState) {
       if (gameFrontJoinFailedAskAgain(failFallback)) continue;
       gameFrontShutdownServer();
       dlgState = prevState;
-      s_joinAttemptFailed = TRUE;
+      gameFrontJoinAttemptFailed();
       returnValue = FALSE;
       break;
     }
@@ -2451,7 +2814,25 @@ bool gameFrontSetDlgState(openingStates newState) {
      * slot 0 registration and the lobby/name-collision checks behave
      * identically for host and joiners. */
     prefsFlush();
-    gameFrontValidateWbnBeforeJoin();
+    if (!gameFrontCheckWbnBeforeJoin("WinBolo.net", WBN_JOIN_CHECK_QUIET_MS)) {
+      /* Cancelled while WinBolo.net was being asked: no server is started,
+       * and the player goes back to where New was chosen, as after No at
+       * the mobile-data warning above. */
+      if (dlgState == openInternetSetup) {
+        dlgState = openInternet;
+      } else if (dlgState == openLanSetup) {
+        dlgState = openLan;
+      } else {
+        dlgState = s_udpSetupFrom;
+      }
+      return returnValue;
+    }
+    /* A game hosted from the menus starts with no password; the host sets
+     * one in the lobby. The global is written only by the password prompts
+     * of a join and of spectating, and one typed there for somebody else's
+     * game, in an attempt that then failed or was cancelled, must not become
+     * this game's. */
+    password[0] = '\0';
     dlgState = newState;
     if (gameFrontSetupServer() == TRUE) {
       strncpy(gameFrontUdpAddress, "127.0.0.1", sizeof(gameFrontUdpAddress) - 1);
@@ -2503,6 +2884,22 @@ bool gameFrontSetDlgState(openingStates newState) {
           gameFrontBotSetupData.playerTeamNumber   = 1;
           gameFrontBotSetupData.bots[0].teamNumber = 2;
           /* brainPath left empty -> the bot loop falls back to spBrainPath. */
+          /* WINBOLO_DEBUG_AUTOSTART (winbolo.c) seats a second one, so the
+           * pictures it is for have more than one tank to show. */
+          {
+            const char *autoStart = debugSwitchGet("WINBOLO_DEBUG_AUTOSTART");
+            if (autoStart != NULL && autoStart[0] != '\0') {
+              gameFrontBotSetupData.count              = 2;
+              gameFrontBotSetupData.bots[1].teamNumber = 2;
+              /* WINBOLO_DEBUG_ALLY=1 puts both on the player's team, so
+               * the pictures have allies in them. */
+              const char *ally = debugSwitchGet("WINBOLO_DEBUG_ALLY");
+              if (ally != NULL && SDL_strcmp(ally, "1") == 0) {
+                gameFrontBotSetupData.bots[0].teamNumber = 1;
+                gameFrontBotSetupData.bots[1].teamNumber = 1;
+              }
+            }
+          }
         }
         if (isScenarioTutorial && !scenarioHostMapCarriesScript(fileName)) {
           /* The Tutorial is its script: without one beside the map the round
@@ -2776,9 +3173,8 @@ bool gameFrontSetDlgState(openingStates newState) {
             clientFrontTellScenarioPlayer(spServerSim,
                                           clientSimGetMyPlayerNum(humanSim));
             threadsReleaseMutex();
-            /* Phase 2 leaves the legacy spHumanSubHandle field unset —
-             * the auto-subscriber registered by connect lives inside
-             * the ClientSim. Phase 4 deletes the field. */
+            /* spHumanSubHandle stays unset: the auto-subscriber
+             * registered by connect lives inside the ClientSim. */
             spHumanSubHandle = SUBSCRIBER_HANDLE_INVALID;
             if (gameFrontRemeber) clientSimSetMyLastPlayerName(humanSim, gameFrontName);
             /* Set up networking state after ClientSim is fully initialized */
@@ -3056,6 +3452,20 @@ void gameFrontSetHostingAllowSpec(bool allow) {
   prefsSetString("HOSTING", "Allow Spectators", TRUEFALSE_TO_STR(allow));
 }
 
+void gameFrontSetHostingAllowGuests(bool allow) {
+  gameFrontHostingAllowGuests = allow;
+  prefsSetString("HOSTING", "Allow Guests", TRUEFALSE_TO_STR(allow));
+}
+
+void gameFrontSetHostingPausesPerPlayer(int count) {
+  if (count < 0) count = 0;
+  if (count > SIM_PAUSES_PER_PLAYER_MAX) count = SIM_PAUSES_PER_PLAYER_MAX;
+  gameFrontHostingPausesPerPlayer = count;
+  char buf[16];
+  intToStr(count, buf, sizeof(buf));
+  prefsSetString("HOSTING", "Pauses Per Player", buf);
+}
+
 /* The map chooser's question, answered by the scenario library. The editor
    builds the chooser without that library and stubs this to false. */
 bool mapChooserMapHasScript(const char *mapPath) {
@@ -3201,6 +3611,29 @@ void gameFrontSetHostingServerDesc(const char *desc) {
   serverTextSanitize(desc, gameFrontHostingServerDesc,
                      sizeof(gameFrontHostingServerDesc), SERVER_DESC_MAX);
   prefsSetString("HOSTING", "Server Description", gameFrontHostingServerDesc);
+}
+
+/* The hosted game's Bot Hosts, the client's -bothosts / -bothostkey /
+ * -bothost-code (server_bothost_hosting.h). Stored as typed: the next
+ * hosted game checks the list and says in stderr when it is not used. */
+void gameFrontSetHostingBotHosts(const char *list) {
+  SDL_strlcpy(gameFrontHostingBotHosts, list ? list : "",
+              sizeof(gameFrontHostingBotHosts));
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOSTS_PREFS_KEY,
+                 gameFrontHostingBotHosts);
+}
+
+void gameFrontSetHostingBotHostKey(const char *key) {
+  SDL_strlcpy(gameFrontHostingBotHostKey, key ? key : "",
+              sizeof(gameFrontHostingBotHostKey));
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_KEY_PREFS_KEY,
+                 gameFrontHostingBotHostKey);
+}
+
+void gameFrontSetHostingBotHostCustom(bool custom) {
+  gameFrontHostingBotHostCustom = custom;
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_CODE_PREFS_KEY,
+                 serverBotHostCodeWord(custom));
 }
 
 /* Visibility write-through setters. Same shape as the hosting ones
@@ -3643,6 +4076,9 @@ typedef struct {
 static SDL_Thread *s_prefsSyncThread = NULL;
 static PrefsSyncWork s_prefsSyncWork;
 static bool s_prefsSyncedThisSession = false;
+/* Downloaded preferences turned the full screen choice on or off, and the
+ * window has not been looked at since. */
+static bool s_prefsSyncFullScreenChanged = false;
 
 static int gameFrontPrefsSyncThreadFunc(void *data) {
   PrefsSyncWork *w = (PrefsSyncWork *)data;
@@ -3764,9 +4200,13 @@ void gameFrontPumpPrefsSync(void) {
          * and push the keys/tank options onto the running client without a
          * restart (mirrors the Key Setup confirm path). */
         keyItems liveKeys;
+        const bool wasFullScreen = gameFrontFullScreen;
         windowGetKeys(&liveKeys);
         gameFrontGetPrefs(&liveKeys, &useAutoslow, &useAutohide);
         windowSetKeys(&liveKeys);
+        if (gameFrontFullScreen != wasFullScreen) {
+          s_prefsSyncFullScreenChanged = true;
+        }
         if (humanSim != NULL) {
           clientSimSetTankAutoSlowdown(humanSim, useAutoslow);
           clientSimSetTankAutoHideGunsight(humanSim, useAutohide);
@@ -3799,6 +4239,25 @@ void gameFrontPumpPrefsSync(void) {
     free(s_prefsSyncWork.uploadSnapshot);
     s_prefsSyncWork.uploadSnapshot = NULL;
   }
+}
+
+/* Takes the window in or out of full screen after downloaded preferences
+ * changed the choice, as the main menu's button does. In a game it waits: the
+ * first screen after the game calls this again. */
+static void gameFrontFollowSyncedFullScreen(void) {
+#if !defined(__IPHONEOS__) && !defined(__ANDROID__)
+  SDL_Window *win = sdl3DrawGetWindow();
+  const bool inGame = sdl3ImguiIsGameWindowUp();
+  if (!s_prefsSyncFullScreenChanged || win == NULL) return;
+  if (displaySyncedChoiceMovesWindow(
+          true, inGame,
+          !uiModeIsTablet() && !uiModeIsSteamDeck() && !steam_is_big_picture(),
+          gameFrontFullScreen,
+          (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0)) {
+    windowFullScreenChoose(gameFrontFullScreen);
+  }
+  if (!inGame) s_prefsSyncFullScreenChanged = false;
+#endif
 }
 
 void gameFrontResetPrefsSyncSession(void) {
@@ -3914,6 +4373,15 @@ void gameFrontShutdownServer(void) {
   spFrameQueueSim = NULL;
   threadsReleaseMutex();
 
+#ifdef WINBOLO_CPU_SPEED_TEST
+  /* A hosted game's bot capacity: stop its CPU speed test and wait for its
+   * worker threads. The tick has stopped and the sim is not yet freed. */
+  if (spHostedBotCapacity) {
+    spHostedBotCapacity = false;
+    serverBotCapacityShutdown();
+  }
+#endif
+
   /* Finalize the current round's log and upload it before serverInstanceShutdown
    * tears WinBolo.net down — otherwise a host that plays a round and then leaves
    * or quits never uploads that final round (only round transitions flush).
@@ -3924,6 +4392,10 @@ void gameFrontShutdownServer(void) {
    * still-valid key; the shorter timeout keeps an unreachable server from
    * stalling the leave. serverInstanceShutdown's own quit follows harmlessly. */
   serverDedicatedLogStashCurrentRound();
+  /* The round the host is leaving has a result for WinBolo.net, and the
+   * session quit below is where it has to be posted from: one handed over
+   * later, in serverInstanceShutdown, would follow the quit and be refused. */
+  serverInstanceReportClosingRound(toFree);
   if (serverDedicatedLogHasPendingUpload() && winbolonetIsRunning()) {
     /* A bounded drain: the host is waiting on this leave, and an
      * unreachable WinBolo.net would otherwise hold it for as long as the
@@ -3948,6 +4420,18 @@ void gameFrontShutdownServer(void) {
 
 bool gameFrontHasLocalServer(void) {
   return spServerSimActive;
+}
+
+void gameFrontPollHostedBotCapacity(void) {
+#ifdef WINBOLO_CPU_SPEED_TEST
+  /* The main thread, as the start and the shutdown above, so spServerSim
+   * cannot go away under it; outside the sim mutex, which the poll takes
+   * itself. */
+  if (!spHostedBotCapacity || !spServerSimActive || spServerSim == NULL) {
+    return;
+  }
+  serverBotCapacityPoll(spServerSim);
+#endif
 }
 
 bool gameFrontPreferencesExist(void) {
@@ -4245,6 +4729,20 @@ static bool gameFrontStartServerSim(ServerSim *sim,
  * ServerVoiceMode would turn all three into off with no line changing. */
 BOLO_STATIC_ASSERT(serverVoiceOn == 0, server_voice_default_is_on);
 
+/* The saved Keep CPU free, or its default when none is saved. */
+static int gameFrontOwnServerReservePct(void) {
+  const int pct = botHostEmbedGetReserve();
+  return pct > 0 ? pct : BOT_HOST_RESERVE_DEFAULT;
+}
+
+void gameFrontApplyOwnServerReserve(void) {
+  threadsWaitForMutex();
+  if (spServerSimActive && spServerSim != NULL) {
+    serverBotHostOwnReserveApply(gameFrontOwnServerReservePct());
+  }
+  threadsReleaseMutex();
+}
+
 bool gameFrontSetupServer(void) {
   ServerInstanceConfig cfg;
   char scriptSessionDir[FILENAME_MAX];
@@ -4347,6 +4845,9 @@ bool gameFrontSetupServer(void) {
   /* cfg is memset above, which would leave voiceMode at serverVoiceOn; this
    * line is what carries the [HOSTING] Voice pref to the server instead. */
   cfg.voiceMode           = (ServerVoiceMode)gameFrontHostingVoiceMode;
+  /* Whether logged-out web players may join. Only WinBolo.net reads it, so
+   * a Local game, which never registers there, carries it to no effect. */
+  cfg.allowGuests         = gameFrontHostingAllowGuests;
   /* What the game finder shows in place of this host's address. The LAN-only
    * block below leaves both alone: a LAN finder shows them too. */
   cfg.serverName          = gameFrontHostingServerName;
@@ -4452,6 +4953,14 @@ bool gameFrontSetupServer(void) {
     cfg.useNatPortmap   = FALSE;
   }
 
+  /* The Pauses per player the lobby starts with, from the [HOSTING] prefs.
+   * Set on the sim and not through cfg, so every other server, which starts
+   * from a zeroed config, keeps the sim's own 0. Before the startup below,
+   * so the lobby snapshot holds it: an emptied lobby goes back to it, and a
+   * change made in the lobby lasts until then. */
+  serverSimSetPausesPerPlayer(spServerSim,
+                              (uint8_t)gameFrontHostingPausesPerPlayer);
+
   if (!gameFrontStartServerSim(spServerSim, &cfg)) {
     scenarioHostDetach(spScenarioHost);
     spScenarioHost = NULL;
@@ -4473,6 +4982,31 @@ bool gameFrontSetupServer(void) {
   if (spScenarioHost != NULL) {
     threadsWaitForMutex();
     serverSimScenarioApplyLobbyRules(spServerSim);
+    threadsReleaseMutex();
+  }
+#ifdef WINBOLO_CPU_SPEED_TEST
+  /* The host bot capacity, as the dedicated server finds it: without it the
+   * lobby's Server max bots has no number, and no warning shows past what
+   * this computer runs. No override; the frame loop steps it
+   * (gameFrontPollHostedBotCapacity). */
+  serverBotCapacityInit(spServerSim, -1);
+  spHostedBotCapacity = true;
+#endif
+  /* The Hosting tab's Bot Hosts, as the dedicated server applies
+   * -bothostkey, -bothosts and -bothost-code. Under the mutex: the host
+   * timer already ticks this sim, and the list turns on the Bot Host hooks
+   * of its bot manager. With a blank list and key the game still takes
+   * the Bot Hosts of the players who join it. */
+  {
+    ServerBotHostSettings bh;
+    SDL_strlcpy(bh.list, gameFrontHostingBotHosts, sizeof(bh.list));
+    SDL_strlcpy(bh.key, gameFrontHostingBotHostKey, sizeof(bh.key));
+    bh.custom = gameFrontHostingBotHostCustom;
+    threadsWaitForMutex();
+    serverBotHostSettingsApply(spServerSim, &bh, botHostEmbedOfficialOnly());
+    /* The host's Keep CPU free: the free CPU this server keeps for its own
+     * bots, as the lobby's box on the host's own row sets it. */
+    serverBotHostOwnReserveApply(gameFrontOwnServerReservePct());
     threadsReleaseMutex();
   }
 
@@ -4499,7 +5033,83 @@ bool gameFrontSetupServer(void) {
       serverDedicatedLogSetServeMode(ROUND_LOG_SERVE_OFF);
     }
   }
+  {
+    /* The bot placement's numbers in the round log, for the Log Viewer's
+     * Bot Hosts window. Off unless the preferences file says Yes; the game
+     * has no menu item for it. */
+    char rec[16];
+    prefsGetString("SETTINGS", "Record Bot Host Data", "No", rec, sizeof(rec));
+    serverDedicatedLogSetBotHostData(gameFrontHostingLogging &&
+                                     YESNO_TO_TRUEFALSE(rec[0]));
+  }
   return TRUE;
+}
+
+#if defined(WINBOLO_SCENE3D)
+/* The 3D view's keys came after the others, so a player's preferences may
+   already give one of their defaults to another action. Such a key, when the
+   player's file does not name it, is left unbound for this run, and it is not
+   written back while it stays unbound: the file keeps no entry for it, so the
+   default is offered again on a later run if the key is free by then. The
+   player's own binding is untouched, and Key Setup binds the 3D key as any
+   other. */
+#define VIEW3D_KEY_COUNT 6
+static bool gameFrontView3dKeyHeld[VIEW3D_KEY_COUNT];
+
+/* The field of the i'th of those keys and its name in [KEYS]; NULL past the
+   last or for the frame graph's key in a build without the graph. */
+static int *gameFrontView3dKey(keyItems *keys, int i, const char **name) {
+  switch (i) {
+    case 0: *name = "3D View";            return &keys->kiView3d;
+    case 1: *name = "3D View Slide Up";   return &keys->kiView3dSlideUp;
+    case 2: *name = "3D View Slide Down"; return &keys->kiView3dSlideDown;
+    case 3: *name = "Photo Mode";         return &keys->kiPhotoMode;
+#if defined(WINBOLO_FRAME_GRAPH)
+    case 4: *name = "Frame Graph";        return &keys->kiFrameGraph;
+#endif
+    case 5: *name = "3D View Straight Down"; return &keys->kiView3dStraightDown;
+    default: *name = NULL;                return NULL;
+  }
+}
+
+static void gameFrontView3dKeysGiveWay(keyItems *keys) {
+  int i;
+  for (i = 0; i < VIEW3D_KEY_COUNT; i++) {
+    const char *name;
+    char buff[32];
+    int *field = gameFrontView3dKey(keys, i, &name);
+    gameFrontView3dKeyHeld[i] = false;
+    if (field == NULL) continue;
+    prefsGetString("KEYS", name, "", buff, sizeof(buff));
+    if (keyDefaultGiveWay(keys, field, buff[0] != '\0')) {
+      gameFrontView3dKeyHeld[i] = true;
+      WB_LOG_INFO(WB_LOG_CAT_GUI,
+                  "Key \"%s\" left unbound: its default key is already bound "
+                  "to another action", name);
+    }
+  }
+}
+
+/* True when the i'th key is one left unbound above and still is, so it is
+   not written. Once the player has bound it, it is written from then on as
+   any other key, unbound again included. */
+static bool gameFrontView3dKeyLeftOut(int i, int code) {
+  if (i < 0 || i >= VIEW3D_KEY_COUNT) return false;
+  if (code != 0) gameFrontView3dKeyHeld[i] = false;
+  return gameFrontView3dKeyHeld[i];
+}
+#endif
+
+/* True when nobody has played the game with these preferences: they hold no
+ * "Player Name", which gameFrontPutPrefs writes on every save. That the file
+ * is there says nothing, because prefsInit makes an empty one, and the Log
+ * Viewer and the Map Editor keep their settings in the same file. Nor does
+ * any one setting's key being missing: a file from an older version has no
+ * key for a setting added since. */
+static bool gameFrontNeverPlayed(void) {
+  char name[PLAYER_NAME_LEN];
+  prefsGetString("SETTINGS", "Player Name", "", name, sizeof(name));
+  return name[0] == '\0';
 }
 
 /* -------------------------------------------------------
@@ -4527,6 +5137,19 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   const char *autoHideDefault   = isSteamDeck ? "Yes" : "No";
 #endif
 
+  /* Asked once, before anything below can write to the preferences. A new
+     player starts on the "Line of sight" visibility preset and, on Windows,
+     macOS and Linux, in full screen. Anyone else whose file has no key for
+     one of those keeps what that has always meant. Not full screen on the
+     Steam Deck: its window is full screen already, and there the setting
+     only makes a game open on the full screen map. */
+  const bool neverPlayed = gameFrontNeverPlayed();
+#if defined(__IPHONEOS__) || defined(__ANDROID__)
+  const char *fullScreenDefault = "No";
+#else
+  const char *fullScreenDefault = (neverPlayed && !isSteamDeck) ? "Yes" : "No";
+#endif
+
   /* Player Name */
   strcpy(def, langGetText(STR_DLGGAMESETUP_DEFAULTNAME));
   prefsGetString("SETTINGS", "Player Name", def, gameFrontName, sizeof(gameFrontName));
@@ -4545,6 +5168,16 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   prefsGetString("SETTINGS", "UDP Port", def, buff, FILENAME_MAX);
   gameFrontMyUdp = atoi(buff);
 
+  /* The Max bots of this computer's Bot Host (the lobby's own Bot Host
+   * row); a missing key is the brain's answer. */
+  prefsGetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_MAX_PREFS_KEY, "Auto",
+                 buff, FILENAME_MAX);
+  botHostEmbedSetMax(botHostMaxParse(buff));
+  /* Its Keep CPU free; a missing key leaves the value to the server. */
+  prefsGetString(BOT_HOST_MAX_PREFS_SECTION, BOT_HOST_RESERVE_PREFS_KEY, "",
+                 buff, FILENAME_MAX);
+  botHostEmbedSetReserve(botHostReserveParse(buff));
+
   /* Hosting settings ([HOSTING] section — the port/spectator/upload knobs
    * for a game hosted from the finder). Clamp on read to the same ranges the
    * UI enforces so a hand-edited INI can't inject an out-of-range value. */
@@ -4558,6 +5191,11 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   }
   prefsGetString("HOSTING", "Allow Spectators", "Yes", buff, FILENAME_MAX);
   gameFrontHostingAllowSpec = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("HOSTING", "Allow Guests", "Yes", buff, FILENAME_MAX);
+  gameFrontHostingAllowGuests = YESNO_TO_TRUEFALSE(buff[0]);
+  intToStr(SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT, def, sizeof(def));
+  prefsGetString("HOSTING", "Pauses Per Player", def, buff, FILENAME_MAX);
+  gameFrontHostingPausesPerPlayer = hostingPausesPerPlayerResolve(buff);
   prefsGetString("HOSTING", "Run Map Scripts", "Yes", buff, FILENAME_MAX);
   gameFrontHostingScripts = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("HOSTING", "Script Upload Policy", "Off", buff, FILENAME_MAX);
@@ -4742,6 +5380,17 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   prefsGetString("HOSTING", "Server Description", "", buff, FILENAME_MAX);
   serverTextSanitize(buff, gameFrontHostingServerDesc,
                      sizeof(gameFrontHostingServerDesc), SERVER_DESC_MAX);
+  /* The hosted game's Bot Hosts; absent: none, and Official brains, as a
+   * dedicated server with no -bothosts and no -bothost-code. */
+  prefsGetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOSTS_PREFS_KEY,
+                 "", gameFrontHostingBotHosts,
+                 sizeof(gameFrontHostingBotHosts));
+  prefsGetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_KEY_PREFS_KEY,
+                 "", gameFrontHostingBotHostKey,
+                 sizeof(gameFrontHostingBotHostKey));
+  prefsGetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_CODE_PREFS_KEY,
+                 "Official", buff, FILENAME_MAX);
+  gameFrontHostingBotHostCustom = serverBotHostCodeParse(buff);
 
   /* Driving keys */
   intToStr(DEFAULT_FORWARD, def, sizeof(def));
@@ -4790,6 +5439,38 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   intToStr(DEFAULT_OVERVIEW_FOLLOW, def, sizeof(def));
   prefsGetString("KEYS", "Overview Follow", def, buff, FILENAME_MAX);
   keys->kiOverviewFollow = atoi(buff);
+#if defined(WINBOLO_SCENE3D)
+  intToStr(DEFAULT_VIEW3D, def, sizeof(def));
+  prefsGetString("KEYS", "3D View", def, buff, FILENAME_MAX);
+  keys->kiView3d = atoi(buff);
+  intToStr(DEFAULT_VIEW3D_SLIDE_UP, def, sizeof(def));
+  prefsGetString("KEYS", "3D View Slide Up", def, buff, FILENAME_MAX);
+  keys->kiView3dSlideUp = atoi(buff);
+  intToStr(DEFAULT_VIEW3D_SLIDE_DOWN, def, sizeof(def));
+  prefsGetString("KEYS", "3D View Slide Down", def, buff, FILENAME_MAX);
+  keys->kiView3dSlideDown = atoi(buff);
+  intToStr(DEFAULT_VIEW3D_STRAIGHT_DOWN, def, sizeof(def));
+  prefsGetString("KEYS", "3D View Straight Down", def, buff, FILENAME_MAX);
+  keys->kiView3dStraightDown = atoi(buff);
+#else
+  /* No 3D view in this build, so nothing is bound to its keys. */
+  keys->kiView3d = 0;
+  keys->kiView3dSlideUp = 0;
+  keys->kiView3dSlideDown = 0;
+  keys->kiView3dStraightDown = 0;
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+  keys->kiFrameGraph = frameGraphKeyRead();
+#else
+  keys->kiFrameGraph = 0;
+#endif
+#if defined(WINBOLO_SCENE3D)
+  intToStr(DEFAULT_PHOTO_MODE, def, sizeof(def));
+  prefsGetString("KEYS", "Photo Mode", def, buff, FILENAME_MAX);
+  keys->kiPhotoMode = atoi(buff);
+#else
+  keys->kiPhotoMode = 0;
+#endif
   intToStr(DEFAULT_OVERVIEW_ZOOMIN, def, sizeof(def));
   prefsGetString("KEYS", "Overview Zoom In", def, buff, FILENAME_MAX);
   keys->kiOverviewZoomIn = atoi(buff);
@@ -4859,6 +5540,12 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
      saves its preferences does not apply the defaults a second time. */
   prefsSetString("KEYS", "Voice Defaults Applied", "Yes");
 
+  /* Pause game — the Pause key. A file written before the key existed has
+     no entry and takes the default; a file that holds 0 keeps it unbound. */
+  intToStr(DEFAULT_PAUSE, def, sizeof(def));
+  prefsGetString("KEYS", "Pause", def, buff, FILENAME_MAX);
+  keys->kiPause = atoi(buff);
+
   /* Smart ping — three menu chord slots and one per ping kind for the direct
      pings. Stored as the same packed int the rest of the section uses, so an
      older build reading a newer file just sees a number it does not recognise
@@ -4883,6 +5570,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
       keys->kiPingDirect[pi] = atoi(buff);
     }
   }
+#if defined(WINBOLO_SCENE3D)
+  gameFrontView3dKeysGiveWay(keys);
+#endif
   /* Gamepad — right-stick scroll sensitivity multiplier (0.25..4.0). */
   prefsGetString("SETTINGS", "Gamepad Scroll Sens", "1.00", buff, FILENAME_MAX);
   {
@@ -4931,21 +5621,15 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
 
   /* Skin id.  Applied in gameFrontSetup before the tile sheet is built;
      an empty value keeps the built-in assets. */
-  prefsGetString("SETTINGS", "Skin", "", buff, FILENAME_MAX);
-  strncpy(gameFrontSkinId, buff, sizeof(gameFrontSkinId) - 1);
-  gameFrontSkinId[sizeof(gameFrontSkinId) - 1] = '\0';
+  gfxPrefsReadSkinId(gameFrontSkinId, sizeof(gameFrontSkinId));
 
   /* Graphics settings.  Tile detail is 0 Classic / 1 Match to Zoom /
      2 High Detail, animation smoothness 0 Classic / 1 Match Pixelation /
      2 Smooth, texture filter 0 Nearest / 1 Linear / 2 Pixel Art.  Only tile
      detail has a reader so far; the rest are kept so all four settings load
-     and save in one place. */
-  prefsGetString("SETTINGS", "TileDetail", "0", buff, FILENAME_MAX);
-  {
-    int v = atoi(buff);
-    if (v < (int)GFX_TILE_DETAIL_CLASSIC || v > (int)GFX_TILE_DETAIL_HIGH) v = 0;
-    gfxSetTileDetail((GfxTileDetail)v);
-  }
+     and save in one place.  The skin and tile detail are read through
+     gfx_prefs.c, which the standalone Log Viewer reads them with too. */
+  gfxPrefsReadTileDetail();
   prefsGetString("SETTINGS", "AnimSmoothness", "0", buff, FILENAME_MAX);
   {
     int v = atoi(buff);
@@ -5124,7 +5808,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
    * hand-edited INI can't inject an out-of-range decay. A key that is
    * absent, and a word that is none of the four, both read as that
    * row's stock policy — the same set the dedicated server's -pillview
-   * / -baseview / -allyview start from. The word handed to
+   * / -baseview / -allyview start from. (For a new player the preset read
+   * at the end of this block then replaces them.) The word handed to
    * prefsGetString is derived from that policy through
    * viewPolicyPrefWord rather than spelled out again, so the INI
    * default and the value it stands for cannot drift apart. */
@@ -5241,20 +5926,23 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
     }
 
     /* What the host last chose, which is what a game hosted from here
-     * starts on. The eight keys above have already put the last values on
-     * the globals; this writes the chosen set over them, so a preset that
+     * starts on. The keys above have already put the last values on the
+     * globals; this writes the chosen set over them, so a preset that
      * is later given a different value follows the host's choice rather
      * than the values it happened to have when they made it. An INI with
      * no "Visibility Preset" key — every INI that predates this — reads as
-     * whichever preset the seven values already add up to, so nothing
-     * moves on the first run. */
+     * whichever preset the values read above already add up to, so nothing
+     * moves on the first run. A new player has chosen nothing yet and
+     * starts on "Line of sight", which reaches the games this machine
+     * hosts only: a dedicated server starts on the stock set. */
     {
       VisibilitySettings cur;
       VisibilityPreset   fallback;
       VisibilityPreset   chosen;
 
       gameFrontGetVisibilitySettings(&cur);
-      fallback = visibilityPresetMatch(&cur);
+      fallback = neverPlayed ? visibilityPresetSight
+                             : visibilityPresetMatch(&cur);
       prefsGetString("GAME OPTIONS", "Visibility Preset",
                      visibilityPresetPrefWord(fallback), buff, FILENAME_MAX);
       chosen = visibilityPresetFromPrefWord(buff, fallback);
@@ -5291,9 +5979,17 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontTrackerEnabled = YESNO_TO_TRUEFALSE(buff[0]);
 
   /* Menu Items */
-  intToStr(FRAME_RATE_30, def, sizeof(def));
-  prefsGetString("MENU", "Frame Rate", def, buff, FILENAME_MAX);
-  frameRate = atoi(buff);
+  /* The Frame rate choice is stored under "Frame Limit". "Frame Rate" is the
+   * key older versions wrote, a number with another meaning; it is read
+   * here only, to carry an old choice over when "Frame Limit" is absent,
+   * and is never written, so an older version reading the same file still
+   * finds its own value. */
+  {
+    char frameLimitBuf[32];
+    prefsGetString("MENU", "Frame Limit", "", frameLimitBuf, sizeof(frameLimitBuf));
+    prefsGetString("MENU", "Frame Rate", "0", buff, FILENAME_MAX);
+    frameRate = (int)frameLimitFromPref(frameLimitBuf, atoi(buff));
+  }
   /* Default ON for first-time players (no prefs file yet). Existing users
    * keep whatever "Show Gunsight" they already saved in their INI. */
   prefsGetString("MENU", "Show Gunsight", gunsightDefault, buff, FILENAME_MAX);
@@ -5318,6 +6014,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   windowSetMasterVolume(atoi(buff));
   prefsGetString("MENU", "Show Newswire Messages", "Yes", buff, FILENAME_MAX);
   showNewswireMessages = YESNO_TO_TRUEFALSE(buff[0]);
+  /* The offensive word filter: on unless the player turned it off. */
+  prefsGetString("MENU", "Filter Offensive Words", "Yes", buff, FILENAME_MAX);
+  wordFilterSetEnabled(YESNO_TO_TRUEFALSE(buff[0]));
   prefsGetString("MENU", "Show Assistant Messages", "Yes", buff, FILENAME_MAX);
   showAssistantMessages = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("MENU", "Show AI Messages", "Yes", buff, FILENAME_MAX);
@@ -5345,7 +6044,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   /* The key keeps the name it has always had so settings in existing player
      files carry over; what it feeds now drives full screen for the whole app,
      not just the in-window map view a game opens with. */
-  prefsGetString("MENU", "Show Full Screen Map", "No", buff, FILENAME_MAX);
+  prefsGetString("MENU", "Show Full Screen Map", fullScreenDefault, buff, FILENAME_MAX);
   gameFrontFullScreen = YESNO_TO_TRUEFALSE(buff[0]);
   /* The full screen map's three HUD panels: how see-through each is drawn,
      and whether the newswire hides itself between messages. Each falls back
@@ -5440,6 +6139,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontOverviewZoom = (float)atof(buff);
   prefsGetString("WINDOW", "Overview Follow", "Yes", buff, FILENAME_MAX);
   gameFrontOverviewFollow = YESNO_TO_TRUEFALSE(buff[0]);
+  gameFrontView3dPrefsRead();
 
   /* The scenario panel's place inside the main window, the size the player
      has dragged it to, and how opaque its backing and its drawing are. -1
@@ -5630,6 +6330,10 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("HOSTING", "Port", buff);
   prefsSetString("HOSTING", "Allow Spectators",
                             TRUEFALSE_TO_STR(gameFrontHostingAllowSpec));
+  prefsSetString("HOSTING", "Allow Guests",
+                            TRUEFALSE_TO_STR(gameFrontHostingAllowGuests));
+  intToStr(gameFrontHostingPausesPerPlayer, buff, sizeof(buff));
+  prefsSetString("HOSTING", "Pauses Per Player", buff);
   prefsSetString("HOSTING", "Run Map Scripts",
                             TRUEFALSE_TO_STR(gameFrontHostingScripts));
   intToStr(gameFrontHostingMaxSpec, buff, sizeof(buff));
@@ -5668,6 +6372,12 @@ void gameFrontPutPrefs(keyItems *keys) {
                                                                      : "On");
   prefsSetString("HOSTING", "Server Name", gameFrontHostingServerName);
   prefsSetString("HOSTING", "Server Description", gameFrontHostingServerDesc);
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOSTS_PREFS_KEY,
+                 gameFrontHostingBotHosts);
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_KEY_PREFS_KEY,
+                 gameFrontHostingBotHostKey);
+  prefsSetString(SERVER_BOT_HOSTS_PREFS_SECTION, SERVER_BOT_HOST_CODE_PREFS_KEY,
+                 serverBotHostCodeWord(gameFrontHostingBotHostCustom));
 
   /* Language — persist the BCP-47 code, not a file path. */
   prefsSetString("SETTINGS", "Language",
@@ -5706,6 +6416,33 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("KEYS", "Overview Zoom", buff);
   intToStr(keys->kiOverviewFollow, buff, sizeof(buff));
   prefsSetString("KEYS", "Overview Follow", buff);
+#if defined(WINBOLO_SCENE3D)
+  /* A 3D key left unbound on loading, because its default was another
+     action's key, is written only once the player binds it. */
+  intToStr(keys->kiView3d, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(0, keys->kiView3d))
+    prefsSetString("KEYS", "3D View", buff);
+  intToStr(keys->kiView3dSlideUp, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(1, keys->kiView3dSlideUp))
+    prefsSetString("KEYS", "3D View Slide Up", buff);
+  intToStr(keys->kiView3dSlideDown, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(2, keys->kiView3dSlideDown))
+    prefsSetString("KEYS", "3D View Slide Down", buff);
+  intToStr(keys->kiView3dStraightDown, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(5, keys->kiView3dStraightDown))
+    prefsSetString("KEYS", "3D View Straight Down", buff);
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+#if defined(WINBOLO_SCENE3D)
+  if (!gameFrontView3dKeyLeftOut(4, keys->kiFrameGraph))
+#endif
+    frameGraphKeyWrite(keys->kiFrameGraph);
+#endif
+#if defined(WINBOLO_SCENE3D)
+  intToStr(keys->kiPhotoMode, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(3, keys->kiPhotoMode))
+    prefsSetString("KEYS", "Photo Mode", buff);
+#endif
   intToStr(keys->kiOverviewZoomIn, buff, sizeof(buff));
   prefsSetString("KEYS", "Overview Zoom In", buff);
   intToStr(keys->kiOverviewZoomOut, buff, sizeof(buff));
@@ -5740,6 +6477,10 @@ void gameFrontPutPrefs(keyItems *keys) {
   /* Mute microphone — 0 is unbound, and round-trips as such. */
   intToStr(keys->kiMuteMic, buff, sizeof(buff));
   prefsSetString("KEYS", "Mute Mic", buff);
+
+  /* Pause game — 0 is unbound, and round-trips as such. */
+  intToStr(keys->kiPause, buff, sizeof(buff));
+  prefsSetString("KEYS", "Pause", buff);
 
   /* Smart ping — the menu chords, then the per-kind direct ones. */
   {
@@ -5781,11 +6522,13 @@ void gameFrontPutPrefs(keyItems *keys) {
 
   /* Skin id the player chose, "" for the built-in assets.  The choice, not
      what loaded: a skin that cannot be read right now stays saved. */
-  prefsSetString("SETTINGS", "Skin", skinGetRequested());
+  prefsSetString(GFX_PREFS_SECTION, GFX_PREFS_SKIN_KEY, skinGetRequested());
+  /* Where the loaded skin's files are, for the standalone Log Viewer. */
+  gfxPrefsWriteSkinPath();
 
   /* Graphics settings.  Same keys the loader reads. */
   intToStr((int)gfxGetTileDetail(), buff, sizeof(buff));
-  prefsSetString("SETTINGS", "TileDetail", buff);
+  prefsSetString(GFX_PREFS_SECTION, GFX_PREFS_TILE_DETAIL_KEY, buff);
   intToStr((int)gfxGetAnimSmoothness(), buff, sizeof(buff));
   prefsSetString("SETTINGS", "AnimSmoothness", buff);
   prefsSetString("SETTINGS", "SmoothShells", TRUEFALSE_TO_STR(gfxGetSmoothShells()));
@@ -5874,8 +6617,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("TRACKER", "Enabled", TRUEFALSE_TO_STR(gameFrontTrackerEnabled));
 
   /* Menu Items */
-  intToStr(frameRate, buff, sizeof(buff));
-  prefsSetString("MENU", "Frame Rate", buff);
+  prefsSetString("MENU", "Frame Limit", frameLimitToPref((FrameLimit)frameRate));
   prefsSetString("MENU", "Show Gunsight", TRUEFALSE_TO_STR(showGunsight));
   prefsSetString("MENU", "Sound Effects", TRUEFALSE_TO_STR(soundEffects));
 #if !defined(__EMSCRIPTEN__)
@@ -5888,6 +6630,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   intToStr(windowMasterVolume, buff, sizeof(buff));
   prefsSetString("MENU", "Master Volume", buff);
   prefsSetString("MENU", "Show Newswire Messages", TRUEFALSE_TO_STR(showNewswireMessages));
+  prefsSetString("MENU", "Filter Offensive Words", wordFilterIsEnabled() ? "Yes" : "No");
   prefsSetString("MENU", "Show Assistant Messages", TRUEFALSE_TO_STR(showAssistantMessages));
   prefsSetString("MENU", "Show AI Messages", TRUEFALSE_TO_STR(showAIMessages));
   prefsSetString("MENU", "Show Network Status Messages", TRUEFALSE_TO_STR(showNetworkStatusMessages));
@@ -6026,6 +6769,7 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "Overview Zoom", buff);
   prefsSetString("WINDOW", "Overview Follow",
                  TRUEFALSE_TO_STR(gameFrontOverviewFollow));
+  gameFrontView3dPrefsWrite();
 
   intToStr(gameFrontScnPanelX, buff, sizeof(buff));
   prefsSetString("WINDOW", "Scenario Panel X", buff);
@@ -6092,6 +6836,7 @@ void gameFrontPumpDirty(void) {
    * back-off that keeps writes under the server's ~1/sec limit. */
   if (prefsPumpAutosave((uint64_t)SDL_GetTicks())) gameFrontMaybeUploadPrefs();
   gameFrontPumpPrefsSync();
+  gameFrontFollowSyncedFullScreen();
   if (!s_windowSettingsDirty) return;
   Uint64 now = SDL_GetTicks();
   if (now - s_lastWindowWriteTime < 500) return;

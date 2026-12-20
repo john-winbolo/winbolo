@@ -88,6 +88,26 @@ int run_conn_migration_rehome(void) {
     idx = transportUdpServerFindByConnId(clients, ID ^ 0xffULL, &home, &rehome);
     UT_ASSERT_MSG(idx < 0 && !rehome, "unknown connId must not match (idx=%d)", idx);
 
+    /* A Bot Host bot connection is never re-homed: its connId from another
+     * address is refused, and from its own address it still matches. */
+    clients[3].botSlot = true;
+    rehome = true;
+    idx = transportUdpServerFindByConnId(clients, ID, &newIp, &rehome);
+    UT_ASSERT_MSG(idx == UDP_SERVER_CONN_ID_REFUSED && !rehome,
+                  "a bot connection's connId from another ip must be refused "
+                  "(idx=%d rehome=%d)", idx, (int)rehome);
+    rehome = true;
+    idx = transportUdpServerFindByConnId(clients, ID, &newPort, &rehome);
+    UT_ASSERT_MSG(idx == UDP_SERVER_CONN_ID_REFUSED && !rehome,
+                  "a bot connection's connId from another port must be "
+                  "refused (idx=%d rehome=%d)", idx, (int)rehome);
+    rehome = true;
+    idx = transportUdpServerFindByConnId(clients, ID, &home, &rehome);
+    UT_ASSERT_MSG(idx == 3 && !rehome,
+                  "a bot connection's connId from its own address must match "
+                  "(idx=%d rehome=%d)", idx, (int)rehome);
+    clients[3].botSlot = false;
+
     /* A disconnected slot carrying the right connId must not match. */
     clients[3].connected = false;
     rehome = true;

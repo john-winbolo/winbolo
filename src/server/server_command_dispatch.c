@@ -47,7 +47,8 @@
 #include "transport_udp.h"            /* transportUdpServerGetPlayerName,
                                          transportUdpServerSetBotName,
                                          transportUdpServerKickPlayer,
-                                         transportUdpServerSetVoiceMute */
+                                         transportUdpServerSetVoiceMute,
+                                         transportUdpServerGetClientType */
 #include "../winbolonet/winbolonet_server.h" /* winboloNetIsPlayerParticipant */
 #include "../winbolonet/winbolonet_core.h"   /* winbolonetIsRunning */
 
@@ -88,6 +89,10 @@ static int lobbyTeamMemberCount(const ServerSim *sim, BYTE team,
  *     their own;
  *   - a re-send of the team the slot already holds, which moves nothing;
  *   - a move onto a team another connected slot is already on.
+ *
+ * The add-bot arm asks before it seats the bot, so it passes MAX_TANKS
+ * for the slot: no slot holds the team already and nobody is left out of
+ * the count.
  *
  * The moving slot is left out of the count because it is the one being
  * placed: the question is whether the team it is going to exists without
@@ -229,11 +234,11 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
         }
         /* A scenario that has laid out its teams can refuse the lobby a new
            one. Nothing has been written yet, so the move is turned down
-           outright and the sender hears it, the way this arm answers every
-           other refusal. */
+           outright and the sender hears why: the same line as an Add Bot
+           onto that team. */
         if (!scenarioAllowsExtraTeams(sim, cmd->u.teamSet.slot,
                                       cmd->u.teamSet.team)) {
-            return CMD_REJECT_INVALID;
+            return CMD_REJECT_SCENARIO_TEAM;
         }
         serverSimSetTeam(sim, cmd->u.teamSet.slot, cmd->u.teamSet.team);
         logAddEvent(log_TeamSet,
@@ -431,12 +436,28 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
         return CMD_OK;
     }
     case CMD_LOBBY_SETTING: {
+        const CmdLobbySetting *p = &cmd->u.lobbySetting;
+        /* A Bot Host row's slot override: only a player's own host, by
+           that player (serverBotHostSetSlotOverride). Taken in the lobby
+           and while a game runs; it leaves the ready marks alone. */
+        if (p->settingType == LST_BOT_HOST_SLOTS &&
+            serverSimIsLobbyEnabled(sim)) {
+            if (p->valueLen != 2) return CMD_REJECT_INVALID;
+            switch (serverBotHostSetSlotOverride(sim, (int)p->value[0],
+                                                 (int)p->value[1],
+                                                 (int)senderSlot)) {
+            case BOT_HOST_SLOT_SET_OK:        return CMD_OK;
+            case BOT_HOST_SLOT_SET_LOCKED:    return CMD_REJECT_LOCKED;
+            case BOT_HOST_SLOT_SET_NOT_OWNER: return CMD_REJECT_NOT_HOST;
+            case BOT_HOST_SLOT_SET_FLOOR:     return CMD_REJECT_SLOT_FLOOR;
+            default:                          return CMD_REJECT_INVALID;
+            }
+        }
         if (!serverSimIsLobbyEnabled(sim) ||
             serverSimGetState(sim) != serverStateLobby) {
             return CMD_REJECT_BAD_STATE;
         }
         if (!lobbyClientMayEdit(sim, senderSlot)) return CMD_REJECT_NOT_HOST;
-        const CmdLobbySetting *p = &cmd->u.lobbySetting;
         if (p->valueLen > 32) return CMD_REJECT_INVALID;
         uint32_t lockBit = serverSimGetSettingLockBit(p->settingType);
         if (lockBit == 0xFFFFFFFFu) {
@@ -784,6 +805,13 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
         if (winboloNetIsPlayerParticipant((BYTE)senderSlot)) {
             return CMD_REJECT_BAD_STATE;
         }
+        /* A web slot's name is the one WinBolo.net gave its join code, guest
+         * or account, verified or not, so it is never the player's to change
+         * here. */
+        if (transportUdpServerGetClientType((BYTE)senderSlot) ==
+            CLIENT_TYPE_WEB) {
+            return CMD_REJECT_BAD_STATE;
+        }
         char validated[PACKET_MAX_PLAYER_NAME];
         PlayerNameValidationError vErr = PLAYER_NAME_OK;
         if (!playerNameValidate(p->newName, validated, sizeof(validated), &vErr)) {
@@ -824,6 +852,38 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
         }
         return CMD_OK;
     }
+    case CMD_PAUSE_SET:
+        /* The manual pause of the bots or of the whole game, asked for by a
+           client. It is refused from every sender and changes nothing: a
+           server pauses only from its own console or its own -cmd-stdin.
+           On a dedicated server the host slot is whoever sits in slot 0 or
+           joined first, no server option gives a player the admin flag, and
+           a manual pause stays until a manual resume, so a client that could
+           send this could leave a public server's game paused.
+           The case stays so the command still decodes and is answered: the
+           client's command sequence then advances and its later commands
+           are still taken. */
+        return CMD_REJECT_NOT_HOST;
+    case CMD_PLAYER_PAUSE:
+        /* A player's own pause or resume of the whole game. The rules are
+           the sim's (serverSimPlayerPause); each refusal is answered with the
+           nearest reject code: the setting at none and no pauses left as
+           LOCKED, a sender that is not a human player with a tank as
+           INVALID, the wrong state or a pause already on as BAD_STATE, and
+           the two waits (the cooldown, and another player's resume before
+           30 seconds) as COOLDOWN. */
+        switch (serverSimPlayerPause(sim, (uint8_t)senderSlot,
+                                     cmd->u.playerPause.paused)) {
+        case SIM_PLAYER_PAUSE_OK:          return CMD_OK;
+        case SIM_PLAYER_PAUSE_OFF:         return CMD_REJECT_LOCKED;
+        case SIM_PLAYER_PAUSE_NOT_PLAYER:  return CMD_REJECT_INVALID;
+        case SIM_PLAYER_PAUSE_NOT_IN_GAME: return CMD_REJECT_BAD_STATE;
+        case SIM_PLAYER_PAUSE_ALREADY:     return CMD_REJECT_BAD_STATE;
+        case SIM_PLAYER_PAUSE_NONE_LEFT:   return CMD_REJECT_LOCKED;
+        case SIM_PLAYER_PAUSE_COOLDOWN:    return CMD_REJECT_COOLDOWN;
+        case SIM_PLAYER_PAUSE_TOO_SOON:    return CMD_REJECT_COOLDOWN;
+        default:                           return CMD_REJECT_INVALID;
+        }
     case CMD_LOCK_TOGGLE: {
         if (!lobbyClientMayEdit(sim, senderSlot)) return CMD_REJECT_NOT_HOST;
         bool allow = cmd->u.lockToggle.allow;
@@ -845,12 +905,24 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
             fprintf(stderr, "ADD_BOT reject NOT_HOST: senderSlot=%d\n", (int)senderSlot);
             return CMD_REJECT_NOT_HOST;
         }
-        /* Enforce the operator-configured -maxbots cap (0 = no cap). */
-        BYTE maxBots = serverSimGetMaxBots(sim);
-        if (maxBots > 0 && serverSimGetLobbyBotCount(sim) >= maxBots) {
-            fprintf(stderr, "ADD_BOT reject BOT_LIMIT: count=%d max=%d\n",
-                    (int)serverSimGetLobbyBotCount(sim), (int)maxBots);
-            return CMD_REJECT_BOT_LIMIT;
+        /* The game bot limit: the bots this server runs in its own
+         * process (the CPU speed test or -botcapacity) plus the slots of
+         * each Bot Host that runs bots. Past it is a warning only (the
+         * Add Bot button's mouse-over in the lobby): the add goes on. It
+         * holds every add while the test runs and no host has a slot. The
+         * client greys its button then too, from the lobby settings; this
+         * is for a client that has not heard it yet.
+         * Scenario adds do not come through here. */
+        {
+            int hostCap = serverSimGetGameBotLimit(sim);
+            int lobbyBots = (int)serverSimGetLobbyBotCount(sim);
+            if (!serverSimHostBotCapacityAllowsAdd(hostCap, lobbyBots)) {
+                fprintf(stderr, "ADD_BOT reject BOT_LIMIT: count=%d "
+                        "capacity=%d%s\n", lobbyBots, hostCap,
+                        hostCap == SERVER_HOST_BOT_CAPACITY_MEASURING
+                            ? " (CPU speed test running)" : "");
+                return CMD_REJECT_BOT_LIMIT;
+            }
         }
         const CmdLobbyAddBot *p = &cmd->u.lobbyAddBot;
         char validatedName[PACKET_MAX_PLAYER_NAME];
@@ -866,6 +938,30 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
                 fprintf(stderr, "ADD_BOT reject INVALID: bot name not acceptable ('%s')\n", rawName);
                 return CMD_REJECT_INVALID;
             }
+        }
+        /* The same question the team-set arm asks, put before anything is
+           made: a host's Add Bot onto a team the scenario does not allow (a
+           new team while it says no extra teams) is refused whole, so no bot
+           is made and no seat is taken. MAX_TANKS stands for the bot not yet
+           seated: no slot holds the team already and nobody is left out of
+           the member count. Team 0 (the join rule's team) and a number past
+           the end are not asked, as in the helper. Only this host path asks;
+           a script spawning or seating a bot, or set_team, does not. */
+        if (!scenarioAllowsExtraTeams(sim, (BYTE)MAX_TANKS, p->teamNumber)) {
+            fprintf(stderr, "ADD_BOT reject SCENARIO_TEAM: team %d is a new "
+                    "team and the scenario allows no extra teams\n",
+                    (int)p->teamNumber);
+            return CMD_REJECT_SCENARIO_TEAM;
+        }
+        /* -bothostsonly: the server runs no bot itself, so the bot needs a
+         * Bot Host that would take it. With none the add is refused, not
+         * left to wait. */
+        if (transportUdpServerNoLocalBots() &&
+            transportUdpServerNoLocalBotsRoom(
+                sim, p->teamNumber < MAX_TANKS ? (int)p->teamNumber : 0) <= 0) {
+            fprintf(stderr, "ADD_BOT reject NO_BOT_HOST: no Bot Host would "
+                    "take the bot and -bothostsonly is set\n");
+            return CMD_REJECT_NO_BOT_HOST;
         }
         BYTE slot;
         /* The one seat rule a bot has, shared with the scenario's spawn and
@@ -884,24 +980,21 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
             snprintf(botName, sizeof(botName), "Bot %d", slot + 1);
         }
         /* A lobby Add Bot carries no configuration: NULL init, so the
-         * brain sees an empty BRAIN_INIT. The team stays out of the add
-         * and is written below, which is where this arm has always put
-         * it. */
+         * brain sees an empty BRAIN_INIT. The add gives the bot the join
+         * rule's team, so a plain Add Bot (team 0 from the client) is on a
+         * team from the start; a team the client names is written below. */
         if (!botManagerAddBot(sim, slot, serverSimGetBotBrainPath(sim), botName,
                               serverSimGetBotAiType(sim),
                               gameTypeGet(&serverSimGetGameSim(sim)->game),
-                              serverSimGetGameSim(sim)->hiddenMines, 0, NULL)) {
+                              serverSimGetGameSim(sim)->hiddenMines,
+                              SERVER_SIM_BOT_TEAM_DEFAULT, NULL)) {
             fprintf(stderr, "ADD_BOT reject INVALID: botManagerAddBot failed (slot=%d name='%s' brain='%s')\n",
                     (int)slot, botName, serverSimGetBotBrainPath(sim));
             return CMD_REJECT_INVALID;
         }
         transportUdpServerSetBotName(slot, botName);
-        /* The same question the team-set arm asks. The bot is already seated
-           by here, so unlike that arm the refusal cannot be a return code:
-           it is the team write, and the bot lands unassigned where the
-           roster shows it. */
-        if (p->teamNumber > 0 && p->teamNumber < MAX_TANKS &&
-            scenarioAllowsExtraTeams(sim, slot, p->teamNumber)) {
+        /* The team the client named, already let through above. */
+        if (p->teamNumber > 0 && p->teamNumber < MAX_TANKS) {
             serverSimSetTeam(sim, slot, p->teamNumber);
         }
         /* The new bot's brain mode and difficulty (serverSimResolveNewBotConfig):

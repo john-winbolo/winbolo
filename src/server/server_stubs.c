@@ -46,6 +46,11 @@ void serverLifecycleGetSimStats(double *outLastMs, double *outEwmaMs) {
   if (outEwmaMs) *outEwmaMs = 0.0;
 }
 
+/* The tick's running total, which stays 0 here for the same reason. */
+uint64_t serverLifecycleGetBusyNs(void) {
+  return 0;
+}
+
 /* The round's worst tick and its over-budget count, same story:
  * server_sim_round.c reads the pair in serverSimInformation and clears it at
  * each round start, and neither call has anything to measure on a binary
@@ -86,6 +91,7 @@ void transportUdpServerOnLobbyMapChange(struct ServerSim *sim) { (void)sim; }
 void transportUdpServerOnGameStart(struct ServerSim *sim) { (void)sim; }
 void transportUdpServerSetLock(struct ServerSim *sim, bool locked) { (void)sim; (void)locked; }
 uint16_t transportUdpServerGetClientPing(BYTE playerNum) { (void)playerNum; return 0; }
+uint16_t transportUdpServerGetLagCompPingMs(BYTE playerNum) { (void)playerNum; return 0; }
 const char *transportUdpServerGetPlayerName(BYTE playerNum) { (void)playerNum; return NULL; }
 /* server_command_dispatch.c's CMD_LOBBY_BOT_CONFIG arm calls this
  * to update the connected-player table's bot name. The non-server
@@ -124,6 +130,23 @@ void transportUdpServerHandleWbnReauth(struct ServerSim *sim,
 }
 const char *transportUdpServerGetClientCountryCode(BYTE playerNum) { (void)playerNum; return ""; }
 uint8_t transportUdpServerGetClientType(BYTE playerNum) { (void)playerNum; return 0; /* CLIENT_TYPE_UNKNOWN */ }
+void transportUdpServerPrintBotHosts(void) { }
+/* server_command_dispatch.c calls this for the slot-override command. The
+ * real one lives in udp/udp_server_bothost.c (server_static). With no Bot
+ * Hosts here, every row is "no such row": 2 is BOT_HOST_SLOT_SET_INVALID
+ * in transport_udp.h. */
+int serverBotHostSetSlotOverride(struct ServerSim *sim, int row, int value,
+                                 int player) {
+  (void)sim; (void)row; (void)value; (void)player;
+  return 2;
+}
+/* server_command_dispatch.c asks these for a lobby Add Bot. With no Bot
+ * Hosts here, -bothostsonly is never on. */
+bool transportUdpServerNoLocalBots(void) { return false; }
+int transportUdpServerNoLocalBotsRoom(struct ServerSim *sim, int team) {
+  (void)sim; (void)team;
+  return 0;
+}
 bool transportUdpServerGetClientAddrStr(BYTE playerNum, char *out, size_t outLen) {
   (void)playerNum; (void)out; (void)outLen; return false;
 }

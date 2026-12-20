@@ -119,6 +119,8 @@ void serverSimResetLobbyToDefaults(ServerSim *sim) {
        included, so the decision below seats the template again even where
        it reaches the one attached already. */
     serverSimRemoveAllBots(sim);
+    /* The bots that left with a lost Bot Host child go with the rest. */
+    botManagerLostClear(sim);
 
     /* Clear per-slot start reservations back to the none sentinel. */
     for (i = 0; i < MAX_TANKS; i++) {
@@ -154,6 +156,8 @@ void serverSimResetLobbyToDefaults(ServerSim *sim) {
         sim->lineOfSight         = sim->originalLobbySettings.lineOfSight;
         sim->smartPingsOff       = sim->originalLobbySettings.smartPingsOff;
         sim->modsOff             = sim->originalLobbySettings.modsOff;
+        sim->pillsStartHeated    = sim->originalLobbySettings.pillsStartHeated;
+        sim->pause.perPlayer     = sim->originalLobbySettings.pausesPerPlayer;
     }
 
     /* A fresh lobby always starts with slot 0 as host, regardless of who
@@ -260,6 +264,36 @@ bool serverSimIsTerminalGameOver(const ServerSim *sim) {
  * against thinkCount so a cumulative count can't masquerade as "spiking right
  * now". Shared by the info command and the periodic overrun lines. */
 static void serverSimPrintBotTiming(const BotInfo *bi) {
+    if (bi->remote) {
+        /* The brain runs on a Bot Host: its numbers are the host's last
+         * report, about once a second. */
+        double rate = bi->thinkCount > 0
+            ? (double)bi->overrunCount * 100.0 / (double)bi->thinkCount
+            : 0.0;
+        fprintf(stdout,
+                "    [BOT] brain=%s host=\"%s\" last=%.1fms avg=%.1fms peak=%.1fms target=%.1fms overruns=%u/%u (%.2f%%) kills=%u tier=%u\n",
+                bi->brainName,
+                bi->hostName[0] != '\0' ? bi->hostName : "?",
+                bi->lastThinkMs, bi->avgThinkMs, bi->maxThinkMs,
+                bi->targetMs, bi->overrunCount, bi->thinkCount, rate,
+                bi->killCount, (unsigned)bi->tier);
+        return;
+    }
+    if (bi->held && bi->waitHost && botManagerNoLocalBrains()) {
+        fprintf(stdout,
+                "    [BOT] waits for a Bot Host (-bothostsonly): no brain until one takes it\n");
+        return;
+    }
+    if (bi->held && bi->waitHost) {
+        fprintf(stdout,
+                "    [BOT] held: its Bot Host child was lost, no brain until a Bot Host takes it\n");
+        return;
+    }
+    if (bi->held) {
+        fprintf(stdout,
+                "    [BOT] held: back from a Bot Host, no brain until the next round\n");
+        return;
+    }
     if (bi->hasBrain) {
         if (bi->overrunCount == 0) {
             fprintf(stdout,
@@ -468,6 +502,9 @@ void serverSimInformation(ServerSim *sim, bool locked) {
         }
     }
 
+    /* The Bot Hosts, for the operator only. Prints nothing without one. */
+    transportUdpServerPrintBotHosts();
+
     serverSimPrintTiming(sim);
 
     fprintf(stdout, "\n");
@@ -499,23 +536,26 @@ void serverSimPrintOverrunStats(ServerSim *sim, uint32_t roundSeconds) {
     fflush(stdout);
 }
 
-void serverSimLogOverrunStats(ServerSim *sim, uint32_t roundFrames, bool roundEnd) {
+void serverSimFillOverrunRecord(ServerSim *sim, uint32_t roundFrames, bool roundEnd,
+                                OverrunRecord *out) {
     OverrunRecord rec;
-    BYTE payload[OVERRUN_RECORD_MAX_BYTES];
-    int len;
     BYTE count;
     double tickLast = 0.0, tickEwma = 0.0;
     double simLast = 0.0, simEwma = 0.0;
     double tickPeak = 0.0;
     unsigned int tickOverBudget = 0;
 
-    if (sim == NULL || !logIsRecording()) {
+    if (out == NULL) {
         return;
     }
     memset(&rec, 0, sizeof(rec));
     rec.version = OVERRUN_RECORD_VERSION;
     rec.flags = roundEnd ? OVERRUN_RECORD_FLAG_ROUND_END : 0;
     rec.roundFrames = roundFrames;
+    if (sim == NULL) {
+        *out = rec;
+        return;
+    }
 
     /* The same reads serverSimPrintTiming makes. */
     serverLifecycleGetTickStats(&tickLast, &tickEwma);
@@ -555,6 +595,10 @@ void serverSimLogOverrunStats(ServerSim *sim, uint32_t roundFrames, bool roundEn
         }
         b = &rec.bots[rec.botCount++];
         b->player = count;
+        /* Where the brain ran: the server's own process, or a Bot Host by
+           the name the lobby's rows show. */
+        b->host = bi.remote ? overrunRecordHostPlace(&rec, bi.hostName)
+                            : (uint8_t) OVERRUN_RECORD_HOST_SERVER;
         if (bi.hasBrain) {
             b->last = overrunRecordTenths(bi.lastThinkMs);
             b->peak = overrunRecordTenths(bi.maxThinkMs);
@@ -562,7 +606,18 @@ void serverSimLogOverrunStats(ServerSim *sim, uint32_t roundFrames, bool roundEn
             b->thinks = bi.thinkCount;
         }
     }
+    *out = rec;
+}
 
+void serverSimLogOverrunStats(ServerSim *sim, uint32_t roundFrames, bool roundEnd) {
+    OverrunRecord rec;
+    BYTE payload[OVERRUN_RECORD_MAX_BYTES];
+    int len;
+
+    if (sim == NULL || !logIsRecording()) {
+        return;
+    }
+    serverSimFillOverrunRecord(sim, roundFrames, roundEnd, &rec);
     len = overrunRecordEncode(&rec, payload, (int) sizeof(payload));
     if (len > 0) {
         logAddEvent(log_OverrunStats, 0, 0, 0, 0, (unsigned short) len, (char *) payload);
@@ -651,12 +706,21 @@ bool serverSimCheckGameWin(ServerSim *sim, bool printWinners) {
 }
 
 bool serverSimCheckAutoClose(ServerSim *sim) {
+    /* Only human players count (serverSimGetNumHumans). A server bot (and a
+     * Bot Host seat, once the server has Bot Host connections) keeps the
+     * world busy, but it is server configuration, not someone playing, and
+     * a spectator holds no player seat at all. Counting every connected
+     * seat meant a server with bots never read as empty, so -autoclose never
+     * quit and -maprotate never rotated after the last human player left.
+     * The latch is set only while a human player is here, so a server that
+     * only ever had bots never closes or rotates for being empty. */
+    BYTE numHumans = serverSimGetNumHumans(sim);
     if (!sim->hadPlayersEver) {
-        if (serverSimGetNumPlayers(sim) > 0) {
+        if (numHumans > 0) {
             sim->hadPlayersEver = TRUE;
         }
     } else {
-        if (serverSimGetNumPlayers(sim) == 0) {
+        if (numHumans == 0) {
             return TRUE;
         }
     }
@@ -814,6 +878,7 @@ void serverSimRefreshWbnLobbyInfo(ServerSim *sim) {
     info.allowNewPlayers = sim->allowNewPlayers ? true : false;
     info.allowSpectators = serverSimGetMaxSpectators(sim) > 0 ? true : false;
     info.autoLock        = sim->autoLockOnGameStart ? true : false;
+    info.allowGuests     = sim->allowGuests ? true : false;
     info.hasLobby        = serverSimIsLobbyEnabled(sim);
     info.timeLimit       = serverSimGetTimeLimit(sim) ? true : false;
     info.timeMinutes     = serverSimGetTimeMinutes(sim);
@@ -965,6 +1030,7 @@ void serverSimReturnToLobby(ServerSim *sim) {
     BYTE i;
     bool savedConnected[MAX_TANKS];
     LobbyPlayer savedLobby[MAX_TANKS];
+    bool savedHadPlayersEver;
 
     if (!sim->lobbyEnabled) {
         return;
@@ -987,7 +1053,7 @@ void serverSimReturnToLobby(ServerSim *sim) {
      *
      * A team above 2 that nobody is on now was opened during the round for
      * a leaver or a joiner, or emptied by an accept. It is marked unused so
-     * the lobby does not list it (D6). Teams 1 and 2 stay, as the lobby
+     * the lobby does not list it. Teams 1 and 2 stay, as the lobby
      * always keeps them, and so does a team the scenario's lobby names. */
     {
         bool held[MAX_TANKS];
@@ -1018,6 +1084,8 @@ void serverSimReturnToLobby(ServerSim *sim) {
         savedConnected[i] = sim->playerConnected[i];
         savedLobby[i] = sim->lobbyPlayers[i];
     }
+    /* The reset clears the empty-server latch too; it is set again below. */
+    savedHadPlayersEver = sim->hadPlayersEver;
 
     /* Full world reset — reloads map from cached data */
     serverSimResetGameWorld(sim);
@@ -1063,7 +1131,20 @@ void serverSimReturnToLobby(ServerSim *sim) {
             playersClearSlot(&sim->sim.plyrs, i);
         }
     }
-    sim->hadPlayersEver = TRUE;
+    /* The empty-server latch counts human players only
+     * (serverSimCheckAutoClose). serverSimResetGameWorld above cleared it, so
+     * it is set again here when it was set before the reset, when the round
+     * that just ended had a human player in it, or when a human player is in
+     * the lobby now. Without the first two, -autoclose on a lobby server
+     * would not quit after the last human player left the round (the round
+     * ends, the game-over hold runs, and nobody is here to set it again), nor
+     * after every human player quit during the game-over hold. A round and a
+     * lobby of bots alone have had nobody to leave them, so they do not set
+     * it. */
+    if (savedHadPlayersEver || sim->roundHadHuman ||
+        serverSimGetNumHumans(sim) > 0) {
+        sim->hadPlayersEver = TRUE;
+    }
     sim->gameLength = sim->originalGameLength;
     /* A time limit the scenario's lobby block fixes holds over the reset. */
     serverSimScenarioApplyLobbyFixes(sim, false);
@@ -1119,6 +1200,7 @@ void serverSimReturnToLobby(ServerSim *sim) {
      * auto-lock, restoring the pre-round join policy (savedAllowNewPlayers,
      * captured by serverSimApplyAutoLockOnGameStart). */
     if (sim->roundHadHuman && serverSimGetNumHumans(sim) == 0) {
+        /* Clears the bots that left with a lost Bot Host child too. */
         serverSimResetLobbyToDefaults(sim);
     } else {
         sim->allowNewPlayers = sim->savedAllowNewPlayers;
@@ -1153,6 +1235,11 @@ void serverSimReturnToLobby(ServerSim *sim) {
            the new round's key is in, so it never renames the old game. */
         serverSimWbnLobbyUpdate(sim, FALSE);
     }
+
+    /* The bots that left because the server's Bot Host child was lost for
+       the game: back now, after the scenario's own seats, so the host sees
+       them before the next start. */
+    serverSimReAddLostBots(sim);
 
     serverSimConsoleMessage("Returned to lobby.");
     /* Lobby state fan-out happens via the control-event bus — the
@@ -1436,6 +1523,10 @@ void serverSimResetGameWorld(ServerSim *sim) {
     memset(sim->rejoinTeam, 0, sizeof(sim->rejoinTeam));
     memset(sim->rejoinAwaitSignIn, 0, sizeof(sim->rejoinAwaitSignIn));
     memset(sim->rejoinJoinTeam, 0, sizeof(sim->rejoinJoinTeam));
+    /* And each player's count of pauses, the cooldown and a player's pause
+     * still on: every start of a game and the return to the lobby come
+     * through here. */
+    serverSimPauseResetGame(sim);
 
     /* 11. Reset player connection state and per-slot round/world state.
      * Connection identity (name, country, clientType, clientFlags, bot/WBN
@@ -1678,6 +1769,25 @@ static void serverSimResetScenarioSeats(ServerSim *sim) {
     }
 }
 
+/* Every pillbox the map starts faster than the normal interval, back at it,
+ * unless this game keeps the map's speeds: the rule pill_start_from_map, set
+ * by a script the map or the host brought, or the lobby's Pillboxes start
+ * heated option.
+ *
+ * Many maps hold a faster speed that nobody chose, and a game on one opened
+ * with pillboxes firing at about twice the normal rate for the first half
+ * minute. Both starts call this after the boot has written the game's rules,
+ * so the normal interval is that game's own, and before on_setup, so a
+ * script that writes a speed there still has the last word. It runs before
+ * the first tick and before the opening snapshot, which is what carries the
+ * speeds to every client. */
+static void serverSimCalmStartingPills(ServerSim *sim) {
+    if (sim->pillsStartHeated || sim->sim.rules.pill_start_from_map != 0) {
+        return;
+    }
+    pillsCalmAll(&sim->sim, &sim->sim.pb);
+}
+
 void serverSimStartGameInPlace(ServerSim *sim) {
     BYTE i;
 
@@ -1789,6 +1899,7 @@ void serverSimStartGameInPlace(ServerSim *sim) {
 
     sim->state = serverStateRunning;
     serverSimTrackStartTeams(sim);
+    serverSimRoundStaysBegin(sim);
 
     serverSimApplyAutoLockOnGameStart(sim);
 
@@ -1818,6 +1929,7 @@ void serverSimStartGameInPlace(ServerSim *sim) {
      * setup window is open across it, so the funnel takes the ops it
      * issues although the start has not finished; the publish below then
      * carries whatever rules those ops set. */
+    serverSimCalmStartingPills(sim);
     serverSimScenarioStartCall(sim, sim->scenarioRoundStart,
                                sim->scenarioRoundStartCtx);
 
@@ -1898,7 +2010,12 @@ void serverSimStartGame(ServerSim *sim) {
     for (i = 0; i < MAX_TANKS; i++) {
         sim->playerConnected[i] = savedConnected[i];
     }
-    sim->hadPlayersEver = TRUE;
+    /* Set only when a human player is in the round: a round of bots alone
+     * has had nobody to leave it (serverSimCheckAutoClose counts human
+     * players only). */
+    if (serverSimGetNumHumans(sim) > 0) {
+        sim->hadPlayersEver = TRUE;
+    }
 
     /* Seed jitter target from lobby ping — localhost players start at minimum
      * buffer depth instead of waiting for the adaptive algorithm to shrink.
@@ -1967,6 +2084,7 @@ void serverSimStartGame(ServerSim *sim) {
 
     sim->state = serverStateRunning;
     serverSimTrackStartTeams(sim);
+    serverSimRoundStaysBegin(sim);
     serverSimApplyAutoLockOnGameStart(sim);
     serverSimConsoleMessage("Game started!");
 
@@ -1975,6 +2093,7 @@ void serverSimStartGame(ServerSim *sim) {
      * running, and the setup window is open across the call so the funnel
      * takes the ops it issues. The publish below carries whatever rules
      * those ops set. */
+    serverSimCalmStartingPills(sim);
     serverSimScenarioStartCall(sim, sim->scenarioRoundStart,
                                sim->scenarioRoundStartCtx);
 
@@ -2059,10 +2178,12 @@ void serverSimMapRotateRound(ServerSim *sim) {
     serverSimScenarioApplyLobbyFixes(sim, false);
     sim->emptyResetTicks = -1;
 
-    /* serverSimStartGame latches hadPlayersEver = TRUE, which would make the
-     * lifecycle's empty-server check fire on the very next tick (the round
-     * starts with zero players) and rotate again immediately. Re-arm it so
-     * the empty trigger can only fire once someone joins and then leaves. */
+    /* serverSimStartGame sets hadPlayersEver when a human player is in the
+     * round. The lifecycle booted every human player first, so it should not
+     * be set here, but if it were, the lifecycle's empty-server check would
+     * fire on the very next tick and rotate again at once. Clear it so the
+     * empty trigger can only fire once a human player joins and then
+     * leaves. */
     sim->hadPlayersEver = FALSE;
 
     serverSimConsoleMessage("Map rotation: started new round.");
@@ -2273,6 +2394,13 @@ void serverSimResolveGameOver(ServerSim *sim) {
      * game over — dedicated server and in-process SP/host alike — runs the
      * identical branch. Lobby-less sims (e.g. background game) have no lobby
      * to return a message to. */
+
+    /* The round's result for WinBolo.net, first: a server with no lobby has
+     * one to report as well, and everything it reads (alliances, teams, who
+     * owns what, a scenario's line) is as the round left it here and reset
+     * by the return to the lobby. */
+    serverSimReportGameOver(sim, sim->returnToLobbyReason);
+
     if (!sim->lobbyEnabled) return;
 
     switch (sim->returnToLobbyReason) {
@@ -2309,6 +2437,10 @@ void serverSimResolveGameOver(ServerSim *sim) {
         break;
 
     case RETURN_REASON_BASE_WIN:
+    case RETURN_REASON_TIME_LIMIT:
+    case RETURN_REASON_TICK_LIMIT:
+    case RETURN_REASON_SERVER_EMPTY:
+    case RETURN_REASON_SHUTDOWN:
     case RETURN_REASON_NONE:
     default:
         /* An all-bases sweep, or a game-over with no countdown behind it

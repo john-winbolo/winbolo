@@ -66,7 +66,6 @@ void mac_menubar_set_clientsim(void *clientSim);
  * sync NSMenuItem .state / .enabled / .title with the in-window menu. */
 struct MacMenuState {
     /* Edit menu */
-    int  frameRate;        /* current FRAME_RATE_* value; matched against item tag */
     int  zoomFactor;       /* current ZOOM_FACTOR_* value; matched against item tag */
     bool fit1x;            /* whether 1x window size fits on the current display */
     bool fit2x;            /* 2x */
@@ -91,6 +90,13 @@ struct MacMenuState {
     bool aiMessages;
     bool networkStatusMessages;
     bool networkDebugMessages;
+    /* Pause Game — the same control the in-window item is drawn from: shown
+     * in a running single player game and in a network game where the server
+     * lets players pause, greyed while it cannot be used, and titled Pause
+     * Game or Resume Game with the pauses left or the seconds to wait. */
+    bool pauseGameShown;
+    bool pauseGameEnabled;
+    char pauseGameTitle[128];  /* UTF-8 */
     /* File menu popouts */
     bool sysInfoOpen;
     bool netInfoOpen;

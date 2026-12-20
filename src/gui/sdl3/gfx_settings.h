@@ -98,11 +98,11 @@ void              gfxSetSimplifiedZoomOut(bool v);
 bool              gfxGetSimplifiedOverviewOnly(void);
 void              gfxSetSimplifiedOverviewOnly(bool v);
 
-/* What both views wash ground the player cannot see into with.  Read by the
-   classic view's tile pass and by the full screen map's fog pass; fog_look.h
-   says what each value looks like, and FOG_STYLE_DEFAULT there is both the
-   value this starts at and where gfxSetFogStyle sends anything outside the
-   enum. */
+/* What both flat views wash ground the player cannot see into with.  Read by
+   the classic view's tile pass and by the full screen map's fog pass;
+   fog_look.h says what each value looks like, and FOG_STYLE_DEFAULT there is
+   both the value this starts at and where gfxSetFogStyle sends anything
+   outside the enum. */
 FogStyle          gfxGetFogStyle(void);
 void              gfxSetFogStyle(FogStyle v);
 

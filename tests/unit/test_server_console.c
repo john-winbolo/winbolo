@@ -49,6 +49,14 @@ typedef struct {
     bool reloadResult;
     int  memCalls;
     bool lastMemDeep;
+    int  pauseCalls;
+    int  lastPauseTarget;
+    bool lastPaused;
+    int  pauseStatusCalls;
+    int  botCalls;
+    int  lastBotPlayer;
+    char lastBotWhat[32];
+    char lastBotValue[64];
 } ConsoleRec;
 
 static ConsoleRec g_rec;
@@ -103,11 +111,35 @@ static void recMemReport(bool deep) {
     g_rec.lastMemDeep = deep;
 }
 
+static void recSetPause(int target, bool paused, char *msg, size_t msgLen) {
+    g_rec.pauseCalls++;
+    g_rec.lastPauseTarget = target;
+    g_rec.lastPaused = paused;
+    snprintf(msg, msgLen, "pause %d %d", target, (int)paused);
+}
+
+static void recPauseStatus(char *msg, size_t msgLen) {
+    g_rec.pauseStatusCalls++;
+    snprintf(msg, msgLen, "status");
+}
+
+static bool recBotSet(int player, const char *what, const char *value,
+                      char *msg, size_t msgLen) {
+    g_rec.botCalls++;
+    g_rec.lastBotPlayer = player;
+    snprintf(g_rec.lastBotWhat, sizeof(g_rec.lastBotWhat), "%s", what);
+    snprintf(g_rec.lastBotValue, sizeof(g_rec.lastBotValue), "%s", value);
+    snprintf(msg, msgLen, "set");
+    return true;
+}
+
 /* Positional, like the server's own list, so a new entry goes last. */
 static const ServerConsoleOps kRecOps = {
     recSetLock, recInfo, recSaveMap, recSay,
     recLogSay,  recStatus, recKick,  recSetHost,
-    recReloadScenario, recMemReport
+    recReloadScenario, recMemReport,
+    recSetPause, recPauseStatus, recBotSet,
+    NULL   /* debugCmd: the commands say they are not available */
 };
 
 /* Fresh recorder; both "did it work" ops answer yes unless a test says
@@ -416,6 +448,47 @@ int run_console_mem_report(void) {
     return 0;
 }
 
+/* bot <n> <setting> <value> reaches botSet with the three words; a line
+ * missing a word, and a server with no botSet, call nothing. */
+int run_console_bot_set(void) {
+    recReset();
+    runLine("Bot 3 Difficulty Easy\n");
+    UT_ASSERT_MSG(g_rec.botCalls == 1 && g_rec.lastBotPlayer == 3 &&
+                  strcmp(g_rec.lastBotWhat, "difficulty") == 0 &&
+                  strcmp(g_rec.lastBotValue, "easy") == 0,
+                  "bot 3 difficulty easy gave calls=%d player=%d '%s' '%s'",
+                  g_rec.botCalls, g_rec.lastBotPlayer, g_rec.lastBotWhat,
+                  g_rec.lastBotValue);
+
+    recReset();
+    runLine("bot 0 brain 2\n");
+    UT_ASSERT_MSG(g_rec.botCalls == 1 && g_rec.lastBotPlayer == 0 &&
+                  strcmp(g_rec.lastBotWhat, "brain") == 0 &&
+                  strcmp(g_rec.lastBotValue, "2") == 0,
+                  "bot 0 brain 2 gave calls=%d player=%d '%s' '%s'",
+                  g_rec.botCalls, g_rec.lastBotPlayer, g_rec.lastBotWhat,
+                  g_rec.lastBotValue);
+
+    recReset();
+    runLine("bot 1 brain\n");
+    UT_ASSERT_MSG(g_rec.botCalls == 0,
+                  "a line with no value must not call botSet (calls=%d)",
+                  g_rec.botCalls);
+
+    {
+        ServerConsoleOps noBot = kRecOps;
+        char keyBuff[SERVER_CONSOLE_LINE] = "bot 1 brain 0\n";
+        char saveBuff[SERVER_CONSOLE_LINE] = "bot 1 brain 0\n";
+        recReset();
+        noBot.botSet = NULL;
+        serverConsoleDispatch(&noBot, keyBuff, saveBuff);
+        UT_ASSERT_MSG(g_rec.botCalls == 0,
+                      "a NULL botSet must not be called (calls=%d)",
+                      g_rec.botCalls);
+    }
+    return 0;
+}
+
 /* The timed memory report is off unless a flag turns it on. A bare
  * -memreport means the default period, a number sets it, 0 keeps it off,
  * and -memreportdeep alone turns it on at the default period. */
@@ -624,5 +697,64 @@ int run_console_read_timeout_then_eof(void) {
 
     fclose(f);
 #endif
+    return 0;
+}
+
+/* pausebots / resumebots / pausegame / resumegame each reach setPause with
+ * the right target (0 = bots, 1 = game) and on/off; pausestatus and its
+ * other name botstatus reach pauseStatus. Case does not matter, and a NULL
+ * op is not called. */
+int run_console_pause_commands(void) {
+    static const struct {
+        const char *line;
+        int         target;
+        bool        paused;
+    } kCases[] = {
+        { "pausebots\n",  0, true  },
+        { "resumebots\n", 0, false },
+        { "pausegame\n",  1, true  },
+        { "resumegame\n", 1, false },
+        { "PauseGame\n",  1, true  },
+        { "ResumeBots",   0, false },
+    };
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        recReset();
+        runLine(kCases[i].line);
+        UT_ASSERT_MSG(g_rec.pauseCalls == 1 &&
+                      g_rec.lastPauseTarget == kCases[i].target &&
+                      g_rec.lastPaused == kCases[i].paused,
+                      "'%s' gave calls=%d target=%d paused=%d",
+                      kCases[i].line, g_rec.pauseCalls,
+                      g_rec.lastPauseTarget, (int)g_rec.lastPaused);
+        UT_ASSERT_MSG(g_rec.statusCalls == 0 && g_rec.pauseStatusCalls == 0,
+                      "'%s' must not run a status command", kCases[i].line);
+    }
+
+    recReset();
+    runLine("pausestatus\n");
+    UT_ASSERT_MSG(g_rec.pauseStatusCalls == 1 && g_rec.pauseCalls == 0,
+                  "pausestatus should print the pause status (calls=%d)",
+                  g_rec.pauseStatusCalls);
+    recReset();
+    runLine("BotStatus\n");
+    UT_ASSERT_MSG(g_rec.pauseStatusCalls == 1 && g_rec.statusCalls == 0,
+                  "botstatus should print the pause status, not the player "
+                  "list (calls=%d status=%d)",
+                  g_rec.pauseStatusCalls, g_rec.statusCalls);
+
+    {
+        ServerConsoleOps noPause = kRecOps;
+        char keyBuff[SERVER_CONSOLE_LINE] = "pausebots\n";
+        char saveBuff[SERVER_CONSOLE_LINE] = "pausebots\n";
+        recReset();
+        noPause.setPause = NULL;
+        noPause.pauseStatus = NULL;
+        serverConsoleDispatch(&noPause, keyBuff, saveBuff);
+        snprintf(keyBuff, sizeof(keyBuff), "pausestatus\n");
+        snprintf(saveBuff, sizeof(saveBuff), "pausestatus\n");
+        serverConsoleDispatch(&noPause, keyBuff, saveBuff);
+        UT_ASSERT_MSG(g_rec.pauseCalls == 0 && g_rec.pauseStatusCalls == 0,
+                      "NULL pause ops must not be called");
+    }
     return 0;
 }

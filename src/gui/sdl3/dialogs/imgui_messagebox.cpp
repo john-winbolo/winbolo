@@ -341,7 +341,7 @@ static int renderRichMessageBoxContent(const TutorialSeg *segments, int segCount
                             ImGui::IsMouseHoveringRect(p, linkMax)) {
                             dl->AddLine(ImVec2(p.x, linkMax.y - 1.0f),
                                         ImVec2(linkMax.x, linkMax.y - 1.0f),
-                                        linkCol);
+                                        linkCol, 1.0f, ImDrawFlags_StrokeLegacy);
                             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                                 char url[512];

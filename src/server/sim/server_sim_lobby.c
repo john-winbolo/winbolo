@@ -43,7 +43,6 @@
 
 void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cfg) {
   sim->sim.viewPlayer = cfg->viewPlayer;
-  sim->maxBots        = cfg->maxBots;
   sim->maxSpectators  = cfg->maxSpectators;
   sim->specDelayTicks = (uint32_t)cfg->specDelaySeconds * 50u;   /* 50 ticks/s */
 
@@ -62,6 +61,7 @@ void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cf
       cfg->autoLockOnGameStart || cfg->ranked);
   serverSimSetRanked(sim, cfg->ranked);
   serverSimSetOpenHost(sim, cfg->openHost);
+  serverSimSetAllowGuests(sim, cfg->allowGuests);
   serverSimSetServerLocks(sim, cfg->serverLocks);
   serverSimSetVoiceMode(sim, cfg->voiceMode);
   serverSimSetServerName(sim, cfg->serverName);
@@ -88,8 +88,9 @@ void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cf
        this seats nothing, so a plain server is unchanged. */
     serverSimScenarioSeatLobby(sim);
     serverSimStartGame(sim);
-    /* serverSimStartGame latches hadPlayersEver = TRUE, but a no-lobby
-     * server's first round boots up empty and waits for joiners. Left set,
+    /* serverSimStartGame sets hadPlayersEver when a human player is in the
+     * round (none is at boot, so this is a guard), but a no-lobby server's
+     * first round boots up empty and waits for joiners. Left set,
      * the lifecycle's empty-server check fires on the very next tick:
      * -maprotate rotates before anyone joins, and -autoclose shuts the
      * server down before anyone can connect. Re-arm it so both only fire
@@ -138,6 +139,8 @@ void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cf
   sim->originalLobbySettings.lineOfSight         = sim->lineOfSight;
   sim->originalLobbySettings.smartPingsOff       = sim->smartPingsOff;
   sim->originalLobbySettings.modsOff             = sim->modsOff;
+  sim->originalLobbySettings.pillsStartHeated    = sim->pillsStartHeated;
+  sim->originalLobbySettings.pausesPerPlayer     = sim->pause.perPlayer;
 }
 
 /* ────────────────────────────────────────────────────────────────
@@ -174,11 +177,10 @@ static const char *slotBrainPath(const ServerSim *sim, BYTE slot) {
 
 /* ── A newly added bot's brain mode and difficulty ─────────────────────
  *
- * Andrew's rule, for Survival: "Hard mode always when the bots first appear
- * on survival, then if they're removed and one added with Medium or Easy
- * THEN a Add Bot defaults to what the user has manually added."
+ * On Survival the bots first appear on Hard, and once somebody has added one
+ * on Medium or Easy by hand, Add Bot defaults to that level.
  *
- * Generalised, every bot a lobby gains resolves its mode and difficulty
+ * In general, every bot a lobby gains resolves its mode and difficulty
  * (serverSimResolveNewBotConfig) in this order:
  *
  *   1. the caller's base — the lobby default, or single player's own
@@ -1118,6 +1120,10 @@ void serverSimPublishLobbySettings(ServerSim *sim) {
     memset(&evt, 0, sizeof(evt));
     serverSimFillLobbySettingsEvent(sim, &evt);
     serverSimPublishControl(sim, &evt);
+    /* The Server max bots with every settings publish: its number
+     * follows the host bot capacity, which publishes through here. */
+    serverSimFillServerBotSlotsEvent(sim, &evt);
+    serverSimPublishControl(sim, &evt);
 }
 
 /* Whether this write is one the attached scenario fixes: the game type it
@@ -1404,6 +1410,24 @@ static bool serverSimApplyLobbySettingInner(ServerSim *sim,
              * lobby block may fix it. */
             if (lobbySettingScenarioFixes(sim, lst, value, len)) return false;
             serverSimSetSmartPingsOff(sim, value[0] != 0);
+            return true;
+        }
+        case LST_PILLS_START_HEATED: {
+            if (len != 1) return false;
+            /* A plain bool, so any non-zero byte counts. No scenario fixes
+             * it: a script that wants the map's speeds sets the rule
+             * pill_start_from_map, which keeps them whatever this says. */
+            serverSimSetPillsStartHeated(sim, value[0] != 0);
+            return true;
+        }
+        case LST_PAUSES_PER_PLAYER: {
+            if (len != 1) return false;
+            /* A count the lobby offers as four fixed choices, so a byte
+             * above the top is a malformed command and is refused, the
+             * same reading LST_OVERVIEW_WINDOW gives a byte outside its
+             * enum. No scenario or classic mode owns it. */
+            if (value[0] > SIM_PAUSES_PER_PLAYER_MAX) return false;
+            serverSimSetPausesPerPlayer(sim, value[0]);
             return true;
         }
         case LST_MODS_OFF: {

@@ -60,6 +60,7 @@ extern "C" {
 #include "../map_stars.h"
 }
 #include "../../../mapeditor/mapeditor_imgui.h"
+#include "../native_dialog.h"
 #if defined(__IPHONEOS__) || defined(__ANDROID__)
 /* SDL's file dialogs are the dummy backend on iOS and Android, so "Load
    from device" asks through the map editor's picker: the player's own maps
@@ -928,7 +929,7 @@ static void renderBreadcrumbSegments(MapChooserState *state,
                 ImVec2 b = ImGui::GetItemRectMax();
                 dl->AddLine(ImVec2(a.x, b.y - 1.0f),
                             ImVec2(b.x, b.y - 1.0f),
-                            IM_COL32(115, 178, 255, 255));
+                            IM_COL32(115, 178, 255, 255), 1.0f, ImDrawFlags_StrokeLegacy);
             }
             if (ImGui::IsItemClicked()) {
                 SDL_strlcpy(state->pendingJumpPath, prefix.c_str(),
@@ -1869,7 +1870,7 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
                     (void)filters;
                     meMobileFilesBegin(false, "map", NULL);
 #else
-                    SDL_ShowOpenFileDialog(mapChooserFileDialogCallback, state, window, filters, 2, NULL, false);
+                    nativeDialogShowOpenFile(mapChooserFileDialogCallback, state, window, filters, 2, NULL, false);
 #endif
                 }
                 if (disabled) ImGui::EndDisabled();
@@ -2951,7 +2952,7 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
         float cx = splPos.x + kSplitterW * 0.5f;
         dl->AddLine(ImVec2(cx, splPos.y + 2.0f),
                     ImVec2(cx, splPos.y + height - 2.0f),
-                    col, 1.5f);
+                    col, 1.5f, ImDrawFlags_StrokeLegacy);
     }
     ImGui::SameLine(0, 0.0f);
 
@@ -2959,7 +2960,26 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
     ImGui::BeginChild("##MapPreview", ImVec2(previewPanelW, height),
                       ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
 
+#ifdef WINBOLO_HEIGHTS
+    if (state->randomMapSelected && state->genConfig.hills > 0) {
+        /* A generated map's name is its generator and seed; the hills it was
+           made with go beside it, since two maps of one name differ by them. */
+        MessageArgs args;
+        SDL_zero(args);
+        args.number = state->genConfig.hills;
+        /* {string1} kept for the name, which may be longer than a
+           MessageArgs string holds. */
+        SDL_strlcpy(args.string1, "{string1}", sizeof(args.string1));
+        char named[512];
+        langFillString1(langGetTextFmt(STR_MAPCHOOSER_HILLS, &args),
+                        state->selectedName, named, sizeof(named));
+        ImGui::TextUnformatted(named);
+    } else {
+        ImGui::Text("%s", state->selectedName);
+    }
+#else
     ImGui::Text("%s", state->selectedName);
+#endif
     ImGui::Separator();
 
     /* Interactive preview — same widget as the lobby's inline view.
@@ -3010,6 +3030,9 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
             bool hovered = ImGui::IsItemHovered();
             MapPreviewInputOpts opts = { true, true, true, false };
             mapPreviewViewHandleInput(state->previewView, hovered, &opts);
+            /* The 2D/3D switch, top-left, clear of the maximise button. */
+            mapPreviewViewDrawControls(state->previewView, imgPos.x, imgPos.y,
+                                       availW, availH);
 
             /* Zoom-level indicator — bottom-right corner of the
              * preview image. Drawn as an overlay so it doesn't

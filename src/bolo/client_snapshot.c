@@ -790,7 +790,7 @@ static void clientApplyGameEventsInner(ClientSim *csPtr,
                * hands it to every brain allied with slot 0 regardless of view
                * rect. Park each gap in the "off the map" state instead — in-tank
                * with no carrier, which every world, draw and brain path skips —
-               * and let the next full sync fill in the real record.
+               * and let the next pill list fill in the real record.
                *
                * Gaps are reachable because EVENT_PILL_UPDATE is best-effort: a
                * created pill goes in-tank immediately and its snapshot never
@@ -807,12 +807,11 @@ static void clientApplyGameEventsInner(ClientSim *csPtr,
               }
               pillsSetNumPills(&csPtr->sim.pb, (BYTE)(idx + 1));
             }
-            /* Before the fields below, so the in-tank flag this reads is the
-             * one we held: a pill that was in a tank and is not any more,
-             * arriving without its square, has been put down somewhere we were
-             * never told about. */
+            /* What the update says about the pill's square: the two position
+             * bits decide it, and the server sets them for this recipient. */
             pillsUpdatePosState(&csPtr->sim.pb, idx,
                                 pillPosCurrentFromByte(events[i].data[4]),
+                                pillPosLeftFromByte(events[i].data[4]),
                                 pillInTankFromByte(events[i].data[4]));
             /* The square is written as sent — for a pill we cannot see it is
              * the one the server has us holding, which is what the checksum is
@@ -1309,11 +1308,18 @@ void clientApplySnapshot(ClientSim *csPtr,
              * tick's travel one way and then back. */
             tankSetResidualSpeed(&MY_TANK(csPtr), tanks[i].residualSpeed);
 
-            /* Replay unacknowledged inputs (suppress sounds/side effects) */
+            /* Replay unacknowledged inputs (suppress sounds/side effects).
+             * While the server's last CTRL_PAUSE_STATE says the whole game
+             * is paused, the server drops every input, so none is replayed:
+             * a replay would put the tank ahead of the server's still tank
+             * by the inputs still in flight. */
             csPtr->sim.isPredicting = TRUE;
             {
               uint32_t tick;
-              for (tick = csPtr->clientState.oldestUnacked; tick <= csPtr->clientState.newestInput; tick++) {
+              bool gamePaused = (csPtr->serverPauseFlags &
+                                 SIM_PAUSE_FLAG_GAME) != 0;
+              for (tick = csPtr->clientState.oldestUnacked;
+                   !gamePaused && tick <= csPtr->clientState.newestInput; tick++) {
                 uint8_t idx = tick & (CLIENT_INPUT_HISTORY_SIZE - 1);
                 InputPacket *histPkt = &csPtr->clientState.history[idx];
                 bool isKeysTick;
@@ -1663,11 +1669,11 @@ void clientApplySnapshot(ClientSim *csPtr,
       pillsSetNumPills(&csPtr->sim.pb, (BYTE)newCount);
     }
     for (i = 0; i < pillCount && i < MAX_PILLS; i++) {
-      /* Before the fields below, so the in-tank flag this reads is the one we
-       * held: a pill that was in a tank and is not any more, arriving without
-       * its square, has been put down somewhere we were never told about. */
+      /* What the pill list says about the pill's square: the two position bits
+       * decide it, and the server sets them for this recipient. */
       pillsUpdatePosState(&csPtr->sim.pb, (BYTE)i,
                           pillPosCurrentFromByte(pillSnaps[i].pillFlags),
+                          pillPosLeftFromByte(pillSnaps[i].pillFlags),
                           pillInTankFromByte(pillSnaps[i].pillFlags));
       /* The square is written as sent — for a pill we cannot see it is the one
        * the server has us holding, which is what the checksum is taken over.
@@ -1996,6 +2002,7 @@ void clientSnapshotRenderInterp(ClientSim *cs, uint32_t nowMs,
       /* The same position before the snap and the pixel cut, for the
        * Smooth animation mode (clientSimSetFineTankPositions). */
       playersSetFinePosition(&cs->sim.plyrs, pn, interpX, interpY);
+      playersSetFineAngle(&cs->sim.plyrs, pn, (BYTE) interpAngle);
     } else if (interpHasData(&cs->interpCtx, pn) &&
                (!interpIsAlive(&cs->interpCtx, pn) ||
                 interpTankHidden(&cs->interpCtx, pn))) {

@@ -65,7 +65,10 @@ SDL_Surface *tileLoaderBuildSheet(int tileSize);
  *   Then, at N == 1 and whenever none of those loaded:
  *     5. skin <name>.svg
  *     6. skin <name>.png
- *     7. crop from the skin's tiles.bmp or skin.bmp
+ *     7. crop from the skin's tiles.bmp or skin.bmp (not
+ *        for the crater_ pieces; a skin with its own
+ *        crater gets that crater in place of the pieces
+ *        it lacks)
  *     8. data/svg/<name>.svg
  *     9. data/svg/<name>.png
  *    10. crop from data/skin.bmp
@@ -78,6 +81,44 @@ SDL_Surface *tileLoaderBuildSheet(int tileSize);
 SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
                                      int mode);
 
+/* Which slots of a built sheet hold the skin's own art: what the skin
+   drew, and the facings a rotating skin's north sprite was turned into.
+   Indexed like gTileMap[]; ask by name with tileLoaderOriginFromSkin. */
+typedef struct TileLoaderOrigin {
+    bool fromSkin[512];
+} TileLoaderOrigin;
+
+/*********************************************************
+ * NAME:          tileLoaderBuildSheetWithOrigin
+ * PURPOSE:
+ *   tileLoaderBuildSheet, also filling origin (when not
+ *   NULL) with which slots came out of the active skin
+ *   rather than the built-in art.
+ *********************************************************/
+SDL_Surface *tileLoaderBuildSheetWithOrigin(int tileSize,
+                                            TileLoaderOrigin *origin);
+
+/*********************************************************
+ * NAME:          tileLoaderBuildSheetForWithOrigin
+ * PURPOSE:
+ *   tileLoaderBuildSheetFor, also filling origin (when not
+ *   NULL) as tileLoaderBuildSheetWithOrigin does, for a
+ *   skin that need not be the active one.
+ *********************************************************/
+SDL_Surface *tileLoaderBuildSheetForWithOrigin(struct SkinSource *skin,
+                                               int tileSize, int mode,
+                                               TileLoaderOrigin *origin);
+
+/*********************************************************
+ * NAME:          tileLoaderOriginFromSkin
+ * PURPOSE:
+ *   True when the sprite called name (a gTileMap name,
+ *   "tank_good_03") was the skin's in the build that
+ *   filled origin. False for an unknown name.
+ *********************************************************/
+bool tileLoaderOriginFromSkin(const TileLoaderOrigin *origin,
+                              const char *name);
+
 /*********************************************************
  * NAME:          tileLoaderCleanup
  * PURPOSE:
@@ -89,6 +130,38 @@ void tileLoaderCleanup(void);
    gTileMap[] entries the per-sprite results can hold. */
 #define SKIN_DENSITY_MAX          8
 #define SKIN_DENSITY_MAX_SPRITES  512
+
+/* Ceiling on how large a view's tile sheet is rasterized, as a multiple of
+   the 1x sheet. At 8 the sheet is 3968x1408 (about 22MB as RGBA) and one
+   rebuild rasterizes every sprite at 128px. With the cap at 8 every draw
+   zoom from 1 to 8 gets a sheet at its own size, so none of them falls back
+   to a coarse sheet magnified. It equals SKIN_DENSITY_MAX, the largest image
+   size a skin may supply, so a skin's own images are never stretched inside
+   the sheet. Going further costs fast: at 16 the sheet would be 7936x2816,
+   wider than many GPUs take as one texture.
+   tileloader.c asserts the two constants agree. */
+#define TILE_ATLAS_MAX_SCALE      8
+
+/*********************************************************
+ * NAME:          tileLoaderAtlasScaleFor
+ * PURPOSE:
+ *   The scale to build a view's tile sheet at for a
+ *   given draw zoom (screen pixels per game pixel).
+ *   Up to TILE_ATLAS_MAX_SCALE it is the draw zoom
+ *   itself. Above the cap it is the largest divisor of
+ *   the draw zoom within the cap: whatever the sheet
+ *   does not supply is made up by magnifying it, and a
+ *   whole-number ratio magnifies evenly. A draw zoom of
+ *   9 takes a 3x sheet tripled, not an 8x sheet at
+ *   1.125:1. A draw zoom above the cap whose only such
+ *   divisor is 1 (11, 13, 17, 19, ...) takes the cap
+ *   instead: 11 draws the 8x sheet at 11/8, which keeps
+ *   much more detail than the 1x sheet magnified 11
+ *   times. Callers must therefore not assume the sheet
+ *   scale divides the draw zoom. Never below 1, so 0
+ *   and negative zooms take the 1x sheet.
+ *********************************************************/
+int tileLoaderAtlasScaleFor(int drawZoom);
 
 typedef enum SkinDensityCoverage {
     SKIN_DENSITY_COVER_NONE = 0,

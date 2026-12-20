@@ -143,15 +143,20 @@ int run_sim_rules_describe_names(void) {
                   simRulesClassicValue(SIM_RULE_turn_road),
                   (double)classic.turn_road);
 
-    /* The last row, which is where a list one short of the struct shows. */
-    UT_ASSERT(SIM_RULE_lgm_blast_shape == SIM_RULE_COUNT - 1);
+    /* The last row, which is where a list one short of the struct shows:
+       height_sight in a build with ground heights, pill_start_from_map in
+       one without. */
+#ifdef WINBOLO_HEIGHTS
+    UT_ASSERT(SIM_RULE_height_sight == SIM_RULE_COUNT - 1);
+    UT_ASSERT(SIM_RULE_pill_start_from_map == SIM_RULE_COUNT - 4);
     UT_ASSERT_MSG(srdSame(simRulesClassicValue((int)SIM_RULE_COUNT - 1),
-                          (double)classic.lgm_blast_shape),
-                  "the last rule reads %.4f and lgm_blast_shape "
-                  "holds %ld",
+                          (double)classic.height_sight),
+                  "the last rule reads %.4f and height_sight holds %ld",
                   simRulesClassicValue((int)SIM_RULE_COUNT - 1),
-                  (long)classic.lgm_blast_shape);
-
+                  (long)classic.height_sight);
+#else
+    UT_ASSERT(SIM_RULE_pill_start_from_map == SIM_RULE_COUNT - 1);
+#endif
     /* The tags and widths the list carries, on one row of each width. */
     UT_ASSERT_MSG(simRulesRuleValueKind(SIM_RULE_tank_reload_ticks) ==
                       SIM_RULE_VALUE_INT,

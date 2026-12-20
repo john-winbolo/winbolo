@@ -50,6 +50,30 @@
  *ARGUMENTS:
  *  buttons - The bitmask from InputPacket.buttons
  *********************************************************/
+/* -bothost-stale-keys-ms (serverSimSetBotHostStaleKeysMs). */
+static SDL_AtomicInt botHostStaleKeysMs = { BOT_HOST_STALE_KEYS_MS_DEFAULT };
+
+void serverSimSetBotHostStaleKeysMs(int ms) {
+    SDL_SetAtomicInt(&botHostStaleKeysMs, ms > 0 ? ms : 0);
+}
+
+int serverSimGetBotHostStaleKeysMs(void) {
+    return SDL_GetAtomicInt(&botHostStaleKeysMs);
+}
+
+/* True when a bot that runs on a Bot Host has sent no input for the stale
+ * time: its held keys are let go. dryTicks counts half-steps
+ * (GAME_TICK_LENGTH ms each). */
+static bool serverSimStaleKeysRelease(const ServerSim *sim, BYTE count) {
+    int ms = SDL_GetAtomicInt(&botHostStaleKeysMs);
+    if (ms <= 0) return false;
+    if ((uint64_t)sim->inputDryTicks[count] * GAME_TICK_LENGTH <
+        (uint64_t)ms) {
+        return false;
+    }
+    return botManagerIsRemote(sim, count);
+}
+
 static tankButton translateInputToTankButton(uint8_t buttons) {
     bool accel = (buttons & INPUT_BTN_ACCEL) != 0;
     bool decel = (buttons & INPUT_BTN_DECEL) != 0;
@@ -159,8 +183,14 @@ static void serverSimLogTick(ServerSim *sim) {
         screenBulletsDestroy(&sb);
     }
 
-    /* Periodic snapshot */
-    if ((sim->tick % FULL_SYNC_INTERVAL) == 0) {
+    /* Periodic snapshot. Not while records of a long pause still wait to be
+     * written (logHasBacklog): they were added before this tick, and the
+     * snapshot would be followed by records older than it. This one is
+     * skipped and the next interval's is written. The interval's log_ServerTick
+     * below waits too, since it would be written ticks after the tick it
+     * names. */
+    bool recordsWaiting = logHasBacklog();
+    if ((sim->tick % FULL_SYNC_INTERVAL) == 0 && !recordsWaiting) {
         logWriteSnapshot(sim, TRUE);
     }
 
@@ -193,7 +223,7 @@ static void serverSimLogTick(ServerSim *sim) {
     if (sim->state == serverStateRunning &&
         (sim->roundLogStartTick == sim->tick ||
          logSnapshotWrittenThisTick() ||
-         (sim->tick % FULL_SYNC_INTERVAL) == 0)) {
+         ((sim->tick % FULL_SYNC_INTERVAL) == 0 && !recordsWaiting))) {
         logAddEvent(log_ServerTick,
                     (BYTE)((sim->tick >> 24) & 0xFF),
                     (BYTE)((sim->tick >> 16) & 0xFF),
@@ -463,7 +493,7 @@ static void serverSimApplyOneInput(ServerSim *sim, BYTE count,
             sim->sim.lagCompTicks = 0;
         } else {
             uint8_t compTicks = serverSimComputeLagCompTicks(
-                sim->tick, applied.viewTick, sim->playerPing[count]);
+                sim->tick, applied.viewTick, sim->lagCompPingMs[count]);
             sim->sim.lagCompTicks = compTicks;
             sim->statLastRewindTicks[count] = compTicks;
         }
@@ -495,14 +525,23 @@ static void serverSimApplyOneInput(ServerSim *sim, BYTE count,
         }
     }
 
-    /* Action marker: a real apply that executed a one-shot (fire, mine,
-     * or build, all game-arm only) advances lastActionAppliedTick so a
-     * redundant duplicate of this same tick is later recognised as
-     * already-executed and not harvested. Substitutes never execute a
-     * one-shot, so they never touch the marker. */
+    /* Action marker: a real apply that executed a mine or build (both
+     * game-arm only) advances lastActionAppliedTick so a redundant
+     * duplicate of this same tick is later recognised as already-executed
+     * and not harvested. Substitutes never execute a one-shot, so they
+     * never touch the marker.
+     *
+     * A shot does not move it. Fire is never harvested, so a copy of a
+     * fire-only input has nothing the marker could guard. And one tick
+     * number can carry two different inputs: a client that has fallen
+     * behind with no measured ping sends the same numbers until the
+     * server's last processed tick moves. With fire held, the first input
+     * on a tick is fire-only; a later one on the same number that adds a
+     * mine or build order comes off stale, and a marker the shot had moved
+     * to that tick made the order read as already executed, so it was
+     * dropped. */
     if (!isSubstitute && !inputIsKeys) {
-        bool executedAction = (applied.actions & INPUT_ACTION_FIRE) ||
-                              (applied.actions & INPUT_ACTION_LAY_MINE) ||
+        bool executedAction = (applied.actions & INPUT_ACTION_LAY_MINE) ||
                               (applied.buildAction != 0);
         if (executedAction) {
             sim->lastActionAppliedTick[count] = applied.tick;
@@ -579,10 +618,22 @@ static bool serverSimDequeueFresh(ServerSim *sim, BYTE count, InputPacket *out) 
          * an ordinary redundant duplicate of an already-applied action
          * (ignore it). Fire is deliberately excluded — it is
          * level-triggered and reload-gated, so re-issuing it carries no
-         * benefit and only adds state. Mine + build only. */
+         * benefit and only adds state. Mine + build only.
+         *
+         * The marker moves only for an entry something was harvested from.
+         * Entries do not always come off in tick order: a client that has
+         * fallen behind with no measured ping numbers a keys input above the
+         * game input that follows it, so a stale keys input can be dequeued
+         * ahead of a stale game input one tick below it. If the keys input,
+         * with nothing to harvest, moved the marker to its own tick, the
+         * mine or build on the game input read as already executed and was
+         * dropped. An entry with nothing to harvest has no duplicate to
+         * guard against, so it needs no marker. */
         if (out->tick > sim->lastActionAppliedTick[count]) {
+            bool harvested = FALSE;
             if (out->actions & INPUT_ACTION_LAY_MINE) {
                 sim->pendingHarvestActions[count] |= INPUT_ACTION_LAY_MINE;
+                harvested = TRUE;
             }
             if (out->buildAction != 0) {
                 /* A later harvested build overwrites an earlier pending
@@ -590,8 +641,11 @@ static bool serverSimDequeueFresh(ServerSim *sim, BYTE count, InputPacket *out) 
                 sim->pendingHarvestBuildAction[count] = out->buildAction;
                 sim->pendingHarvestBuildX[count] = out->buildX;
                 sim->pendingHarvestBuildY[count] = out->buildY;
+                harvested = TRUE;
             }
-            sim->lastActionAppliedTick[count] = out->tick;
+            if (harvested) {
+                sim->lastActionAppliedTick[count] = out->tick;
+            }
         }
         sim->statDroppedStaleInputs[count]++;  /* stale/duplicate entry discarded */
         if (out->buttons != sim->lastInputButtons[count] &&
@@ -624,7 +678,8 @@ static void simRunHalfStep(ServerSim *sim) {
 
     /* In-game vote driver — runs in every state so timeouts, heartbeats,
      * and the post-pass 3/2/1 countdown keep firing in SP, host, and
-     * dedicated builds alike (independent of transport tick). */
+     * dedicated builds alike (independent of transport tick). A paused
+     * game runs no half-step; serverSimPausedGameFrame calls it there. */
     serverSimGameVoteTick(sim, (uint64_t)SDL_GetTicks());
 
     /* State machine gate — only run simulation in running state */
@@ -717,6 +772,11 @@ static void simRunHalfStep(ServerSim *sim) {
         if (sim->gameLength == 0) {
             mapSetChangeCallback(NULL);
             serverSimConsoleMessage("Game time limit reached.");
+            /* Only when nothing else is already ending the round: a passed
+             * vote's countdown keeps its own reason and its lobby line. */
+            if (sim->returnToLobbyReason == RETURN_REASON_NONE) {
+                sim->returnToLobbyReason = RETURN_REASON_TIME_LIMIT;
+            }
             serverSimEnterGameOver(sim);
             sim->tick++;
             return;
@@ -733,6 +793,9 @@ static void simRunHalfStep(ServerSim *sim) {
             sim->tickLimit = 0;
             mapSetChangeCallback(NULL);
             serverSimConsoleMessage(ticksMsg);
+            if (sim->returnToLobbyReason == RETURN_REASON_NONE) {
+                sim->returnToLobbyReason = RETURN_REASON_TICK_LIMIT;
+            }
             serverSimEnterGameOver(sim);
             sim->tick++;
             return;
@@ -750,6 +813,9 @@ static void simRunHalfStep(ServerSim *sim) {
             sim->gameTicksRun = 0;
             mapSetChangeCallback(NULL);
             serverSimConsoleMessage(gameTicksMsg);
+            if (sim->returnToLobbyReason == RETURN_REASON_NONE) {
+                sim->returnToLobbyReason = RETURN_REASON_TICK_LIMIT;
+            }
             serverSimEnterGameOver(sim);
             sim->tick++;
             return;
@@ -757,9 +823,9 @@ static void simRunHalfStep(ServerSim *sim) {
     }
 
     /* End the round once the last human leaves, so the server drops back
-     * to the lobby instead of looping a bot-only game forever (which it
-     * otherwise does — the empty/auto-close checks count bots via
-     * serverSimGetNumPlayers). Gated on roundHadHuman so a game that
+     * to the lobby at once instead of playing on with bots only (the lobby
+     * empty reset counts bots as players, and with -noemptyreset nothing
+     * else would end such a round). It waits for roundHadHuman so a game that
      * legitimately started with only bots (all bots ready) isn't ended
      * the instant it starts, which would loop start<->gameover. Only for
      * lobby-enabled servers; a no-lobby game-over means shutdown, which a
@@ -786,10 +852,10 @@ static void simRunHalfStep(ServerSim *sim) {
     isKeysTick = (sim->tick % 2) == 1;
 
     /* Dequeue one input per player for this tick, skipping duplicates.
-     * Redundant UDP packets can queue the same tick number multiple times
-     * because serverHandleInput's dedup check uses lastProcessedInput which
-     * isn't updated until dequeue time.  Drain any stale/duplicate entries
-     * so each tick number is only processed once. */
+     * serverHandleInput keeps the redundant UDP copies of a queued tick out
+     * of the queue, but the in-process transport does not, and an input can
+     * be numbered at or below one queued ahead of it.  Drain any
+     * stale/duplicate entries so each tick number is only processed once. */
     for (count = 0; count < MAX_TANKS; count++) {
         hasInput[count] = FALSE;
         if (!sim->playerConnected[count]) {
@@ -805,7 +871,24 @@ static void simRunHalfStep(ServerSim *sim) {
          * buffering mode if the queue empties completely. */
         if (!sim->inputBufferFilled[count]) {
             if (queueDepth < sim->jitterTarget[count]) {
-                continue;  /* Still filling to adaptive target */
+                /* Still filling to adaptive target. The stall wait caps the
+                 * fill: if this half-step would substitute (the dry run has
+                 * reached STALL_ADVANCE_DRY_TICKS, see the stall branch
+                 * below) and the queue holds an input not yet processed,
+                 * stop filling and apply it. A substitute here would pass a
+                 * tick whose real input is sitting in the queue; that input
+                 * then comes off stale, and its movement, gunsight change
+                 * and shot are dropped. The queue holds each input once
+                 * (serverHandleInput keeps the copies out), so the depth
+                 * reaches a deep target no sooner than the inputs themselves
+                 * arrive, and a fill held up by one more late or lost packet
+                 * can outlast the wait. */
+                if (sim->lastProcessedInput[count] == 0 ||
+                    sim->sim.tanks[count] == NULL ||
+                    sim->inputDryTicks[count] < STALL_ADVANCE_DRY_TICKS ||
+                    serverSimFreshBacklog(sim, count) == 0) {
+                    continue;
+                }
             }
             sim->inputBufferFilled[count] = 1;
         }
@@ -926,7 +1009,12 @@ static void simRunHalfStep(ServerSim *sim) {
              * mid-rebuffer) so the stall-advance gate sees the true dry
              * run, not just the jitter-buffer's stall count. */
             sim->inputDryTicks[count]++;
-            tankButton stallTb = translateInputToTankButton(sim->lastInputButtons[count]);
+            /* A held bot seat has no brain anywhere (bot_manager.h): its
+             * tank brakes, and does not fire, lay a mine or build. */
+            bool heldBrake = botManagerIsHeld(sim, count);
+            tankButton stallTb = heldBrake
+                ? TDECEL
+                : translateInputToTankButton(sim->lastInputButtons[count]);
 
             /* "Established at least once" is read off lastProcessedInput,
              * not the live inputBufferFilled flag: the dequeue loop above
@@ -981,6 +1069,12 @@ static void simRunHalfStep(ServerSim *sim) {
                 synth.tick      = sim->lastProcessedInput[count] + 1;
                 synth.playerNum = count;
                 synth.buttons   = sim->lastInputButtons[count];
+                /* A Bot Host that sent nothing for the stale time (a
+                 * frozen laptop): its bot's keys are let go, so it does
+                 * not turn in place on held keys. The apply saves 0 as the
+                 * held buttons; the next real input brings them back. */
+                if (serverSimStaleKeysRelease(sim, count)) synth.buttons = 0;
+                if (heldBrake) synth.buttons = INPUT_BTN_DECEL;
                 serverSimApplyOneInput(sim, count, &synth, TRUE);
             } else {
                 /* A player that has not established an input stream still
@@ -1157,10 +1251,17 @@ static void simRunHalfStep(ServerSim *sim) {
              * then reports "unchanged" and the creation is never sent, leaving
              * every client a pill short until the next full sync. Count a new
              * index as changed rather than trust a compare against data from
-             * another round. */
+             * another round.
+             *
+             * A pill a tank has taken since the last comparison is sent too,
+             * changed or not: see pillUpdateOwed. */
             if (p >= (int)sim->prevPillCount ||
+                (p < MAX_PILLS && sim->pillUpdateOwed[p]) ||
                 memcmp(&currentPills[p], &sim->prevPills[p], sizeof(PillSnapshot)) != 0) {
                 GameEvent ev;
+                if (p < MAX_PILLS) {
+                    sim->pillUpdateOwed[p] = false;
+                }
                 ev.type = EVENT_PILL_UPDATE;
                 memset(ev.data, 0, sizeof(ev.data));
                 ev.data[0] = (uint8_t)p;
@@ -1170,6 +1271,16 @@ static void simRunHalfStep(ServerSim *sim) {
                 ev.data[4] = currentPills[p].pillFlags;
                 ev.data[5] = currentPills[p].armour;
                 serverSimAddEvent(sim, &ev);
+                /* The clients are about to be told this pill is in a tank.
+                 * Noted here as well as by the shadow tick, which only sees
+                 * how the frame ends: a scenario can put the pill back down
+                 * before then, and a client that saw it lifted has stopped
+                 * drawing it all the same. The pickup callback has already
+                 * noted a pill a tank took; this covers a record that reads
+                 * in a tank however it came to. */
+                if (pillInTankFromByte(currentPills[p].pillFlags)) {
+                    serverSimPillShadowNoteCarried(sim, (BYTE)p);
+                }
             }
         }
         memcpy(sim->prevPills, currentPills, np * sizeof(PillSnapshot));
@@ -1255,6 +1366,8 @@ static void simRunHalfStep(ServerSim *sim) {
     } else if (sim->quitOnWin && serverSimCheckGameWin(sim, TRUE)) {
         mapSetChangeCallback(NULL);
         serverSimConsoleMessage("Game won!");
+        /* No lobby reads the reason; the round's result does. */
+        sim->returnToLobbyReason = RETURN_REASON_BASE_WIN;
         serverSimEnterGameOver(sim);
         sim->tick++;
         return;
@@ -1443,6 +1556,85 @@ void serverSimTick(ServerSim *sim) {
     }
 }
 
+/* A running frame while the game is paused (server_sim.h). The same event
+ * clear as the top of a running serverSimTick, so the UDP drain after this
+ * does not send the last running frame's events again, and of the rest of
+ * serverSimTick only the vote driver and the return-to-lobby countdown (at
+ * the end of this function): no half-step, no scenario hook, no tick count,
+ * no log entry. The map changes and pings queued between frames stay queued
+ * and go out in the first frame after the resume.
+ *
+ * Each player's queued inputs are taken off and dropped, and the newest
+ * tick among them is counted as processed. The client keeps sending while
+ * the game is paused; without this the queue would fill, and on the resume
+ * the backlog would run as a burst of old movement. Counting the dropped
+ * ticks as processed also keeps each client's unacknowledged history short,
+ * so its prediction has little to replay. A mine or build in a dropped
+ * input is dropped too: nothing acts while the game is paused. The held
+ * buttons go to zero, so a stall right after the resume coasts and does not
+ * repeat a turn from before the pause. The jitter buffer fills again from
+ * empty, as it does after any dry spell. */
+void serverSimPausedGameFrame(ServerSim *sim) {
+    BYTE p;
+    if (sim == NULL) {
+        return;
+    }
+    sim->eventCount = 0;
+    sim->mapEventCount = 0;
+    for (p = 0; p < MAX_TANKS; p++) {
+        uint32_t newest = 0;
+        while (sim->inputQueueHead[p] != sim->inputQueueTail[p]) {
+            uint8_t tail = sim->inputQueueTail[p] & (SERVER_INPUT_QUEUE_SIZE - 1);
+            if (sim->inputQueue[p][tail].tick > newest) {
+                newest = sim->inputQueue[p][tail].tick;
+            }
+            sim->inputQueueTail[p]++;
+        }
+        if (newest > sim->lastProcessedInput[p]) {
+            sim->lastProcessedInput[p] = newest;
+        }
+        if (newest > sim->newestDequeuedTick[p]) {
+            sim->newestDequeuedTick[p] = newest;
+        }
+        if (newest > sim->lastActionAppliedTick[p]) {
+            sim->lastActionAppliedTick[p] = newest;
+        }
+        sim->pendingHarvestActions[p] = 0;
+        sim->pendingHarvestBuildAction[p] = 0;
+        sim->lastInputButtons[p] = 0;
+        sim->inputDryTicks[p] = 0;
+        sim->inputBufferFilled[p] = 0;
+    }
+
+    /* The in-game votes go on while the game is paused: a player may start
+     * one and vote, and the 1 Hz update, the deadline and the grace before a
+     * pass run on the wall clock as they do in play. A running frame calls
+     * the vote driver from each half-step; this frame runs no half-step, so
+     * it calls it here, once. The active sim is set first, as the half-step
+     * sets it, for the records and events the driver adds. */
+    serverSimSetActive(sim);
+    serverSimGameVoteTick(sim, (uint64_t)SDL_GetTicks());
+
+    /* The return-to-lobby countdown of a passed vote or surrender, armed in
+     * this frame or before the pause. A running frame takes one off in each
+     * of its two half-steps, so this takes two, and the countdown lasts as
+     * long in seconds as it does in play while the game clock stands still.
+     * At 0 the game ends from the pause, without a resume: a player's pause
+     * that is on ends first, then the state moves to game over and
+     * serverSimLocalTick runs the same game-over edge as after a running
+     * tick. A manual pause stays on. */
+    if (sim->returnToLobbyTicks > 0) {
+        sim->returnToLobbyTicks -= 2;
+        if (sim->returnToLobbyTicks <= 0) {
+            sim->returnToLobbyTicks = 0;
+            serverSimPauseEndForGameOver(sim);
+            /* returnToLobbyReason, set when the countdown was armed, tells
+             * serverSimResolveGameOver what the returning lobby is told. */
+            serverSimEnterGameOver(sim);
+        }
+    }
+}
+
 /* Should intake admit this input although it is stale?
  *
  * A slot whose stream has fallen behind is stall-advanced every half-step
@@ -1469,6 +1661,64 @@ bool serverSimInputWouldRebase(const ServerSim *sim, BYTE n, uint32_t tick) {
            sim->inputDryTicks[n] > STALL_ADVANCE_DRY_TICKS;
 }
 
+/* The input as the queue stores it: every field a client may not set is
+ * masked off or zeroed. */
+static void serverSimSanitizeInput(const InputPacket *input, InputPacket *out) {
+    *out = *input;
+    out->buttons &= (INPUT_BTN_ACCEL | INPUT_BTN_DECEL | INPUT_BTN_LEFT | INPUT_BTN_RIGHT);
+    out->actions &= (INPUT_ACTION_FIRE | INPUT_ACTION_LAY_MINE);
+    /* buildAction is 1-based (0=none, 1=BsTrees..5=BsMine); zero out if invalid */
+    if (out->buildAction > 5) {
+        out->buildAction = 0;
+    }
+    /* flags: bit 0 = autoslow, bits 2-3 = gunsight adj (0=none, 1=increase, 2=decrease) */
+    {
+        uint8_t gsAdj = (out->flags & INPUT_FLAG_GUNSIGHT_MASK) >> INPUT_FLAG_GUNSIGHT_SHIFT;
+        if (gsAdj > 2) {
+            out->flags &= ~INPUT_FLAG_GUNSIGHT_MASK;
+        }
+        /* Mask off any undefined bits (keep only autoslow + gunsight) */
+        out->flags &= (INPUT_FLAG_AUTOSLOW | INPUT_FLAG_GUNSIGHT_MASK);
+    }
+}
+
+/* Is this input already in its slot's queue (server_sim.h)?
+ *
+ * The same input, not the same tick number. A redundancy resend is the
+ * client's ring entry packed again, so it matches the queued entry in every
+ * field compared here. Two different inputs can carry one tick number: a
+ * client that has fallen behind with no measured ping renumbers off
+ * lastProcessedInput, which stays where it is until the next snapshot. The
+ * second of those is admitted, as it was before intake tested for copies, so
+ * the dequeue still sees a mine or build order the first did not carry. */
+bool serverSimInputIsQueued(const ServerSim *sim, const InputPacket *input) {
+    BYTE p;
+    uint8_t i;
+    InputPacket want;
+    if (sim == NULL || input == NULL) {
+        return FALSE;
+    }
+    p = input->playerNum;
+    if (p >= MAX_TANKS || !sim->playerConnected[p]) {
+        return FALSE;
+    }
+    serverSimSanitizeInput(input, &want);
+    for (i = sim->inputQueueTail[p]; i != sim->inputQueueHead[p]; i++) {
+        const InputPacket *q =
+            &sim->inputQueue[p][i & (SERVER_INPUT_QUEUE_SIZE - 1)];
+        if (q->tick == want.tick &&
+            q->buttons == want.buttons &&
+            q->actions == want.actions &&
+            q->buildAction == want.buildAction &&
+            q->buildX == want.buildX &&
+            q->buildY == want.buildY &&
+            q->flags == want.flags) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 void serverSimApplyInput(ServerSim *sim, const InputPacket *input) {
     BYTE p = input->playerNum;
     uint8_t head, next;
@@ -1478,22 +1728,7 @@ void serverSimApplyInput(ServerSim *sim, const InputPacket *input) {
     }
 
     /* Sanitize input fields before queuing */
-    sanitized = *input;
-    sanitized.buttons &= (INPUT_BTN_ACCEL | INPUT_BTN_DECEL | INPUT_BTN_LEFT | INPUT_BTN_RIGHT);
-    sanitized.actions &= (INPUT_ACTION_FIRE | INPUT_ACTION_LAY_MINE);
-    /* buildAction is 1-based (0=none, 1=BsTrees..5=BsMine); zero out if invalid */
-    if (sanitized.buildAction > 5) {
-        sanitized.buildAction = 0;
-    }
-    /* flags: bit 0 = autoslow, bits 2-3 = gunsight adj (0=none, 1=increase, 2=decrease) */
-    {
-        uint8_t gsAdj = (sanitized.flags & INPUT_FLAG_GUNSIGHT_MASK) >> INPUT_FLAG_GUNSIGHT_SHIFT;
-        if (gsAdj > 2) {
-            sanitized.flags &= ~INPUT_FLAG_GUNSIGHT_MASK;
-        }
-        /* Mask off any undefined bits (keep only autoslow + gunsight) */
-        sanitized.flags &= (INPUT_FLAG_AUTOSLOW | INPUT_FLAG_GUNSIGHT_MASK);
-    }
+    serverSimSanitizeInput(input, &sanitized);
 
     /* Newest tick ever received for this slot, whatever becomes of the input
      * afterwards. Intake asks serverSimInputWouldRebase against it so the
@@ -1515,6 +1750,7 @@ void serverSimApplyInput(ServerSim *sim, const InputPacket *input) {
     sim->inputQueue[p][head & (SERVER_INPUT_QUEUE_SIZE - 1)] = sanitized;
     sim->inputQueueHead[p] = head + 1;
     sim->playerPing[p] = transportUdpServerGetClientPing(p);
+    sim->lagCompPingMs[p] = transportUdpServerGetLagCompPingMs(p);
 }
 
 #ifdef WB_NETDEBUG
