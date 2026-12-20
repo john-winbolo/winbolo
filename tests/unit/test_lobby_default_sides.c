@@ -1466,8 +1466,8 @@ int run_lobby_default_sides_nolobby_teamsides(void) {
     return 0;
 }
 
-/* boot_sim with the randomStartSides switch the GUI, web and dedicated
- * servers turn on. */
+/* boot_sim with the randomStartSides switch the GUI and web clients turn
+ * on for the servers they start. */
 static void boot_sim_random(ServerSim *sim) {
     ServerInstanceConfig cfg;
     memset(&cfg, 0, sizeof(cfg));

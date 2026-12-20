@@ -160,8 +160,10 @@ typedef struct {
                                        * team's first start on its side are
                                        * drawn at random (GameSim
                                        * randomSideStarts). false keeps
-                                       * team 1 on north or east and the
-                                       * first start in list order. */
+                                       * team 1 on north or east and each
+                                       * team's first start chosen by the
+                                       * fixed ranking. The dedicated
+                                       * server leaves it false. */
   bool           hasPassword;         /* serverSimSetHasPassword */
   const char    *botBrainPath;        /* serverSimSetBotBrainPath; NULL =
                                        * leave unset */

@@ -161,8 +161,9 @@ void serverSimApplyDefaultTeamSides(ServerSim *sim);
 
 /* Defined in server_sim_lobby.c — on a map change, picks the default pair
  * again for the new map when teams 1 and 2 still hold it untouched (both
- * filled-in, in the default order), and publishes both teams. Leaves any
- * side the host chose. Returns true when the sides changed. */
+ * filled-in, on opposite ends of one axis), and publishes both teams. With
+ * randomSideStarts a pair whose axis still suits the new map is kept.
+ * Leaves any side the host chose. Returns true when the sides changed. */
 bool serverSimRefreshDefaultTeamSides(ServerSim *sim);
 
 /* The player slot every base owner is allied to when one side has swept
