@@ -3828,6 +3828,7 @@ STR_VIEW3D_HINT_SHORT_KEYS_ARROWS={string1}, {string2}: tilt; arrows: move; {str
 STR_VIEW3D_HINT_SHORT_KEYS_SCROLL={string1}, {string2}: tilt; scroll keys: move; {string3}, Home: back
 STR_DLG3D_SHOW_BUBBLE=Show camera bubble
 STR_DLG3D_SHOW_BUBBLE_TIP=Draws the Bubble camera's bubble on the ground: a circle round its middle, with a dot there. It turns orange while your tank pushes on its edge and flashes red when the tank punches through and the camera swings round. Nothing shows while a look round or a move of the camera is left standing, since the bubble waits until Home or the follow key brings the camera back.
+STR_DLG3D_HEADING_MANUAL=Manual
 
 # The 3D view's keys and controls
 STR_DLGKEYSETUP_VIEW3D=3D view on / off
@@ -3858,7 +3859,7 @@ STR_DLG3D_OPENS_LEFT=Where I left it
 STR_DLG3D_OPENS_BEHIND=Behind the tank
 STR_DLG3D_OPENS_ABOVE=Straight above
 STR_DLG3D_HEADING=Camera heading
-STR_DLG3D_HEADING_TIP=How the camera behind your tank chooses its direction. Follow Aim (default): always straight behind where the tank aims. Bubble: the camera stays still while the tank moves inside an invisible area round it. When the tank drives slowly against the edge, the area and camera move with it; driving towards the camera also zooms out a little until you drive forward again. When the tank drives fast through the edge, the camera quickly swings round behind the tank. If you look round or move the camera and leave it there, the camera stays on your tank and turns with its aim until Home or the follow key moves it back.
+STR_DLG3D_HEADING_TIP=How the camera behind your tank chooses its direction. Follow Aim (default): always straight behind where the tank aims. Bubble: the camera stays still while the tank moves inside an invisible area round it. When the tank drives slowly against the edge, the area and camera move with it; driving towards the camera also zooms out a little until you drive forward again. When the tank drives fast through the edge, the camera quickly swings round behind the tank. If you look round or move the camera and leave it there, the camera stays on your tank and turns with its aim until Home or the follow key moves it back. Manual: the camera stays on your tank but never turns with it. Drag with the right mouse button to turn it and tilt it; it stays where you leave it, through a respawn too. Home or the follow key turns it back to behind the tank.
 STR_DLG3D_HEADING_FOLLOW=Follow Aim
 STR_DLG3D_HEADING_BUBBLE=Bubble
 STR_DLG3D_TURN=Smooth the camera's turns

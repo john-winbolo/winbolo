@@ -5408,6 +5408,16 @@ void scene3dViewSetCameraHeadingMode(Scene3dView *v, int mode) {
   }
 }
 
+void scene3dViewCameraManualToAim(Scene3dView *v) {
+  if (v != NULL) {
+    scene3dCameraManualToAim(&v->camera);
+  }
+}
+
+bool scene3dViewCameraManualOffAim(const Scene3dView *v) {
+  return v != NULL && scene3dCameraManualOffAim(&v->camera);
+}
+
 void scene3dViewSetCameraBubbleShown(Scene3dView *v, bool shown) {
   if (v != NULL) {
     v->bubbleShown = shown;

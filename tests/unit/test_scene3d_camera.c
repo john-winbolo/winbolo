@@ -2260,3 +2260,100 @@ int run_scene3d_camera_bubble_game(void) {
     UT_ASSERT(offAngle(cam.yaw, yaw0) < 1e-4f);
     return 0;
 }
+
+/* One frame of the camera under Manual as the game gives it, with the look
+ * kept as the game keeps it (scene3dCameraLookStay) unless stay is false. */
+static void manualFrame(Scene3dCamera *cam, float x, float z, float aim,
+                        float dt, bool stay) {
+    scene3dCameraSetSlide(cam, 0.38f);
+    scene3dCameraSetTopDown(cam, false);
+    scene3dCameraSetTurnTime(cam, 0.0f);
+    scene3dCameraSetHeadingMode(cam, SCENE3D_CAM_HEADING_MANUAL);
+    scene3dCameraLookStay(cam, stay);
+    cam->rigSet = false;
+    scene3dCameraUpdate(cam, x, 0.0f, z, aim, dt);
+    scene3dCameraZoom(cam, 2.0f);
+}
+
+/* Manual: the camera stays on the tank and faces where the player turns
+ * it. The tank turning and driving leaves the facing as it was; a look
+ * round turns and tilts it and it stays turned, through a respawn too; and
+ * Home (the look let go back and scene3dCameraManualToAim) brings it to
+ * behind the aim, after which it again stays put. */
+int run_scene3d_camera_manual(void) {
+    const float dt = 1.0f / 60.0f;
+    Scene3dCamera cam;
+    float x = 60.5f, z = 70.5f, aim = degF(40.0f), yaw0, pitch0, turned;
+    int i;
+
+    scene3dCameraInit(&cam);
+    scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_MANUAL);
+    UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_MANUAL);
+    scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_COUNT);
+    UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_FOLLOW);
+
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1920.0f, 1080.0f);
+    manualFrame(&cam, x, z, aim, 0.0f, true);
+    for (i = 0; i < 30; i++) manualFrame(&cam, x, z, aim, dt, true);
+    yaw0 = cam.yaw;
+    pitch0 = cam.pitch;
+    UT_ASSERT(offAngle(yaw0, aim) < 1e-4f); /* placed behind the aim */
+    UT_ASSERT(!scene3dCameraManualOffAim(&cam));
+
+    /* The tank turns and drives off: the facing stays, the camera goes
+       with the tank. */
+    for (i = 0; i < 240; i++) {
+        aim = wrapPiF(aim + 1.2f * dt);
+        x += sinf(aim) * 2.5f * dt;
+        z -= cosf(aim) * 2.5f * dt;
+        manualFrame(&cam, x, z, aim, dt, true);
+        UT_ASSERT_MSG(offAngle(cam.yaw, yaw0) < 1e-4f, "drive frame %d", i);
+    }
+    UT_ASSERT(fabsf(cam.focus[0] - x) < 0.5f && fabsf(cam.focus[2] - z) < 0.5f);
+    UT_ASSERT(fabsf(cam.pitch - pitch0) < 1e-4f);
+    UT_ASSERT(scene3dCameraManualOffAim(&cam));
+
+    /* A look round turns and tilts it, and it stays so as the tank turns. */
+    scene3dCameraLookHold(&cam, true);
+    scene3dCameraLookBy(&cam, 0.8f, 0.2f);
+    manualFrame(&cam, x, z, aim, dt, true);
+    scene3dCameraLookHold(&cam, false);
+    turned = cam.yaw;
+    UT_ASSERT(offAngle(turned, yaw0 + 0.8f) < 1e-4f);
+    UT_ASSERT(cam.pitch > pitch0 + 0.1f);
+    for (i = 0; i < 240; i++) {
+        aim = wrapPiF(aim - 1.0f * dt);
+        manualFrame(&cam, x, z, aim, dt, true);
+    }
+    UT_ASSERT(offAngle(cam.yaw, turned) < 1e-4f);
+    UT_ASSERT(cam.pitch > pitch0 + 0.1f);
+
+    /* A respawn far off: the player's facing is kept. */
+    x = 150.5f;
+    z = 40.5f;
+    manualFrame(&cam, x, z, degF(-100.0f), dt, true);
+    aim = degF(-100.0f);
+    UT_ASSERT(fabsf(cam.focus[0] - x) < 1e-3f);
+    UT_ASSERT(offAngle(cam.yaw, turned) < 1e-4f);
+
+    /* Home: the look goes back and the facing comes round to behind the
+       aim, then stays put again. */
+    scene3dCameraManualToAim(&cam);
+    for (i = 0; i < 240; i++) manualFrame(&cam, x, z, aim, dt, false);
+    UT_ASSERT(cam.lookYaw == 0.0f && cam.lookPitch == 0.0f);
+    UT_ASSERT(offAngle(cam.yaw, aim) < 1e-4f);
+    UT_ASSERT(fabsf(cam.pitch - pitch0) < 1e-4f);
+    UT_ASSERT(!scene3dCameraManualOffAim(&cam));
+    yaw0 = cam.yaw;
+    for (i = 0; i < 120; i++) {
+        aim = wrapPiF(aim + 1.5f * dt);
+        manualFrame(&cam, x, z, aim, dt, true);
+    }
+    UT_ASSERT(offAngle(cam.yaw, yaw0) < 1e-4f);
+    /* Home does nothing in the other modes. */
+    scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_BUBBLE);
+    scene3dCameraManualToAim(&cam);
+    UT_ASSERT(!cam.manualToAim && !scene3dCameraManualOffAim(&cam));
+    return 0;
+}

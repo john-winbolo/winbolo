@@ -307,6 +307,8 @@ void scene3dCameraSetHeadingMode(Scene3dCamera *cam, int mode) {
   }
   if (mode != cam->headingMode) {
     cam->bubble.valid = false;
+    cam->manualValid = false;
+    cam->manualToAim = false;
   }
   cam->headingMode = mode;
 }
@@ -457,6 +459,43 @@ static float bubbleFacing(Scene3dCamera *cam, float *x, float *z, float aim,
   }
   scene3dCameraBubbleView(&cam->bubble, &yaw, x, z);
   return yaw;
+}
+
+/* ---- Manual ---- */
+
+void scene3dCameraManualToAim(Scene3dCamera *cam) {
+  if (cam->headingMode == SCENE3D_CAM_HEADING_MANUAL && cam->manualValid) {
+    cam->manualToAim = true;
+  }
+}
+
+bool scene3dCameraManualOffAim(const Scene3dCamera *cam) {
+  return cam->headingMode == SCENE3D_CAM_HEADING_MANUAL && cam->manualValid &&
+         (cam->manualToAim || wrapPi(cam->manualYaw - cam->manualAim) != 0.0f);
+}
+
+/* Manual, in the rig: the player's facing. Taken from where the camera
+   faces now when the mode is first used, so choosing it does not swing the
+   camera; behind the aim if the camera has not been placed. */
+static float manualFacing(Scene3dCamera *cam, float aim, float dt) {
+  aim = wrapPi(aim);
+  cam->manualAim = aim;
+  if (!cam->manualValid) {
+    cam->manualYaw = cam->placed ? cam->followYaw : aim;
+    cam->manualValid = true;
+  }
+  if (cam->manualToAim) {
+    /* Back to behind the aim as a look let go goes back, and exactly there
+       at the end. */
+    float gap = wrapPi(cam->manualYaw - aim);
+    if (dt > 0.0f) gap *= expf(-SCENE3D_CAM_LOOK_RETURN_RATE * dt);
+    if (fabsf(gap) < 0.0005f) {
+      gap = 0.0f;
+      cam->manualToAim = false;
+    }
+    cam->manualYaw = wrapPi(aim + gap);
+  }
+  return cam->manualYaw;
 }
 
 void scene3dCameraSetTopPitch(Scene3dCamera *cam, float degrees) {
@@ -919,7 +958,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
                          !cam->offTank;
   const float lookFacing = cam->followYaw + cam->lookYaw;
   float dx, dy, dz, wreck[3], taken;
-  bool cut, bubbled;
+  bool cut, bubbled, manual;
 
   /* A place or a heading that is not a number would stay in the camera for
      good, since nothing compares with it: the camera keeps what it had. */
@@ -940,6 +979,12 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
   } else {
     cam->bubble.valid = false;
   }
+  /* Manual (Scene3dCamHeadingMode), on the same terms, a rig or none: the
+     player's facing, which never turns with the aim. */
+  manual = cam->headingMode == SCENE3D_CAM_HEADING_MANUAL && !still &&
+           !cam->offTank && scene3dCameraFollowWeight(cam->slide) > 0.0f &&
+           !cam->fireFollowed;
+  if (manual) wantYaw = manualFacing(cam, heading, dt);
   /* Off the tank the heading given is the camera's own facing, at any
      slide. */
   if (cam->offTank && !cam->item) wantYaw = wrapPi(heading);
@@ -999,8 +1044,9 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->focus[1] += dy * move;
     cam->focus[2] += dz * move;
     /* Turn the short way round. */
-    if (bubbled) {
-      /* The bubble's own turn is the turn: followed exactly. */
+    if (bubbled || manual) {
+      /* The bubble's own turn, or the player's facing, is the turn:
+         followed exactly. */
       cam->followYaw = wantYaw;
       cam->followYawRate = 0.0f;
     } else if (cam->turnTime >= SCENE3D_CAM_TURN_TIME_MIN) {

@@ -739,6 +739,10 @@ void scene3dViewSetCameraHeadingMode(Scene3dView *v, int mode);
  * there, orange while the tank pushes on its edge and flashing red when it
  * pops. Off unless set. */
 void scene3dViewSetCameraBubbleShown(Scene3dView *v, bool shown);
+/* Manual heading: back to behind the aim (scene3dCameraManualToAim), and
+ * whether the facing is off it (scene3dCameraManualOffAim). */
+void scene3dViewCameraManualToAim(Scene3dView *v);
+bool scene3dViewCameraManualOffAim(const Scene3dView *v);
 
 /* Drops the tracks, scorch marks, wrecks and other effects remembered from
  * earlier frames and keeps the ground: for a jump in time, where what is

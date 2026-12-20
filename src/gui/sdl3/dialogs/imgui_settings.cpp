@@ -2366,8 +2366,14 @@ static void view3dKeyNameInto(int code, char *out, size_t cap) {
 
 /* The line naming a Scene3dCamHeadingMode in the Camera heading picker. */
 static langid view3dHeadingName(int mode) {
-    return mode == SCENE3D_CAM_HEADING_BUBBLE ? STR_DLG3D_HEADING_BUBBLE
-                                              : STR_DLG3D_HEADING_FOLLOW;
+    switch (mode) {
+    case SCENE3D_CAM_HEADING_BUBBLE:
+        return STR_DLG3D_HEADING_BUBBLE;
+    case SCENE3D_CAM_HEADING_MANUAL:
+        return STR_DLG3D_HEADING_MANUAL;
+    default:
+        return STR_DLG3D_HEADING_FOLLOW;
+    }
 }
 
 /* The switch that turns the 3D view on. The game reads the view's setting

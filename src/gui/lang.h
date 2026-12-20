@@ -4699,6 +4699,7 @@
 #define STR_VIEW3D_HINT_SHORT_KEYS_SCROLL        4848
 #define STR_DLG3D_SHOW_BUBBLE                    4849
 #define STR_DLG3D_SHOW_BUBBLE_TIP                4850
+#define STR_DLG3D_HEADING_MANUAL                 4851
 
 /* The 3D view's keys and controls */
 /* Key Setup's rows for the 3D view's keys and the controller's rows for

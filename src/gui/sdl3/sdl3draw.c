@@ -3737,6 +3737,8 @@ static SDL_Texture *scene3dFrame(int w, int h) {
                                                   SCENE3D_CAM_HEADING_FOLLOW);
     SDL_COMPILE_TIME_ASSERT(camHeadingBubble, VIEW3D_CAM_HEADING_BUBBLE ==
                                                   SCENE3D_CAM_HEADING_BUBBLE);
+    SDL_COMPILE_TIME_ASSERT(camHeadingManual, VIEW3D_CAM_HEADING_MANUAL ==
+                                                  SCENE3D_CAM_HEADING_MANUAL);
     SDL_COMPILE_TIME_ASSERT(camHeadingCount, VIEW3D_CAM_HEADING_COUNT ==
                                                  SCENE3D_CAM_HEADING_COUNT);
     scene3dViewSetCameraHeadingMode(gScene3dView, gameFrontView3dCamHeading);
