@@ -43,6 +43,11 @@
 --     squares, Manhattan) after its accept, and logs pill_blocker_only.
 --   bug (refit_blitzwall_g27_off, expect=fail): it does (g27: (113,123),
 --     (113,122), (112,119)).
+--   fix 2 (Andrew, Dec 19, on the first FIXED video): at the blitz GO,
+--     p0 stands on its fire line a little in front of its approach point.
+--     The fast setup plan fails there (leeway), and its undo used to drive
+--     p0 back to the approach point. With PT2_FAST_SETUP_UNDO_ON_LINE the
+--     tank goes on from where it stands: no PT2_FAST_SETUP_UNDO on #1.
 --
 -- Clock: game.tick() counts 100 a second (engine tick, 6,000 = 1 min).
 -- Brain t is half the game tick (3,000 = 1 min).
@@ -52,8 +57,9 @@
 -- GATE: log expect /BLITZ_ACCEPTED t=\d+ by C\d/
 -- GATE: log forbid /BUILDER_WALL_DISPATCH t=\d+ mode=wall_shield action=\w+ wall=\((?P<wx>\d+),(?P<wy>\d+)\)/
 -- GATE: + withbot /BLITZ_ACCEPTED t=\d+ by C\d+ pill=1\s*$/ where tick > jtick and mdist(wx, wy, 113, 124) <= 8
+-- GATE: log forbid /PT2_FAST_SETUP_UNDO t=\d+ pill=\(113,124\)/
 
-local TOKENS = "cfg=BLITZ_PILL_BLOCKER_ONLY=false"
+local TOKENS = "cfg=BLITZ_PILL_BLOCKER_ONLY=false;cfg=PT2_FAST_SETUP_UNDO_ON_LINE=false"
 local WANT   = "bug"          -- "bug" or "fix" (reported only; the GATE log checks judge)
 local TAG    = "BLITZWALL"
 

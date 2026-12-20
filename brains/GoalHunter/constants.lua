@@ -1969,6 +1969,16 @@ M.PT2_FAST_SETUP = true
 -- drove 7 squares south to (140.03,133.07). A bug fix (fast_setup.lua).
 -- false = the saved point (KEEL / MAST).
 M.PT2_FAST_SETUP_UNDO_FRESH = true
+-- PT2_FAST_SETUP_UNDO_ON_LINE (Andrew, 2026-12-19, hvm22 g27 REFIT
+-- refit_blitzwall_g27_on: "if it's on the line from setup to standoff just
+-- not as far back as it should, that's probably acceptable and it doesn't
+-- need to turn around and reposition"). When the fast setup plan fails at
+-- the in-range step and the tank already stands on the old path's line
+-- between its approach point and the standoff (fast setup's join rule, out
+-- of every other hostile pill's range), the old path goes on from there
+-- instead of driving back to the approach point. No new numbers.
+-- false = back to the approach point (KEEL / MAST).
+M.PT2_FAST_SETUP_UNDO_ON_LINE = true
 -- PT2_FAST_SETUP_BLOCKED_REPLAN (2026-12-10, g066 bot1 t=42253, Andrew:
 -- "fix all 3 problems", problem 1). The standoff point F can sit so close
 -- to a solid square (a wall, a live pill: our own cover pill in g066) that
@@ -14005,6 +14015,8 @@ M.PRESETS = {
     PT2_FAST_SETUP = false,
     --   2026-12-05: the fast setup undo puts back the saved approach point (old rule).
     PT2_FAST_SETUP_UNDO_FRESH = false,
+    --   2026-12-19: the fast setup undo always drives back to the approach point (old rule).
+    PT2_FAST_SETUP_UNDO_ON_LINE = false,
     --   2026-12-10: a fast setup run stopped off an unreachable standoff goes the old way (old rule).
     PT2_FAST_SETUP_BLOCKED_REPLAN = false,
     --   2026-12-10: no tank body check at the fast setup standoff (old rule).
@@ -14991,6 +15003,7 @@ M.PRESETS.mast = {
   PT2_FINISH_NO_COVER_MAX_ANGER     = -1,
   PT2_FAST_SETUP                    = false,
   PT2_FAST_SETUP_UNDO_FRESH         = false,  -- 2.2.1 had no fast setup
+  PT2_FAST_SETUP_UNDO_ON_LINE       = false,  -- 2.2.1 had no fast setup
   PT2_FAST_SETUP_BLOCKED_REPLAN     = false,  -- 2.2.1 had no fast setup
   PT2_FAST_SETUP_BODY_FIT           = false,  -- 2.2.1 had no fast setup
   PT2_FAST_SETUP_BUILDER_SAFE       = false,  -- 2.2.1 had no fast setup
