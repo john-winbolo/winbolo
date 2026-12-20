@@ -273,11 +273,15 @@ int run_skin_crosshair(void) {
     image = NULL;
     skinSourceClose(src);
     src = NULL;
+    UT_CHECK(skinCheckRun(dir, &report));
     if (i < 2) {
-      UT_CHECK(skinCheckRun(dir, &report));
       UT_CHECK(lineWith(&report, SKIN_CHECK_AREA_2D, name, SKIN_CHECK_PROBLEM));
-      skinCheckFree(&report);
+    } else {
+      /* The old name still goes into the sheet, where nothing draws it. */
+      UT_CHECK(lineWith(&report, SKIN_CHECK_AREA_2D, "gunsight.png",
+                        SKIN_CHECK_WARNING));
     }
+    skinCheckFree(&report);
   }
 done:
   skinCheckFree(&report);

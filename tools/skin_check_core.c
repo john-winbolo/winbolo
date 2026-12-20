@@ -1512,6 +1512,12 @@ static void checkTwoD(SkinCheckReport *r, SkinSource *src, TwoD *d) {
               "fit",
               pw, ph, e->width, e->height);
     }
+    /* The sheet keeps this slot for 1.x sheets, but nothing draws from it. */
+    if (strcmp(e->name, "gunsight") == 0 && (svgThere || pngThere)) {
+      addLine(r, SKIN_CHECK_AREA_2D, svgThere ? svg : png, SKIN_CHECK_WARNING,
+              1, "never drawn: the 2D gunsight comes from %s",
+              SKIN_CROSSHAIR_FILE);
+    }
     /* The sharper art, read only when the game draws above 1x. */
     for (n = 2; n <= SKIN_DENSITY_MAX; n++) {
       char at[160];
