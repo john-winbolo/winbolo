@@ -2306,6 +2306,27 @@ M.HAUL_LOW_TREES_NO_ENGAGE = true
 -- switch penalty + commitment. Log: HAUL_FLEE_HOLD. 0 = the old rule (no
 -- hold). KEEL / MAST: 0.
 M.HAUL_FLEE_HOLD_TICKS = 150
+-- HAUL_NO_TREES (Andrew, 2026-12-20, HELM): HAUL_NO_TREES_MIN_CARRY pills or
+-- more aboard and fewer trees than one pill place (PILL_PLACE_TREE_COST) =
+-- the bot cannot place any of its pills, so it plays extra careful:
+--   (a) every capture_base and attack_tank pool row is rejected when a
+--       visible enemy tank is within HAUL_NO_TREES_ENEMY_RADIUS (Euclidean
+--       squares) of the goal square or of a square on the route to it (a
+--       human's order is kept); the seek_trees row too (a forest by an
+--       enemy tank: the builder goes out to cut and the tank waits there);
+--   (b) a haul flee hold (HAUL_FLEE_HOLD_TICKS) does not expire while the
+--       state lasts;
+--   (c) the seek_trees row (place_pill_strategic/seek_trees) enters with no
+--       switch penalty and no commitment (hyst=none:no_trees), so the bot can
+--       go for trees and place again.
+-- Debug series 20261219_112125_1_hvm22_r02_g26_oil_LOSS p0: 4 pills aboard,
+-- 1 tree; capture_base#14 IMMINENT (cost 5) beat the haul flee (20) and drove
+-- at MAST p2 (7 squares) and later p3; p0 died and MAST took all 4 pills.
+-- Arena refit_haultrees_g26_off / _on. Log: HAUL_NO_TREES. false = the old
+-- rule. KEEL / MAST: false.
+M.HAUL_NO_TREES = true
+M.HAUL_NO_TREES_MIN_CARRY = 2       -- Andrew 2026-12-20
+M.HAUL_NO_TREES_ENEMY_RADIUS = 10   -- Andrew 2026-12-20, Euclidean squares
 -- KILL_LGM_STUCK / HAUL_STUCK_UNDER_FIRE / KILL_LGM_LOS_BASES (Andrew,
 -- 2026-12-05, HELM). Debug session 20261205_213607_4_shakedown_bcb bot1
 -- t=85498..85640: 2 pills aboard, builder in tank, kill_lgm on a builder 3
@@ -14097,6 +14118,8 @@ M.PRESETS = {
     HAUL_LOW_TREES_NO_ENGAGE = false,
     -- 2026-12-07: the haul flee was injected only while its trigger held (old rule).
     HAUL_FLEE_HOLD_TICKS = 0,
+    -- 2026-12-20: 2+ pills aboard with too few trees to place could capture / engage beside an enemy tank (old rule).
+    HAUL_NO_TREES = false,
     -- 2026-12-05: no kill_lgm stuck drop, no stuck-under-fire haul, bases not in kill_lgm LOS (old rules).
     KILL_LGM_STUCK = false,
     HAUL_STUCK_UNDER_FIRE = false,
@@ -15237,6 +15260,7 @@ M.PRESETS.mast = {
   REPOSITION_FRONT_ISOLATED         = false,  -- 2.2.1: no front pill could be the reposition pick
   HAUL_LOW_TREES_NO_ENGAGE          = false,  -- 2.2.1: carry with < 4 trees could engage a close tank
   HAUL_FLEE_HOLD_TICKS              = 0,      -- 2.2.1: the haul flee was injected only while its trigger held
+  HAUL_NO_TREES                     = false,  -- 2026-12-20: 2.2.1: 2+ pills, < 4 trees could capture / engage by an enemy tank
   KILL_LGM_STUCK                    = false,  -- 2.2.1: kill_lgm had no stuck drop
   HAUL_STUCK_UNDER_FIRE             = false,  -- 2.2.1: still + shot with pills aboard did not haul
   KILL_LGM_LOS_BASES                = false,  -- 2.2.1: kill_lgm's LOS test ignored bases
