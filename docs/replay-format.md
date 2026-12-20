@@ -22,6 +22,11 @@ after `log.dat` is closed. The track's multi-byte fields — the header's slot
 and record counts, each record's tick and a damage record's amount — are
 little-endian.
 
+A round played on a map with ground heights also carries `heights.dat`,
+described below. Ground heights are a build option (CMake `WINBOLO_HEIGHTS`,
+off by default): a build without it writes no `heights.dat` and plays a
+recording that has one flat.
+
 Files are named `<timestamp>_<mapname>.wbv`, e.g.
 `20260609t015459_DH-Oil_Rig.wbv`.
 
@@ -81,6 +86,23 @@ not in the member and is not drawn.
 | `scripts[].source` | `map` for the committed map's own script, `server` for a script from the server's scenarios directory |
 | `scripts[].kind` | `mod` for a script whose manifest says `kind = "mod"`, otherwise `scenario` |
 | `scripts[].manifest` | That script's own manifest as `manifest.json` writes it, rebuilt from the table the round loaded, so its `rules` are what that one file set |
+
+### `heights.dat`
+
+The ground heights of the map the round was played on
+(`src/bolo/public/log_heights.h`): exactly 65,536 bytes, one a square, the
+square at (x, y) at byte `x * 256 + y`, in units of an eighth of a wall. The
+zip's own DEFLATE is the only compression. `logStop` writes it after
+`log.dat` is closed, from the heights the sim holds then; a map's heights do
+not change during a round. A round on a flat map has no member, so its
+archive is the one it always was.
+
+The log viewer reads the member when it opens the recording
+(`lv_blocksGetHeights`, `src/logviewer/blocks.c`) and shades its map and its
+game view with it the way the game shades its own
+(`src/gui/sdl3/height_shade.h`). A recording without the member, or with one
+of any other length, plays flat. A live stream has no zip and so no heights.
+`log.dat` holds no heights and is the same bytes with or without the member.
 
 ## Header
 
@@ -876,8 +898,10 @@ Then, by kind (0xFF in a byte field: none):
   bot that moved), `toHost:u8` (where it went, as `host`), then the reason
   as a length byte and its bytes. Decisions 8 and 9 carry the free CPU
   check of the host the bot goes to (`toHost`); the others carry that of
-  `host`. Their reason is why the bot moved: "over its slots" (`host` had
-  more bots than its slots), "overrun rate" (the window rate of `host` was
+  `host`. Their reason is why the bot moved: "the server is over its
+  slots" or "the Bot Host it leaves is over its slots" (`host` had more
+  bots than its slots; older recordings say "over its slots" for both),
+  "overrun rate" (the window rate of `host` was
   at or above the target rate), "low free CPU" (`host` failed the free CPU
   check for the bots it had), "low free CPU, batch" (one bot of a free CPU
   batch: `host` was short by several bots and gave them in one step; one

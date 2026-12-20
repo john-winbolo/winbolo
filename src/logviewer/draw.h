@@ -225,6 +225,17 @@ int lv_drawEventFlashCell(int *mapX, int *mapY);
 struct SDL_Rect;
 void lv_drawEventFlashAt(float cx, float cy, float tilePx, const struct SDL_Rect *view);
 
+#if defined(LV_SCENE3D)
+/* What the 2D map draws over its picture, drawn over the 3D scene the view
+ * last drew, which lies over (rx, ry), rw x rh, in framebuffer pixels: pillbox
+ * numbers, the tanks' bars, the builders' markers, pings, the scenario's
+ * markers, the declared regions and the ring of an event. Each follows the
+ * option the 2D map draws it by. After lv_view3dFrame and before the panels. */
+struct Scene3dView;
+void lv_drawView3dOverlays(const struct Scene3dView *view, float rx, float ry,
+                           float rw, float rh);
+#endif
+
 /*********************************************************
 *NAME:          lv_drawGetSDLWindow
 *AUTHOR:        ImGui Migration
@@ -250,6 +261,10 @@ struct SDL_Window* lv_drawGetSDLWindow(void);
 *  SDL_Renderer* pointer or NULL if not initialized
 *********************************************************/
 struct SDL_Renderer* lv_drawGetSDLRenderer(void);
+
+/* The GPU device behind the renderer, which the 3D view draws with. NULL on
+ * any renderer but SDL's GPU one. */
+struct SDL_GPUDevice* lv_drawGetGpuDevice(void);
 
 /*********************************************************
 *NAME:          lv_drawGetGameTexture
@@ -475,10 +490,15 @@ void lv_drawForgetTerrain(void);
 *********************************************************/
 BYTE lv_drawSetupWithHandles(struct SDL_Window *window, struct SDL_Renderer *renderer);
 
-/* Rebuild the tile atlas if the active skin or the Tile Detail changed since
- * it was built (the game's Settings window, inside WinBolo). TRUE when it was
- * rebuilt. */
+/* Rebuild the tile atlas, and the tank sheets with it, if the active skin or
+ * the Tile Detail changed since it was built (the game's Settings window,
+ * inside WinBolo). TRUE when it was rebuilt. */
 BYTE lv_drawReloadSkinTiles(void);
+
+/* A count that moves on each time the tile atlas is built, so that the 3D
+ * view builds its larger copy of the sheet again after a change of skin or
+ * Tile Detail. */
+unsigned int lv_drawTilesGeneration(void);
 
 /*********************************************************
 *NAME:          lv_drawGetTargetWidth / lv_drawGetTargetHeight
@@ -499,6 +519,29 @@ int lv_drawGetTargetHeight(void);
 *********************************************************/
 void lv_drawZoomIn(int mouseScreenX, int mouseScreenY);
 void lv_drawZoomOut(int mouseScreenX, int mouseScreenY);
+
+/* A zoom step a zoom in stops at, for the 3D view's change to the 2D map,
+ * which hands the zoom on past it: from that step on lv_drawZoomIn leaves
+ * the map as it is and keeps the asking for lv_drawTakeZoomPast, which says
+ * once that one was asked for. -1, as the viewer starts, is no stop, and
+ * drops any kept. */
+void lv_drawSetZoomStop(int stepIndex);
+bool lv_drawTakeZoomPast(void);
+
+/* The 2D view as the 3D view's change to it lines the two up. Middle: the
+ * point of the map, in squares, at the middle of a wPts x hPts picture with
+ * its corner at the 2D view's (the map's part of the window, or the
+ * embedded reel's picture), and the points a square is across; FALSE with
+ * no log. Put: the 2D view at a zoom step with that point at the middle,
+ * not following a tank. Keep and PutBack: its zoom step, place and whether
+ * it follows a tank, as four numbers, and the view put back to them. The
+ * caller holds the client mutex. */
+bool lv_drawView2dMiddle(float wPts, float hPts, float *mapX, float *mapY,
+                         float *squarePts);
+void lv_drawView2dPut(int stepIndex, float mapX, float mapY, float wPts,
+                      float hPts);
+void lv_drawView2dKeep(int kept[4]);
+void lv_drawView2dPutBack(const int kept[4]);
 
 /*********************************************************
 *NAME:          lv_drawGetZoomLevel

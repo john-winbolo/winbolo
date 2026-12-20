@@ -99,6 +99,19 @@ static SDL_Texture *voiceTexFor(TankLabelCache *c, SDL_Renderer *r,
     }
     return *slot;
 }
+
+SDL_Texture *tankLabelVoiceTexture(TankLabelCache *c, SDL_Renderer *r,
+                                   TankLabelVoice which, int px) {
+    if (c == NULL || r == NULL || which == TANK_LABEL_VOICE_NONE || px <= 0) {
+        return NULL;
+    }
+    return voiceTexFor(c, r, which, px);
+}
+
+Uint8 tankLabelVoiceAlpha(TankLabelVoice which) {
+    return which == TANK_LABEL_VOICE_SELF_MUTED ? TANK_LABEL_VOICE_ALPHA_DIM
+                                                : TANK_LABEL_VOICE_ALPHA;
+}
 #endif
 
 /* Rebuild the cached textures for one player when the label string or a fact
@@ -278,31 +291,28 @@ bool tankLabelDraw(TankLabelCache *c, SDL_Renderer *r, TTF_Font *font,
      * the name when there was none. Never over our own tank: the game view's
      * own-microphone indicator carries that in game and the players list
      * carries it in the lobby, so a third copy here would say nothing new. */
-    if (facts->showMicIcons && !facts->isSelf) {
-        TankLabelVoice which = facts->voice;
-        if (which != TANK_LABEL_VOICE_NONE) {
-            /* The glyphs are square, at the flag's height. Drawn at the
-             * texture's own size rather than the size asked for — the same
-             * number unless the rasterizer clamped it, and either way nothing
-             * is resampled. */
-            float voiceH = h * 0.75f;
-            SDL_Texture *voiceTex =
-                voiceTexFor(c, r, which, (int)(voiceH + 0.5f));
-            if (voiceTex) {
-                float vw = 0.0f, vh = 0.0f;
-                SDL_GetTextureSize(voiceTex, &vw, &vh);
-                /* Over the same black shadow the name uses, at the same
-                 * offset, so the glyph reads over sea and over road alike.
-                 * The colour mod goes back to white afterwards: the texture
-                 * is cached across frames and players, and a black one left
-                 * behind would draw the glyph black from the next label on. */
-                SDL_FRect sd  = { iconX, y + (h - vh) * 0.5f, vw, vh };
-                SDL_FRect vsh = { sd.x + shOff, sd.y + shOff, vw, vh };
-                SDL_SetTextureColorMod(voiceTex, 0, 0, 0);
-                SDL_RenderTexture(r, voiceTex, NULL, &vsh);
-                SDL_SetTextureColorMod(voiceTex, 255, 255, 255);
-                SDL_RenderTexture(r, voiceTex, NULL, &sd);
-            }
+    if (tankLabelVoiceShown(facts)) {
+        /* The glyphs are square, at the flag's height. Drawn at the
+         * texture's own size rather than the size asked for — the same
+         * number unless the rasterizer clamped it, and either way nothing
+         * is resampled. */
+        float voiceH = h * 0.75f;
+        SDL_Texture *voiceTex =
+            voiceTexFor(c, r, facts->voice, (int)(voiceH + 0.5f));
+        if (voiceTex) {
+            float vw = 0.0f, vh = 0.0f;
+            SDL_GetTextureSize(voiceTex, &vw, &vh);
+            /* Over the same black shadow the name uses, at the same
+             * offset, so the glyph reads over sea and over road alike.
+             * The colour mod goes back to white afterwards: the texture
+             * is cached across frames and players, and a black one left
+             * behind would draw the glyph black from the next label on. */
+            SDL_FRect sd  = { iconX, y + (h - vh) * 0.5f, vw, vh };
+            SDL_FRect vsh = { sd.x + shOff, sd.y + shOff, vw, vh };
+            SDL_SetTextureColorMod(voiceTex, 0, 0, 0);
+            SDL_RenderTexture(r, voiceTex, NULL, &vsh);
+            SDL_SetTextureColorMod(voiceTex, 255, 255, 255);
+            SDL_RenderTexture(r, voiceTex, NULL, &sd);
         }
     }
 #endif

@@ -45,10 +45,16 @@
  * shared accumulator/timeline types, defined in round_stats.h (included above)
  * so the offline log viewer rebuilds them from the same records. */
 
-/* Control-event subscriber capacity: one slot per tank, one for the local
- * host/SP ClientSim, plus one per possible spectator. Single source of truth
- * for both the subscriber arrays below and every loop bound in server_sim.c. */
-#define SUBSCRIBER_SLOT_COUNT (MAX_TANKS + 1 + MAX_SPECTATORS)
+/* Control-event subscriber capacity: two slots per tank, one for the local
+ * host/SP ClientSim, one per possible spectator, and one each for the
+ * server's own two observers, the round log (-log) and the scenario host. A
+ * bot whose brain runs on a Bot Host holds two subscriptions: the
+ * in-process bot keeps its own and the host's bot connection adds a
+ * second. Single source of truth for both the subscriber arrays below and
+ * every loop bound in server_sim_control.c. */
+#define SUBSCRIBER_SERVER_OBSERVERS 2
+#define SUBSCRIBER_SLOT_COUNT \
+    (2 * MAX_TANKS + 1 + MAX_SPECTATORS + SUBSCRIBER_SERVER_OBSERVERS)
 
 /* Cap on the current-session lobby-chat catch-up buffer (oldest dropped). */
 #define LOBBY_CHAT_BUFFER_MAX 200
@@ -577,21 +583,18 @@ struct ServerSim {
                                     * Set by server_bot_capacity.c: the
                                     * dedicated server, and the desktop
                                     * client for a game it hosts.
-                                    * The recommended value for the
-                                    * lobby's Server max bots. */
+                                    * The number the lobby shows as
+                                    * Server max bots. */
     int      hostBotCapacityLess;  /* the top of the "less capacity" band
                                     * of hostBotCapacity (the brain's
                                     * capacity_bands), 1..16, or -1 for
                                     * none */
-    int      serverBotSlots;       /* the lobby's Server max bots: 0..16,
-                                    * or -1 to follow hostBotCapacity */
-    bool     serverBotSlotsLocked; /* -botcapacity set it: no change */
-    int      serverBotSlotsFloor;  /* the slot floor: the lowest Server max
-                                    * bots allowed now (the UDP server's
-                                    * bots less the Bot Hosts' room); 0
-                                    * for none */
-    int      serverBotSlotsBots;   /* the bots it runs, for the floor's
-                                    * words in the lobby */
+    int      serverBotSlots;       /* -botcapacity's number, 0..16, or -1
+                                    * to follow hostBotCapacity */
+    int      serverBotSlotsFloor;  /* the slot floor: the UDP server's bots
+                                    * that the Bot Hosts have no room for;
+                                    * 0 for none */
+    int      serverBotSlotsBots;   /* the bots it runs */
     int      gameBotLimit;         /* the game bot limit (the server's bot
                                     * slots plus each Bot Host's), when
                                     * gameBotLimitSet; else the limit is

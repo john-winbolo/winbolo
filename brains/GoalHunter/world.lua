@@ -625,17 +625,20 @@ function M.update(world, info, tick)
       -- Seen first-hand → engine truth wins over anything an ally relayed: drop
       -- the ally-sourced flags so it's no longer ally-only and our observation is
       -- re-shared (collect_kw_changes only broadcasts when _kw_ally ~= now).
-      p._ally_only   = nil
-      p._kw_ally     = nil
-      p._synth_carry = nil   -- seen deployed first-hand → no longer a relayed carry
-      p.carrier      = nil   -- ...nor in any ally's tank — seeing it on the ground is proof it dropped (e.g. its carrier died). Without this a dead-carrier pill stays "in_tank" in filter_capture_pill and never becomes a ground take.
+      -- Each is cleared only when set: in the game, storing nil into a field
+      -- the pill table does not hold allocates (measured: these five stores
+      -- were 4.5 KB per think).
+      if p._ally_only ~= nil then p._ally_only = nil end
+      if p._kw_ally ~= nil then p._kw_ally = nil end
+      if p._synth_carry ~= nil then p._synth_carry = nil end   -- seen deployed first-hand → no longer a relayed carry
+      if p.carrier ~= nil then p.carrier = nil end   -- ...nor in any ally's tank — seeing it on the ground is proof it dropped (e.g. its carrier died). Without this a dead-carrier pill stays "in_tank" in filter_capture_pill and never becomes a ground take.
       -- One reindex covers new / move / redeploy-after-capture: a visible pillbox
       -- is always deployed here, so it lands at its current tile and any stale
       -- (e.g. just-uncarried) entry elsewhere is pulled.
       pill_reindex(world, obj.idnum, p)
       -- Listed by the engine this think; see forget_pills_missing_from_view.
       p._obj_tick = tick
-      p._view_miss_tick = nil
+      if p._view_miss_tick ~= nil then p._view_miss_tick = nil end
     end
   end
   forget_pills_missing_from_view(world, info, tick)

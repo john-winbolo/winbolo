@@ -100,6 +100,7 @@
 #include "bulk_transfer.h"   /* bulkSenderInit, bulkSenderReset, bulkReceiverInit */
 #include "brain_sync.h"      /* brainSyncBuildManifest, the Bot Host brain sync */
 #include "bot_manager.h"     /* botManager*, BotRemoteHooks */
+#include "server_sim_scenario.h" /* serverSimUnfieldBot */
 #include "brain_record.h"    /* brainRecordSetHostedInfoFn */
 #include "../../common/wb_log.h" /* WB_LOG_* */
 #include "tank.h"            /* tankGetNumCarriedPills */
@@ -138,6 +139,24 @@ static ServerSim *botHostSim = NULL;
 
 /* Counts one give-back of seat s this game (defined below). */
 static void botSeatGivenBack(ServerSim *sim, int s);
+
+/* -bothostsonly (transport_udp.h): the server never runs bots itself. */
+static bool botHostNoLocal = false;
+/* With -bothostsonly, why each seat waits for a Bot Host, for the line when
+ * it is dropped; empty for a seat that has had no host. */
+static char botSeatWaitWhy[MAX_TANKS][80];
+/* With -bothostsonly, a seat whose bot connection could not be registered is
+ * not offered again before this tick (0: no wait). */
+static uint32_t botSeatHeldRetryTick[MAX_TANKS];
+#define BOT_NO_LOCAL_RETRY_TICKS 250
+/* The bots that waited for a Bot Host at the last line about them. */
+static int botHostWaitingLogged = 0;
+/* With -bothostsonly, why seat s waits for a Bot Host now (defined below). */
+static void botSeatWaitNote(int s, const char *fmt, const char *a,
+                            const char *b);
+/* A newswire line for every player (defined below). */
+static void botHostTellAll(ServerSim *sim, langid id, int argCount,
+                           const char *const args[]);
 
 /* The overrun check of the placement (botHostOvrProbeAll), one state per
  * place in the host table: 0 the server, h + 1 Bot Host h. */
@@ -213,9 +232,10 @@ static struct {
     ServerState lastSt;
     uint32_t    lastProbeTick;
     bool        probed;
-    /* A place whose slots went down below its bots (a lower Max bots or
-     * Server max bots): its extra bots move at once, with no wait
-     * between the moves, until it is at or under its slots. lastSlots is
+    /* A place whose slots went down below its bots (a lower Max bots, or
+     * a lower number for the server): its extra bots move at once, with
+     * no wait between the moves, until it is at or under its slots.
+     * lastSlots is
      * the slots of the step before, -1 before the first. */
     int         lastSlots[1 + MAX_BOT_HOSTS];
     bool        cut[1 + MAX_BOT_HOSTS];
@@ -290,6 +310,14 @@ static uint8_t           botHostSalt[MACHINE_SALT_LEN];
 static bool              botHostSaltHave;
 static uint32_t          botHostSaltSeq;
 static uint32_t          botHostSaltTick;
+/* Rounds are at least BOT_HOST_SALT_ROUND_GAP_TICKS apart: a host answers
+ * at most one salt a second (BOT_HOST_SALT_MIN_GAP_MS) and only an answer to
+ * the newest round counts, so two rounds close together would leave the
+ * first answer of a host uncounted and its second refused. A round asked
+ * for sooner is owed, with the latest reason, and goes out when due. */
+#define BOT_HOST_SALT_ROUND_GAP_TICKS 75  /* 1.5 s */
+static bool              botHostRoundOwed;
+static const char       *botHostRoundOwedWhy = "";
 static uint8_t           botHostServerHash[MACHINE_HASH_LEN];
 static bool              botHostServerHashHave;
 static uint32_t          botHostJoinSeqNext = 1;
@@ -387,12 +415,13 @@ static void botHostOvrNewGame(void) {
             memset(&rep, 0, sizeof(rep));
             rep.limitBefore = rep.newLimit = botHostOvr[i].limit;
             rep.lowestClean = rep.highestBad = -1;
-            fprintf(stderr, "[bothost] dynamic slots: %s starts the game "
-                            "at %d bots (%s)\n",
-                    i == 0 ? "the server" : udpServer.botHosts[i - 1].name,
-                    botHostOvr[i].limit,
-                    kind == BOTHOST_DECISION_LIMIT_CARRY
-                        ? "the limit of the last game" : "its start");
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] dynamic slots: %s starts the game "
+                            "at %d bots (%s)",
+                            i == 0 ? "the server" : udpServer.botHosts[i - 1].name,
+                            botHostOvr[i].limit,
+                            kind == BOTHOST_DECISION_LIMIT_CARRY
+                            ? "the limit of the last game" : "its start");
             botHostRecDecision(i, (uint8_t)kind, &rep, -1, -1,
                                kind == BOTHOST_DECISION_LIMIT_CARRY
                                    ? "the limit of the last game"
@@ -541,16 +570,18 @@ static void botHostLogIgnored(const BoloAddr *from, const char *what) {
               sizeof(udpServer.botHostIgnored[0]))) {
         if (!botHostIgnoredFullLogged) {
             botHostIgnoredFullLogged = true;
-            fprintf(stderr, "[bothost] %d addresses not on the -bothosts "
-                            "list were logged; no more are logged\n",
-                    udpServer.botHostIgnoredCount);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] %d addresses not on the -bothosts "
+                            "list were logged; no more are logged",
+                            udpServer.botHostIgnoredCount);
         }
         return;
     }
     udpServer.botHostIgnored[udpServer.botHostIgnoredCount++] = *from;
-    fprintf(stderr, "[bothost] %s from %s ignored: not on the -bothosts list "
-                    "(logged once)\n", what,
-            botHostAddrStr(from, addr, sizeof(addr)));
+    WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                    "[bothost] %s from %s ignored: not on the -bothosts list "
+                    "(logged once)", what,
+                    botHostAddrStr(from, addr, sizeof(addr)));
     WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] %s from %s ignored: not listed",
                 what, addr);
 }
@@ -655,8 +686,9 @@ static void botHostSendQueries(const char *why) {
         sent++;
     }
     if (sent > 0) {
-        fprintf(stderr, "[bothost] asking %d listed Bot Host%s for free slots "
-                        "(%s)\n", sent, sent == 1 ? "" : "s", why);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] asking %d listed Bot Host%s for free slots "
+                        "(%s)", sent, sent == 1 ? "" : "s", why);
     }
 }
 
@@ -854,7 +886,7 @@ static void botHostOwnIpsRefresh(void) {
 
 /* A new salt round: every host is sent a new salt, and the server works
  * out its own answer. A host keeps its group until the answers are in. */
-static void botHostMachineRound(const char *why) {
+static void botHostMachineRoundNow(const char *why) {
     ControlEvent evt;
     uint8_t id[MACHINE_ID_LEN];
     int h, sent = 0;
@@ -870,9 +902,10 @@ static void botHostMachineRound(const char *why) {
         botHostServerHashHave = machineIdGet(id);
         if (!dirLogged) {
             dirLogged = true;
-            fprintf(stderr, "[bothost] same-computer check: machine id %s "
-                            "(folder \"%s\")\n",
-                    botHostServerHashHave ? "read" : "missing", machineIdDir());
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] same-computer check: machine id %s "
+                            "(folder \"%s\")",
+                            botHostServerHashHave ? "read" : "missing", machineIdDir());
         }
     }
     if (botHostServerHashHave) {
@@ -891,6 +924,30 @@ static void botHostMachineRound(const char *why) {
         WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] same-computer check: new salt "
                     "for %d hosts (%s)", sent, why);
     }
+}
+
+/* A salt round now, or owed until BOT_HOST_SALT_ROUND_GAP_TICKS have
+ * passed since the last one (botHostMachineRoundDue sends it). */
+static void botHostMachineRound(const char *why) {
+    if (botHostSaltHave &&
+        udpServer.tickCount - botHostSaltTick < BOT_HOST_SALT_ROUND_GAP_TICKS) {
+        botHostRoundOwed = true;
+        botHostRoundOwedWhy = why;
+        return;
+    }
+    botHostRoundOwed = false;
+    botHostMachineRoundNow(why);
+}
+
+/* Each tick: the owed round, once it is due. */
+static void botHostMachineRoundDue(void) {
+    if (!botHostRoundOwed) return;
+    if (botHostSaltHave &&
+        udpServer.tickCount - botHostSaltTick < BOT_HOST_SALT_ROUND_GAP_TICKS) {
+        return;
+    }
+    botHostRoundOwed = false;
+    botHostMachineRoundNow(botHostRoundOwedWhy);
 }
 
 static void botHostMachineName(int h, char *out, size_t sz) {
@@ -966,10 +1023,19 @@ static void botHostMachineLog(void) {
     if (strcmp(text, botHostMachineLogged) == 0) return;
     SDL_strlcpy(botHostMachineLogged, text, sizeof(botHostMachineLogged));
     if (text[0] == '\0') {
-        fprintf(stderr, "[bothost] same computer: no Bot Hosts share a "
-                        "computer now\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] same computer: no Bot Hosts share a "
+                        "computer now");
     } else {
-        fputs(text, stderr);
+        /* One console line for each line of text. */
+        char *p = text;
+        while (*p != '\0') {
+            char *nl = strchr(p, '\n');
+            if (nl != NULL) *nl = '\0';
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET, "%s", p);
+            if (nl == NULL) break;
+            p = nl + 1;
+        }
     }
 }
 
@@ -996,9 +1062,13 @@ static void botHostMachineUpdate(void) {
         if (!hc->connected || hc->localChild) continue;
         if (!hc->machineHave || hc->machineSeq != botHostSaltSeq) all = false;
     }
+    /* An owed round counts as waiting: a host that joined after the last
+     * round has had no salt yet, and the wait for answers starts again when
+     * the owed round goes out. */
     waiting = !all && botHostSaltHave &&
-              udpServer.tickCount - botHostSaltTick <
-                  BOT_HOST_MACHINE_WAIT_TICKS;
+              (botHostRoundOwed ||
+               udpServer.tickCount - botHostSaltTick <
+                   BOT_HOST_MACHINE_WAIT_TICKS);
     memset(in, 0, sizeof(in));
     otherComputer = botHostTestOtherComputer;
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
@@ -1094,12 +1164,13 @@ static void botHostTellSameServer(void) {
         hc->sameServerSent = true;
         botHostFileReset(hc);
         hc->manifestOwed = false;
-        fprintf(stderr, "[bothost] player %u's Bot Host \"%s\" is on the "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] player %u's Bot Host \"%s\" is on the "
                         "server's computer (%s): it was told to stop for "
-                        "this join\n",
-                (unsigned)hc->ownerSlot, hc->name,
-                botHostMachine[h].how == BOT_HOST_MACHINE_HOW_ADDRESS
-                    ? "by its address" : "by its machine token");
+                        "this join",
+                        (unsigned)hc->ownerSlot, hc->name,
+                        botHostMachine[h].how == BOT_HOST_MACHINE_HOW_ADDRESS
+                        ? "by its address" : "by its machine token");
     }
 }
 
@@ -1127,7 +1198,10 @@ static void botHostUpdateGameBotLimit(ServerSim *sim) {
         }
     }
     serverCap = serverSimGetHostBotCapacity(sim);
-    if (serverCap >= 0 && botHostOverrunDynamic(&botHostOvr[0], cfg) &&
+    if (botHostNoLocal) {
+        /* -bothostsonly: the server runs no bot, dynamic slots or not. */
+        serverCap = 0;
+    } else if (serverCap >= 0 && botHostOverrunDynamic(&botHostOvr[0], cfg) &&
         botHostOvr[0].limit > serverCap) {
         /* The server's live limit went above its slots. */
         serverCap = botHostOvr[0].limit;
@@ -1146,15 +1220,18 @@ static void botHostUpdateGameBotLimit(ServerSim *sim) {
             SDL_strlcat(hosts, part, sizeof(hosts));
         }
         if (limit == SERVER_HOST_BOT_CAPACITY_NONE) {
-            fprintf(stderr, "[bothost] game bot limit: none (the server has no "
-                            "bot limit)\n");
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] game bot limit: none (the server has no "
+                            "bot limit)");
         } else if (limit == SERVER_HOST_BOT_CAPACITY_MEASURING) {
-            fprintf(stderr, "[bothost] game bot limit: held while the CPU test "
-                            "runs\n");
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] game bot limit: held while the CPU test "
+                            "runs");
         } else {
-            fprintf(stderr, "[bothost] game bot limit: %d (the server %d%s%s)\n",
-                    limit, serverCap < 0 ? 0 : serverCap,
-                    hosts[0] ? ", hosts: " : "", hosts);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] game bot limit: %d (the server %d%s%s)",
+                            limit, serverCap < 0 ? 0 : serverCap,
+                            hosts[0] ? ", hosts: " : "", hosts);
         }
     }
 }
@@ -1192,16 +1269,18 @@ int serverBotHostSetSlotOverride(ServerSim *sim, int row, int value,
     if (!botHostSlotSetAllowed(hc->playerHost, (int)hc->ownerSlot, player)) {
         /* A dedicated host's Max bots is its own; a player's computer is
          * changed only by that player. */
-        fprintf(stderr, "[bothost] Bot Host \"%s\": slot change by player "
-                        "%d refused (%s)\n",
-                hc->name, player,
-                hc->playerHost ? "not the owner" : "a dedicated Bot Host");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\": slot change by player "
+                        "%d refused (%s)",
+                        hc->name, player,
+                        hc->playerHost ? "not the owner" : "a dedicated Bot Host");
         return BOT_HOST_SLOT_SET_NOT_OWNER;
     }
     if (hc->slotOvr.locked) {
-        fprintf(stderr, "[bothost] Bot Host \"%s\": slot change by player %d "
-                        "refused (set by -bothost-slots)\n",
-                hc->name, player);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\": slot change by player %d "
+                        "refused (set by -bothost-slots)",
+                        hc->name, player);
         return BOT_HOST_SLOT_SET_LOCKED;
     }
     /* Only a player's own computer gets here, and its Max bots is the
@@ -1213,30 +1292,34 @@ int serverBotHostSetSlotOverride(ServerSim *sim, int row, int value,
                                 botHostMaxSlotsFloor(hc->playerHost,
                                                      botHostFloor[row + 1]),
                                 botHostEffSlots(row))) {
-        fprintf(stderr, "[bothost] Bot Host \"%s\": slot change to %d by "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\": slot change to %d by "
                         "player %d refused (it runs %d bots and the other "
                         "places have room for %d of them, so the lowest is "
-                        "%d)\n",
-                hc->name, value, player, botHostFloorBots[row + 1],
-                botHostFloorBots[row + 1] - botHostFloor[row + 1],
-                botHostFloor[row + 1]);
+                        "%d)",
+                        hc->name, value, player, botHostFloorBots[row + 1],
+                        botHostFloorBots[row + 1] - botHostFloor[row + 1],
+                        botHostFloor[row + 1]);
         return BOT_HOST_SLOT_SET_FLOOR;
     }
     if (!botHostSlotOverrideSet(&hc->slotOvr, (int)hc->slots, value)) {
-        fprintf(stderr, "[bothost] Bot Host \"%s\": slot change to %d by "
-                        "player %d refused (it offers %u)\n",
-                hc->name, value, player, (unsigned)hc->slots);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\": slot change to %d by "
+                        "player %d refused (it offers %u)",
+                        hc->name, value, player, (unsigned)hc->slots);
         return BOT_HOST_SLOT_SET_INVALID;
     }
     if (hc->slotOvr.override < 0) {
-        fprintf(stderr, "[bothost] Bot Host \"%s\": player %d takes off its "
-                        "slot limit (it offers %u)\n",
-                hc->name, player, (unsigned)hc->slots);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\": player %d takes off its "
+                        "slot limit (it offers %u)",
+                        hc->name, player, (unsigned)hc->slots);
     } else {
-        fprintf(stderr, "[bothost] Bot Host \"%s\": player %d limits it to %d "
-                        "slots (it offers %u)\n",
-                hc->name, player, hc->slotOvr.override,
-                (unsigned)hc->slots);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\": player %d limits it to %d "
+                        "slots (it offers %u)",
+                        hc->name, player, hc->slotOvr.override,
+                        (unsigned)hc->slots);
     }
     return BOT_HOST_SLOT_SET_OK;
 }
@@ -1275,8 +1358,9 @@ static void botHostRefreshManifest(ServerSim *sim, const char *why) {
     blob = brainSyncManifestEncode(&next, &blobLen);
     blob2 = brainSyncManifestEncodeV2(&next, &blob2Len);
     if (blob == NULL || blob2 == NULL) {
-        fprintf(stderr, "[bothost] the brain file list is too large to send; "
-                        "Bot Hosts keep the last one\n");
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] the brain file list is too large to send; "
+                        "Bot Hosts keep the last one");
         free(blob);
         free(blob2);
         brainSyncFree(&next);
@@ -1305,49 +1389,56 @@ static void botHostRefreshManifest(ServerSim *sim, const char *why) {
         bytes += next.brains[b].totalBytes;
     }
     brainSyncVersionHex(next.version, hex);
-    fprintf(stderr, "[bothost] brain files (%s): %d brains, %u files, %u "
-                    "bytes, version %s, generation %u\n",
-            why, next.brainCount, (unsigned)files, (unsigned)bytes, hex,
-            (unsigned)udpServer.brainManifestGen);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] brain files (%s): %d brains, %u files, %u "
+                    "bytes, version %s, generation %u",
+                    why, next.brainCount, (unsigned)files, (unsigned)bytes, hex,
+                    (unsigned)udpServer.brainManifestGen);
     for (b = 0; b < diffCount && b < BOT_HOST_DIFF_LINES; b++) {
         const BrainSyncDiff *d = &diff[b];
         char oldHex[17], newHex[17];
         brainSyncVersionHex(d->oldHash, oldHex);
         brainSyncVersionHex(d->newHash, newHex);
         if (d->kind == BRAIN_SYNC_DIFF_ADDED) {
-            fprintf(stderr, "[bothost]   generation %u: \"%s/%s\" added "
-                            "(%u bytes, hash %s)\n",
-                    (unsigned)udpServer.brainManifestGen, d->brain, d->path,
-                    (unsigned)d->newSize, newHex);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost]   generation %u: \"%s/%s\" added "
+                            "(%u bytes, hash %s)",
+                            (unsigned)udpServer.brainManifestGen, d->brain, d->path,
+                            (unsigned)d->newSize, newHex);
         } else if (d->kind == BRAIN_SYNC_DIFF_REMOVED) {
-            fprintf(stderr, "[bothost]   generation %u: \"%s/%s\" removed "
-                            "(was %u bytes, hash %s)\n",
-                    (unsigned)udpServer.brainManifestGen, d->brain, d->path,
-                    (unsigned)d->oldSize, oldHex);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost]   generation %u: \"%s/%s\" removed "
+                            "(was %u bytes, hash %s)",
+                            (unsigned)udpServer.brainManifestGen, d->brain, d->path,
+                            (unsigned)d->oldSize, oldHex);
         } else {
-            fprintf(stderr, "[bothost]   generation %u: \"%s/%s\" changed "
-                            "(%u bytes, hash %s -> %u bytes, hash %s)\n",
-                    (unsigned)udpServer.brainManifestGen, d->brain, d->path,
-                    (unsigned)d->oldSize, oldHex, (unsigned)d->newSize,
-                    newHex);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost]   generation %u: \"%s/%s\" changed "
+                            "(%u bytes, hash %s -> %u bytes, hash %s)",
+                            (unsigned)udpServer.brainManifestGen, d->brain, d->path,
+                            (unsigned)d->oldSize, oldHex, (unsigned)d->newSize,
+                            newHex);
         }
     }
     if (diffCount > BOT_HOST_DIFF_LINES) {
-        fprintf(stderr, "[bothost]   generation %u: and %d more files\n",
-                (unsigned)udpServer.brainManifestGen,
-                diffCount - BOT_HOST_DIFF_LINES);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost]   generation %u: and %d more files",
+                        (unsigned)udpServer.brainManifestGen,
+                        diffCount - BOT_HOST_DIFF_LINES);
     }
     if (hadGen && modeChanged) {
-        fprintf(stderr, "[bothost]   generation %u: the brain debug mode or "
-                        "-bothost-code changed\n",
-                (unsigned)udpServer.brainManifestGen);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost]   generation %u: the brain debug mode or "
+                        "-bothost-code changed",
+                        (unsigned)udpServer.brainManifestGen);
     }
     for (b = 0; b < next.brainCount; b++) {
         brainSyncVersionHex(next.brains[b].version, hex);
-        fprintf(stderr, "[bothost]   brain \"%s\": %d files, %u bytes, "
-                        "version %s\n",
-                next.brains[b].name, next.brains[b].fileCount,
-                (unsigned)next.brains[b].totalBytes, hex);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost]   brain \"%s\": %d files, %u bytes, "
+                        "version %s",
+                        next.brains[b].name, next.brains[b].fileCount,
+                        (unsigned)next.brains[b].totalBytes, hex);
     }
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
         BotHostConn *hc = &udpServer.botHosts[h];
@@ -1383,19 +1474,22 @@ static void botHostPackLog(int h) {
     hc->packLogged = true;
     if (hc->packFilesSent == 0) {
         if (hc->packFromInstall == hc->packFilesAll) {
-            fprintf(stderr, "[bothost] brain files for \"%s\": 0 of %u files "
-                            "sent (all match its install)\n",
-                    hc->name, (unsigned)hc->packFilesAll);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] brain files for \"%s\": 0 of %u files "
+                            "sent (all match its install)",
+                            hc->name, (unsigned)hc->packFilesAll);
         } else if (hc->packFromCache == hc->packFilesAll) {
-            fprintf(stderr, "[bothost] brain files for \"%s\": 0 of %u files "
-                            "sent (all in its cache)\n",
-                    hc->name, (unsigned)hc->packFilesAll);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] brain files for \"%s\": 0 of %u files "
+                            "sent (all in its cache)",
+                            hc->name, (unsigned)hc->packFilesAll);
         } else {
-            fprintf(stderr, "[bothost] brain files for \"%s\": 0 of %u files "
-                            "sent (%u match its install, %u in its cache)\n",
-                    hc->name, (unsigned)hc->packFilesAll,
-                    (unsigned)hc->packFromInstall,
-                    (unsigned)hc->packFromCache);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] brain files for \"%s\": 0 of %u files "
+                            "sent (%u match its install, %u in its cache)",
+                            hc->name, (unsigned)hc->packFilesAll,
+                            (unsigned)hc->packFromInstall,
+                            (unsigned)hc->packFromCache);
         }
         return;
     }
@@ -1403,15 +1497,16 @@ static void botHostPackLog(int h) {
         char comp[32], raw[32];
         botHostBytesText(hc->packComp, comp, sizeof(comp));
         botHostBytesText(hc->packRaw, raw, sizeof(raw));
-        fprintf(stderr, "[bothost] brain files for \"%s\": %u of %u files, "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] brain files for \"%s\": %u of %u files, "
                         "%s compressed (%s raw; %llu and %llu bytes), %u "
-                        "match its install, %u in its cache, %.1f s\n",
-                hc->name, (unsigned)hc->packFilesSent,
-                (unsigned)hc->packFilesAll, comp, raw,
-                (unsigned long long)hc->packComp,
-                (unsigned long long)hc->packRaw,
-                (unsigned)hc->packFromInstall, (unsigned)hc->packFromCache,
-                (double)(udpServer.tickCount - hc->packStartTick) / 50.0);
+                        "match its install, %u in its cache, %.1f s",
+                        hc->name, (unsigned)hc->packFilesSent,
+                        (unsigned)hc->packFilesAll, comp, raw,
+                        (unsigned long long)hc->packComp,
+                        (unsigned long long)hc->packRaw,
+                        (unsigned)hc->packFromInstall, (unsigned)hc->packFromCache,
+                        (double)(udpServer.tickCount - hc->packStartTick) / 50.0);
     }
 }
 
@@ -1473,8 +1568,9 @@ static bool botHostServicePack(ServerSim *sim, int h) {
                 if ((data == NULL && f->size != 0) || sz != f->size ||
                     brainSyncHash(BRAIN_SYNC_HASH_SEED, data, sz) != f->hash) {
                     SDL_free(data);
-                    fprintf(stderr, "[bothost] brain file \"%s\" changed since "
-                                    "the list was made\n", path);
+                    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                    "[bothost] brain file \"%s\" changed since "
+                                    "the list was made", path);
                     botHostRefreshManifest(sim, "a brain file changed");
                     return true;
                 }
@@ -1535,8 +1631,9 @@ static bool botHostServicePack(ServerSim *sim, int h) {
     return true;
 
 failed:
-    fprintf(stderr, "[bothost] the packed brain files for \"%s\" could not "
-                    "be made; it asks for them one at a time\n", hc->name);
+    WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                    "[bothost] the packed brain files for \"%s\" could not "
+                    "be made; it asks for them one at a time", hc->name);
     brainPackWriterFree(hc->packW);
     hc->packW = NULL;
     SDL_free(hc->packData);
@@ -1612,8 +1709,9 @@ static void botHostServiceFiles(ServerSim *sim, int h) {
         if ((data == NULL && f->size != 0) || sz != f->size ||
             brainSyncHash(BRAIN_SYNC_HASH_SEED, data, sz) != f->hash) {
             SDL_free(data);
-            fprintf(stderr, "[bothost] brain file \"%s\" changed since the "
-                            "list was made\n", path);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] brain file \"%s\" changed since the "
+                            "list was made", path);
             botHostRefreshManifest(sim, "a brain file changed");
             return;
         }
@@ -1841,16 +1939,17 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         if ((!hc->brainNoteHave[b] || hc->brainNote[b] != status ||
              strcmp(hc->brainNoteName[b], name) != 0) &&
             b == botHostDefaultBrain(botHostSim)) {
-            fprintf(stderr, "[bothost] Bot Host \"%s\": %s\n", hc->name,
-                    status == BOT_HOST_BRAIN_NOTE_SAME
-                        ? "runs the server's brain, the same as its install"
-                    : status == BOT_HOST_BRAIN_NOTE_DIFFERS
-                        ? "runs its installed copy of the server's brain, a "
-                          "different version"
-                    : status == BOT_HOST_BRAIN_NOTE_MISSING
-                        ? "does not have the server's brain installed; it "
-                          "runs its own default brain"
-                        : "has no brain installed; it runs no bot");
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\": %s", hc->name,
+                            status == BOT_HOST_BRAIN_NOTE_SAME
+                            ? "runs the server's brain, the same as its install"
+                            : status == BOT_HOST_BRAIN_NOTE_DIFFERS
+                            ? "runs its installed copy of the server's brain, a "
+                            "different version"
+                            : status == BOT_HOST_BRAIN_NOTE_MISSING
+                            ? "does not have the server's brain installed; it "
+                            "runs its own default brain"
+                            : "has no brain installed; it runs no bot");
         }
         hc->brainNoteHave[b] = true;
         hc->brainNote[b] = status;
@@ -1876,11 +1975,12 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
                 SDL_snprintf(reserve, sizeof(reserve), "%u%%",
                              (unsigned)evt.u.botHostLimits.reserve);
             }
-            fprintf(stderr, "[bothost] Bot Host \"%s\": dynamic slots, start "
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\": dynamic slots, start "
                             "%s, ceiling %u, CPU reserve %s, less capacity "
-                            "%u (0 none)\n",
-                    hc->name, start, (unsigned)evt.u.botHostLimits.ceiling,
-                    reserve, (unsigned)evt.u.botHostLimits.less);
+                            "%u (0 none)",
+                            hc->name, start, (unsigned)evt.u.botHostLimits.ceiling,
+                            reserve, (unsigned)evt.u.botHostLimits.less);
         }
         hc->limHave = true;
         hc->limStart = evt.u.botHostLimits.start;
@@ -1918,18 +2018,20 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
                     BOT_HOST_CPU_LOG_TICKS) {
                 hc->slotsUnlogged++;
             } else if (hc->slotsUnlogged > 0) {
-                fprintf(stderr, "[bothost] Bot Host \"%s\" now offers this "
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                "[bothost] Bot Host \"%s\" now offers this "
                                 "server %u slots (%u changes before this "
-                                "one not logged)\n", hc->name,
-                        (unsigned)evt.u.botHostSlots.slots,
-                        (unsigned)hc->slotsUnlogged);
+                                "one not logged)", hc->name,
+                                (unsigned)evt.u.botHostSlots.slots,
+                                (unsigned)hc->slotsUnlogged);
                 hc->slotsUnlogged = 0;
                 hc->slotsLogged = true;
                 hc->slotsLogTick = udpServer.tickCount;
             } else {
-                fprintf(stderr, "[bothost] Bot Host \"%s\" now offers this "
-                                "server %u slots\n", hc->name,
-                        (unsigned)evt.u.botHostSlots.slots);
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                "[bothost] Bot Host \"%s\" now offers this "
+                                "server %u slots", hc->name,
+                                (unsigned)evt.u.botHostSlots.slots);
                 hc->slotsLogged = true;
                 hc->slotsLogTick = udpServer.tickCount;
             }
@@ -1942,12 +2044,13 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
              * over its slots stay until a place has room for them (a 0
              * gives them all back below). The lobby box does not offer
              * this value. */
-            fprintf(stderr, "[bothost] Bot Host \"%s\" offers %u slots, below "
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\" offers %u slots, below "
                             "its slot floor %d (it runs %d bots and the "
-                            "other places have room for %d of them)\n",
-                    hc->name, (unsigned)evt.u.botHostSlots.slots,
-                    botHostFloor[h + 1], botHostFloorBots[h + 1],
-                    botHostFloorBots[h + 1] - botHostFloor[h + 1]);
+                            "other places have room for %d of them)",
+                            hc->name, (unsigned)evt.u.botHostSlots.slots,
+                            botHostFloor[h + 1], botHostFloorBots[h + 1],
+                            botHostFloorBots[h + 1] - botHostFloor[h + 1]);
         }
         hc->slots = evt.u.botHostSlots.slots;
         {
@@ -1980,11 +2083,23 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
             if (seat->state == BOT_SEAT_PENDING && seat->host == h &&
                 seat->gen == evt.u.botHostSlots.refuseGen) {
                 /* Another server took the host's last slot first. The seat
-                 * stays in-process; it may go to a host again when one has
-                 * a free slot. */
-                fprintf(stderr, "[bothost] bot %d: Bot Host \"%s\" is full "
-                                "(another server was first); it stays "
-                                "in-process\n", (int)rs, hc->name);
+                 * stays in-process (with -bothostsonly it waits for a Bot
+                 * Host); it may go to a host again when one has a free
+                 * slot. */
+                if (botHostNoLocal) {
+                    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                    "[bothost] bot %d: Bot Host \"%s\" is "
+                                    "full (another server was first); it "
+                                    "waits for a Bot Host",
+                                    (int)rs, hc->name);
+                    botSeatWaitNote(rs, "Bot Host \"%s\" was full%s",
+                                    hc->name, "");
+                } else {
+                    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                    "[bothost] bot %d: Bot Host \"%s\" is "
+                                    "full (another server was first); it "
+                                    "stays in-process", (int)rs, hc->name);
+                }
                 botSeatReset(rs, false);
             }
         }
@@ -2023,9 +2138,10 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         botHostSyncWatchReport(&hc->syncWatch, hc->syncGen, hc->syncDone,
                                udpServer.tickCount);
         if (hc->syncReady && !wasReady) {
-            fprintf(stderr, "[bothost] Bot Host \"%s\" holds the brain files "
-                            "(generation %u, %u bytes downloaded)\n",
-                    hc->name, (unsigned)hc->syncGen, (unsigned)hc->syncDone);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\" holds the brain files "
+                            "(generation %u, %u bytes downloaded)",
+                            hc->name, (unsigned)hc->syncGen, (unsigned)hc->syncDone);
         }
     }
 }
@@ -2333,11 +2449,12 @@ static void botHostLogCpu(int h, const ControlEvent *row, uint8_t cpu) {
     } else {
         SDL_snprintf(pct, sizeof(pct), "%u%%", (unsigned)cpu);
     }
-    fprintf(stderr, "[bothost] CPU estimate: %s \"%s\" %s of its machine's "
-                    "CPU, %u bots\n",
-            h == MAX_BOT_HOSTS ? "the server" : "Bot Host",
-            row->u.botHostStatus.name, pct,
-            (unsigned)row->u.botHostStatus.used);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] CPU estimate: %s \"%s\" %s of its machine's "
+                    "CPU, %u bots",
+                    h == MAX_BOT_HOSTS ? "the server" : "Bot Host",
+                    row->u.botHostStatus.name, pct,
+                    (unsigned)row->u.botHostStatus.used);
 }
 
 static void botHostFillCpu(int h, uint8_t cpu, ControlEvent *evt) {
@@ -3119,6 +3236,10 @@ static void botSeatReset(int s, bool noReturn) {
 static void botSeatGivenBack(ServerSim *sim, int s) {
     BotHostSeat *seat = &udpServer.botSeats[s];
     uint32_t starts = sim != NULL ? botManagerGameStarts(sim) : 0u;
+    /* -bothostsonly: no brain is built on the server for it, so there is
+     * nothing to count: it waits for a Bot Host, however often it came
+     * back (botSeatLocalOfferable). */
+    if (botHostNoLocal) return;
     if (seat->giveBackStarts != starts) {
         seat->giveBackStarts = starts;
         seat->giveBacks = 0;
@@ -3126,9 +3247,10 @@ static void botSeatGivenBack(ServerSim *sim, int s) {
     if (seat->giveBacks < 255u) seat->giveBacks++;
     if (seat->giveBacks > BOT_HOST_GIVE_BACK_MAX) {
         if (seat->giveBacks == BOT_HOST_GIVE_BACK_MAX + 1) {
-            fprintf(stderr, "[bothost] bot %d came back from a Bot Host %d "
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] bot %d came back from a Bot Host %d "
                             "times this game; it stays in-process to the "
-                            "next game\n", s, (int)seat->giveBacks);
+                            "next game", s, (int)seat->giveBacks);
         }
         seat->noReturn = true;
         return;
@@ -3150,9 +3272,65 @@ static bool botHostDsChildLinked(void) {
     return false;
 }
 
-/* A seat leaves its host and its brain comes back in-process. */
-static void botSeatFallBack(ServerSim *sim, int s, const char *why,
-                            bool tellHost) {
+/* The server's child ended by itself too often in this game, or could not
+ * start again after a crash (transportUdpServerDsChildLost): no seat waits
+ * for it. Cleared at its next start (transportUdpServerDsChildBegin). */
+static bool dsChildLostGame;
+/* The server dropped its own child while it still wanted it (a crash, a
+ * stall, a link timeout). Cleared when the child is linked again and
+ * holds the brain files (botHostDsChildBackStep), or when the server gives
+ * the child up. */
+static bool dsChildDropped;
+
+/* The server wants its own child, and the child is away: dropped and not
+ * yet linked and synced again, or lost for this game. Meanwhile no bot gets
+ * its brain in the server's process: a seat that leaves any host waits for
+ * a Bot Host (botSeatFallBack), and the placement does not move a bot to
+ * the server (botHostPlaceStep). False with -bots-in-process, with no
+ * child, and once the server gave its child up: those run bots in the
+ * server's process. */
+static bool botHostDsChildAway(void) {
+    if (!udpServer.dsChildWanted) return false;
+    return dsChildLostGame || dsChildDropped;
+}
+
+/* No brain may be built in the server's process now: never with
+ * -bothostsonly, else while the server's own child is away. A seat that
+ * leaves a host then waits for a Bot Host with no brain, and the placement
+ * moves no bot to the server. */
+static bool botHostNoBrainHere(void) {
+    return botHostNoLocal || botHostDsChildAway();
+}
+
+/* With -bothostsonly, why seat s waits for a Bot Host now. */
+static void botSeatWaitNote(int s, const char *fmt, const char *a,
+                            const char *b) {
+    if (!botHostNoLocal || s < 0 || s >= MAX_TANKS) return;
+    SDL_snprintf(botSeatWaitWhy[s], sizeof(botSeatWaitWhy[s]), fmt,
+                 a != NULL ? a : "", b != NULL ? b : "");
+}
+
+/* Each service pass: the dropped child counts as back once it is linked
+ * and holds the current brain files. */
+static void botHostDsChildBackStep(void) {
+    int h;
+    if (!dsChildDropped) return;
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        if (udpServer.botHosts[h].connected &&
+            udpServer.botHosts[h].localChild && botHostSynced(h)) {
+            dsChildDropped = false;
+            return;
+        }
+    }
+}
+
+/* A seat leaves its host. hold: no brain may be built in the server's
+ * process (botHostNoBrainHere), or the host was the server's own child: no
+ * brain is built here (botManagerHoldRemote), and the seat may go to a host
+ * again at once.
+ * Otherwise its brain comes back in-process. */
+static void botSeatLeaveHost(ServerSim *sim, int s, const char *why,
+                             bool tellHost, bool hold) {
     BotHostSeat *seat = &udpServer.botSeats[s];
     bool wasRemote;
     const char *hostName = "?";
@@ -3166,10 +3344,38 @@ static void botSeatFallBack(ServerSim *sim, int s, const char *why,
     botSlotRelease(sim, s);
     wasRemote = botManagerIsRemote(sim, (BYTE)s);
     if (tellHost) botSeatSendUnassign(s);
-    fprintf(stderr, "[bothost] bot %d \"%s\" back in-process from Bot Host "
-                    "\"%s\" (%s, game tick %u)\n",
-            s, botSeatName(sim, s), hostName, why,
-            (unsigned)serverSimGetTick(sim));
+    if (hold && (wasRemote || botManagerIsWaitingHost(sim, (BYTE)s))) {
+        if (botHostNoLocal) {
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] bot %d \"%s\" waits for a Bot Host "
+                            "with no brain, its tank braking: it left Bot "
+                            "Host \"%s\" (%s, game tick %u)",
+                            s, botSeatName(sim, s), hostName, why,
+                            (unsigned)serverSimGetTick(sim));
+            botSeatWaitNote(s, "%s, Bot Host \"%s\"", why, hostName);
+        } else {
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] bot %d \"%s\" held with no brain, its "
+                            "tank braking, until a Bot Host takes it: Bot "
+                            "Host \"%s\" lost (%s, game tick %u)",
+                            s, botSeatName(sim, s), hostName, why,
+                            (unsigned)serverSimGetTick(sim));
+        }
+        WB_LOG_INFO(WB_LOG_CAT_NET,
+                    "[bothost] bot %d held from Bot Host \"%s\" (%s)",
+                    s, hostName, why);
+        botSeatReset(s, false);
+        seat->lostHostConn = hostConn;
+        botHostOvrMovesNote(&botHostOvrMv, s, BOT_HOST_MOVE_FORCED,
+                            udpServer.tickCount);
+        if (wasRemote) (void)botManagerHoldRemote(sim, (BYTE)s);
+        return;
+    }
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] bot %d \"%s\" back in-process from Bot Host "
+                    "\"%s\" (%s, game tick %u)",
+                    s, botSeatName(sim, s), hostName, why,
+                    (unsigned)serverSimGetTick(sim));
     WB_LOG_INFO(WB_LOG_CAT_NET,
                 "[bothost] bot %d back in-process from Bot Host \"%s\" (%s)",
                 s, hostName, why);
@@ -3182,9 +3388,20 @@ static void botSeatFallBack(ServerSim *sim, int s, const char *why,
     /* The bot runs on the server even past its slots: the placement step
      * warns the players when the server is over them (botHostOverStep). */
     if (wasRemote && !botManagerClearRemote(sim, (BYTE)s)) {
-        fprintf(stderr, "[bothost] bot %d held: its brain could not be "
-                        "built in-process\n", s);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] bot %d held: its brain could not be "
+                        "built in-process", s);
     }
+}
+
+/* Every way off a host but the server's own child dropping
+ * (botHostDrop). While the child is away the seat waits for a Bot Host
+ * with no brain, so a brain that may have ended the child is not built in
+ * the server's process. With -bothostsonly it waits the same way, always
+ * (botHostNoBrainHere). */
+static void botSeatFallBack(ServerSim *sim, int s, const char *why,
+                            bool tellHost) {
+    botSeatLeaveHost(sim, s, why, tellHost, botHostNoBrainHere());
 }
 
 void serverBotSlotLost(ServerSim *sim, int slot, const char *why) {
@@ -3201,20 +3418,33 @@ static void botHostDrop(ServerSim *sim, int h, const char *why) {
     BotHostConn *hc = &udpServer.botHosts[h];
     char addr[48];
     int s;
+    bool hold;
 
     if (!hc->connected) return;
+    /* The server's own child, lost while the server still wants it (it
+     * crashed, stalled or timed out, and is started again): its bots are
+     * held with no brain and the server brakes their tanks. They go to the
+     * restarted child or to another Bot Host with a free slot at once
+     * (botHostPlaceHeld); none is built in the server's process. A child
+     * the server no longer wants (it cannot start) gives its bots back
+     * in-process. The bots of another host that leaves while the child is
+     * away are held the same way, and so are the bots of any host that
+     * leaves with -bothostsonly. */
+    hold = (hc->localChild && udpServer.dsChildWanted) ||
+           botHostNoBrainHere();
     for (s = 0; s < MAX_TANKS; s++) {
         if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL &&
             udpServer.botSeats[s].host == h) {
-            botSeatFallBack(sim, s, why, false);
+            botSeatLeaveHost(sim, s, why, false, hold);
         }
     }
+    if (hc->localChild && udpServer.dsChildWanted) dsChildDropped = true;
     /* A host that leaves is no fault of its seats: each may go to another
      * host at once, or back to this one when it returns (up to
      * BOT_HOST_GIVE_BACK_MAX times a game). Often the bots' own connections
      * ended just before the host's, so the seats that already came back
-     * from it count too. Not for the server's own child: its bots stay in
-     * the server's process to the next game. */
+     * from it count too. Not for the server's own child: its bots are held
+     * above, or run in the server's process when it is not wanted. */
     for (s = 0; s < MAX_TANKS && !hc->localChild; s++) {
         const BotHostSeat *seat = &udpServer.botSeats[s];
         if (seat->state == BOT_SEAT_LOCAL && seat->noReturn &&
@@ -3223,8 +3453,9 @@ static void botHostDrop(ServerSim *sim, int h, const char *why) {
         }
     }
     serverBotRecHostGone(h);
-    fprintf(stderr, "[bothost] Bot Host \"%s\" at %s gone (%s)\n", hc->name,
-            botHostAddrStr(&hc->addr, addr, sizeof(addr)), why);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] Bot Host \"%s\" at %s gone (%s)", hc->name,
+                    botHostAddrStr(&hc->addr, addr, sizeof(addr)), why);
     WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] Bot Host \"%s\" gone (%s)",
                 hc->name, why);
     botHostFileReset(hc);
@@ -3284,8 +3515,9 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
     botHostAddrStr(fromAddr, addr, sizeof(addr));
     if (extraLen < baseLen) {
         if (botHostRefusalLogOk()) {
-            fprintf(stderr, "[bothost] Bot Host join from %s malformed\n",
-                    addr);
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host join from %s malformed",
+                            addr);
         }
         return;
     }
@@ -3306,8 +3538,9 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
             !botHostBytesEqual(pm + 2, udpServer.dsChildSecret,
                                BOT_HOST_TICKET_LEN)) {
             if (botHostRefusalLogOk()) {
-                fprintf(stderr, "[bothost] server Bot Host child join from "
-                                "%s refused: no such child\n", addr);
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] server Bot Host child join from "
+                                "%s refused: no such child", addr);
                 WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] server Bot Host child "
                             "join from %s refused", addr);
             }
@@ -3332,8 +3565,9 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         }
         freeIdx = botHostFreePlace(BOT_HOST_PLACE_CHILD);
         if (freeIdx < 0) {
-            fprintf(stderr, "[bothost] server Bot Host child refused: %d Bot "
-                            "Hosts already connected\n", MAX_BOT_HOSTS);
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] server Bot Host child refused: %d Bot "
+                            "Hosts already connected", MAX_BOT_HOSTS);
             serverSendJoinReject(fromAddr, STR_REJECT_SERVER_FULL, 0, NULL);
             return;
         }
@@ -3357,9 +3591,10 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
             channelMuxInit(&hc->channelMux);
             bulkSenderInit(&hc->bulk);
         }
-        fprintf(stderr, "[bothost] the server's Bot Host child \"%s\" "
-                        "connected from %s with %u slots\n",
-                hostName, addr, (unsigned)slots);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] the server's Bot Host child \"%s\" "
+                        "connected from %s with %u slots",
+                        hostName, addr, (unsigned)slots);
         WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] server Bot Host child \"%s\" "
                     "connected from %s slots=%u", hostName, addr,
                     (unsigned)slots);
@@ -3373,9 +3608,10 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         const UdpServerClient *oc;
         if (!udpServer.botHostEnabled || udpServer.noPlayerBotHosts) {
             if (botHostRefusalLogOk()) {
-                fprintf(stderr, "[bothost] player Bot Host join from %s "
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] player Bot Host join from %s "
                                 "refused: this server takes no player Bot "
-                                "Host\n", addr);
+                                "Host", addr);
             }
             serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0,
                                  NULL);
@@ -3389,9 +3625,10 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
             !botHostBytesEqual(pm + 2, udpServer.playerTicket[owner],
                                BOT_HOST_TICKET_LEN)) {
             if (botHostRefusalLogOk()) {
-                fprintf(stderr, "[bothost] player Bot Host join from %s "
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] player Bot Host join from %s "
                                 "refused: no player %u with that ticket at "
-                                "that address\n", addr, (unsigned)owner);
+                                "that address", addr, (unsigned)owner);
                 WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] player Bot Host join "
                             "from %s refused (player %u)", addr,
                             (unsigned)owner);
@@ -3416,9 +3653,10 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         SDL_strlcpy(hostName, oc->playerName, sizeof(hostName));
         freeIdx = botHostFreePlace(BOT_HOST_PLACE_PLAYER);
         if (freeIdx < 0) {
-            fprintf(stderr, "[bothost] player %u's Bot Host refused: no "
-                            "place is free for it (%d Bot Hosts at most)\n",
-                    (unsigned)owner, MAX_BOT_HOSTS);
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] player %u's Bot Host refused: no "
+                            "place is free for it (%d Bot Hosts at most)",
+                            (unsigned)owner, MAX_BOT_HOSTS);
             serverSendJoinReject(fromAddr, STR_REJECT_SERVER_FULL, 0, NULL);
             return;
         }
@@ -3444,9 +3682,10 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
             botHostAttachWideRecv(freeIdx);
             bulkSenderInit(&hc->bulk);
         }
-        fprintf(stderr, "[bothost] player %u \"%s\" Bot Host connected from "
-                        "%s with %u slots\n",
-                (unsigned)owner, hostName, addr, (unsigned)slots);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] player %u \"%s\" Bot Host connected from "
+                        "%s with %u slots",
+                        (unsigned)owner, hostName, addr, (unsigned)slots);
         WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] player %u Bot Host \"%s\" "
                     "connected from %s slots=%u", (unsigned)owner, hostName,
                     addr, (unsigned)slots);
@@ -3470,8 +3709,9 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
     SDL_memset(&rule, 0, sizeof(rule));
     if (verdict == BOT_POOL_JOIN_NO_HOSTS) {
         if (botHostRefusalLogOk()) {
-            fprintf(stderr, "[bothost] Bot Host join from %s refused: this "
-                            "server takes no Bot Host\n", addr);
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host join from %s refused: this "
+                            "server takes no Bot Host", addr);
         }
         serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0, NULL);
         return;
@@ -3482,9 +3722,10 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
          * seconds and not wait BOT_POOL_REFUSED_WAIT_MS. The join's cookie
          * was right, so the answer goes to the host that asked. */
         if (botHostRefusalLogOk()) {
-            fprintf(stderr, "[bothost] Bot Host join from %s refused: not on "
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host join from %s refused: not on "
                             "the -bothosts list, and no proof of the pool "
-                            "key\n", addr);
+                            "key", addr);
         }
         serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0, NULL);
         return;
@@ -3496,8 +3737,9 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
     }
     if (verdict == BOT_POOL_JOIN_WRONG_KEY) {
         if (botHostRefusalLogOk()) {
-            fprintf(stderr, "[bothost] Bot Host join from %s refused: wrong "
-                            "key\n", addr);
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host join from %s refused: wrong "
+                            "key", addr);
             WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] Bot Host join from %s "
                         "refused", addr);
         }
@@ -3532,9 +3774,10 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
                                    ? BOT_HOST_PLACE_POOL
                                    : BOT_HOST_PLACE_PROGRAM);
     if (freeIdx < 0) {
-        fprintf(stderr, "[bothost] Bot Host \"%s\" from %s refused: no place "
-                        "is free for it (%d Bot Hosts at most)\n",
-                hostName, addr, MAX_BOT_HOSTS);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\" from %s refused: no place "
+                        "is free for it (%d Bot Hosts at most)",
+                        hostName, addr, MAX_BOT_HOSTS);
         serverSendJoinReject(fromAddr, STR_REJECT_SERVER_FULL, 0, NULL);
         return;
     }
@@ -3562,9 +3805,10 @@ void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
         botHostAttachWideRecv(freeIdx);
         bulkSenderInit(&hc->bulk);
     }
-    fprintf(stderr, "[bothost] Bot Host \"%s\" connected from %s with %u "
-                    "slots%s\n", hostName, addr, (unsigned)slots,
-            verdict == BOT_POOL_JOIN_POOL ? " (bot pool)" : "");
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] Bot Host \"%s\" connected from %s with %u "
+                    "slots%s", hostName, addr, (unsigned)slots,
+                    verdict == BOT_POOL_JOIN_POOL ? " (bot pool)" : "");
     WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] Bot Host \"%s\" connected from %s "
                 "slots=%u pool=%d", hostName, addr, (unsigned)slots,
                 verdict == BOT_POOL_JOIN_POOL ? 1 : 0);
@@ -3579,9 +3823,10 @@ accepted:
         botHostSlotOverrideJoin(&hc->slotOvr, &botHostSlotFlags, hc->name,
                                 player);
         if (hc->slotOvr.locked) {
-            fprintf(stderr, "[bothost] Bot Host \"%s\": at most %d slots "
-                            "(-bothost-slots)\n",
-                    hc->name, hc->slotOvr.override);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\": at most %d slots "
+                            "(-bothost-slots)",
+                            hc->name, hc->slotOvr.override);
         }
         memset(&botHostMachine[freeIdx], 0, sizeof(botHostMachine[freeIdx]));
         botHostMachine[freeIdx].other = -1;
@@ -3729,10 +3974,11 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
     if (changed) {
         char cached[512];
         botHostCacheText(&a, cached, sizeof(cached));
-        fprintf(stderr, "[bothost] Bot Host \"%s\" at %s announces %u of %u "
-                        "slots free; cached brains: %s\n",
-                a.name, addr, (unsigned)a.freeSlots, (unsigned)a.slots,
-                cached);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\" at %s announces %u of %u "
+                        "slots free; cached brains: %s",
+                        a.name, addr, (unsigned)a.freeSlots, (unsigned)a.slots,
+                        cached);
     }
     if (a.verMajor != BOLO_VERSION_MAJOR ||
         a.verMinor != BOLO_VERSION_MINOR ||
@@ -3762,13 +4008,14 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
             }
         }
         if (log) {
-            fprintf(stderr, "[bothost] Bot Host \"%s\" at %s not invited: it "
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\" at %s not invited: it "
                             "runs WinBolo %u.%u.%u and this server %u.%u.%u "
-                            "(logged once)\n", a.name, addr,
-                    (unsigned)a.verMajor, (unsigned)a.verMinor,
-                    (unsigned)a.verRevision, (unsigned)BOLO_VERSION_MAJOR,
-                    (unsigned)BOLO_VERSION_MINOR,
-                    (unsigned)BOLO_VERSION_REVISION);
+                            "(logged once)", a.name, addr,
+                            (unsigned)a.verMajor, (unsigned)a.verMinor,
+                            (unsigned)a.verRevision, (unsigned)BOLO_VERSION_MAJOR,
+                            (unsigned)BOLO_VERSION_MINOR,
+                            (unsigned)BOLO_VERSION_REVISION);
             WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] Bot Host at %s not "
                         "invited: version %u.%u.%u", addr,
                         (unsigned)a.verMajor, (unsigned)a.verMinor,
@@ -3779,8 +4026,9 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
     if (a.freeSlots == 0) return;
     if (!botHostWanted(sim, NULL)) {
         if (changed) {
-            fprintf(stderr, "[bothost] Bot Host \"%s\" not invited: no "
-                            "player and no bot here now\n", a.name);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\" not invited: no "
+                            "player and no bot here now", a.name);
         }
         return;
     }
@@ -3788,9 +4036,10 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
                              ? BOT_HOST_PLACE_POOL
                              : BOT_HOST_PLACE_PROGRAM) < 0) {
         if (changed) {
-            fprintf(stderr, "[bothost] Bot Host \"%s\" not invited: no place "
-                            "is free for it (%d Bot Hosts at most)\n", a.name,
-                    MAX_BOT_HOSTS);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] Bot Host \"%s\" not invited: no place "
+                            "is free for it (%d Bot Hosts at most)", a.name,
+                            MAX_BOT_HOSTS);
         }
         return;
     }
@@ -3801,8 +4050,9 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
         srvSendTo(inv, sizeof(inv), fromAddr);
     }
     if (!open || changed) {
-        fprintf(stderr, "[bothost] Bot Host \"%s\" at %s invited\n", a.name,
-                addr);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\" at %s invited", a.name,
+                        addr);
         WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] Bot Host \"%s\" at %s invited",
                     a.name, addr);
     }
@@ -3842,6 +4092,8 @@ bool serverBotSlotAddrAllowed(int host, const BoloAddr *fromAddr) {
     return botHostIpListed(botHostV4(fromAddr));
 }
 
+static void botHostWaitingSeatLeave(ServerSim *sim, int s);
+
 void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
                        const uint8_t *extra, int extraLen,
                        uint8_t clientType) {
@@ -3854,7 +4106,8 @@ void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
     (void)clientType;
     botHostAddrStr(fromAddr, addr, sizeof(addr));
     if (extraLen < JOIN_BOT_SLOT_TOKEN_LEN) {
-        fprintf(stderr, "[bothost] bot connection from %s malformed\n", addr);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] bot connection from %s malformed", addr);
         return;
     }
     for (s = 0; s < MAX_TANKS; s++) {
@@ -3872,8 +4125,9 @@ void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
     if (found < 0 || udpServer.clients[found].connected ||
         !serverSimIsBot(sim, (BYTE)found)) {
         if (botHostRefusalLogOk()) {
-            fprintf(stderr, "[bothost] bot connection from %s refused: no "
-                            "seat waits for its token\n", addr);
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] bot connection from %s refused: no "
+                            "seat waits for its token", addr);
         }
         serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0, NULL);
         return;
@@ -3924,8 +4178,9 @@ void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
     serverSimSetShadowCulled(sim, (BYTE)s, false);
     serverSimShadowSeed(sim, (BYTE)s);
     serverSimSetShadowCulled(sim, (BYTE)s, culled);
-    fprintf(stderr, "[bothost] bot %d \"%s\" map view: culled=%d ai=%u\n",
-            s, botSeatName(sim, s), culled ? 1 : 0, (unsigned)seat->ai);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] bot %d \"%s\" map view: culled=%d ai=%u",
+                    s, botSeatName(sim, s), culled ? 1 : 0, (unsigned)seat->ai);
     {
         int mapLen = serverSimGetCompressedMapFor(sim, (BYTE)s,
                                                   udpServer.compressedMap,
@@ -3940,11 +4195,55 @@ void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
         }
         udpServer.compressedMapSize = (uint32_t)mapLen;
     }
-    serverSendJoinAccept(s, sim, fromAddr);
 
+    /* Registered before the accept goes out, so a full subscriber table
+     * refuses the connection instead of accepting one that would get no
+     * control event. The replay is queued on the channel and not flushed
+     * while controlSyncInProgress is set, so it still follows the accept. */
     udpServer.controlSyncInProgress[s] = true;
     c->controlSub = serverSimRegisterSubscriber(sim, udpClientDeliverControl, c);
     udpServer.controlSyncInProgress[s] = false;
+    if (c->controlSub == SUBSCRIBER_HANDLE_INVALID) {
+        c->connected = false;
+        c->botSlot = false;
+        c->connId = 0;
+        channelMuxInit(&udpServer.channelMux[s]);
+        serverSimSetShadowCulled(sim, (BYTE)s, false);
+        serverSimShadowSeed(sim, (BYTE)s);
+        serverSendJoinReject(fromAddr, STR_REJECT_SERVER_FULL, 0, NULL);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] bot %d \"%s\" connection refused: the "
+                        "control subscriber table is full",
+                        s, botSeatName(sim, s));
+        WB_LOG_WARN(WB_LOG_CAT_NET, "[bothost] bot %d connection refused: "
+                    "subscriber table full", s);
+        botSeatFallBack(sim, s, "its connection could not be registered",
+                        true);
+        if (botHostNoLocal) {
+            /* -bothostsonly: it waits for a Bot Host, as any bot with none
+             * does, and is not offered again for a few seconds, so it is
+             * not refused again each tick. */
+            botSeatHeldRetryTick[s] =
+                (udpServer.tickCount + BOT_NO_LOCAL_RETRY_TICKS) | 1u;
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] bot %d \"%s\" waits for a Bot Host: "
+                            "its connection could not be registered",
+                            s, botSeatName(sim, s));
+        } else if (botManagerIsWaitingHost(sim, (BYTE)s)) {
+            /* The server's own child is away, so the seat waits for a Bot
+             * Host and would be offered again at once, and refused again,
+             * each tick (botHostPlaceHeld). It leaves the game instead,
+             * as a seat that waited too long does. */
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] bot %d \"%s\" leaves the game: no "
+                            "Bot Host connection can be registered for it; "
+                            "it comes back at the next game",
+                            s, botSeatName(sim, s));
+            botHostWaitingSeatLeave(sim, s);
+        }
+        return;
+    }
+    serverSendJoinAccept(s, sim, fromAddr);
     botSlotSendAlliances(sim, s);
     if (serverSimGetState(sim) != serverStateRunning) {
         transportUdpServerFlushChannel(s);
@@ -3969,9 +4268,10 @@ void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
     }
     seat->mineSeedDone = false;
     seat->mineSeedColumn = 0;
-    fprintf(stderr, "[bothost] bot %d \"%s\" bound to Bot Host \"%s\" from %s\n",
-            s, botSeatName(sim, s),
-            seat->host >= 0 ? udpServer.botHosts[seat->host].name : "?", addr);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] bot %d \"%s\" bound to Bot Host \"%s\" from %s",
+                    s, botSeatName(sim, s),
+                    seat->host >= 0 ? udpServer.botHosts[seat->host].name : "?", addr);
     WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d bound from %s", s, addr);
 }
 
@@ -3987,11 +4287,12 @@ bool serverBotSlotOnInput(ServerSim *sim, int slot) {
         seat->state = BOT_SEAT_REMOTE;
         seat->sinceTick = udpServer.tickCount;
         seat->lastPollTick = udpServer.tickCount;
-        fprintf(stderr, "[bothost] bot %d \"%s\" now thinks on Bot Host "
-                        "\"%s\" (game tick %u)\n",
-                slot, botSeatName(sim, slot),
-                seat->host >= 0 ? udpServer.botHosts[seat->host].name : "?",
-                (unsigned)serverSimGetTick(sim));
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] bot %d \"%s\" now thinks on Bot Host "
+                        "\"%s\" (game tick %u)",
+                        slot, botSeatName(sim, slot),
+                        seat->host >= 0 ? udpServer.botHosts[seat->host].name : "?",
+                        (unsigned)serverSimGetTick(sim));
     }
     return true;
 }
@@ -4161,9 +4462,31 @@ static bool botHookHostName(void *ctx, BYTE seat, char *out, size_t cap) {
     return out[0] != '\0';
 }
 
+/* A scenario takes a seat on a Bot Host off the field
+ * (botManagerRemoveBotKeepSeat): while the server's own child is away its
+ * brain is not built here for the park. */
+static bool botHookNoBrainHere(void *ctx) {
+    (void)ctx;
+    return botHostNoBrainHere();
+}
+
+/* The bot manager's hooks for the seats on Bot Hosts. */
+static void botHostSetHooks(ServerSim *sim) {
+    BotRemoteHooks hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.ctx         = sim;
+    hooks.teamMsg     = botHookTeamMsg;
+    hooks.hint        = botHookHint;
+    hooks.initTable   = botHookInitTable;
+    hooks.roundStart  = botHookRoundStart;
+    hooks.released    = botHookReleased;
+    hooks.hostName    = botHookHostName;
+    hooks.noBrainHere = botHookNoBrainHere;
+    botManagerSetRemoteHooks(sim, &hooks);
+}
+
 /* Turn Bot Hosts on or off to match the key and the list. */
 static void botHostApplySettings(ServerSim *sim) {
-    BotRemoteHooks hooks;
     int s;
     bool want;
 
@@ -4182,17 +4505,9 @@ static void botHostApplySettings(ServerSim *sim) {
     for (s = 0; s < MAX_TANKS; s++) {
         botSeatReset(s, false);
     }
-    memset(&hooks, 0, sizeof(hooks));
-    hooks.ctx        = sim;
-    hooks.teamMsg    = botHookTeamMsg;
-    hooks.hint       = botHookHint;
-    hooks.initTable  = botHookInitTable;
-    hooks.roundStart = botHookRoundStart;
-    hooks.released   = botHookReleased;
-    hooks.hostName   = botHookHostName;
-    botManagerSetRemoteHooks(sim, &hooks);
+    botHostSetHooks(sim);
     brainRecordSetHostedInfoFn(botHostRecHostedInfo);
-    fprintf(stderr, "[bothost] Bot Host connections enabled\n");
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[bothost] Bot Host connections enabled");
     botHostRefreshManifest(sim, "start");
     udpServer.botHostQueryWhy = "server start";
 }
@@ -4217,22 +4532,27 @@ static bool botHostRecHostedInfo(BYTE slot, uint16_t *placeGen,
 static void botHostPrintRule(void) {
     if (!udpServer.botHostEnabled) return;
     if (udpServer.botHostAllowCount > 0 && udpServer.botHostKey[0] != '\0') {
-        fprintf(stderr, "[bothost] Bot Hosts taken: the %d listed, and each "
-                        "must give the key\n", udpServer.botHostAllowCount);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Hosts taken: the %d listed, and each "
+                        "must give the key", udpServer.botHostAllowCount);
     } else if (udpServer.botHostAllowCount > 0) {
-        fprintf(stderr, "[bothost] Bot Hosts taken: the %d listed (no key)\n",
-                udpServer.botHostAllowCount);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Hosts taken: the %d listed (no key)",
+                        udpServer.botHostAllowCount);
     } else if (udpServer.botHostKey[0] != '\0') {
-        fprintf(stderr, "[bothost] Bot Hosts taken: any that gives the key "
-                        "(no list, so none is asked for free slots)\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Hosts taken: any that gives the key "
+                        "(no list, so none is asked for free slots)");
     }
     if (serverBotPoolKey() != NULL) {
-        fprintf(stderr, "[bothost] Bot Hosts taken: the hosts of the bot "
-                        "pool, from any address\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] Bot Hosts taken: the hosts of the bot "
+                        "pool, from any address");
     }
     if (!udpServer.noPlayerBotHosts) {
-        fprintf(stderr, "[bothost] each player's client runs a Bot Host for "
-                        "this server's bots (-noplayerbothosts turns it off)\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] each player's client runs a Bot Host for "
+                        "this server's bots (-noplayerbothosts turns it off)");
     }
 }
 
@@ -4302,8 +4622,9 @@ bool transportUdpServerSetBotHostKey(ServerSim *sim, const char *key) {
     botHostSim = sim;
     memset(udpServer.botHostKey, 0, sizeof(udpServer.botHostKey));
     if (key != NULL && strlen(key) > JOIN_BOT_HOST_KEY_LEN) {
-        fprintf(stderr, "[bothost] -bothostkey is longer than %d characters\n",
-                JOIN_BOT_HOST_KEY_LEN);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] -bothostkey is longer than %d characters",
+                        JOIN_BOT_HOST_KEY_LEN);
         return false;
     }
     if (key != NULL) {
@@ -4321,7 +4642,7 @@ bool transportUdpServerSetBotHostList(ServerSim *sim, const char *arg) {
     if (sim == NULL) return false;
     botHostSim = sim;
     if (!botHostAddrListLoad(arg, &list, err, sizeof(err))) {
-        fprintf(stderr, "[bothost] -bothosts not used: %s\n", err);
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET, "[bothost] -bothosts not used: %s", err);
         return false;
     }
     for (i = 0; i < list.count; i++) {
@@ -4330,8 +4651,9 @@ bool transportUdpServerSetBotHostList(ServerSim *sim, const char *arg) {
         /* The allow list is IPv4: a name must give an IPv4 address. */
         if (bolo_resolve_addr(list.e[i].host, 0, AF_INET, &resolved) != 0 ||
             !boloAddrV4(&resolved, &ip)) {
-            fprintf(stderr, "[bothost] -bothosts: cannot resolve \"%s\"; "
-                            "list not used\n", list.e[i].host);
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] -bothosts: cannot resolve \"%s\"; "
+                            "list not used", list.e[i].host);
             return false;
         }
         udpServer.botHostAllow[n].ip = ip.s_addr;
@@ -4349,8 +4671,8 @@ bool transportUdpServerSetBotHostList(ServerSim *sim, const char *arg) {
     memset(udpServer.botHostAnnounceTick, 0,
            sizeof(udpServer.botHostAnnounceTick));
     for (i = 0; i < n; i++) {
-        fprintf(stderr, "[bothost] listed Bot Host: %s\n",
-                udpServer.botHostAllowText[i]);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[bothost] listed Bot Host: %s",
+                        udpServer.botHostAllowText[i]);
     }
     botHostApplySettings(sim);
     return true;
@@ -4382,6 +4704,7 @@ bool transportUdpServerDsChildBegin(ServerSim *sim,
         return false;
     }
     memcpy(secretOut, udpServer.dsChildSecret, BOT_HOST_TICKET_LEN);
+    dsChildLostGame = false;
     udpServer.dsChildHaveSecret = true;
     udpServer.dsChildWanted = true;
     botHostApplySettings(sim);
@@ -4406,8 +4729,145 @@ void transportUdpServerDsChildEnd(ServerSim *sim, const char *why) {
 }
 
 void transportUdpServerDsChildGiveUp(ServerSim *sim) {
+    int s;
     udpServer.dsChildWanted = false;
-    if (sim != NULL) botHostApplySettings(sim);
+    dsChildLostGame = false;
+    dsChildDropped = false;
+    if (sim == NULL) return;
+    /* The child will not run at all: a seat still waiting for a host gets
+     * its brain in the server's process, as every bot does with no child. */
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (udpServer.botSeats[s].state == BOT_SEAT_LOCAL &&
+            botManagerIsWaitingHost(sim, (BYTE)s)) {
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] bot %d \"%s\" runs in the server's "
+                            "process: its Bot Host child will not start",
+                            s, botSeatName(sim, s));
+            (void)botManagerBuildWaiting(sim, (BYTE)s);
+        }
+    }
+    botHostApplySettings(sim);
+}
+
+/* A waiting seat leaves the game. A seat the scenario owns goes back to
+ * being held, as the scenario takes its bots out: the scenario fields it
+ * again. Any other is added again at the next lobby or map rotation
+ * (serverSimReAddLostBots). */
+static void botHostWaitingSeatLeave(ServerSim *sim, int s) {
+    const LobbyPlayer *lp = serverSimGetLobbyPlayer(sim, (BYTE)s);
+    if (lp != NULL && lp->keepSeat) {
+        serverSimUnfieldBot(sim, (BYTE)s);
+    } else {
+        botManagerLoseBot(sim, (BYTE)s);
+    }
+}
+
+/* -bothostsonly, each service pass, at a safe point (not inside the bot
+ * manager's hooks or the input path): in a running game that is not
+ * paused, a seat that has waited -bothostsonly-wait for a Bot Host
+ * (botManagerNoLocalWaitedTooLong) is dropped from the game as a lobby
+ * Remove does, or a scenario's own seat goes back to being held, and the
+ * players are told. In the lobby a seat waits with no limit. Then one
+ * console line when the number of waiting bots changes. */
+static void botHostNoLocalDropStep(ServerSim *sim) {
+    int s, waiting = 0;
+    bool counting = serverSimGetState(sim) == serverStateRunning &&
+                    !serverSimIsGamePaused(sim) &&
+                    !serverSimAreBotsPaused(sim);
+    unsigned secs = (unsigned)(botManagerNoLocalWaitMs() / 1000u);
+    for (s = 0; s < MAX_TANKS; s++) {
+        char name[sizeof(botSeatNames[0])];
+        const char *why;
+        const char *args[1];
+        const LobbyPlayer *lp;
+        if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL ||
+            !botManagerIsWaitingHost(sim, (BYTE)s)) {
+            continue;
+        }
+        if (!counting || !botManagerNoLocalWaitedTooLong(sim, (BYTE)s)) {
+            waiting++;
+            continue;
+        }
+        SDL_strlcpy(name, botSeatName(sim, s), sizeof(name));
+        why = botSeatWaitWhy[s][0] != '\0' ? botSeatWaitWhy[s]
+                                           : "it has had no Bot Host";
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] bot %d \"%s\" dropped: no Bot Host took "
+                        "it within %u s and -bothostsonly is set (%s)",
+                        s, name, secs, why);
+        WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d dropped: no Bot Host "
+                    "took it within %u s and -bothostsonly is set (%s)",
+                    s, secs, why);
+        botSeatWaitWhy[s][0] = '\0';
+        botSeatHeldRetryTick[s] = 0;
+        lp = serverSimGetLobbyPlayer(sim, (BYTE)s);
+        if (lp != NULL && lp->keepSeat) {
+            /* A seat the scenario owns goes back to being held, as the
+               scenario takes its bots out: the scenario fields it again. */
+            serverSimUnfieldBot(sim, (BYTE)s);
+        } else {
+            serverSimRemoveBot(sim, (BYTE)s);
+        }
+        args[0] = name;
+        botHostTellAll(sim, STR_BOTHOST_NO_LOCAL_DROPPED, 1, args);
+    }
+    if (waiting != botHostWaitingLogged) {
+        botHostWaitingLogged = waiting;
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] %d bot%s wait%s for a Bot Host "
+                        "(-bothostsonly)", waiting, waiting == 1 ? "" : "s",
+                        waiting == 1 ? "s" : "");
+    }
+}
+
+/* A seat still waiting for a Bot Host leaves the game, as a client that is
+ * gone does, while the child is lost for the game, or once it has waited
+ * BOT_WAIT_HOST_MAX_MS in a running game (botManagerWaitedTooLong). A seat
+ * another host took or is taking stays: an offer ends first. With
+ * -bothostsonly botHostNoLocalDropStep decides instead. */
+static void botHostRemoveWaitingSeats(ServerSim *sim) {
+    int s;
+    if (sim == NULL) return;
+    if (botHostNoLocal) {
+        botHostNoLocalDropStep(sim);
+        return;
+    }
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL ||
+            !botManagerIsWaitingHost(sim, (BYTE)s)) {
+            continue;
+        }
+        if (dsChildLostGame) {
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] bot %d \"%s\" leaves the game: the "
+                            "server's Bot Host child is lost for this game "
+                            "(game tick %u)",
+                            s, botSeatName(sim, s), (unsigned)serverSimGetTick(sim));
+            WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d leaves the game: "
+                        "the server's Bot Host child is lost for this game",
+                        s);
+        } else if (botManagerWaitedTooLong(sim, (BYTE)s)) {
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] bot %d \"%s\" leaves the game: it "
+                            "waited %u s for a Bot Host; it comes back at "
+                            "the next game (game tick %u)",
+                            s, botSeatName(sim, s),
+                            (unsigned)(BOT_WAIT_HOST_MAX_MS / 1000u),
+                            (unsigned)serverSimGetTick(sim));
+            WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] bot %d leaves the game: "
+                        "it waited %u s for a Bot Host", s,
+                        (unsigned)(BOT_WAIT_HOST_MAX_MS / 1000u));
+        } else {
+            continue;
+        }
+        botHostWaitingSeatLeave(sim, s);
+    }
+}
+
+void transportUdpServerDsChildLost(ServerSim *sim, const char *why) {
+    transportUdpServerDsChildEnd(sim, why);
+    dsChildLostGame = true;
+    botHostRemoveWaitingSeats(sim);
 }
 
 bool serverDsChildJoinSource(const BoloAddr *fromAddr) {
@@ -4461,8 +4921,13 @@ void transportUdpServerLockstepArm(ServerSim *sim) {
     uint32_t cnt[MAX_TANKS];
     int s;
     dsLockArmed = false;
+    /* A whole-game pause: the state stays running and the server keeps
+     * sending, but the child's bots send no move, so the server does not
+     * wait for one. (While only the bots are paused the child sends a
+     * brake move for each snapshot, as for a think.) */
     if (sim == NULL || dsLockWaitMs <= 0 || !udpServer.botHostEnabled ||
-        serverSimGetState(sim) != serverStateRunning) {
+        serverSimGetState(sim) != serverStateRunning ||
+        serverSimIsGamePaused(sim)) {
         return;
     }
     for (s = 0; s < MAX_TANKS; s++) {
@@ -4511,11 +4976,12 @@ double transportUdpServerLockstepWait(ServerSim *sim) {
             if (!logged || udpServer.tickCount - lastLogTick >= 1500u) {
                 logged = true;
                 lastLogTick = udpServer.tickCount;
-                fprintf(stderr, "[bothost] a bot in the server's child keeps "
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                "[bothost] a bot in the server's child keeps "
                                 "sending its move later than the %d ms the "
                                 "server waits; the server does not wait for "
-                                "it for the next %d ticks\n",
-                        dsLockWaitMs, BOT_HOST_LOCKSTEP_REST_ARMS);
+                                "it for the next %d ticks",
+                                dsLockWaitMs, BOT_HOST_LOCKSTEP_REST_ARMS);
             }
         }
     }
@@ -4548,14 +5014,16 @@ void transportUdpServerSetBotHostLag(int refMs, int maxMs) {
     botHostLag.refMs = (double)refMs;
     botHostLag.maxMs = (double)maxMs;
     if (refMs == 0) {
-        fprintf(stderr, "[bothost] placement: lag not counted\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[bothost] placement: lag not counted");
     } else if (maxMs == 0) {
-        fprintf(stderr, "[bothost] placement: lag counts 1 + lag / %d ms, "
-                        "no lag ceiling\n", refMs);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] placement: lag counts 1 + lag / %d ms, "
+                        "no lag ceiling", refMs);
     } else {
-        fprintf(stderr, "[bothost] placement: lag counts 1 + lag / %d ms; "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] placement: lag counts 1 + lag / %d ms; "
                         "a host over %d ms gets no new bots while one at "
-                        "or under it has room\n", refMs, maxMs);
+                        "or under it has room", refMs, maxMs);
     }
 }
 
@@ -4566,17 +5034,20 @@ void transportUdpServerSetBotHostPlacement(int smallSlots, double bias) {
     if (bias > 1.0) bias = 1.0;
     botHostSmallSlots = smallSlots;
     botHostSmallBias = bias;
-    fprintf(stderr, "[bothost] placement: a host of %d slot%s or fewer counts "
-                    "%.2f slot%s fewer\n",
-            smallSlots, smallSlots == 1 ? "" : "s", bias,
-            bias == 1.0 ? "" : "s");
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] placement: a host of %d slot%s or fewer counts "
+                    "%.2f slot%s fewer",
+                    smallSlots, smallSlots == 1 ? "" : "s", bias,
+                    bias == 1.0 ? "" : "s");
 }
 
 /* Each player gets a ticket for the host inside its client: once a second
  * after its connection is made (so the join's own events are done), again
  * at each game start and in the lobby, since a client may begin a new
- * session for a round. The ticket is the same for the whole connection;
- * a new connection (a rejoin) gets a new one. */
+ * session for a round, and again when the bots' brain it names changes
+ * (the lobby's first bot, or another brain), at most once a second. The
+ * ticket is the same for the whole connection; a new connection (a
+ * rejoin) gets a new one. */
 #define BOT_HOST_TICKET_DELAY_TICKS 50
 
 static void botHostServiceTickets(ServerSim *sim) {
@@ -4611,7 +5082,10 @@ static void botHostServiceTickets(ServerSim *sim) {
             udpServer.playerTicketStarts[s] = 0xFFFFFFFFu;
             continue;
         }
-        if (udpServer.playerTicketStarts[s] == starts) continue;
+        if (udpServer.playerTicketStarts[s] == starts &&
+            strcmp(udpServer.playerTicketBrain[s], brain) == 0) {
+            continue;
+        }
         if (udpServer.tickCount - udpServer.playerTicketTick[s] <
             BOT_HOST_TICKET_DELAY_TICKS) {
             continue;
@@ -4625,9 +5099,17 @@ static void botHostServiceTickets(ServerSim *sim) {
                     sizeof(evt.u.botHostTicket.brain));
         udpClientDeliverControl(c, &evt);
         if (udpServer.playerTicketStarts[s] == 0xFFFFFFFFu) {
-            fprintf(stderr, "[bothost] player %d \"%s\" sent a Bot Host "
-                            "ticket\n", s, c->playerName);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] player %d \"%s\" sent a Bot Host "
+                            "ticket", s, c->playerName);
+        } else if (udpServer.playerTicketStarts[s] == starts) {
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] player %d \"%s\" sent its Bot Host "
+                            "ticket again: the bots' brain is now \"%s\"",
+                            s, c->playerName, brain);
         }
+        SDL_strlcpy(udpServer.playerTicketBrain[s], brain,
+                    sizeof(udpServer.playerTicketBrain[s]));
         udpServer.playerTicketStarts[s] = starts;
         udpServer.playerTicketTick[s] = udpServer.tickCount;
     }
@@ -4695,6 +5177,8 @@ void serverBotHostsReset(void) {
     memset(botHostMachineKnown, 0, sizeof(botHostMachineKnown));
     botHostMachineLogged[0] = '\0';
     botHostSaltHave = false;
+    botHostRoundOwed = false;
+    botHostRoundOwedWhy = "";
     botHostLimitLogged = -100;
     botHostServerCpuInit = false;
     botHostServerCpuValue = (uint8_t)BOT_HOST_CPU_UNKNOWN;
@@ -4724,6 +5208,11 @@ void serverBotHostsReset(void) {
         udpServer.botSeats[s].host = -1;
     }
     udpServer.botHostLastState = -1;
+    dsChildLostGame = false;
+    dsChildDropped = false;
+    memset(botSeatWaitWhy, 0, sizeof(botSeatWaitWhy));
+    memset(botSeatHeldRetryTick, 0, sizeof(botSeatHeldRetryTick));
+    botHostWaitingLogged = 0;
 }
 
 /* ── Per-tick service ──────────────────────────────────────────────────── */
@@ -4829,6 +5318,15 @@ static void botHostPump(int h) {
  * brains, or the last one known, or the default for this machine (logical
  * cores - 1). */
 static int botHostServerSlots(ServerSim *sim) {
+    if (botHostNoLocal) {
+        if (botHostSrvSlots.logged != 0) {
+            botHostSrvSlots.logged = 0;
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] the server counts as a host with 0 "
+                            "slots (-bothostsonly)");
+        }
+        return 0;
+    }
     if (!botHostSrvSlots.polled ||
         udpServer.tickCount - botHostSrvSlots.lastTick >=
             BOT_HOST_CAP_POLL_TICKS) {
@@ -4849,10 +5347,8 @@ static int botHostServerSlots(ServerSim *sim) {
         }
     }
     if (serverSimGetServerBotSlots(sim) >= 0) {
-        /* The lobby's Server max bots: a change counts at once. */
         botHostSrvSlots.known = serverSimGetServerBotSlots(sim);
-        botHostSrvSlots.knownFrom = serverSimIsServerBotSlotsLocked(sim)
-                        ? "-botcapacity" : "the lobby's Server bot slots";
+        botHostSrvSlots.knownFrom = "-botcapacity";
     }
     {
         int slots = botHostSrvSlots.known;
@@ -4866,8 +5362,9 @@ static int botHostServerSlots(ServerSim *sim) {
         }
         if (slots != botHostSrvSlots.logged) {
             botHostSrvSlots.logged = slots;
-            fprintf(stderr, "[bothost] the server counts as a host with %d "
-                    "slots (%s)\n", slots, from);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] the server counts as a host with %d "
+                            "slots (%s)", slots, from);
         }
         return slots;
     }
@@ -4890,6 +5387,8 @@ int serverBotHostServerBots(ServerSim *sim) {
         if (udpServer.botSeats[s].state != BOT_SEAT_LOCAL) continue;
         if (!botManagerIsBot(sim, (BYTE)s)) continue;
         if (botManagerIsRemote(sim, (BYTE)s)) continue;
+        /* A seat waiting for a host has no brain here. */
+        if (botManagerIsWaitingHost(sim, (BYTE)s)) continue;
         n++;
     }
     return n;
@@ -4899,6 +5398,8 @@ int serverBotHostServerBots(ServerSim *sim) {
  * it carries a pill or its builder is out. */
 static bool botSeatMayMove(ServerSim *sim, int s, bool running) {
     if (!running) return true;
+    /* A held seat has no brain whose state a move could lose. */
+    if (botManagerIsHeld(sim, (BYTE)s)) return true;
     if (sim->sim.tanks[s] != NULL &&
         tankGetNumCarriedPills(&sim->sim.tanks[s]) > 0) {
         return false;
@@ -4914,7 +5415,12 @@ static bool botSeatLocalOfferable(ServerSim *sim, int s) {
     const BotHostSeat *seat = &udpServer.botSeats[s];
     const char *path;
     char brainName[BOT_HOST_BRAIN_NAME_LEN];
-    if (seat->state != BOT_SEAT_LOCAL || seat->noReturn) return false;
+    if (seat->state != BOT_SEAT_LOCAL) return false;
+    /* A seat that waits for a host (the server's child was lost, or
+     * -bothostsonly) may go at once, however often it came back. */
+    if (seat->noReturn && !botManagerIsWaitingHost(sim, (BYTE)s)) {
+        return false;
+    }
     if (!botManagerIsBot(sim, (BYTE)s)) return false;
     if (botManagerIsRemote(sim, (BYTE)s)) return false;
     if (udpServer.clients[s].connected) return false;
@@ -4947,10 +5453,11 @@ static bool botSeatOffer(ServerSim *sim, int s, int h, const char *why) {
     seat->sinceMs = SDL_GetTicks();
     seat->reloadOwed = false;
     botSeatSendAssign(sim, s, false);
-    fprintf(stderr, "[bothost] bot %d \"%s\" offered to Bot Host \"%s\" "
-                    "(%s, %d/%u slots used)\n",
-            s, botSeatName(sim, s), udpServer.botHosts[h].name, why,
-            botHostUsedSlots(h), (unsigned)botHostEffSlots(h));
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] bot %d \"%s\" offered to Bot Host \"%s\" "
+                    "(%s, %d/%u slots used)",
+                    s, botSeatName(sim, s), udpServer.botHosts[h].name, why,
+                    botHostUsedSlots(h), (unsigned)botHostEffSlots(h));
     return true;
 }
 
@@ -5279,7 +5786,11 @@ static void botHostPlaceMarkBad(BotHostPlaceHost *hosts, const char **why,
 static const char *botHostSpreadReason(BotHostSpreadWhy why, int from,
                                        const char *const *badWhy) {
     switch (why) {
-    case BOT_HOST_SPREAD_OVER_SLOTS: return "over its slots";
+    case BOT_HOST_SPREAD_OVER_SLOTS:
+        /* The place the bot leaves is over its slots, not the one it goes
+         * to. */
+        return from == 0 ? "the server is over its slots"
+                         : "the Bot Host it leaves is over its slots";
     case BOT_HOST_SPREAD_LAG: return "lower lag";
     case BOT_HOST_SPREAD_BAD:
         return from >= 0 && from <= MAX_BOT_HOSTS && badWhy[from] != NULL
@@ -5356,23 +5867,26 @@ static void botHostDynCapExtras(const BotHostPlaceHost *hosts, int gameBots) {
         if (botHostDynExtra[i] == botHostDynExtraLogged[i]) continue;
         botHostOvrPlaceText(i, place, sizeof(place));
         if (botHostDynExtra[i] > 0) {
-            fprintf(stderr, "[bothost] dynamic slots: %s may run %d bot(s) "
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] dynamic slots: %s may run %d bot(s) "
                             "above its chosen limit of %d: %d bot(s) of the "
                             "game have no room under the places' limits "
                             "(owners left, or limits set lower) and it has "
-                            "the most CPU room\n",
-                    place, botHostDynExtra[i], botHostDynChosen[i], need);
+                            "the most CPU room",
+                            place, botHostDynExtra[i], botHostDynChosen[i], need);
         } else {
-            fprintf(stderr, "[bothost] dynamic slots: %s is back to its "
-                            "chosen limit of %d\n", place,
-                    botHostDynChosen[i]);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] dynamic slots: %s is back to its "
+                            "chosen limit of %d", place,
+                            botHostDynChosen[i]);
         }
         botHostDynExtraLogged[i] = botHostDynExtra[i];
     }
     if (given < need) {
-        fprintf(stderr, "[bothost] dynamic slots: %d bot(s) have no room "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] dynamic slots: %d bot(s) have no room "
                         "even at the places' ceilings; the placement "
-                        "puts them as before\n", need - given);
+                        "puts them as before", need - given);
     }
 }
 
@@ -5401,6 +5915,7 @@ static void botHostDynSetup(BotHostPlaceHost *hosts, int gameBots) {
         ceil = botHostDynMachineMax;
     }
     if (ceil > MAX_TANKS) ceil = MAX_TANKS;
+    if (botHostNoLocal) ceil = 0;   /* the server's limit stays 0 */
     if (ceil < cap) ceil = cap;
     botHostDynOldCeil[0] = ceil;
     botHostDynChosen[0] = capOn ? cap : ceil;
@@ -5485,10 +6000,11 @@ static void botHostOvrApply(BotHostPlaceHost *hosts, bool log) {
             char nums[200];
             botHostOvrRefuseWhy[i] = rep.why;
             botHostOvrNumbers(&rep, nums, sizeof(nums));
-            fprintf(stderr, "[bothost] placement: %s\"%s\" takes no new bot "
-                            "now (%s; %d bots; %s)\n",
-                    botHostOvrKind(i), botHostOvrName(i), rep.why,
-                    hosts[i].bots, nums);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] placement: %s\"%s\" takes no new bot "
+                            "now (%s; %d bots; %s)",
+                            botHostOvrKind(i), botHostOvrName(i), rep.why,
+                            hosts[i].bots, nums);
             botHostRecDecision(i, BOTHOST_DECISION_PLACE_REFUSED, &rep, -1,
                                -1, rep.why, NULL);
         }
@@ -5623,6 +6139,9 @@ static bool botHostOvrProbeAll(ServerSim *sim, const BotHostPlaceHost *raw,
 
         memset(rep, 0, sizeof(*rep));
         if (i > 0 && !udpServer.botHosts[i - 1].connected) continue;
+        /* -bothostsonly: the server thinks for no bot, so it has no rate,
+         * no limit to raise and no bot to give. */
+        if (i == 0 && botHostNoLocal) continue;
         if (recOn && !botHostRecHostSent[i]) botHostRecHost(i);
 
         memset(&in, 0, sizeof(in));
@@ -5719,26 +6238,29 @@ static bool botHostOvrProbeAll(ServerSim *sim, const BotHostPlaceHost *raw,
         botHostOvrLimitText(rep->newLimit, in.slots, after, sizeof(after));
         if (act == BOT_HOST_OVR_RAISE &&
             botHostOverrunDynamic(&botHostOvr[i], cfg)) {
-            fprintf(stderr, "[bothost] dynamic slots: %s\"%s\" limit goes "
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] dynamic slots: %s\"%s\" limit goes "
                             "from %s to %s of %d (rate %.2f%% over %d s; "
-                            "CPU reserve %.0f%%; %s)\n",
-                    botHostOvrKind(i), botHostOvrName(i), before, after,
-                    in.slots, rep->windowPct, rep->probes,
-                    botHostOvr[i].reservePct, nums);
+                            "CPU reserve %.0f%%; %s)",
+                            botHostOvrKind(i), botHostOvrName(i), before, after,
+                            in.slots, rep->windowPct, rep->probes,
+                            botHostOvr[i].reservePct, nums);
             botHostRecDecision(i, BOTHOST_DECISION_LIMIT_RAISE, rep, -1, -1,
                                rep->why, NULL);
         } else if (act == BOT_HOST_OVR_RAISE) {
-            fprintf(stderr, "[bothost] overruns: %s\"%s\" limit goes from %s "
-                            "to %s (rate %.2f%% over %d s; %s)\n",
-                    botHostOvrKind(i), botHostOvrName(i), before, after,
-                    rep->windowPct, rep->probes, nums);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] overruns: %s\"%s\" limit goes from %s "
+                            "to %s (rate %.2f%% over %d s; %s)",
+                            botHostOvrKind(i), botHostOvrName(i), before, after,
+                            rep->windowPct, rep->probes, nums);
             botHostRecDecision(i, BOTHOST_DECISION_RAISE, rep, -1, -1,
                                rep->why, NULL);
         } else {
-            fprintf(stderr, "[bothost] overruns: %s\"%s\" limit stays %s: %s "
-                            "(%s)\n",
-                    botHostOvrKind(i), botHostOvrName(i), before, rep->why,
-                    nums);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] overruns: %s\"%s\" limit stays %s: %s "
+                            "(%s)",
+                            botHostOvrKind(i), botHostOvrName(i), before, rep->why,
+                            nums);
             botHostRecDecision(i, BOTHOST_DECISION_RAISE_REFUSED, rep, -1,
                                -1, rep->why, NULL);
         }
@@ -5782,10 +6304,11 @@ static bool botHostOvrProbeAll(ServerSim *sim, const BotHostPlaceHost *raw,
             }
             botHostOvrNoBetterHave[i] = true;
             botHostOvrNoBetterTick[i] = udpServer.tickCount;
-            fprintf(stderr, "[bothost] overruns: %s\"%s\" rate %.2f%% over "
-                            "%d s is over %.2f%%, but %s; no bot moves\n",
-                    botHostOvrKind(i), botHostOvrName(i), rep->windowPct,
-                    rep->probes, cfg->pct, mv.why);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] overruns: %s\"%s\" rate %.2f%% over "
+                            "%d s is over %.2f%%, but %s; no bot moves",
+                            botHostOvrKind(i), botHostOvrName(i), rep->windowPct,
+                            rep->probes, cfg->pct, mv.why);
             botHostRecDecision(i, BOTHOST_DECISION_NO_BETTER, rep, -1, -1,
                                mv.why, &mv);
             continue;
@@ -5803,11 +6326,12 @@ static bool botHostOvrProbeAll(ServerSim *sim, const BotHostPlaceHost *raw,
             /* -bothost-nomove: the bot stays; the decision is kept, and
              * the next one waits a step time. m does not change. */
             botHostOverrunHeld(&botHostOvr[i]);
-            fprintf(stderr, "[bothost] overruns: bot %d \"%s\" would move "
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] overruns: bot %d \"%s\" would move "
                             "from %s to %s: source %s, target %s, m=%d, %s "
-                            "(-bothost-nomove)\n",
-                    seat, botSeatName(sim, seat), from, to, srcRate, dstRate,
-                    mv.moves, botHostOvrRuleName(mv.rule));
+                            "(-bothost-nomove)",
+                            seat, botSeatName(sim, seat), from, to, srcRate, dstRate,
+                            mv.moves, botHostOvrRuleName(mv.rule));
             botHostRecDecision(i, BOTHOST_DECISION_WOULD_MOVE, rep, seat,
                                dest, "would move (moves off)", &mv);
             continue;
@@ -5820,14 +6344,15 @@ static bool botHostOvrProbeAll(ServerSim *sim, const BotHostPlaceHost *raw,
         botHostOvrLimitText(rep->limitBefore, raw[i].slots, before,
                             sizeof(before));
         botHostOvrLimitText(newLimit, raw[i].slots, after, sizeof(after));
-        fprintf(stderr, "[bothost] overruns: bot %d \"%s\" moves from %s to "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] overruns: bot %d \"%s\" moves from %s to "
                         "%s: source %s, target %s, m=%d, %s (severity %.1f, "
                         "wait %.0f s; stay %.0f s, needs %.0f s; limit of %s "
-                        "goes from %s to %s for this game; %s)\n",
-                seat, botSeatName(sim, seat), from, to, srcRate, dstRate,
-                mv.moves, botHostOvrRuleName(mv.rule), rep->severity,
-                rep->waitSecs, mv.staySecs, mv.needStaySecs, from, before,
-                after, nums);
+                        "goes from %s to %s for this game; %s)",
+                        seat, botSeatName(sim, seat), from, to, srcRate, dstRate,
+                        mv.moves, botHostOvrRuleName(mv.rule), rep->severity,
+                        rep->waitSecs, mv.staySecs, mv.needStaySecs, from, before,
+                        after, nums);
         botHostRecDecision(i, BOTHOST_DECISION_MOVE, rep, seat, dest,
                            "overruns", &mv);
         botHostRecDecision(i, BOTHOST_DECISION_CUT, rep, -1, -1, "overruns",
@@ -5900,8 +6425,9 @@ void transportUdpServerSetBotHostOverrun(const BotHostOverrunFlags *f) {
         cfg->freeHistorySecs = cfg->freeSampleSecs * BOT_HOST_FREE_MAX_READINGS;
     }
     if (!(cfg->pct > 0.0)) {
-        fprintf(stderr, "[bothost] overruns: the check is off (dynamic "
-                        "slots still probe each place)\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] overruns: the check is off (dynamic "
+                        "slots still probe each place)");
         return;
     }
     {
@@ -5913,16 +6439,17 @@ void transportUdpServerSetBotHostOverrun(const BotHostOverrunFlags *f) {
         } else {
             SDL_snprintf(wait, sizeof(wait), "each %d s", cfg->stepSecs);
         }
-        fprintf(stderr, "[bothost] overruns: a host over %.2f%% overruns in "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] overruns: a host over %.2f%% overruns in "
                         "%d s gives one bot to a better host, at most one "
                         "%s; the target at most %.2f x the source rate for "
                         "each move so far; stay %d s x %.2f per move; at "
                         "%.2f%% the emergency rule; free CPU each %d s, %d s "
-                        "kept; low free CPU gives %s\n",
-                cfg->pct, cfg->windowSecs, wait, cfg->gain, cfg->staySecs,
-                cfg->stayFactor, cfg->emergencyPct, cfg->freeSampleSecs,
-                cfg->freeHistorySecs,
-                cfg->freeBatch ? "the bots it is short by in one step"
+                        "kept; low free CPU gives %s",
+                        cfg->pct, cfg->windowSecs, wait, cfg->gain, cfg->staySecs,
+                        cfg->stayFactor, cfg->emergencyPct, cfg->freeSampleSecs,
+                        cfg->freeHistorySecs,
+                        cfg->freeBatch ? "the bots it is short by in one step"
                                : "one bot a step");
     }
 }
@@ -5964,10 +6491,11 @@ void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f) {
     }
     if (f->aboveLimit >= 0) botHostDynAboveLimit = f->aboveLimit != 0;
     if (!cfg->dynamic) {
-        fprintf(stderr, "[bothost] dynamic slots: off (fixed slots); the "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] dynamic slots: off (fixed slots); the "
                         "server and each Bot Host program try to keep %d%% "
-                        "CPU free, a player's computer %d%%\n",
-                botHostDynRaiseReserve, botHostDynClientReserve);
+                        "CPU free, a player's computer %d%%",
+                        botHostDynRaiseReserve, botHostDynClientReserve);
         return;
     }
     {
@@ -5987,26 +6515,27 @@ void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f) {
         } else {
             SDL_strlcpy(start, "its slots", sizeof(start));
         }
-        fprintf(stderr, "[bothost] dynamic slots: the server's ceiling %s, a "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] dynamic slots: the server's ceiling %s, a "
                         "player's computer starts at %s; a limit goes up by "
                         "at most %d each %d s while it keeps its CPU reserve "
                         "free (the server and Bot Host programs %d%%, a "
                         "player's computer %d%%), lag at most %s, %d s after "
-                        "a step down; the limit %s into the next game\n",
-                ceil, start, cfg->raiseStep, cfg->stepSecs,
-                botHostDynRaiseReserve, botHostDynClientReserve, lag,
-                cfg->raiseAfterCutSecs,
-                cfg->carryLimit ? "carries" : "does not carry");
-        fprintf(stderr, "[bothost] dynamic slots "
-                        "(-bothost-dynamic-above-limit %d): %s\n",
-                botHostDynAboveLimit ? 1 : 0,
-                botHostDynAboveLimit
-                    ? "a limit may go up to the old ceiling (the server's "
-                      "-botcapacity-max, a Bot Host program's --slots-max)"
-                    : "a limit stops at the chosen value (Server bot slots, "
-                      "Max slots, or the brain's answer); only bots with no "
-                      "room under any limit go past one, to the place with "
-                      "the most CPU room");
+                        "a step down; the limit %s into the next game",
+                        ceil, start, cfg->raiseStep, cfg->stepSecs,
+                        botHostDynRaiseReserve, botHostDynClientReserve, lag,
+                        cfg->raiseAfterCutSecs,
+                        cfg->carryLimit ? "carries" : "does not carry");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[bothost] dynamic slots "
+                                        "(-bothost-dynamic-above-limit %d): %s",
+                        botHostDynAboveLimit ? 1 : 0,
+                        botHostDynAboveLimit
+                                    ? "a limit may go up to the old ceiling (the server's "
+                                      "-botcapacity-max, a Bot Host program's --slots-max)"
+                                    : "a limit stops at the chosen value (-botcapacity, "
+                                      "Max bots, or the brain's answer); only bots with no "
+                                      "room under any limit go past one, to the place with "
+                                      "the most CPU room");
     }
 }
 
@@ -6020,30 +6549,39 @@ void transportUdpServerSetOwnReserve(int pct) {
 void transportUdpServerSetBotHostSpreadEven(bool on) {
     botHostSpreadEven = on;
     if (on) {
-        fprintf(stderr, "[bothost] placement: the even spread "
-                        "(-bothost-spread-even): bots also move between "
-                        "good hosts to even out their counts and lag\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET, "[bothost] placement: the even spread "
+                                        "(-bothost-spread-even): bots also move between "
+                                        "good hosts to even out their counts and lag");
     }
 }
 
 void transportUdpServerSetBotHostEnforceServerLimit(bool on) {
     botHostEnforceServerLimit = on;
-    fprintf(stderr, "[bothost] placement: the server's bot limit "
-                    "(-bothost-enforce-server-limit %d): %s\n", on ? 1 : 0,
-            on ? "no bot is placed on the server past its own slots; with "
-                 "no Bot Host to take one, every bot runs on the server and "
-                 "the players are told the bots may play worse"
-               : "the server takes bots past its slots, as before");
+    if (botHostNoLocal) {
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] placement: the server takes no bot "
+                        "(-bothostsonly), whatever "
+                        "-bothost-enforce-server-limit says");
+        return;
+    }
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] placement: the server's bot limit "
+                    "(-bothost-enforce-server-limit %d): %s", on ? 1 : 0,
+                    on ? "no bot is placed on the server past its own slots; with "
+                    "no Bot Host to take one, every bot runs on the server and "
+                    "the players are told the bots may play worse"
+                    : "the server takes bots past its slots, as before");
 }
 
 void transportUdpServerSetBotHostCode(bool custom) {
     botHostCodeCustom = custom;
-    fprintf(stderr, "[bothost] brain code (-bothost-code %s): %s\n",
-            custom ? "custom" : "official",
-            custom ? "Bot Hosts download this server's brain files; a "
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] brain code (-bothost-code %s): %s",
+                    custom ? "custom" : "official",
+                    custom ? "Bot Hosts download this server's brain files; a "
                      "player's built-in host built to run only official "
                      "brains still takes none"
-                   : "no brain file goes to a Bot Host; a bot runs on a "
+                    : "no brain file goes to a Bot Host; a bot runs on a "
                      "host only when the host's install holds its brain, "
                      "file for file");
 }
@@ -6051,16 +6589,17 @@ void transportUdpServerSetBotHostCode(bool custom) {
 void transportUdpServerSetBotHostNoMove(bool on) {
     botHostNoMoveInit(&botHostNoMove, on);
     if (on) {
-        fprintf(stderr, "Bot moves during the game are off "
-                        "(-bothost-nomove)\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET, "Bot moves during the game are off "
+                                        "(-bothost-nomove)");
     }
 }
 
 void transportUdpServerSetBotHostRecord(bool on) {
     botHostRecordData = on;
     if (on) {
-        fprintf(stderr, "[bothost] the bot placement data goes into the "
-                        "round log (.wbv)\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] the bot placement data goes into the "
+                        "round log (.wbv)");
     }
 }
 
@@ -6079,12 +6618,13 @@ static bool botHostPlaceGive(ServerSim *sim, int from, int to, int s,
         botHostRecSpread(BOTHOST_DECISION_PLACE, 0, to, s, toBots, reason);
         return true;
     }
-    fprintf(stderr, "[bothost] bot %d \"%s\" moves from Bot Host \"%s\" to "
-                    "%s%s%s (%s)\n",
-            s, botSeatName(sim, s), udpServer.botHosts[from - 1].name,
-            to == 0 ? "the server" : "Bot Host \"",
-            to == 0 ? "" : udpServer.botHosts[to - 1].name,
-            to == 0 ? "" : "\"", reason);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] bot %d \"%s\" moves from Bot Host \"%s\" to "
+                    "%s%s%s (%s)",
+                    s, botSeatName(sim, s), udpServer.botHosts[from - 1].name,
+                    to == 0 ? "the server" : "Bot Host \"",
+                    to == 0 ? "" : udpServer.botHosts[to - 1].name,
+                    to == 0 ? "" : "\"", reason);
     botHostRecSpread(BOTHOST_DECISION_SPREAD_MOVE, from, to, s, toBots,
                      reason);
     botSeatFallBack(sim, s, reason, true);
@@ -6191,12 +6731,13 @@ static void botHostPlaceGiveBatch(ServerSim *sim,
                         sizeof(before));
     botHostOvrLimitText(newLimit, raw[from].slots, after, sizeof(after));
     botHostOvrNumbers(&rep, nums, sizeof(nums));
-    fprintf(stderr, "[bothost] bad place: %s free CPU is short by %d bots "
+    WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                    "[bothost] bad place: %s free CPU is short by %d bots "
                     "(%s): gave %d of %d bots in one step (%s); limit goes "
                     "from %s to %s for this game; wait %d s before it gives "
-                    "another\n",
-            place, lack, nums, given, want, each, before, after,
-            cfg->stepSecs);
+                    "another",
+                    place, lack, nums, given, want, each, before, after,
+                    cfg->stepSecs);
 }
 
 /* A newswire line for the players and the spectators, from a string id
@@ -6266,12 +6807,57 @@ static void botHostOverStep(ServerSim *sim, const BotHostPlaceHost *raw,
         args[1] = "";
         args[2] = bots;
         args[3] = slots;
-        fprintf(stderr, "[bothost] the server runs %d bots for its %d slots "
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] the server runs %d bots for its %d slots "
                         "and no Bot Host has a slot: every bot runs on the "
-                        "server, and they may play worse (game tick %u)\n",
-                overBots, overSlots, (unsigned)serverSimGetTick(sim));
+                        "server, and they may play worse (game tick %u)",
+                        overBots, overSlots, (unsigned)serverSimGetTick(sim));
         botHostTellAll(sim, STR_BOTHOST_OVER_SLOTS, 4, args);
     }
+}
+
+/* Offers one seat that waits for a host (botManagerHoldRemote) to a Bot
+ * Host with a free slot that may run it: the server's own child first,
+ * then the others in order. True when one was offered. Such a seat has no
+ * brain on the server, so it is not part of the spread, which weighs
+ * where brains run best. hosts: the table the spread uses. A host other
+ * than the child needs its row open (it holds the brain files, and its
+ * free CPU check lets it take a bot) and a bot fewer than its live limit,
+ * as for any other placement; the child takes its bots back up to the
+ * slots it offers, without waiting for its limit to go up. */
+static bool botHostPlaceHeld(ServerSim *sim, const BotHostPlaceHost *hosts) {
+    int s, pass, h;
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (!botManagerIsWaitingHost(sim, (BYTE)s)) continue;
+        if (!botSeatLocalOfferable(sim, s)) continue;
+        /* -bothostsonly: a seat whose connection could not be registered
+         * waits a few seconds before it is offered again. */
+        if (botSeatHeldRetryTick[s] != 0) {
+            if ((int32_t)(udpServer.tickCount - botSeatHeldRetryTick[s]) < 0) {
+                continue;
+            }
+            botSeatHeldRetryTick[s] = 0;
+        }
+        for (pass = 0; pass < 2; pass++) {
+            for (h = 0; h < MAX_BOT_HOSTS; h++) {
+                const BotHostConn *hc = &udpServer.botHosts[h];
+                if (!hc->connected) continue;
+                if ((pass == 0) != hc->localChild) continue;
+                if (!botHostTakesBots(sim, h)) continue;
+                if (hc->localChild) {
+                    if (botHostUsedSlots(h) >= botHostEffSlots(h)) continue;
+                } else if (!hosts[h + 1].open ||
+                           hosts[h + 1].bots >= hosts[h + 1].slots) {
+                    continue;
+                }
+                if (!botSeatHostMayRun(sim, s, h)) continue;
+                if (botSeatOffer(sim, s, h, "it waits for a Bot Host")) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 /* One placement move: index 0 of the host table is the server itself, index
@@ -6335,7 +6921,11 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
         }
     }
     hosts[0].bots = serverBotHostServerBots(sim);
-    hosts[0].open = true;
+    /* While the server's own child is away no bot moves to the server's
+     * process: a host over its slots keeps its bot until the child or
+     * another host has room. */
+    botHostDsChildBackStep();
+    hosts[0].open = !botHostNoBrainHere();
     hosts[0].unlimited = true;
     /* -bothost-enforce-server-limit: no bot past its slots after all. Not
      * with the server's own child linked: then the server's process is not
@@ -6355,12 +6945,15 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
         if (!serverSimIsBot(sim, (BYTE)s)) {
             botHostTrailClear(&botHostTrail, s);
             botSeatFitForget(s);
+            botSeatWaitWhy[s][0] = '\0';
+            botSeatHeldRetryTick[s] = 0;
         }
         if (seat->state == BOT_SEAT_PENDING) anyPending = true;
         if (seat->state == BOT_SEAT_LOCAL) {
             /* The spread looks only at a bot that may still be placed
              * (-bothost-nomove). */
             if (botSeatLocalOfferable(sim, s) &&
+                !botManagerIsWaitingHost(sim, (BYTE)s) &&
                 botSeatMayMove(sim, s, running) &&
                 botHostNoMoveMayPlace(&botHostNoMove, s, running,
                                       udpServer.tickCount,
@@ -6473,10 +7066,11 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
                 break;
             }
             s = hostSeats[h][0];
-            fprintf(stderr, "[bothost] bot %d \"%s\" goes back to the server: "
-                            "Bot Host \"%s\" offers %d slots for %d bots\n",
-                    s, botSeatName(sim, s), udpServer.botHosts[h].name,
-                    raw[h + 1].slots, raw[h + 1].bots);
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] bot %d \"%s\" goes back to the server: "
+                            "Bot Host \"%s\" offers %d slots for %d bots",
+                            s, botSeatName(sim, s), udpServer.botHosts[h].name,
+                            raw[h + 1].slots, raw[h + 1].bots);
             botSeatFallBack(sim, s, "its host offers fewer slots", true);
             botHostPlace.lastMoveTick = udpServer.tickCount;
             return;
@@ -6486,8 +7080,16 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
     /* While the game runs, which places run their bots badly. In the lobby
      * no bot thinks, so every place counts as good there. */
     if (running) botHostPlaceMarkBad(hosts, badWhy, badShort, badRate);
-    if (botHostEnforceServerLimit) {
+    /* -bothostsonly: the server runs no bot, so it is never over its
+     * slots. */
+    if (botHostEnforceServerLimit && !botHostNoLocal) {
         botHostOverStep(sim, raw, hosts, anyPending);
+    }
+    /* Seats held after the server's child was lost go before any spread
+     * move, paused or not, -bothost-nomove or not: they have no brain. */
+    if (botHostPlaceHeld(sim, hosts)) {
+        botHostPlace.lastMoveTick = udpServer.tickCount;
+        return;
     }
     /* A paused game runs no tick, so no bot thinks and no host reports
      * new think times: the spread moves no bot on what was measured
@@ -6562,10 +7164,11 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
         rep.limitBefore = botHostOvr[from].limit;
         rep.newLimit = botHostOverrunMovedN(&botHostOvr[from],
                                             raw[from].bots, 1);
-        fprintf(stderr, "[bothost] dynamic slots: \"%s\" limit goes from %d "
-                        "to %d: %s\n",
-                botHostOvrName(from), rep.limitBefore, rep.newLimit,
-                BOT_HOST_WHY_UNDER_RESERVE);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[bothost] dynamic slots: \"%s\" limit goes from %d "
+                        "to %d: %s",
+                        botHostOvrName(from), rep.limitBefore, rep.newLimit,
+                        BOT_HOST_WHY_UNDER_RESERVE);
         botHostRecDecision(from, BOTHOST_DECISION_CUT, &rep, -1, -1,
                            BOT_HOST_WHY_UNDER_RESERVE, NULL);
         return;
@@ -6580,15 +7183,17 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
             if (botHostOverrunScaled(cfg)) {
                 botHostOverrunGave(&botHostOvr[from]);
             }
-            fprintf(stderr, "[bothost] bad place: %s gave bot %d: rate "
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] bad place: %s gave bot %d: rate "
                             "%.2f%% is severity %.1f (target %.2f%%); wait "
-                            "%.0f s before it gives another\n",
-                    place, s, badRate[from], badRate[from] / cfg->pct,
-                    cfg->pct, botHostOverrunWaitSecs(cfg, badRate[from]));
+                            "%.0f s before it gives another",
+                            place, s, badRate[from], badRate[from] / cfg->pct,
+                            cfg->pct, botHostOverrunWaitSecs(cfg, badRate[from]));
         } else {
-            fprintf(stderr, "[bothost] bad place: %s gave bot %d: %s; wait "
-                            "%d s before it gives another\n",
-                    place, s, reason, cfg->stepSecs);
+            WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                            "[bothost] bad place: %s gave bot %d: %s; wait "
+                            "%d s before it gives another",
+                            place, s, reason, cfg->stepSecs);
         }
     }
 }
@@ -6628,11 +7233,78 @@ static void botHostUpdateFloors(ServerSim *sim) {
         botHostFloor[h] = botHostPlaceSlotFloor(hosts, 1 + MAX_BOT_HOSTS, h);
         botHostFloorBots[h] = bots;
     }
+    /* The server and its own child are one place for the server's floor:
+     * the server's own slots cover the bots of both, and the child's
+     * room is not room elsewhere. The child's own row keeps its floor
+     * from the table above. A bot that waits for a Bot Host while the
+     * child is away (botManagerIsWaitingHost) has no brain anywhere and
+     * is in no row: it counts as the server's too, linked child or not. */
+    {
+        BotHostPlaceHost one[1 + MAX_BOT_HOSTS];
+        int bots, s, waiting = 0;
+        memcpy(one, hosts, sizeof(one));
+        for (s = 0; s < MAX_TANKS; s++) {
+            if (udpServer.botSeats[s].state == BOT_SEAT_LOCAL &&
+                botManagerIsWaitingHost(sim, (BYTE)s)) {
+                waiting++;
+            }
+        }
+        one[0].bots += waiting;
+        for (h = 0; h < MAX_BOT_HOSTS; h++) {
+            if (udpServer.botHosts[h].connected &&
+                udpServer.botHosts[h].localChild) {
+                one[0].bots += one[h + 1].bots;
+                one[h + 1].bots = 0;
+                one[h + 1].open = false;
+                break;
+            }
+        }
+        bots = one[0].bots > MAX_TANKS ? MAX_TANKS : one[0].bots;
+        botHostFloor[0] = botHostPlaceSlotFloor(one, 1 + MAX_BOT_HOSTS, 0);
+        botHostFloorBots[0] = bots;
+    }
+    /* -bothostsonly: the server runs no bot and its slots are locked at 0.
+     * A waiting bot has no brain anywhere and is no bot of the server's, so
+     * the server's floor is 0. */
+    if (botHostNoLocal) {
+        botHostFloor[0] = 0;
+        botHostFloorBots[0] = 0;
+    }
     serverSimSetServerBotSlotsFloor(sim, botHostFloor[0], botHostFloorBots[0]);
 }
 
 void serverBotHostPlaceStepForTest(ServerSim *sim, int st) {
     botHostPlaceStep(sim, (ServerState)st);
+}
+
+void serverBotHostUpdateFloorsForTest(ServerSim *sim) {
+    botHostUpdateFloors(sim);
+}
+
+void serverBotHostServiceTicketsForTest(ServerSim *sim) {
+    botHostServiceTickets(sim);
+}
+
+uint32_t serverBotHostSaltRoundsForTest(void) {
+    return botHostSaltSeq;
+}
+
+void serverBotHostMachineRoundForTest(const char *why) {
+    botHostMachineRound(why);
+}
+
+void serverBotHostMachineTickForTest(void) {
+    botHostMachineRoundDue();
+    botHostMachineUpdate();
+}
+
+bool serverBotHostMachineKnownGetForTest(int h) {
+    if (h < 0 || h >= MAX_BOT_HOSTS) return false;
+    return botHostMachineKnown[h];
+}
+
+void serverBotHostHooksForTest(ServerSim *sim) {
+    botHostSetHooks(sim);
 }
 
 void serverBotHostMachineKnownForTest(int h) {
@@ -6693,18 +7365,20 @@ BotHostSyncWait serverBotHostSyncStep(int h, bool needed, bool skipsGame) {
     hc->syncLate = true;
     hc->skipGame = true;
     if (wait == BOT_HOST_SYNC_WAIT_STALLED) {
-        fprintf(stderr, "[bothost] Bot Host \"%s\" made no progress "
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\" made no progress "
                         "on the brain files for %d s (%u of %u "
                         "bytes); the lobby does not wait for it and "
-                        "it takes no bots this game\n",
-                hc->name, BOT_HOST_SYNC_STALL_TICKS / 50,
-                (unsigned)hc->syncDone, (unsigned)hc->syncTotal);
+                        "it takes no bots this game",
+                        hc->name, BOT_HOST_SYNC_STALL_TICKS / 50,
+                        (unsigned)hc->syncDone, (unsigned)hc->syncTotal);
     } else {
-        fprintf(stderr, "[bothost] Bot Host \"%s\" is still getting "
+        WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                        "[bothost] Bot Host \"%s\" is still getting "
                         "the brain files after %d s; the lobby does "
                         "not wait for it and it takes no bots this "
-                        "game\n",
-                hc->name, BOT_HOST_SYNC_LIMIT_TICKS / 50);
+                        "game",
+                        hc->name, BOT_HOST_SYNC_LIMIT_TICKS / 50);
     }
     return wait;
 }
@@ -6721,10 +7395,159 @@ bool serverBotHostLateBack(int h, bool inLobby) {
     hc->syncLate = false;
     hc->skipGame = false;
     hc->skipUntilStarts = 0;
-    fprintf(stderr, "[bothost] host \"%s\" synced late, bots back "
-                    "(generation %u)\n",
-            hc->name, (unsigned)hc->syncGen);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] host \"%s\" synced late, bots back "
+                    "(generation %u)",
+                    hc->name, (unsigned)hc->syncGen);
     return true;
+}
+
+void transportUdpServerSetNoLocalBots(bool on) {
+    botHostNoLocal = on;
+}
+
+bool transportUdpServerNoLocalBots(void) {
+    return botHostNoLocal;
+}
+
+/* The fit info (botSeatFitInfo) of the bot a lobby Add Bot would make now
+ * on team (0: the join rule's team): the lobby's brain, the lobby's AI
+ * setting, no init table, and the mode and difficulty the add gives it
+ * (serverSimApplyNewBotDefaults). False when the lobby's brain is not in
+ * the brain files, so no host may run the bot. */
+static bool botHostNewBotFitInfo(ServerSim *sim, int team,
+                                 BotSeatFitInfo *out) {
+    char brain[BOT_HOST_BRAIN_NAME_LEN];
+    char initArg[BOT_HOST_INIT_ARG_LEN];
+    const char *path = serverSimGetBotBrainPath(sim);
+    uint8_t mode = 0, level = BOT_DIFFICULTY_HARD;
+    if (path == NULL || path[0] == '\0') return false;
+    serverBotHostBrainName(path, brain, sizeof(brain));
+    out->brain = botHostManifestIndex(brain);
+    if (out->brain < 0) return false;
+    out->culled = serverSimGetBotAiType(sim) == aiYes;
+    (void)serverSimResolveNewBotConfig(sim, team, path, true, &mode, &level);
+    initArg[0] = '\0';
+    botInitArgAppendForBrainPath(initArg, sizeof(initArg), path, mode, level,
+                                 -1);
+    out->tokensAllowed = botHostInitArgAllowed(initArg);
+    return true;
+}
+
+/* -bothostsonly: whether Bot Host h may take a lobby bot for the Add Bot
+ * room count: connected, not the server's own child, not sitting out this
+ * game for late brain files, and holding the brain files or still getting
+ * them. A host without the files counts: they go to every host, with or
+ * without a bot in the game, and with no bot in the game nothing makes a
+ * host late, so asking for the files first would refuse the first Add Bot
+ * of every lobby. The bot waits until the files are in, as any waiting
+ * bot does. */
+static bool botHostNoLocalTakes(ServerSim *sim, int h) {
+    const BotHostConn *hc = &udpServer.botHosts[h];
+    return hc->connected && !hc->localChild && !botHostSkipsGame(sim, h);
+}
+
+/* -bothostsonly: whether Bot Host h may run a bot with fit info, as
+ * botSeatFitsHost answers it. Before the host holds the brain files the
+ * server does not know which brains its install holds: that part of the
+ * answer is taken as yes, and the rest (a player's computer and a full map
+ * view, the init tokens) is asked as usual. */
+static bool botHostNoLocalFits(const BotSeatFitInfo *info, int h) {
+    const BotHostConn *hc = &udpServer.botHosts[h];
+    BotHostSeatFit fit;
+    if (botHostSynced(h)) return botSeatFitsHost(info, h);
+    memset(&fit, 0, sizeof(fit));
+    fit.playerHost = hc->playerHost;
+    fit.officialOnly = botHostOfficialOnly(h);
+    fit.culled = info->culled;
+    fit.brainInPlace = true;
+    fit.tokensAllowed = info->tokensAllowed;
+    fit.fullMapOk = (hc->caps & BRAIN_PACK_CAP_FULL_MAP) != 0;
+    return botHostSeatMayRunOn(&fit);
+}
+
+int transportUdpServerNoLocalBotsRoom(ServerSim *sim, int team) {
+    const BotHostOverrunCfg *cfg;
+    BotSeatFitInfo newInfo, seatInfo[MAX_TANKS];
+    bool seatHave[MAX_TANKS];
+    BotHostDynCapPlace places[1 + MAX_BOT_HOSTS];
+    int extra[1 + MAX_BOT_HOSTS];
+    int slots[MAX_BOT_HOSTS], bots[MAX_BOT_HOSTS], h, s, waiting = 0;
+    bool open[MAX_BOT_HOSTS], fitsNew[MAX_BOT_HOSTS];
+    if (sim == NULL) return 0;
+    /* A bot whose brain is not in the brain files is never offered to a
+     * host (botSeatLocalOfferable). */
+    if (!botHostNewBotFitInfo(sim, team, &newInfo)) return 0;
+    cfg = botHostOvrConfig();
+    botHostOvrEnsure();
+    for (s = 0; s < MAX_TANKS; s++) {
+        seatHave[s] = serverSimIsBot(sim, (BYTE)s) &&
+                      (!udpServer.clients[s].connected ||
+                       udpServer.clients[s].botSlot);
+        if (seatHave[s]) botSeatFitInfo(sim, s, &seatInfo[s]);
+        if (udpServer.botSeats[s].state == BOT_SEAT_LOCAL &&
+            botManagerIsWaitingHost(sim, (BYTE)s)) {
+            waiting++;
+        }
+    }
+    /* The placement's table, as the next placement step builds it with the
+     * new bot in the game: each host's slots (0 while its computer is not
+     * known, and for a player's host on the server's computer), and its
+     * row open when it may run one of the game's bots or the new one. */
+    memset(places, 0, sizeof(places));
+    places[0].open = false;   /* the server runs no bot */
+    places[0].bots = serverBotHostServerBots(sim);
+    places[0].fits = -1;
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        bool any = false;
+        open[h] = false;
+        fitsNew[h] = false;
+        slots[h] = 0;
+        bots[h] = 0;
+        places[h + 1].fits = -1;
+        if (!udpServer.botHosts[h].connected) continue;
+        slots[h] = botHostEffSlots(h);
+        bots[h] = botHostUsedSlots(h);
+        if (botHostNoLocalTakes(sim, h)) {
+            fitsNew[h] = botHostNoLocalFits(&newInfo, h);
+            any = fitsNew[h];
+            for (s = 0; s < MAX_TANKS && !any; s++) {
+                any = seatHave[s] && botHostNoLocalFits(&seatInfo[s], h);
+            }
+            open[h] = any;
+        }
+        places[h + 1].open = open[h];
+        places[h + 1].bots = bots[h];
+        places[h + 1].chosen = botHostDynChosen[h + 1];
+        places[h + 1].ceiling = botHostDynOldCeil[h + 1];
+        places[h + 1].fits = botHostOverrunFits(&botHostOvr[h + 1], cfg,
+                                                bots[h]);
+    }
+    /* Dynamic slots: the lobby fills each host up to its live limit, plus
+     * the bots it may take past its chosen limit (botHostDynCapExtras)
+     * when the game's bots, the new one with them, have no room under the
+     * chosen limits. */
+    memset(extra, 0, sizeof(extra));
+    if (cfg->dynamic && !botHostDynAboveLimit) {
+        (void)botHostDynCapExtra(places, 1 + MAX_BOT_HOSTS,
+                                 botHostGameBots(sim) + 1, extra);
+    }
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        if (!open[h]) continue;
+        if (botHostOverrunDynamic(&botHostOvr[h + 1], cfg)) {
+            int lim = botHostOverrunLimit(&botHostOvr[h + 1], slots[h]);
+            if (extra[h + 1] > 0) {
+                lim += extra[h + 1];
+                if (lim > botHostDynOldCeil[h + 1]) {
+                    lim = botHostDynOldCeil[h + 1];
+                }
+            }
+            slots[h] = lim;
+        }
+        /* Only a host that may run the new bot gives it room. */
+        if (!fitsNew[h]) open[h] = false;
+    }
+    return botHostNoLocalRoom(slots, bots, open, MAX_BOT_HOSTS, waiting);
 }
 
 void serverServiceBotHosts(ServerSim *sim) {
@@ -6751,7 +7574,13 @@ void serverServiceBotHosts(ServerSim *sim) {
             botHostDrop(sim, h, "its player left");
         }
     }
+    botHostDsChildBackStep();
+    /* A waiting seat that was offered to another host while the server's
+     * child is lost for the game, and that the host refused or did not
+     * connect, leaves the game too; so does one that waited too long. */
+    botHostRemoveWaitingSeats(sim);
     botHostServiceTickets(sim);
+    botHostMachineRoundDue();
     botHostMachineUpdate();
     botHostTellSameServer();
     botHostUpdateGameBotLimit(sim);
@@ -6872,9 +7701,21 @@ void serverServiceBotHosts(ServerSim *sim) {
             if (!udpServer.botHosts[seat->host].localChild &&
                 botHostPendingExpired(udpServer.tickCount, seat->sinceTick,
                                       SDL_GetTicks(), seat->sinceMs)) {
-                fprintf(stderr, "[bothost] bot %d: Bot Host \"%s\" did not "
-                                "connect it; it stays in-process\n",
-                        s, udpServer.botHosts[seat->host].name);
+                if (botHostNoLocal) {
+                    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                    "[bothost] bot %d: Bot Host \"%s\" did "
+                                    "not connect it; it waits for a Bot "
+                                    "Host",
+                                    s, udpServer.botHosts[seat->host].name);
+                    botSeatWaitNote(s, "Bot Host \"%s\" did not connect "
+                                    "it%s",
+                                    udpServer.botHosts[seat->host].name, "");
+                } else {
+                    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                    "[bothost] bot %d: Bot Host \"%s\" did "
+                                    "not connect it; it stays in-process",
+                                    s, udpServer.botHosts[seat->host].name);
+                }
                 botSeatSendUnassign(s);
                 {
                     uint64_t conn = udpServer.botHosts[seat->host].connId;
@@ -6918,19 +7759,21 @@ void serverServiceBotHosts(ServerSim *sim) {
             if (strcmp(brain, seat->brain) != 0 || ai != seat->ai) {
                 /* An in-process bot swaps its brain at once
                  * (botManagerSetBrainIdx), so the host does too. */
-                fprintf(stderr, "[bothost] bot %d: brain or AI level changed, "
-                                "Bot Host \"%s\" makes a new brain\n",
-                        s, udpServer.botHosts[seat->host].name);
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                "[bothost] bot %d: brain or AI level changed, "
+                                "Bot Host \"%s\" makes a new brain",
+                                s, udpServer.botHosts[seat->host].name);
                 botSeatSendAssign(sim, s, true);
             } else if (strcmp(initArg, seat->initArg) != 0 ||
                        team != seat->team) {
                 /* An in-process bot reads its init arg when its brain is
                  * next built, at the round start, so the host gets it now
                  * for that brain and the running one is left alone. */
-                fprintf(stderr, "[bothost] bot %d: init arg or team changed, "
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                "[bothost] bot %d: init arg or team changed, "
                                 "Bot Host \"%s\" keeps it for the next "
-                                "brain\n",
-                        s, udpServer.botHosts[seat->host].name);
+                                "brain",
+                                s, udpServer.botHosts[seat->host].name);
                 botSeatSendAssign(sim, s, false);
             }
         }

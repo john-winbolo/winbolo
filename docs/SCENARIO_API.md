@@ -2642,11 +2642,26 @@ element is its name, with the operands after it in the order below:
 | `sprite` | `{ "sprite", x, y, tile }` | One tile from the skin's own sheet, by its `tilenum.h` id: terrain, a pillbox, a base, a tank frame. |
 | `bar` | `{ "bar", x, y, w, h, colour, value, max }` | A horizontal bar filled to `value` over `max`, outlined. Both are 16-bit, so a bar can show a real total. |
 | `timer` | `{ "timer", x, y, colour, size, align, mode, tick }` | Minutes and seconds counting down to, or up from, a game tick. The client works it out against its own clock, so a countdown is one message rather than one a tick. |
+| `rose` | `{ "rose", x, y, r, colour, north }` | A compass ring of radius `r` round `x`, `y`, with an N just inside it in the `north` colour. The client turns the N to wherever north is in the player's view, and nothing of the rose is drawn past `r`. |
+| `needle` | `{ "needle", x, y, r, colour, dx, dy }` | An arrow of length `r` from `x`, `y`, pointing the way across the map that `dx` squares east and `dy` squares south go. Only the way is sent, to 1/256 of a turn, and the client turns it with the player's view. |
+| `needle_to` | `{ "needle_to", x, y, r, colour, wx, wy }` | An arrow of length `r` from `x`, `y`, pointing from the player's own tank to the place `wx`, `wy` in world units. The client works the way out each frame, so the arrow follows the player as they drive and one list serves everybody. |
 
 `size` is `"small"`, `"normal"` or `"large"`, 8, 11 and 16 panel units high.
 A client from before `"large"` draws a large item at normal size. `align` is
 `"left"`, `"centre"` or `"right"`, and says which way the text sits about its `x`. A timer's `mode` is
 `"down"` or `"up"`, and its `tick` is a tick on `game.tick()`'s clock.
+
+`rose`, `needle` and `needle_to` are drawn turned to the player's view rather
+than with north at the top of the panel: in the classic view, which always has
+north up, they are drawn as they are written, and in the 3D view they turn as
+the camera turns, so the N and the arrows agree with the picture. `dx` and
+`dy` may have fractions, as the way from one tank to another does, and both 0
+is refused: it is no way at all. A world unit is a 256th of a map square, so a
+square's middle is `x * 256 + 128`, and a tank's `wx` and `wy` from
+`game.tank(p)` can be passed as they are; each runs 0 to 65535. A `needle_to`
+draws nothing for a player with no tank on the field, or one within half a
+square of the place. Because the client works it out, a `needle_to` sends the
+place itself to every player the list goes to.
 
 ```lua
 game.panel(0, {
@@ -2657,6 +2672,13 @@ game.panel(0, {
 })
 
 game.panel(0, {})            -- take it away again
+
+-- A compass that points every player at one pillbox, sent once to everybody.
+local pb = game.pill(1)
+game.panel(0, {
+  { "rose",      64, 64, 24, "grey_dark", "grey" },
+  { "needle_to", 64, 64, 24, "green", pb.x * 256 + 128, pb.y * 256 + 128 },
+})
 ```
 
 A list holds up to 128 primitives and is refused with `SCN_OP_TOO_BIG` past

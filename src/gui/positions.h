@@ -227,6 +227,13 @@
 #define STATUS_BASE_ARMOUR (2 *(STATUS_BASE_BARS_HEIGHT + STATUS_BASE_BARS_GAP))
 #define STATUS_BASE_BARS_MAX_WIDTH 60
 #define STATUS_BASE_BARS_TOTALHEIGHT ((3 * STATUS_BASE_BARS_HEIGHT)+(2* STATUS_BASE_BARS_GAP))
+/* The shells, mines and armour icons the background art draws left of the
+   base bars, one to a bar: each is ICON_W by ICON_H, its top ICON_RAISE above
+   the top of its bar. */
+#define STATUS_BASE_ICON_LEFT (STATUS_BASE_BARS_LEFT - 11)
+#define STATUS_BASE_ICON_W 7
+#define STATUS_BASE_ICON_H 8
+#define STATUS_BASE_ICON_RAISE 2
 
 /* Kills - Deaths Positions */
 #define STATUS_KILLS_TOP 85

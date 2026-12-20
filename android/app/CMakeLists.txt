@@ -15,6 +15,7 @@ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size
 set(PROJ_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 include(${PROJ_ROOT}/cmake/bolo_lib.cmake)
+include(${PROJ_ROOT}/cmake/bolo_heights.cmake)
 include(${PROJ_ROOT}/cmake/bolo_luajit.cmake)
 
 # ---------------------------------------------------------------------------
@@ -433,6 +434,9 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/common/prefs.c
     ${PROJ_ROOT}/src/common/prefs_doc.c
     ${PROJ_ROOT}/src/common/mp_diag_log.c
+    # The console lines of the game, the server and the bot code
+    # (wb_log_console): stderr, and the log file when one is open.
+    ${PROJ_ROOT}/src/common/wb_log.c
     # PNG writer for the map chooser's thumbnail cache. The stb_image
     # target compiles only the reader; the writer is a separate impl TU.
     ${PROJ_ROOT}/src/third_party/stb/stb_image_write_impl.c
@@ -513,6 +517,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/map_stars.cpp
     ${PROJ_ROOT}/src/gui/sdl3/wb_theme.cpp
     ${PROJ_ROOT}/src/gui/sdl3/map_colours.c
+    ${PROJ_ROOT}/src/gui/sdl3/window_colours.c
     ${PROJ_ROOT}/src/gui/sdl3/map_markers.c
     ${PROJ_ROOT}/src/gui/sdl3/map_terrain.c
     ${PROJ_ROOT}/src/gui/sdl3/minimap_render.c
@@ -524,8 +529,8 @@ set(ANDROID_SOURCES
     # The lobby and gamefront.c call the Bot Host inside the client; Android
     # runs no bots, so it takes the stubs (bothost_embed.h).
     ${PROJ_ROOT}/src/bothost/bothost_embed_stub.c
-    # bothost_optout.c is the Max slots and Server bot slots text the lobby
-    # reads and saves; it has no system calls, so every client compiles it.
+    # bothost_optout.c is the Max bots text the lobby reads and
+    # saves; it has no system calls, so every client compiles it.
     ${PROJ_ROOT}/src/bothost/bothost_optout.c
     # The shared sim-driving cores every client platform calls: the
     # keys/game tick step, the join wait, the guarded frontEnd* bodies with
@@ -533,6 +538,8 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/client_frontend/client_frontend_connect.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_tick.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_cpu.c
+    # The System Info window's graphics card rows: none on Android.
+    ${PROJ_ROOT}/src/gui/sdl3/gpu_usage.c
     ${PROJ_ROOT}/src/client_frontend/frame_pacing.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_pause.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_pause_control.c
@@ -552,6 +559,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/tank_label_live.c
     ${PROJ_ROOT}/src/gui/sdl3/tileloader.c
     ${PROJ_ROOT}/src/gui/sdl3/skin_source.c
+    ${PROJ_ROOT}/src/gui/sdl3/skin_scene3d.c
     ${PROJ_ROOT}/src/gui/sdl3/gfx_settings.c
     ${PROJ_ROOT}/src/gui/sdl3/gfx_prefs.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl_bmp.c

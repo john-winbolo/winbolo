@@ -69,6 +69,15 @@ void lv_blocksSetKey(BYTE key);
  * next create, stream begin or destroy. */
 const char *lv_blocksGetScriptsJson(size_t *len);
 
+/* The ground heights of the open recording's map, read from its heights
+ * member when the zip was opened: LOG_HEIGHTS_MEMBER_LEN bytes in the layout
+ * the game's own height readers hand out, heights[(x * 256) + y], which is
+ * what overviewSnapshotHeights is to the game's drawers. NULL for a
+ * recording of a flat map, for one made before the member existed, and
+ * always for a stream. Valid until the next create, stream begin or
+ * destroy. */
+const uint8_t *lv_blocksGetHeights(void);
+
 /* The most log.dat may inflate to, in bytes, for every log opened from a
  * file or from memory after this call, in place of the viewer's own two
  * ceilings; 0 puts those back. A log that holds more stops at the ceiling,

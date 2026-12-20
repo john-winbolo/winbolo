@@ -43,6 +43,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "imgui_nav_outline.h"
 #include "imgui_controller_prompt.h"
 #include "dialog_footer.h"
@@ -55,6 +56,7 @@ extern "C" {
 #include "../../../steam/steam_input_actions.h"  /* SI_ACTION_MENU_* names */
 #include "../sdl3draw.h"
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "../flags.h"
 #include "../sdl3imgui.h"
 #include "../../ui_mode.h"
@@ -1019,6 +1021,9 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
         Uint64 frameCapStart = dialogFrameCapBegin();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            /* The 2D/3D switch, as in a game; the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
             dialogHandleGamepadCancelEvent(window, &ev);
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
@@ -2189,15 +2194,36 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                             SDL_Texture *tex = mapPreviewViewGetTexture(previewView);
                             if (tex != nullptr) {
                                 previewEnlargeReady = !loadedPreviewComp.empty();
+                                ImVec2 imgPos = ImGui::GetCursorScreenPos();
                                 ImGui::Image((ImTextureID)tex,
                                              ImVec2((float)boxW, (float)boxH));
                                 /* Click the thumbnail to open the zoomable
                                  * read-only popup. The popup self-frames from
                                  * the map data on its first offscreen frame,
-                                 * so full-map bounds are fine here. */
-                                if (ImGui::IsItemHovered())
-                                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                                if (ImGui::IsItemClicked() && loadedPreviewOk &&
+                                 * so full-map bounds are fine here. In 3D a
+                                 * drag moves the map and the wheel zooms it,
+                                 * so the click is a press let go in place;
+                                 * flat, the thumbnail stays a still picture
+                                 * and any press opens the popup. */
+                                bool clicked;
+                                ImGui::SetCursorScreenPos(imgPos);
+                                ImGui::SetNextItemAllowOverlap();
+                                ImGui::InvisibleButton("##gbPreview",
+                                                       ImVec2((float)boxW, (float)boxH));
+                                bool hovered = ImGui::IsItemHovered();
+                                if (mapPreviewViewIs3d(previewView)) {
+                                    MapPreviewInputOpts opts = { true, true, true, false };
+                                    mapPreviewViewHandleInput(previewView, hovered, &opts);
+                                    clicked = mapPreviewViewTakeClick(previewView);
+                                } else {
+                                    if (hovered)
+                                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                                    clicked = ImGui::IsItemClicked();
+                                }
+                                if (mapPreviewViewDrawControls(previewView, imgPos.x, imgPos.y,
+                                                               (float)boxW, (float)boxH))
+                                    clicked = false;
+                                if (clicked && loadedPreviewOk &&
                                     !loadedPreviewComp.empty()) {
                                     mapPreviewPopupOpenCompressed(
                                         loadedPreviewComp.data(),
@@ -2956,6 +2982,7 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
          * sits on top, before ImGui::Render(). */
         mapPreviewPopupRenderModal(renderer);
 
+        sdl3ImguiView3dSwitchNotice();
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for this dialog's fields */
         ImGui::Render();
@@ -2968,8 +2995,13 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
         }
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        if (dialogPumpPrefsMovedWindow(window)) {
+            dialogSetWindowSize(window, DIALOG_W, DIALOG_H);
+            s = dialogRebuildForWindow(window);
+        }
         dialogFrameCapEnd(frameCapStart);
     }
 

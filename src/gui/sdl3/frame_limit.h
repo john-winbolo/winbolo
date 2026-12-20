@@ -14,15 +14,20 @@
  *
  * The setting applies only between frameLimitEnter and frameLimitLeave.
  * Outside that pair vsync is on and no function here waits, except
- * frameLimitHiddenWait.
+ * frameLimitHiddenWait and the fallback wait (frame_fallback.h) that
+ * frameLimitDialogFrameEnd and frameLimitViewerFrameEnd make.
  *
  * Two rules to keep when changing this module or its callers:
  *
- *  - This is the only place that changes vsync on the game's renderer after
- *    sdl3DrawSetup creates it.
- *  - Vsync and the pacer are never both in force. With vsync on, no function
- *    here waits; a wait runs only after the renderer has accepted vsync off.
- *    Both at once makes frames miss refreshes.
+ *  - This is the only place that changes vsync, or the swapchain's present
+ *    mode, on the game's renderer after sdl3DrawSetup creates it, except
+ *    the 3D benchmark: it turns vsync off for its runs and puts it back
+ *    after them, and calls frameLimitPresentUncapped and
+ *    frameLimitPresentRestore when it does.
+ *  - Vsync and the pacer are never both in force: both at once makes frames
+ *    miss refreshes. The pacer waits only after the renderer has accepted
+ *    vsync off. With vsync on, the only waits here are frameLimitHiddenWait
+ *    and the fallback wait (frame_fallback.h).
  *
  * Every function is called on the thread that owns the renderer. Each one
  * does nothing harmful when the window or the renderer does not exist.
@@ -35,6 +40,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+struct SDL_Renderer;
+struct SDL_Window;
 
 /* Work done between the slices of a wait. Returns true when the wait must
  * end now. */
@@ -67,6 +75,22 @@ void frameLimitLeave(void);
 /* Returns true between frameLimitEnter and frameLimitLeave. */
 bool frameLimitIsEntered(void);
 
+/* Called by code outside this module straight after it has turned vsync off
+ * on renderer to draw frames as fast as they come (the 3D benchmark). When
+ * renderer is SDL's GPU renderer, sets the swapchain's present mode as the
+ * choice Unlimited does: immediate on the direct3d12 driver, where the
+ * mailbox mode waits for the display's refresh in full screen, and mailbox
+ * on any other driver. Does nothing for any other renderer. */
+void frameLimitPresentUncapped(struct SDL_Renderer *renderer);
+
+/* Called by that code straight after it has put vsync back as it was. When
+ * entered with vsync off for the choice, sets the present mode the choice
+ * uses again (immediate for Unlimited on Direct3D 12, mailbox otherwise),
+ * since the renderer skips a vsync off that matches what it set last. With
+ * vsync on, or when not entered, does nothing: the renderer applies vsync
+ * on itself. */
+void frameLimitPresentRestore(struct SDL_Renderer *renderer);
+
 /* Called when the player picks another choice, and again with the same
  * choice when the window moves to another display or the display's mode
  * changes. Stores the choice, and when entered applies it at once, which
@@ -98,9 +122,10 @@ bool frameLimitHiddenWait(FrameLimitSliceFn slice, void *ctx);
 /* Called by a dialog's loop after its present. The loop reaches it through
  * dialogFrameCapEnd (dialogs/imgui_dialog_utils.h), by a function pointer
  * that winbolo.c sets at startup with sdl3ImguiSetDialogFrameWait; the
- * programs that do not link this module leave the pointer null. Does nothing
- * when not entered (the dialog was opened outside a game and outside a Log
- * Viewer session the game runs) or when vsync is in force.
+ * programs that do not link this module leave the pointer null. When not
+ * entered (the dialog was opened outside a game and outside a Log Viewer
+ * session the game runs) or when vsync is in force, makes only the fallback
+ * wait (frame_fallback.h), which waits only when the present did not.
  * Otherwise waits to the next deadline in one wait with no slices: at the
  * pacer's rate, or at the display's refresh rate when the choice is
  * Unlimited, so that a dialog does not use a whole CPU core. */
@@ -114,7 +139,8 @@ void frameLimitDialogFrameEnd(void);
  * recording is played, frameLimitEnterSpectator before a game is watched,
  * and frameLimitLeave after either. The same as frameLimitDialogFrameEnd,
  * except that in a session entered with frameLimitEnter it does not wait
- * when the choice is Unlimited. In a session entered with
+ * when the choice is Unlimited, unless no window of the game is shown, when
+ * the fallback wait holds it. In a session entered with
  * frameLimitEnterSpectator the choice Unlimited waits at the display's
  * refresh rate, as a dialog does. A dialog opened from the viewer waits
  * through frameLimitDialogFrameEnd, so at Unlimited it is held to the
@@ -124,6 +150,12 @@ void frameLimitViewerFrameEnd(void);
 /* Returns true when the game's window exists and is minimised. A window
  * that is only covered by another window does not count. */
 bool frameLimitMainWindowMinimised(void);
+
+/* Returns the refresh rate the current mode of the display window is on
+ * reports, as SDL gives it, or 0 when window is NULL or no mode can be read.
+ * The rate is not checked: pass it to framePacingRefreshKnown or
+ * framePacingRefreshHz. */
+double frameLimitWindowRefreshHz(struct SDL_Window *window);
 
 #ifdef __cplusplus
 }

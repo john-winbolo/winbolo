@@ -128,8 +128,10 @@ void lv_shellsCalcScreenBullets(shells *value, screenBullets *sBullets, BYTE lef
   q = *value;
   while (NonEmpty(q)) {
     if (q->mx >= leftPos && q->mx < rightPos && q->my >= top && q->my < bottom) {
-      /* Logged shells only keep a pixel offset, so scale it back up. */
-      screenBulletsAddItem(sBullets, (BYTE) (q->mx-leftPos), (BYTE) (q->my-top), q->px, q->py, q->frame, (BYTE) (q->px << TANK_SHIFT_RIGHT2), (BYTE) (q->py << TANK_SHIFT_RIGHT2)); 
+      /* Logged shells only keep a pixel offset, so scale it back up. They
+         keep no fine travel angle either, and nothing in the viewer reads
+         one, so it is 0. */
+      screenBulletsAddItem(sBullets, (BYTE) (q->mx-leftPos), (BYTE) (q->my-top), q->px, q->py, q->frame, (BYTE) (q->px << TANK_SHIFT_RIGHT2), (BYTE) (q->py << TANK_SHIFT_RIGHT2), 0);
     }
     q = ShellsTail(q);
   }

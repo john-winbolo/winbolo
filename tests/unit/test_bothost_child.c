@@ -1304,16 +1304,6 @@ int run_bothost_ds_child_where(void) {
     UT_ASSERT(botHostDsChildWhere(&in, &why) == BOT_HOST_DS_INPROC);
     UT_ASSERT(why != NULL);
 
-    /* The restart limit: in the server's process, even after a start that
-     * worked. */
-    memset(&in, 0, sizeof(in));
-    in.restartLimit = true;
-    in.tried = true;
-    in.start = BOT_HOST_CHILD_STARTED;
-    why = NULL;
-    UT_ASSERT(botHostDsChildWhere(&in, &why) == BOT_HOST_DS_INPROC);
-    UT_ASSERT(why != NULL && strstr(why, "too many") != NULL);
-
     /* The child's arguments carry the server's options. */
     {
         BotHostChildParams p;
@@ -2256,5 +2246,67 @@ int run_bothost_child_silent_child_is_ended(void) {
                   "a silent child: end %d, want a crash (%d)", (int)end,
                   (int)BOT_HOST_CHILD_ENDED_CRASH);
     UT_ASSERT_MSG(!st.running, "a silent child still counts as running");
+    return 0;
+}
+
+/* The child's watch on its bot loop (botHostChildStallStep): a progress
+ * count that does not change for BOT_HOST_CHILD_STALL_MS of the main
+ * thread's running time is a stall. Each pass counts at most
+ * BOT_HOST_CHILD_STALL_PASS_MS, so one long pass (the computer slept) is
+ * no stall, and any change starts the count again. */
+int run_bothost_child_stall_rule(void) {
+    BotHostChildStall s;
+    uint32_t t;
+
+    botHostChildStallInit(&s);
+    /* The first reading only sets the count. */
+    UT_ASSERT(!botHostChildStallStep(&s, 5u, 60000u));
+    /* One very long pass counts as one capped pass. */
+    UT_ASSERT(!botHostChildStallStep(&s, 5u, 60000u));
+    UT_ASSERT(s.stillMs == BOT_HOST_CHILD_STALL_PASS_MS);
+    /* 10 ms passes up to just under the limit: no stall. */
+    for (t = s.stillMs; t + 10u < BOT_HOST_CHILD_STALL_MS; t += 10u) {
+        UT_ASSERT(!botHostChildStallStep(&s, 5u, 10u));
+    }
+    /* A change starts again. */
+    UT_ASSERT(!botHostChildStallStep(&s, 6u, 10u));
+    UT_ASSERT(s.stillMs == 0u);
+    for (t = 0; t + 10u < BOT_HOST_CHILD_STALL_MS; t += 10u) {
+        UT_ASSERT(!botHostChildStallStep(&s, 6u, 10u));
+    }
+    UT_ASSERT_MSG(botHostChildStallStep(&s, 6u, 10u),
+                  "no stall after %u ms with no progress",
+                  (unsigned)BOT_HOST_CHILD_STALL_MS);
+    /* The count wraps: a change is a change. */
+    botHostChildStallInit(&s);
+    UT_ASSERT(!botHostChildStallStep(&s, 0xFFFFFFFFu, 10u));
+    UT_ASSERT(!botHostChildStallStep(&s, 0u, 10u));
+    UT_ASSERT(s.stillMs == 0u);
+    return 0;
+}
+
+/* The server's own child, joined and then dropped by the server
+ * (botHostDsChildUnlinkedStep): it is ended once its link has been down
+ * BOT_HOST_DS_CHILD_UNLINKED_MS, and a link that comes back starts the
+ * count again. */
+int run_bothost_ds_child_unlinked_rule(void) {
+    BotHostDsUnlinked u;
+    memset(&u, 0, sizeof(u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, true, 1000u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false, 2000u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false,
+                                          2000u + BOT_HOST_DS_CHILD_UNLINKED_MS - 1u));
+    UT_ASSERT(botHostDsChildUnlinkedStep(&u, false,
+                                         2000u + BOT_HOST_DS_CHILD_UNLINKED_MS));
+    /* It joined again: the count starts again. */
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, true, 40000u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false, 50000u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false, 60000u));
+    /* The 32-bit time wraps. */
+    memset(&u, 0, sizeof(u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false, 0xFFFFFF00u));
+    UT_ASSERT(!botHostDsChildUnlinkedStep(&u, false, 0x00000010u));
+    UT_ASSERT(botHostDsChildUnlinkedStep(&u, false,
+                                         0xFFFFFF00u + BOT_HOST_DS_CHILD_UNLINKED_MS));
     return 0;
 }

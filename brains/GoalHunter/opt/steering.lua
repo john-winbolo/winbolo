@@ -4433,6 +4433,29 @@ function M.turn_cap_on(info, tmx, tmy, abs_corr, ramp_start, dist_t, sq_dist)
   return M.turn_cap_next_square(info, tmx, tmy, abs_corr, sq_dist)
 end
 
+-- Substates that must land exactly on the destination, so the goal lookahead
+-- in steer_core is turned off for them. Built once here: a table literal
+-- inside steer_core is allocated again on every call.
+local PRECISE_SUBSTATES = {
+  gather_trees       = true,
+  approach           = true,
+  in_range_position  = true,
+  in_range_aim_pre   = true,
+  in_range_aim       = true,
+  in_range_aim_finetune = true,
+  shoot_pill         = true,
+  build_walls        = true,
+  aim                = true,
+  ws_prebuild        = true,
+  ws_prewait         = true,
+  ws_advance         = true,
+  ws_engage          = true,
+  ws_retreat         = true,
+  dispatch           = true,
+  navigate           = true,
+  wait_place         = true,
+}
+
 -- The whole of steering lives in steer_core; M.steer (bottom of this file) is
 -- a thin wrapper around it so there is ONE place every key leaves the module,
 -- whichever of the many `return`s inside produced it. See the
@@ -6075,25 +6098,6 @@ local function steer_core(state, world, info, goal)
     -- past the standoff just as the tank gets within brake_dist, the
     -- tank overshoots, comes back, gets re-redirected — a wide orbit
     -- that never converges.
-    local PRECISE_SUBSTATES = {
-      gather_trees       = true,
-      approach           = true,
-      in_range_position  = true,
-      in_range_aim_pre   = true,
-      in_range_aim       = true,
-      in_range_aim_finetune = true,
-      shoot_pill         = true,
-      build_walls        = true,
-      aim                = true,
-      ws_prebuild        = true,
-      ws_prewait         = true,
-      ws_advance         = true,
-      ws_engage          = true,
-      ws_retreat         = true,
-      dispatch           = true,
-      navigate           = true,
-      wait_place         = true,
-    }
     local sub = goal.substate
     local precise_landing = sub and PRECISE_SUBSTATES[sub]
     -- Navigation's own heading error, before the lookahead below can swap

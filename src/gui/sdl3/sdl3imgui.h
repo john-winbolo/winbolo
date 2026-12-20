@@ -125,9 +125,10 @@ void sdl3ImguiSetExtraRenderCallback(sdl3ImguiExtraRenderFn fn);
 *  once at startup with the Frame rate setting's wait, so a
 *  dialog opened during a game is paced when the setting has
 *  turned vsync off. Nothing else calls it; without a call,
-*  or with NULL, a dialog's loop makes no wait. Has no effect
-*  on Android, iOS and the web, whose dialog loops have a
-*  wait of their own.
+*  or with NULL, a dialog's loop makes only the fallback wait
+*  (frame_fallback.h), which waits only when the present did
+*  not. Has no effect on Android, iOS and the web, whose
+*  dialog loops have a wait of their own.
 *********************************************************/
 void sdl3ImguiSetDialogFrameWait(void (*fn)(void));
 
@@ -137,6 +138,20 @@ void sdl3ImguiSetDialogFrameWait(void (*fn)(void));
 *  Shutdown ImGui backends and destroy the ImGui context.
 *********************************************************/
 void sdl3ImguiCleanup(void);
+/* True from the game window's setup to sdl3ImguiCleanup: a game is up, and
+   none of the screens outside one is. */
+bool sdl3ImguiIsGameWindowUp(void);
+/* Writes the WINBOLO_DEBUG_SHOTS pictures; does nothing without the
+   variable. Called just before the in-game frame is presented. */
+void sdl3ImguiDebugShots(struct ClientSim *cs);
+#if defined(WINBOLO_SCENE3D) && defined(WINBOLO_DEBUG_SWITCHES)
+/* While those pictures have the 3D view setting and the camera's slide
+   changed: true, with the values they found, which are the ones to save. */
+bool sdl3ImguiDebugViewHeld(bool *view3d, float *slide);
+#endif
+/* True while a running game is about to open in the 3D view and has not yet:
+   the frame loop leaves the classic picture out of that frame. */
+bool sdl3ImguiView3dAboutToOpen(struct ClientSim *cs);
 
 /*********************************************************
 *NAME:          sdl3ImguiDestroyPopOuts
@@ -173,10 +188,11 @@ void sdl3ImguiShowMapOverview(bool open);
 /* In-window Map Overview: the map fills the game window and the window goes
  * fullscreen. Desktop only, like the pop-out above. */
 void sdl3ImguiShowOverviewInWindow(bool active);
-/* The one full screen command. In a game it is the full screen map above,
- * which carries the window full screen with it; outside one there is no map
- * to show, so it is the plain app full screen flag. Alt+Enter and the macOS
- * Window menu item both come through here so the two routes cannot drift. */
+/* The one full screen command. In a game it is the full screen map above, or
+ * with the 3D view up that view in the full screen layout, and either carries
+ * the window full screen with it; outside one there is no map to show, so it
+ * is the plain app full screen flag. Alt+Enter and the macOS Window menu item
+ * both come through here so the two routes cannot drift. */
 void sdl3ImguiToggleFullScreen(struct ClientSim *cs);
 void sdl3ImguiShowPlayersPanel(bool open);
 
@@ -360,6 +376,21 @@ void sdl3ImguiToggleScnPanelShown(int owner);
 bool sdl3ImguiWantsKeyboard(void);
 
 /*********************************************************
+*NAME:          sdl3ImguiPhotoModeOn / sdl3ImguiPhotoModeOffered
+*               / sdl3ImguiPhotoModeEnter
+*PURPOSE:
+*  The 3D view's photo mode (scene3d_photo.h). On: it is
+*  up, and has every key, button and stick. Offered: it can
+*  be had in the game as it stands now. Enter: puts it up
+*  from a menu (the pause menu's button), or says in a line
+*  why it cannot be had. A build without the 3D view has
+*  none of it.
+*********************************************************/
+bool sdl3ImguiPhotoModeOn(void);
+bool sdl3ImguiPhotoModeOffered(void);
+void sdl3ImguiPhotoModeEnter(void);
+
+/*********************************************************
 *NAME:          sdl3ImguiSetPlayer / ClearPlayer / SetPlayerCheckState
 *PURPOSE:
 *  Update the Players menu state.  Called from the frontend
@@ -430,6 +461,18 @@ SDL_Texture *sdl3ImguiSpeakerIconTexture(void);
 *  Returns NULL if the SVG could not be loaded.
 *********************************************************/
 SDL_Surface *sdl3ImguiGetBotIconSurface(bool isAlly);
+
+/*********************************************************
+*NAME:          sdl3ImguiCreateBotIconSurface
+*PURPOSE:
+*  The same chip as sdl3ImguiGetBotIconSurface, rasterized
+*  afresh at size by size pixels (RGBA32), for a picture
+*  bigger than the tank label's, such as the flag a bot's
+*  tank flies in the 3D view. The caller owns what comes
+*  back and destroys it. NULL if the SVG could not be
+*  loaded.
+*********************************************************/
+SDL_Surface *sdl3ImguiCreateBotIconSurface(bool isAlly, int size);
 
 /*********************************************************
 *NAME:          sdl3ImguiPlayerIsAlly
@@ -518,6 +561,17 @@ bool sdl3ImguiPlayerIsSelf(unsigned char playerNum);
 *********************************************************/
 bool sdl3ImguiPlayerIsBot(unsigned char playerNum);
 
+/*********************************************************
+*NAME:          sdl3ImguiPlayerCountry
+*PURPOSE:
+*  The two-letter country the given player slot is known
+*  by in the cached player list (the same the players
+*  panel draws a flag for), lower case, into out. False,
+*  with out empty, for an empty slot or a country not
+*  known: none given, or the unknown "XX".
+*********************************************************/
+bool sdl3ImguiPlayerCountry(unsigned char playerNum, char out[3]);
+
 /* Whether tank labels are the long kind, name and location. The bot chip
  * beside a name rides with the location: a short label is the bare name
  * for a person and a bot alike. */
@@ -550,6 +604,21 @@ bool sdl3ImguiScnPanelShown(struct ClientSim *cs);
 *********************************************************/
 void sdl3ImguiScnPanelDraw(struct ClientSim *cs, float originX, float originY,
                            float side, float alpha, bool backing);
+
+#if defined(WINBOLO_SCENE3D)
+/*********************************************************
+*NAME:          sdl3ImguiScnNeedleTargets
+*PURPOSE:
+*  The places the scenario panels' needle_to primitives
+*  point at right now, for the 3D view to show as well:
+*  each script's panel in turn, in list order, up to max of
+*  them. Answers how many were written; 0 with no ClientSim
+*  or no needle_to on any panel.
+*********************************************************/
+struct ScnPanelNeedleTarget;
+int sdl3ImguiScnNeedleTargets(struct ClientSim *cs,
+                              struct ScnPanelNeedleTarget *out, int max);
+#endif
 
 /*********************************************************
 *NAME:          sdl3ImguiGetPlatformIcon

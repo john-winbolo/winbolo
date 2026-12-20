@@ -70,6 +70,7 @@ __declspec(dllimport) void * __stdcall GetCurrentThread(void);
 #include "tank.h"  /* tankModPct. The movement rates themselves arrive on
                     * the pathfinder each think, so the stop predictor and
                     * the engine cannot drift apart */
+#include "../common/wb_log.h"
 
 /* C-side pill_grid from the gh_threat brain module (same link unit). */
 extern float *naThreatGetPillGrid(lua_State *L);
@@ -1682,7 +1683,7 @@ static bool brc_call_think(lua_State *L, BrainInfo *info, bool *out_killed) {
 
   brainCoreGetGlobalRaw(L, "brain");
   if (!lua_istable(L, -1)) {
-    fprintf(stderr, "brainCore: 'brain' global is not a table\n");
+    WB_CONSOLE_WARN(WB_LOG_CAT_LUA, "brainCore: 'brain' global is not a table");
     if (brc_debug_mode(L)) { FILE *ef = fopen("brain_error.log", "a"); if (ef) { fprintf(ef, "brain global is not a table (type=%d)\n", lua_type(L, -1)); fclose(ef); } }
     lua_settop(L, top);
     return false;
@@ -1690,7 +1691,7 @@ static bool brc_call_think(lua_State *L, BrainInfo *info, bool *out_killed) {
 
   lua_getfield(L, -1, "think");
   if (!lua_isfunction(L, -1)) {
-    fprintf(stderr, "brainCore: brain.think is not a function\n");
+    WB_CONSOLE_WARN(WB_LOG_CAT_LUA, "brainCore: brain.think is not a function");
     if (brc_debug_mode(L)) { FILE *ef = fopen("brain_error.log", "a"); if (ef) { fprintf(ef, "brain.think is not a function (type=%d)\n", lua_type(L, -1)); fclose(ef); } }
     lua_settop(L, top);
     return false;
@@ -4465,7 +4466,7 @@ static int l_captured_print(lua_State *L) {
   buf[pos] = '\0';
 
   /* Write to stderr as usual */
-  fprintf(stderr, "%s\n", buf);
+  WB_CONSOLE_INFO(WB_LOG_CAT_LUA, "%s", buf);
 
   /* Call the capture callback */
   if (ctx->cb) {

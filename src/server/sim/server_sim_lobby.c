@@ -1128,7 +1128,7 @@ void serverSimPublishLobbySettings(ServerSim *sim) {
     memset(&evt, 0, sizeof(evt));
     serverSimFillLobbySettingsEvent(sim, &evt);
     serverSimPublishControl(sim, &evt);
-    /* The Server max bots with every settings publish: its value in use
+    /* The Server max bots with every settings publish: its number
      * follows the host bot capacity, which publishes through here. */
     serverSimFillServerBotSlotsEvent(sim, &evt);
     serverSimPublishControl(sim, &evt);

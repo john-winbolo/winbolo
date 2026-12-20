@@ -88,6 +88,20 @@ typedef struct {
      PING_KIND_*, so the slot's index is the kind it sends. */
   int kiPing[PING_BIND_SLOTS];
   int kiPingDirect[PING_BIND_DIRECT_SLOTS];
+  /* The 3D view: the key that changes between it and the classic view in a
+     game, the two that slide its camera towards straight down and towards
+     the chase position, and the one that takes the camera straight down
+     over the tank and back again. Scancodes. */
+  int kiView3d;
+  int kiView3dSlideUp;
+  int kiView3dSlideDown;
+  int kiView3dStraightDown;
+  /* Shows and hides the frame-time graph over the game (frame_graph.h).
+     A scancode; 0 for no key. */
+  int kiFrameGraph;
+  /* The 3D view's photo mode: the key that goes into it and out of it. A
+     scancode. */
+  int kiPhotoMode;
 } keyItems;
 
 
@@ -188,6 +202,18 @@ bool inputIsMineKeyPressed(keyItems *setKeys, bool isMenu);
 *  isMenu  - True if we are in a menu
 *********************************************************/
 void inputScroll(struct ClientSim *cs, keyItems *setKeys, bool isMenu);
+
+/*********************************************************
+*NAME:          inputScrollKeySquaresPerSecond
+*PURPOSE:
+*  How many map squares a second the scroll keys move the
+*  classic view while held: the smooth scroll's step at
+*  every key poll, or a whole square every
+*  INPUT_SCROLL_WAIT_TIME polls with Smooth Scrolling off.
+*  The 3D view moves its camera at this pace, so the keys
+*  go as fast there as in the classic view.
+*********************************************************/
+float inputScrollKeySquaresPerSecond(void);
 
 #ifdef __cplusplus
 }

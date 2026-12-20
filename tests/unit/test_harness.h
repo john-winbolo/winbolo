@@ -139,6 +139,7 @@ int run_sp_frame_queue_resets_on_map_change(void);
 int run_sp_frame_queue_keeps_departed_player_gone(void);
 int run_prefs_document_roundtrip(void);
 int run_prefs_keys_roundtrip(void);
+int run_prefs_view3d_roundtrip(void);
 int run_prefs_doc_roundtrip(void);
 int run_prefs_doc_defaults(void);
 int run_prefs_doc_special_chars(void);
@@ -159,6 +160,7 @@ int run_prefs_api_roundtrip(void);
 int run_prefs_api_defaults(void);
 int run_prefs_api_corrupt_backup(void);
 int run_prefs_api_debounce(void);
+int run_prefs_api_hold_writes(void);
 int run_prefs_api_shutdown_flush(void);
 int run_prefs_api_upload_excludes_local(void);
 int run_prefs_api_sync_dirty(void);
@@ -173,6 +175,19 @@ int run_prefs_merge_reset_wins(void);
 int run_prefs_merge_idle_no_write(void);
 int run_prefs_merge_missing_retry(void);
 int run_prefs_merge_adopt_keeps_local(void);
+int run_view3d_setting_prefs_value(void);
+int run_view3d_setting_prefs_key(void);
+int run_view3d_detail_presets(void);
+int run_view3d_detail_of_quality(void);
+int run_view3d_detail_ground_pace(void);
+int run_web_gpu_refusal(void);
+int run_view3d_detail_prefs(void);
+int run_view3d_detail_custom_pick(void);
+int run_view3d_detail_focus_drawn(void);
+int run_view3d_detail_bench_custom(void);
+int run_view3d_detail_samples(void);
+int run_view3d_detail_wind_prefs(void);
+int run_view3d_detail_wind_not_custom(void);
 int run_join_running_phase_not_lobby(void);
 int run_lobby_settings_codec_and_apply(void);
 /* The scenario the settings event names, onto the ClientSim and back out
@@ -256,7 +271,7 @@ int run_lobby_add_bot_rejects_non_host_sender(void);
 int run_lobby_bot_count_counts_only_connected_bots(void);
 int run_lobby_add_bot_past_host_capacity(void);
 int run_server_bot_slots_codec(void);
-int run_server_bot_slots_setting(void);
+int run_server_bot_slots_not_a_setting(void);
 int run_server_bot_slots_locked(void);
 int run_server_bot_slots_floor(void);
 int run_transfer_host_promotes_target(void);
@@ -1058,6 +1073,34 @@ int run_bot_host_commands_codec(void);
 int run_bot_host_team_msg_fanout(void);
 int run_bot_host_ping_gap(void);
 int run_bot_host_remote_seat_stays_bot(void);
+int run_bot_host_child_lost_holds_seats(void);
+int run_bot_host_child_given_up_runs_in_process(void);
+int run_bot_host_held_seat_brakes(void);
+int run_bot_host_held_seat_brain_change(void);
+int run_bot_host_child_away_spread_no_server(void);
+int run_bot_host_child_away_move_holds(void);
+int run_bot_host_child_away_drop_holds(void);
+int run_bot_host_child_away_scenario_park(void);
+int run_bot_host_child_back_fallback_builds(void);
+int run_bot_host_held_seat_live_limit(void);
+int run_bot_host_wait_host_time_limit(void);
+/* -bothostsonly: the server never runs bots itself (test_no_local_bots.c,
+ * and the cases on the Bot Host tables in test_bot_host.c). */
+int run_no_local_bots_room(void);
+int run_no_local_bots_capacity(void);
+int run_no_local_bots_wait_option(void);
+int run_no_local_bots_same_computer(void);
+int run_no_local_bots_add_bot_refused(void);
+int run_no_local_bots_runner_no_brain(void);
+int run_no_local_bots_wait_drop(void);
+int run_no_local_bots_wait_zero(void);
+int run_no_local_bots_game_start_never_placed(void);
+int run_no_local_bots_floor(void);
+int run_no_local_bots_bind_refused_waits(void);
+int run_no_local_bots_host_leaves_waits(void);
+int run_no_local_bots_off_unchanged(void);
+int run_no_local_bots_room_brain(void);
+int run_no_local_bots_room_dynamic(void);
 int run_bot_host_server_stop_takes_bots_back(void);
 int run_bot_host_hosted_game_takes_player_hosts(void);
 int run_bot_host_hosted_game_sends_player_ticket(void);
@@ -1065,6 +1108,15 @@ int run_bot_host_lobby_lowered_slots_move_bound_bots(void);
 int run_bot_host_fit_info_kept_while_nothing_changes(void);
 int run_bot_host_fit_info_none_without_host(void);
 int run_bot_host_fit_info_built_again_on_each_change(void);
+int run_bot_host_bind_refused_when_subscribers_full(void);
+int run_bot_host_floor_counts_child_with_server(void);
+int run_bot_host_floor_counts_waiting_bots(void);
+int run_bot_host_held_bind_refused_leaves(void);
+int run_bot_host_salt_rounds_spaced(void);
+int run_bot_host_seat_quit_then_host_quit(void);
+int run_bot_host_ticket_again_on_brain_change(void);
+int run_bot_host_paused_bot_commands_dropped(void);
+int run_bot_host_lockstep_not_armed_in_game_pause(void);
 /* A Bot Host seat's info names its host as the lobby rows do. */
 int run_bot_host_info_host_name(void);
 int run_bot_host_target_ms(void);
@@ -1082,6 +1134,7 @@ int run_brain_sync_shipped_missing(void);
 int run_brain_sync_install_reads_once(void);
 int run_bot_host_manifest_wait(void);
 int run_bot_host_release_brain_pick(void);
+int run_bot_host_install_only_offer(void);
 int run_bot_host_release_placement(void);
 int run_bot_host_release_default_brain_only(void);
 int run_brain_sync_crlf_hash(void);
@@ -1096,6 +1149,8 @@ int run_brain_pack_one_changed(void);
 int run_brain_pack_bad_hash(void);
 int run_brain_pack_old_peer(void);
 int run_brain_pack_session(void);
+int run_brain_pack_two_transfers(void);
+int run_brain_pack_progress_notes(void);
 /* The guards on the Bot Host inside a client (test_bot_host_security.c). */
 int run_bot_host_official_no_files(void);
 int run_bot_host_token_allow_list(void);
@@ -1121,6 +1176,16 @@ int run_bothost_child_sandbox_net(void);
 int run_bothost_child_relay(void);
 int run_bothost_child_relay_stop_with_frames_queued(void);
 int run_bothost_child_silent_child_is_ended(void);
+int run_bothost_child_stall_rule(void);
+int run_bothost_ds_child_unlinked_rule(void);
+/* Bots that left with a lost Bot Host child come back (test_bot_lost_readd.c). */
+int run_bot_lost_readd_lobby(void);
+int run_bot_lost_readd_seat_taken(void);
+int run_bot_lost_readd_rotation(void);
+int run_bot_lost_readd_name_taken(void);
+int run_bot_lost_readd_scenario_init(void);
+int run_bot_host_child_lost_scenario_seat(void);
+int run_bot_host_child_lost_readd_stays(void);
 int run_bothost_child_machine_id(void);
 int run_bothost_child_no_unsafe(void);
 int run_bothost_child_copy_tree(void);
@@ -1224,6 +1289,7 @@ int run_bot_host_overrun_no_raise_bad_reading(void);
 int run_bot_host_overrun_no_raise_no_free_data(void);
 int run_bot_host_overrun_new_game_reset(void);
 int run_bot_host_overrun_may_take(void);
+int run_bot_host_overrun_setup_not_charged(void);
 int run_bot_host_cpu_free_codec(void);
 int run_machine_cpu_proc_stat_steal(void);
 int run_bothost_record_roundtrip(void);
@@ -1268,8 +1334,9 @@ int run_bot_host_same_server_stop(void);
  * (test_bot_host_optout.c). */
 int run_bot_host_optout_slots_codec(void);
 int run_bot_host_optout_give_back(void);
+int run_bot_host_optout_announce_free(void);
+int run_bot_host_dyn_move_keeps_limit(void);
 int run_bot_host_max_saved(void);
-int run_bot_host_server_slots_saved(void);
 int run_bot_host_max_zero_no_host(void);
 int run_bot_host_reserve_clamp(void);
 int run_bot_host_reserve_choice(void);
@@ -1978,6 +2045,15 @@ int run_lv_early_blast_hide(void);
 int run_lv_early_blast_same_place(void);
 int run_lv_early_blast_many_players(void);
 int run_lv_early_blast_watch_miss(void);
+/* The 3D view's tanks turning between recorded directions (test_lv_turn_track.c). */
+int run_lv_turn_track_add(void);
+int run_lv_turn_track_crossings(void);
+int run_lv_turn_track_settle(void);
+int run_lv_turn_track_wrap(void);
+int run_lv_turn_track_turn_back(void);
+int run_lv_turn_track_respawn(void);
+int run_lv_turn_track_seek(void);
+int run_lv_turn_track_chase(void);
 int run_lv_lag_view_rename(void);
 /* The viewer reads log_OverrunStats records and gives the one at the playhead. */
 int run_lv_overrun_read(void);
@@ -2066,6 +2142,12 @@ int run_bothost_rec_upload_keeps_files(void);
 int run_bothost_rec_lowdisk_keeps_files(void);
 int run_bothost_rec_pool_raw_flag(void);
 int run_bothost_rec_hold_keeps_place(void);
+int run_bothost_rec_small_upload_done_after_bytes(void);
+int run_bothost_rec_clear_once_per_run(void);
+/* The commands of WinBoloBotHost --interactive (test_bothost_console.c). */
+int run_bothost_console_split_lines(void);
+int run_bothost_console_overlong_line(void);
+int run_bothost_console_parse(void);
 int run_brainrec_host_path_checks(void);
 int run_brainrec_dir_lock_orders_merge_and_gzip(void);
 int run_brainrec_host_make_absolute(void);
@@ -2091,6 +2173,8 @@ int run_brain_limit_chunk_pcall_loop_stopped(void);
 int run_brain_limit_jit_state_restored(void);
 int run_bothost_child_status_limits(void);
 int run_bothost_child_hello_limits(void);
+int run_bothost_child_frame_line(void);
+int run_bothost_child_brain_line(void);
 int run_bothost_child_relay_rate(void);
 int run_bothost_child_ipv4_only(void);
 int run_bothost_child_two_relays_frames(void);
@@ -2289,6 +2373,15 @@ int run_nav_outline_first_home_end_shows(void);
 int run_nav_outline_first_page_keys_shows(void);
 int run_nav_outline_destroyed_context_forgets_focus(void);
 
+/* The Settings window's rows (test_settings_rows.cpp): the controls start at
+ * one x and share one width, a tick box row's name ticks the box, a narrow
+ * panel stacks each name over its control, up and down step through the
+ * controls in order, and a group heading opens and closes its rows. */
+int run_settings_rows_controls_line_up(void);
+int run_settings_rows_name_click_toggles(void);
+int run_settings_rows_narrow_stacks(void);
+int run_settings_rows_nav_order(void);
+int run_settings_rows_group(void);
 /* Boxes another popup can take the place of (test_popup_reshow.cpp): the
  * Controller Disconnected box and the tutorial message come back once that
  * popup closes, and a reconnect or the round's end drops them instead. */
@@ -2376,6 +2469,12 @@ int run_lv_snapshot_index_ten_days(void);
  * names, rule changes, server ticks and teams for each committed .wbv
  * fixture, pinned together. */
 int run_lv_load_walk_fixtures(void);
+
+/* The Log Viewer's 3D view feed (test_lv_scene_feed.c): its squares are not
+ * worked out again while nothing changes, and a tick, a seek or a changed
+ * square, pillbox or base shows in the next feed. */
+int run_lv_scene_feed_still(void);
+int run_lv_scene_feed_changes(void);
 
 /* Load-time slot-name walk (test_lv_calibration.c): a player who joins after
  * the lobby marker is absent from the live roster at game start, where the
@@ -2922,6 +3021,8 @@ int run_overview_pill_capture(void);
  * memory back to unseen, and a mid-game map resync leaves what has been seen
  * exactly where it was. */
 int run_overview_reset(void);
+int run_overview_pill_under(void);
+int run_overview_pill_under_cleared(void);
 
 /* Overview decay clocks (test_overview_map.c): a display tick stamps the items
  * the local tank is beside, for the categories on viewPolicyDecay and no
@@ -3113,6 +3214,7 @@ int run_overview_snapshot_mirror(void);
 int run_overview_snapshot_isolation(void);
 int run_overview_snapshot_filter(void);
 int run_overview_snapshot_generation(void);
+int run_overview_snapshot_own_fireball(void);
 /* A pillbox or base a removal has taken off the map has no label in the
  * snapshot's list. */
 int run_overview_snapshot_removed_item_has_no_label(void);
@@ -3158,6 +3260,11 @@ int run_map_colours_terrain(void);
 int run_map_colours_markers(void);
 int run_map_colours_palette_key(void);
 int run_map_colours_team(void);
+
+/* The classic window's status colours (test_window_colours.c): the
+ * [WindowPalette] section of skin.ini, the built-ins, and the colours
+ * following the active skin as it is loaded, changed and unloaded. */
+int run_window_colours_skin(void);
 
 /* The marker shapes (test_map_markers.c): how far the tank triangle reaches
  * past the square its sprite would fill, which the log viewer's repaint
@@ -3229,6 +3336,20 @@ int run_stall_recovery_no_gap_fill(void);
  * burst is long enough to lock a slot out, logs nothing at the normal
  * cadence, and stops where a step refuses — the shutdown handshake's shape. */
 int run_hitch_logged(void);
+
+/* wb_log_console (test_wb_log_console.c): the line is on stderr exactly once
+ * with or without wb_log_init, in the log file with its category and
+ * priority when the category is enabled, absent from the file when it is
+ * silent; with the console off only ERROR prints; a long line is whole. */
+int run_wb_log_console_no_init(void);
+int run_wb_log_console_file(void);
+int run_wb_log_console_off(void);
+int run_wb_log_console_long(void);
+int run_wb_log_console_off_sdl(void);
+int run_wb_log_shutdown_silent(void);
+/* The stderr text is the C library's formatting, as fprintf prints it
+ * (%g, %e, %.0f). */
+int run_wb_log_console_libc_format(void);
 
 /* Backlog catch-up (test_input_catchup.c): a standing input queue above the
  * jitter target bleeds at +1 input per sub-tick (cap 2 applies/sub-tick) so a
@@ -3905,6 +4026,21 @@ int run_screen_lists_tank_look(void);
 int run_screen_lists_tank_name_cut(void);
 int run_screen_lists_lgm_slot(void);
 
+/* Crater tile lookup (test_screencalc_crater.c): the sixteen patterns of
+ * open sides each pick their own piece, a side opens onto a crater, mined
+ * crater, river, deep sea or boat and no other terrain, the diagonals never
+ * matter, every piece has a named sprite slot, and a skin with only its own
+ * crater gets that crater in every piece slot. */
+int run_screencalc_crater_patterns(void);
+int run_screencalc_crater_neighbour_kinds(void);
+int run_screencalc_crater_sprites(void);
+
+/* The Log Viewer's map gives a crater the same joined piece as the game: each
+ * of the sixteen patterns of open sides, each terrain that opens a side, and
+ * a mined crater, made on a decoder's map and read back through
+ * lv_screenCalcSquare (test_lv_crater_pieces.c). */
+int run_lv_crater_pieces_match_game(void);
+
 /* Smart-ping pure headers and wire shape (test_ping.c): the chord packing
  * and its exact-modifier match rule, the pie's slice selection including the
  * wrap at the top and the dead zone, the off-screen edge marker on all four
@@ -3915,12 +4051,17 @@ int run_ping_binding_match(void);
 int run_ping_binding_direct(void);
 int run_ping_binding_format(void);
 int run_ping_pie_slices(void);
+int run_ping_surface_choice(void);
 int run_ping_edge_sides(void);
 int run_ping_edge_corner(void);
 int run_ping_edge_size_from_distance(void);
 int run_ping_edge_name_anchor(void);
 int run_ping_rect_inset(void);
 int run_ping_event_wire(void);
+/* A scenario marker over the 3D view: the square's corners through the
+ * view's projection, its size, and whether any of it is on the picture
+ * (test_scenario_marker_ground.c). */
+int run_scenario_marker_ground_place(void);
 int run_ping_sound_fallback(void);
 int run_ping_name_truncate(void);
 
@@ -4130,6 +4271,86 @@ int run_man_dead_pill_walk_ticks(void);
 int run_man_dead_pill_walk_across_water(void);
 int run_man_dead_pill_lifted_waits_for_tank(void);
 int run_man_dead_pill_brain_walk(void);
+#ifdef WINBOLO_HEIGHTS
+/* Ground heights: the file chunk, the compressed map, and what a joining
+ * client holds (test_map_height.c). */
+int run_map_height_chunk_round_trip(void);
+int run_map_height_chunk_beside_scenario(void);
+int run_map_height_absent_reads_flat(void);
+int run_map_height_blob_round_trip(void);
+int run_map_height_local_join(void);
+int run_map_height_udp_join(void);
+int run_map_height_mapgen(void);
+int run_map_height_fixture(void);
+/* The two rules that make ground height matter to movement
+ * (test_height_rules.c). */
+int run_height_rules_classic_inert(void);
+int run_height_rule_slope_speed(void);
+int run_height_rule_step_block(void);
+int run_height_rule_builder(void);
+int run_height_rule_pathfinder(void);
+int run_height_rule_reaches_client(void);
+/* Ground heights from the lobby: the seed string and the map changes
+ * (test_height_lobby.c). */
+int run_height_seed_round_trip(void);
+int run_height_lobby_random_map(void);
+int run_height_lobby_map_file(void);
+int run_height_lobby_map_upload(void);
+int run_height_rules_mod_round(void);
+/* Heights that cannot be sent, and what two ends compare to tell a map
+ * (test_height_limits.c). */
+int run_height_map_unsendable_refused(void);
+int run_height_map_identity(void);
+int run_height_lobby_file_then_flat_random(void);
+/* Heights and the height rules over the real transport, round after round
+ * (test_height_net.c). */
+int run_height_round_change_udp(void);
+int run_height_round_change_udp_lossy(void);
+int run_height_hill_prediction_udp(void);
+/* How a top-down view shades ground height (test_height_shade.c). */
+int run_height_shade_light(void);
+int run_height_shade_edges(void);
+int run_height_shade_pixel(void);
+/* Line of sight over ground height (test_height_sight.c). */
+int run_height_sight_rules(void);
+int run_height_sight_flat(void);
+int run_height_sight_ridge(void);
+int run_height_sight_valley(void);
+int run_height_sight_plateau(void);
+#endif /* WINBOLO_HEIGHTS */
+
+#ifdef WINBOLO_HEIGHTS
+/* Ground heights in a recording (test_height_recording.c). */
+int run_height_recording_hilly(void);
+int run_height_recording_flat(void);
+/* The generator's hills: no shut-in hilltops, and symmetry
+ * (test_height_mapgen.c). */
+int run_height_mapgen_no_shut_in(void);
+int run_height_mapgen_symmetric(void);
+/* Ground heights in the map editor's undo, mirror and rotate
+ * (test_mapeditor_height.c). */
+int run_mapedit_height_undo(void);
+int run_mapedit_height_flat(void);
+int run_mapedit_height_mirror(void);
+int run_mapedit_height_rotate(void);
+int run_mapedit_height_brushes(void);
+int run_mapedit_height_regenerate(void);
+#else
+/* A build without WINBOLO_HEIGHTS and a map, a compressed map and a seed
+ * that have heights, and what the Map Editor's read and save keep
+ * (test_heights_off.c). */
+int run_heights_off_map_reads_flat(void);
+int run_heights_off_wire_reads_flat(void);
+int run_heights_off_seed_reads_flat(void);
+int run_heights_off_editor_keeps_heights(void);
+#endif /* WINBOLO_HEIGHTS */
+/* The map editor's brush stamp, the tools its 3D preview takes clicks for,
+ * and the selection and waiting squares it marks (test_mapeditor_brush.c). */
+int run_mapedit_brush_footprint(void);
+int run_mapedit_brush_3d_tools(void);
+int run_mapedit_view3d_selection(void);
+int run_mapedit_view3d_pending(void);
+int run_mapedit_view3d_region_edge(void);
 /* lgm_helicopter_speed: a parachuting builder flies the rule's own speed on
  * every heading, the rule takes a fraction, a step wider than the arrival
  * tolerance still lands, a man moved in flight flies on from where he was
@@ -4233,6 +4454,9 @@ int run_tutorial_maps_popup_pauses(void);
 /* Which scripts have game.popup, with script popups off and on
  * (test_bg_map_pick.c). */
 int run_tutorial_maps_script_has_popup(void);
+/* When a scenario popup may open: one that pauses the game waits for the
+ * player's first look at the map (test_popup_first_look.c). */
+int run_tutorial_popup_first_look(void);
 /* game.popup is nil in a map script outside the tutorials and in a mod, and
  * there in a tutorial's map script; -validate reads the same rule
  * (test_scenario_host.c). */
@@ -4357,6 +4581,28 @@ int run_skin_workshop_id_roundtrip(void);
  * surviving as a value rather than reading as absent, a bad value leaving its
  * own entry alone, and a section the parser does not know being skipped. */
 int run_skin_map_palette(void);
+/* The [Scene3d] section of skin.ini (test_skin_source.c). */
+int run_skin_scene3d_keys(void);
+int run_skin_scene3d_values(void);
+int run_skin_scene3d_zip(void);
+int run_skin_scene3d_points(void);
+/* The skin checker, SkinCheck (test_skin_check.c): its names held to the
+ * game's, and skins with known faults reported as the game treats them. */
+int run_skin_check_material_words(void);
+int run_skin_check_key_names(void);
+int run_skin_check_broken(void);
+int run_skin_check_birds_rule(void);
+/* A skin's look of the 3D view's world: [Scene3dPalette], the built-in
+ * palette, the named materials and the view's blurs
+ * (test_skin_scene3d_look.c). */
+int run_skin_scene3d_palette(void);
+int run_scene3d_palette_built_in(void);
+int run_skin_scene3d_materials(void);
+int run_skin_source_3d_round_trip(void);
+int run_skin_source_3d_hostile(void);
+/* Which of the 2D and 3D views a skin has anything for, told by its names
+ * and its [Scene3d] keys (test_skin_source.c). */
+int run_skin_source_content(void);
 
 /* Which densities a skin serves, and what each Tile Detail mode picks
  * out of that (test_skin_density.c). */
@@ -4510,12 +4756,29 @@ int run_client_frontend_cpu_percent(void);
 int run_client_frontend_cpu_figures(void);
 int run_client_frontend_cpu_exclusive(void);
 int run_client_frontend_cpu_window(void);
+int run_client_frontend_cpu_wait(void);
+int run_client_frontend_cpu_wait_slice(void);
+int run_gpu_fdinfo_parse(void);
+int run_gpu_fdinfo_usage(void);
+int run_gpu_fdinfo_sum(void);
+int run_gpu_usage_rows(void);
+int run_gpu_usage_engine_match(void);
+int run_gpu_usage_source_none(void);
+int run_gpu_usage_linux_samples(void);
 /* The rules of the Frame rate setting (test_frame_pacing.c). */
 int run_frame_pacing_pref_parse(void);
 int run_frame_pacing_plan(void);
 int run_frame_pacing_deadline(void);
 int run_frame_pacing_vsync_broken(void);
 int run_frame_pacing_bg_every_n(void);
+/* The fallback wait of the desktop menu, dialog and tool loops
+ * (test_frame_fallback.c). */
+int run_frame_fallback_vsync_untouched(void);
+int run_frame_fallback_short_run(void);
+int run_frame_fallback_retest(void);
+int run_frame_fallback_hidden(void);
+int run_frame_fallback_free_when_shown(void);
+int run_frame_fallback_rates(void);
 int run_cmd_stdin_player_pause_ops(void);
 int run_loopback_player_pause_two_clients(void);
 int run_loopback_player_pause_survives_time_limit(void);
@@ -5321,6 +5584,11 @@ int run_scenario_lua_panel_builds_bytes(void);
 int run_scenario_lua_panel_words_and_numbers(void);
 int run_scenario_lua_panel_refusals(void);
 int run_scenario_lua_panel_large_size(void);
+/* The rose, needle and needle_to primitives from a script: the bytes they
+ * become, the bearing worked out from a vector, and what each is refused or
+ * raises for. */
+int run_scenario_lua_panel_arrows(void);
+int run_scenario_lua_panel_arrow_refusals(void);
 int run_scenario_lua_presentation_targets(void);
 int run_scenario_lua_score_and_announce(void);
 int run_scenario_lua_announce_position(void);
@@ -5789,6 +6057,11 @@ int run_scenario_panel_large_size(void);
 /* And the timer primitive's text: the tick difference the drawer turns into
  * minutes and seconds, held to exact strings with no renderer behind it. */
 int run_scenario_panel_timer_text(void);
+/* The turned primitives (test_scenario_panel_arrow.c): rose, needle and
+ * needle_to against hand-written bytes, their refusals and how many fit one
+ * list, and the bearing and view-turning arithmetic behind them. */
+int run_scenario_panel_arrow_codec(void);
+int run_scenario_panel_arrow_maths(void);
 /* And whether a scenario's announcement is still on screen, and for how
  * long — the other piece of the presentation's arithmetic with no renderer
  * in it. */
@@ -5946,6 +6219,15 @@ int run_lv_team_colour_lookup(void);
  * dialog's Neutral colour, whatever the team colours are (test_lv_hud.c,
  * lv_team_sprite.h). */
 int run_lv_neutral_pill_grey(void);
+/* The log viewer's tanks in a skin's own art (test_lv_tank_recolour.c,
+ * lv_tank_recolour.h): which pixels take a team's colour, how the paint
+ * keeps the art's shading, and the rows the ally reading draws from. */
+int run_lv_tank_recolour_sums(void);
+/* The log viewer's pillboxes and bases in a skin's own art
+ * (test_lv_item_recolour.c, lv_item_recolour.h): which columns of the item
+ * sheet are the skin's, every armour level's column, and how a row of them
+ * is painted in a team's colour. */
+int run_lv_item_recolour_sums(void);
 /* The table of the log viewer's Overview panel (test_lv_overview.c): the
  * rows of the teams, which row a pillbox or a base is counted in, and the
  * share a count is of the whole. */
@@ -6087,6 +6369,11 @@ int run_lv_view_centre_scroll(void);
 int run_lv_first_view_box(void);
 int run_lv_first_view_zoom(void);
 int run_lv_first_view_place(void);
+/* The lobby replay's view and who has its camera (test_lobby_reel_view.c). */
+int run_lobby_reel_view_choice(void);
+int run_lobby_reel_camera_used(void);
+int run_lobby_reel_camera_owner(void);
+int run_lobby_reel_view_switch_keeps_camera(void);
 int run_lv_event_jump_keeps_place_in_view(void);
 int run_lv_event_seek_exact(void);
 /* The builder marker over each tank on the log viewer's map
@@ -6385,6 +6672,533 @@ int ut_status_tank_last_alliance(void);
 const char *ut_messages_last_top(void);
 const char *ut_messages_last_bottom(void);
 
+/* The 3D view's renderer-free half (test_scene3d_mesh.c, _ground.c,
+ * _camera.c, _entities.c): solids wound the right way out, the ground mesh a
+ * hand-made map memory builds, the camera rig and its picking, and where the
+ * entity lists put things. */
+int run_scene3d_mesh_primitives(void);
+int run_scene3d_mesh_limits(void);
+int run_scene3d_base_square_pad(void);
+int run_scene3d_models(void);
+/* A model written as a glTF binary file (test_scene3d_gltf.c). */
+int run_scene3d_gltf_write(void);
+/* glTF binary files read back into meshes, and the size check. */
+int run_scene3d_gltf_read_round_trip(void);
+int run_scene3d_gltf_read_team_colour(void);
+int run_scene3d_gltf_read_no_tag(void);
+int run_scene3d_gltf_turret_node(void);
+int run_scene3d_gltf_turret_material(void);
+int run_scene3d_gltf_turret_none(void);
+int run_scene3d_gltf_turret_round_trip(void);
+int run_scene3d_gltf_read_blender(void);
+int run_scene3d_gltf_read_refuse(void);
+int run_scene3d_gltf_size_check(void);
+/* A model file's image (test_scene3d_gltf.c). */
+int run_scene3d_gltf_image_round_trip(void);
+int run_scene3d_gltf_image_uv_outside(void);
+int run_scene3d_gltf_image_transform(void);
+int run_scene3d_gltf_image_refuse(void);
+int run_scene3d_gltf_image_team(void);
+int run_scene3d_gltf_track_advance(void);
+int run_scene3d_gltf_size_effects(void);
+int run_scene3d_gltf_alpha_modes(void);
+int run_scene3d_gltf_maps_round_trip(void);
+int run_scene3d_gltf_maps_refuse(void);
+/* The models a skin's files replace (test_scene3d_skin.c). */
+int run_scene3d_skin_models(void);
+int run_scene3d_skin_built_in(void);
+int run_scene3d_skin_refused(void);
+int run_scene3d_skin_pill_stages(void);
+int run_scene3d_skin_lean(void);
+int run_scene3d_skin_tank_boat(void);
+int run_scene3d_skin_turret_tank_only(void);
+int run_scene3d_skin_boat_deck(void);
+int run_scene3d_skin_drop(void);
+int run_scene3d_skin_byte_cap(void);
+/* A skin's files read ahead of their first use, for the 3D view's loading
+ * screen (test_scene3d_skin.c). */
+int run_scene3d_skin_warm(void);
+int run_scene3d_skin_image_shared(void);
+int run_scene3d_skin_ground_images(void);
+int run_scene3d_skin_mesh_cache(void);
+int run_scene3d_skin_explosion_stages(void);
+int run_scene3d_skin_effects_sample(void);
+int run_scene3d_skin_image_same_id(void);
+int run_scene3d_skin_image_maps(void);
+/* The bird, one file whose wings beat (test_scene3d_skin.c). */
+int run_scene3d_skin_bird(void);
+int run_scene3d_skin_bird_refused(void);
+int run_scene3d_skin_bird_wings(void);
+int run_scene3d_skin_water_birds(void);
+int run_scene3d_skin_water_birds_hidden(void);
+int run_scene3d_skin_holds_3d(void);
+/* A skin's trees in a forest (test_scene3d_skin_trees.c). */
+int run_scene3d_skin_trees_sample(void);
+int run_scene3d_skin_trees_forms(void);
+int run_scene3d_skin_trees_wrap(void);
+int run_scene3d_skin_trees_missing(void);
+int run_scene3d_skin_trees_limits(void);
+int run_scene3d_skin_trees_anchors(void);
+int run_scene3d_skin_trees_images(void);
+int run_scene3d_skin_trees_image_alpha(void);
+/* A skin's tree parts named for a colour class, and the miniature look's
+ * firs filling the variants a skin does not give (test_scene3d_skin_trees.c). */
+int run_scene3d_skin_trees_classes(void);
+int run_scene3d_skin_trees_settle(void);
+int run_scene3d_ground_tree_fill(void);
+/* One skin for every view of it, and a provider's context handed back
+ * (test_scene3d_skin_share.c). */
+int run_scene3d_skin_share_keys(void);
+int run_scene3d_skin_share_kept(void);
+int run_scene3d_skin_share_brief(void);
+/* The Settings window's 3D turntable of a skin (test_skin_turntable.c). */
+int run_skin_turntable_targets(void);
+int run_skin_turntable_pieces(void);
+int run_skin_turntable_fast_scroll(void);
+int run_skin_turntable_unseen(void);
+int run_skin_turntable_shadow_side(void);
+int run_scene3d_skin_provider_drop(void);
+/* A skin's buildings: its [Scene3dBuildings] rules and its building pieces,
+ * read by the skin and taken by the ground (test_scene3d_pieces.c). */
+int run_skin_scene3d_buildings(void);
+int run_scene3d_pieces_skin(void);
+int run_scene3d_pieces_tris_limit(void);
+int run_scene3d_ground_pieces(void);
+int run_scene3d_ground_rules(void);
+/* Smoke from some of the chimneys at ultra quality: which smoke, how it
+ * keeps on, the cap, a puff, the skin's keys and the chimneys the ground
+ * lists (test_scene3d_chimney.c). */
+int run_scene3d_chimney_share(void);
+int run_scene3d_chimney_steady(void);
+int run_scene3d_chimney_cap(void);
+int run_scene3d_chimney_look(void);
+int run_skin_scene3d_chimney_smoke(void);
+/* The light a blast throws on the ground round it
+ * (test_scene3d_ground_look.c). */
+int run_scene3d_blast_light_levels(void);
+int run_scene3d_blast_light_pick(void);
+int run_scene3d_blast_light_fades(void);
+/* Track marks that last by their ground, and how many are kept
+ * (test_scene3d_ground_look.c). */
+int run_scene3d_track_marks_life(void);
+int run_scene3d_track_marks_last(void);
+int run_scene3d_track_marks_cap(void);
+int run_scene3d_marks_mesh_most(void);
+/* The wet band along a shore: which looks and qualities draw one, the
+ * skin's ShoreBand keys, and which of the ground is built for it
+ * (test_scene3d_ground_look.c). */
+int run_scene3d_shore_band_looks(void);
+int run_scene3d_shore_band_ground(void);
+/* The 3D view's world standing still while the game is paused, and a
+ * replay's pace (test_scene3d_pause.c). */
+int run_scene3d_world_clock_pause(void);
+int run_scene3d_world_clock_replay(void);
+int run_scene3d_hull_follows_travel(void);
+int run_scene3d_hull_per_model(void);
+int run_scene3d_hull_builtin_turrets(void);
+int run_scene3d_hull_turret_mark(void);
+int run_scene3d_hull_steady_turn(void);
+int run_scene3d_hull_tap(void);
+int run_scene3d_world_clock_wrap(void);
+/* The 3D view's photo mode: where it may be had, its pause, its camera and
+ * limits, the camera put back, the pictures' names, the events it keeps
+ * from the game and the still world (test_scene3d_photo.c). */
+int run_scene3d_photo_kind(void);
+int run_scene3d_photo_pause(void);
+int run_scene3d_photo_limits(void);
+int run_scene3d_photo_step(void);
+int run_scene3d_photo_put_back(void);
+int run_scene3d_photo_file_name(void);
+int run_scene3d_photo_no_orders(void);
+int run_scene3d_photo_still(void);
+int run_scene3d_pause_effects(void);
+int run_scene3d_pause_no_gap(void);
+int run_scene3d_pause_ambient(void);
+/* A tank leaning in a crater on ground with no heights, its barrel raised
+ * to the ground ahead, and its flash and shells from the barrel's tip
+ * (test_scene3d_lean.c). */
+int run_scene3d_lean_flat(void);
+int run_scene3d_lean_crater_rim(void);
+int run_scene3d_lean_crater_roll(void);
+int run_scene3d_lean_trench(void);
+int run_scene3d_lean_not_here(void);
+int run_scene3d_lean_gun(void);
+int run_scene3d_lean_muzzle(void);
+int run_scene3d_lean_pause(void);
+int run_scene3d_lean_pivot(void);
+/* A tank sitting down in swamp water and up on rubble
+ * (test_scene3d_settle.c). */
+int run_scene3d_settle_fit(void);
+int run_scene3d_settle_ease(void);
+int run_scene3d_settle_tops(void);
+int run_scene3d_settle_rubble_tops(void);
+int run_scene3d_settle_clear(void);
+int run_scene3d_settle_swamp(void);
+int run_scene3d_settle_rings(void);
+int run_scene3d_settle_swamp_rings(void);
+int run_scene3d_settle_rubble(void);
+int run_scene3d_ground_chimney_smoke(void);
+/* The 3D view's count of the video memory it asks for: a texture's bytes,
+ * the count kept balanced by kind, and the render targets of one size by
+ * hand (test_scene3d_vram.c). */
+int run_scene3d_vram_texture_bytes(void);
+int run_scene3d_vram_formats(void);
+int run_scene3d_vram_balance(void);
+int run_scene3d_vram_targets(void);
+/* The 3D view's drawer's choices that need no GPU: where small uploads go
+ * in its kept transfer buffer, the images a quality needs, what is drawn
+ * before and after smoke at half size, and the count of failed frames that
+ * reports its device lost (test_scene3d_gpu_plain.c). */
+int run_scene3d_gpu_upload_stage(void);
+int run_scene3d_gpu_quality_needs(void);
+int run_scene3d_gpu_half_stages(void);
+int run_scene3d_gpu_lost_count(void);
+/* A piece's part names: its colour classes, rims, parapet and choices, read
+ * from its file and taken by the ground (test_scene3d_pieces.c). */
+int run_scene3d_piece_parts(void);
+/* The miniature look's own buildings built as pieces, for Scene3dExport
+ * --pieces (test_scene3d_pieces.c). */
+int run_scene3d_ground_capture(void);
+/* A skin's ground cover: its [Scene3dCover] ways, its cover pieces taken by
+ * the ground, and the built-in cover built as pieces (test_scene3d_cover.c). */
+int run_skin_scene3d_cover(void);
+int run_scene3d_ground_cover(void);
+int run_scene3d_ground_marsh(void);
+int run_scene3d_cover_capture(void);
+/* The rest of a skin's world: its sky held to the palette, its trees, its
+ * effects' colours and the plain look's small things' colours
+ * (test_scene3d_world_look.c). */
+int run_skin_scene3d_world(void);
+int run_scene3d_effects_palette(void);
+int run_scene3d_ground_world(void);
+int run_scene3d_ground_tiles(void);
+int run_scene3d_ground_bridge_posts(void);
+int run_scene3d_ground_pill_under(void);
+int run_scene3d_ground_counts(void);
+int run_scene3d_ground_winding(void);
+int run_scene3d_ground_remembered(void);
+int run_scene3d_ground_dirty(void);
+int run_scene3d_ground_dirty_rect(void);
+int run_scene3d_ground_dirty_wall_run(void);
+int run_scene3d_ground_builder(void);
+int run_scene3d_ground_builder_threads(void);
+int run_scene3d_ground_heights(void);
+int run_scene3d_ground_overlap(void);
+int run_scene3d_camera_matrices(void);
+int run_scene3d_camera_project(void);
+int run_scene3d_camera_pick(void);
+int run_scene3d_camera_rig(void);
+int run_scene3d_camera_off_tank(void);
+int run_scene3d_camera_choices(void);
+int run_scene3d_camera_bubble(void);
+int run_scene3d_camera_rig_hold(void);
+int run_scene3d_camera_rig_drive(void);
+int run_scene3d_camera_rig_reset(void);
+int run_scene3d_entities_heading(void);
+int run_scene3d_entities_lists(void);
+/* A tank that blows up with a fireball breaks in two
+ * (test_scene3d_tank_halves.c). */
+int run_scene3d_wreck_halves(void);
+int run_scene3d_wreck_split(void);
+int run_scene3d_tank_halves_follow(void);
+int run_scene3d_tank_halves_clock_wrap(void);
+int run_scene3d_tank_halves_step(void);
+int run_scene3d_camera_fire_follow(void);
+int run_scene3d_entities_motion(void);
+int run_scene3d_entities_false(void);
+int run_scene3d_entities_building(void);
+int run_scene3d_entities_aerial(void);
+int run_scene3d_entities_points(void);
+int run_scene3d_entities_birds(void);
+int run_scene3d_entities_ambient(void);
+int run_scene3d_entities_water_birds_hidden(void);
+int run_scene3d_entities_palette_per_state(void);
+int run_scene3d_swamp_pool_values(void);
+int run_scene3d_swamp_bubbles(void);
+int run_scene3d_swamp_bubbles_any_square(void);
+int run_scene3d_swamp_bubble_rate(void);
+int run_scene3d_entities_smoke(void);
+int run_scene3d_entities_own_smoke(void);
+int run_scene3d_entities_own_smoke_aim(void);
+/* What the entity builder plays when something arrives or changes on the
+ * ground (test_scene3d_ground_events.c). */
+int run_scene3d_entities_landing(void);
+int run_scene3d_entities_hover_landing(void);
+int run_scene3d_entities_pill_knock(void);
+int run_scene3d_entities_mine_laid(void);
+int run_scene3d_entities_pill_pickup(void);
+int run_scene3d_entities_pill_pickup_colour(void);
+int run_scene3d_entities_trees_grow(void);
+/* A pillbox firing and a tank hit (test_scene3d_pill_fire.c). */
+int run_scene3d_pill_fire_pairing(void);
+int run_scene3d_pill_fire_hit(void);
+int run_scene3d_pill_fire_limits(void);
+/* The corner map's sizes and the camera wedge on it (test_scene3d_inset.c). */
+int run_scene3d_inset_size(void);
+int run_scene3d_inset_wedge(void);
+/* How far off a low 3D camera still shows a tank's name and the marks over
+ * it (test_scene3d_label_reach.c). */
+int run_scene3d_label_reach(void);
+/* Which chunks of ground the 3D view draws and where it builds those with
+ * nothing built yet (test_scene3d_chunk_reach.c). */
+int run_scene3d_chunk_reach(void);
+int run_scene3d_compass(void);
+/* The 3D view's change to the full screen map and back, and the camera's
+ * turn to straight down that lines the two up (test_scene3d_handover.c). */
+int run_scene3d_handover(void);
+/* The 3D view's straight down key and back: the camera's own slide and zoom
+ * while it is on, the player's rig kept and given back, and the ease either
+ * way (test_scene3d_overhead.c). */
+int run_scene3d_overhead(void);
+/* The 3D view's picture kept after the player's own tank dies, before its
+ * black fades in (test_scene3d_death_hold.c). */
+int run_scene3d_death_hold(void);
+/* The marks the 3D view draws by the classic view's and the full screen
+ * map's rules: the build square, the notices, the respawn ring and its
+ * ground, the item border and the voice glyph (test_scene3d_marks.c). */
+int run_scene3d_marks_build_square(void);
+int run_scene3d_marks_notice(void);
+int run_scene3d_marks_respawn(void);
+int run_scene3d_marks_ground_ring(void);
+int run_scene3d_marks_item_border(void);
+int run_scene3d_marks_voice_glyph(void);
+/* The game's 3D view is black, not an empty sky, until the player has seen
+ * some of the map (test_scene3d_nothing_seen.c). */
+int run_scene3d_view_nothing_seen(void);
+/* The 3D view's first preparation as numbers: weights, steps, when it is
+ * not shown, letting go of it, the ground step, which presentation each way
+ * of asking gets, the bar, taking the switch back and asking again, and the
+ * debug slow-down (test_scene3d_prep.c). */
+int run_scene3d_prep_weights(void);
+int run_scene3d_prep_steps(void);
+int run_scene3d_prep_not_shown(void);
+int run_scene3d_prep_cancel(void);
+int run_scene3d_prep_ground(void);
+int run_scene3d_prep_presentation(void);
+int run_scene3d_prep_bar(void);
+int run_scene3d_prep_want(void);
+int run_scene3d_prep_slow(void);
+/* The 3D view's shared pipelines table: one making per device, waited for
+ * by everyone else, given up or failed (test_scene3d_shared_table.c). */
+int run_scene3d_shared_table_one_build(void);
+int run_scene3d_shared_table_claim_first(void);
+int run_scene3d_shared_table_dropped(void);
+int run_scene3d_shared_table_failed(void);
+int run_scene3d_shared_table_kept(void);
+int run_scene3d_shared_table_lost(void);
+/* 3D views made on threads of their own, taken or given up without
+ * waiting, and waited for before the device goes (test_scene3d_maker.c). */
+int run_scene3d_maker_take(void);
+int run_scene3d_maker_give_up_running(void);
+int run_scene3d_maker_give_up_done(void);
+int run_scene3d_maker_limit(void);
+int run_scene3d_maker_wait_all(void);
+/* A JPEG's scans counted and held to a limit before it is decoded
+ * (test_scene3d_jpeg_scans.c). */
+int run_scene3d_jpeg_scans_ordinary(void);
+int run_scene3d_jpeg_scans_too_many(void);
+int run_scene3d_jpeg_scans_truncated(void);
+/* What the mouse and the keys do to the 3D view's free camera, by each
+ * host's rules (test_scene3d_freecam.c). */
+int run_scene3d_freecam(void);
+/* The squares a 3D picture is kept to under Classic Mode and an overview
+ * window of None, and the zoom and the camera held to them
+ * (test_scene3d_window.c). */
+int run_scene3d_window(void);
+/* A map preview's 3D camera and the 2D/3D choice every preview shares
+ * (test_map_preview_cam.c). */
+int run_map_preview_cam_fit(void);
+int run_map_preview_cam_reset(void);
+int run_map_preview_cam_drag_no_zoom(void);
+/* How fast a preview builds a new map's ground with only the menu round it
+ * (test_map_preview_build.c). */
+int run_map_preview_build_budget(void);
+int run_map_preview_build_threads(void);
+/* The 3D view's benchmark: the figures from frame times, the runs from
+ * the ticked boxes, the camera's path, the results' text and the opening
+ * and closing of its window (test_bench3d.c). */
+int run_bench3d_stats(void);
+int run_bench3d_plan(void);
+int run_bench3d_path(void);
+int run_bench3d_text(void);
+int run_bench3d_grouped(void);
+int run_bench3d_popup(void);
+int run_bench3d_check_length(void);
+/* The automatic 3D quality check: the level chosen from synthetic
+ * readings, readings paced by the display, Custom never chosen, a quality
+ * never saved told from a saved one, when the first offer is made, the
+ * last check in the preferences, the question asked before a check and the
+ * run count, Put it back, and the rate aimed at by Frame rate choice
+ * (test_auto_quality.c). */
+int run_auto_quality_choice(void);
+int run_auto_quality_paced(void);
+int run_auto_quality_never_custom(void);
+int run_auto_quality_never_saved(void);
+int run_auto_quality_offer(void);
+int run_auto_quality_last(void);
+int run_auto_quality_ask(void);
+int run_auto_quality_put_back(void);
+int run_auto_quality_wanted_by_frame_rate(void);
+
+/* The frame-time graph: its ring of frame times, its figures, its scale,
+ * a run's frames as a few bars, and its key in the preferences
+ * (test_frame_graph.c). */
+int run_frame_graph_ring(void);
+int run_frame_graph_stats(void);
+int run_frame_graph_scale(void);
+int run_frame_graph_spark(void);
+int run_frame_graph_key(void);
+/* The recorded game the 3D benchmark plays (test_bench3d_play.c): its
+ * description read and its defaults, the frames of a run, the camera at a
+ * time, what is played and compared when it cannot be read, the shipped
+ * recording and description, bytes that are no recording this build reads,
+ * and two passes over a run's frames through the viewer's reader. */
+int run_bench3d_play_parse(void);
+int run_bench3d_play_defaults(void);
+int run_bench3d_play_span(void);
+int run_bench3d_play_clock(void);
+int run_bench3d_play_camera(void);
+int run_bench3d_play_source(void);
+int run_bench3d_play_shipped(void);
+int run_bench3d_play_unreadable(void);
+int run_bench3d_play_same_events(void);
+/* The game window's full screen kind: the display mode list folded and
+ * ordered, its labels, the fall back at start, the prefs keys with an old
+ * file, and the Keep box's countdown (test_display_mode.c). */
+int run_display_mode_fold(void);
+int run_display_mode_label(void);
+int run_display_mode_start_kind(void);
+int run_display_mode_prefs(void);
+int run_display_mode_keep_box(void);
+int run_display_mode_synced_choice(void);
+/* The system's own dialogs over a full screen window: when the minimise-on-
+ * focus-loss hint is held off and given back, and what is done to the window
+ * after a dialog (test_native_dialog.c). */
+int run_native_dialog_hold(void);
+int run_native_dialog_after_close(void);
+int run_native_dialog_hint(void);
+/* The map editor's 3D view's camera: a tilt keeps the eye, and the zoom
+ * steps go on from where it left it (test_mapeditor_cam3d.c). */
+int run_mapedit_cam3d_tilt(void);
+int run_mapedit_cam3d_zoom(void);
+int run_mapedit_cam3d_keys(void);
+int run_map_preview_mode_prefs(void);
+/* The tanks a map preview stands on the starts, when its switch shows
+ * the 3D picture being made, the ring the game mines round the edge it
+ * marks, and where its starts' labels go (test_map_preview_starts.c). */
+int run_map_preview_start_tanks(void);
+int run_map_preview_loading_spinner(void);
+int run_map_preview_edge_mines(void);
+int run_map_preview_label_place(void);
+/* How lit the 3D view draws each square over time (test_scene3d_reveal.c),
+ * and ground built for a drawer that colours remembered ground itself
+ * (test_scene3d_ground.c). */
+int run_scene3d_reveal_settles(void);
+int run_scene3d_reveal_rates(void);
+int run_scene3d_reveal_spread(void);
+int run_scene3d_reveal_waits(void);
+int run_scene3d_reveal_texels(void);
+int run_scene3d_reveal_front(void);
+/* A base's flag coming down its pole and going back up when the base changes
+ * hands in sight (test_scene3d_flags.c). */
+int run_scene3d_flags_timing(void);
+int run_scene3d_flags_changes(void);
+int run_scene3d_flags_again(void);
+int run_scene3d_flags_drop(void);
+/* A dead base's flag kept at the foot of its pole and raised again when the
+ * base comes back, and the BaseFlagDeadLowered skin key. */
+int run_scene3d_flags_dead(void);
+int run_scene3d_flags_kept(void);
+/* The flag a tank flies its player's picture on in place of its pennant
+ * (test_scene3d_tank_flag.c). */
+int run_scene3d_models_tank_flag(void);
+int run_scene3d_entities_tank_flag(void);
+int run_scene3d_models_tank_picture(void);
+/* A boat riding the water's swell at ultra quality (test_scene3d_swell.c). */
+int run_scene3d_swell_water(void);
+int run_scene3d_swell_limits(void);
+int run_scene3d_swell_pose(void);
+int run_scene3d_swell_mark(void);
+int run_scene3d_swell_ultra_only(void);
+int run_scene3d_swell_mine(void);
+int run_scene3d_ground_road_mines(void);
+int run_scene3d_ground_mine_cross(void);
+int run_scene3d_swell_mark_sea(void);
+int run_scene3d_swell_sea_of(void);
+int run_scene3d_swell_sea_marks(void);
+/* The wind on a tree's crown (test_scene3d_tree_wind.c). */
+int run_scene3d_tree_wind_moves(void);
+int run_scene3d_tree_wind_rests(void);
+int run_scene3d_tree_wind_limits(void);
+int run_scene3d_tree_wind_neighbours(void);
+int run_scene3d_tree_wind_wrap(void);
+/* A crater filling with water at ultra quality (test_scene3d_flood.c). */
+int run_scene3d_flood_local(void);
+int run_scene3d_flood_sides(void);
+int run_scene3d_flood_times(void);
+int run_scene3d_flood_resume(void);
+int run_scene3d_entities_crater_floods(void);
+/* Rings on the water round an explosion (test_scene3d_water_rings.c). */
+int run_scene3d_entities_water_rings(void);
+/* A fresh crater's smoke (test_scene3d_alive_craters.c). */
+int run_scene3d_alive_crater_smoke(void);
+/* Splashes of boats taken and left and of a tank going down
+ * (test_scene3d_alive_splashes.c). */
+int run_scene3d_alive_splashes(void);
+/* A road just laid settling (test_scene3d_alive_road.c). */
+int run_scene3d_alive_road_settle(void);
+int run_scene3d_ground_flood_chunks(void);
+int run_scene3d_ground_flood_threads(void);
+int run_scene3d_ground_flood_owns(void);
+int run_scene3d_ground_flood_lifts(void);
+int run_scene3d_ground_flood_copies(void);
+int run_scene3d_ground_crater_joins(void);
+int run_scene3d_ground_flood_fresh(void);
+/* Two threads' ground records read with no record named, and a chunk
+ * built on a builder thread while its record's palette changes
+ * (test_scene3d_ground_last.c). */
+int run_scene3d_ground_last_threads(void);
+int run_scene3d_ground_palette_threads(void);
+int run_scene3d_flood_wide(void);
+int run_scene3d_entities_flood_many(void);
+int run_scene3d_entities_road_source(void);
+int run_scene3d_entities_road_patterns(void);
+int run_scene3d_ground_wall_foot(void);
+int run_scene3d_ground_lit_by_drawer(void);
+int run_scene3d_ground_images_place(void);
+int run_scene3d_ground_images_none(void);
+/* A skin's colours for the 3D view's world (test_scene3d_look.c). */
+int run_scene3d_look_built_in_sea(void);
+int run_scene3d_look_frame(void);
+int run_scene3d_look_points(void);
+int run_scene3d_ground_colours_same(void);
+int run_scene3d_ground_colours_skin(void);
+/* A skin's images for the 3D view's painted ground: the surfaces, their
+ * repeats, the marks a chunk carries for them, and how the skin reads and
+ * fits them (test_scene3d_surfaces.c). */
+int run_scene3d_ground_surface_names(void);
+int run_skin_scene3d_repeats(void);
+int run_scene3d_ground_surfaces_none(void);
+int run_scene3d_ground_surfaces_marks(void);
+int run_scene3d_ground_surfaces_some(void);
+int run_scene3d_skin_ground_fit(void);
+int run_scene3d_skin_ground_read(void);
+int run_scene3d_skin_swamp_water(void);
+/* The 3D view's sky as a skin gives it: the marks due north and due south,
+ * the way round, and the marks' images (test_scene3d_sky.c). */
+int run_scene3d_sky_keys(void);
+int run_scene3d_sky_look(void);
+int run_scene3d_sky_marks(void);
+int run_scene3d_sky_images(void);
+int run_scene3d_sky_blackout(void);
+/* The squares a host lays over the 3D view's map: substitutes and marks
+ * (test_scene3d_overlay.c). */
+int run_scene3d_overlay_chunks(void);
+int run_scene3d_overlay_apply(void);
+int run_scene3d_overlay_marks(void);
+/* The base whose stock the status panel and the 3D view's stock bars show
+ * (test_status_base.c). */
+int run_status_base_pick(void);
 /* The path the wbn_api_get_public and wbn_api_get_public_cancellable stubs
  * in test_stubs.c were last handed. An empty string until the first call. */
 const char *ut_wbn_get_public_last_path(void);

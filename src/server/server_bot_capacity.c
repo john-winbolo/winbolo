@@ -47,6 +47,7 @@
 #include "cpu_speed_test.h"
 #include "threads.h"
 #include "../gui/sdl3/luabrainshandler.h" /* luaBrainQueryCapacity */
+#include "../common/wb_log.h"
 
 #ifndef WINBOLO_VERSION
 #define WINBOLO_VERSION "dev"
@@ -79,7 +80,7 @@ static void sbcSetSim(ServerSim *sim, int capacity) {
 
 /* The CPU speed test's own log lines, from its thread. */
 static void sbcTestLog(const char *line) {
-  fprintf(stderr, "%s\n", line);
+  WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "%s", line);
 }
 
 static int SDLCALL sbcQueryMain(void *data) {
@@ -119,7 +120,7 @@ static void sbcUseStored(ServerSim *sim, bool fromStore) {
     sbcSetSim(sim, SERVER_HOST_BOT_CAPACITY_MEASURING);
     s_state = SBC_QUERY;
   } else {
-    fprintf(stderr, "Bot capacity: no bot brain, so no cap\n");
+    WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "Bot capacity: no bot brain, so no cap");
     sbcSetSim(sim, SERVER_HOST_BOT_CAPACITY_NONE);
     s_state = SBC_DONE;
   }
@@ -134,9 +135,10 @@ void serverBotCapacityInit(ServerSim *sim, int override) {
     if (override > BRAIN_CAPACITY_MAX) {
       override = BRAIN_CAPACITY_MAX;
     }
-    fprintf(stderr, "Bot capacity: override %d (-botcapacity)\n", override);
+    WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                    "Bot capacity: override %d (-botcapacity)", override);
     sbcSetSim(sim, override);
-    /* The lobby's Server max bots show it, and no player may change it. */
+    /* The number in use, whatever the CPU speed test would say. */
     threadsWaitForMutex();
     serverSimLockServerBotSlots(sim, override);
     threadsReleaseMutex();
@@ -179,9 +181,9 @@ void serverBotCapacityPoll(ServerSim *sim) {
       if (cpuSpeedStoreLoad(WINBOLO_VERSION, &stored)) {
         sbcUseStored(sim, true);
       } else {
-        fprintf(stderr,
-                "Bot capacity: the CPU speed test could not start, so no "
-                "cap\n");
+        WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                        "Bot capacity: the CPU speed test could not start, so no "
+                        "cap");
         sbcSetSim(sim, SERVER_HOST_BOT_CAPACITY_NONE);
         s_state = SBC_DONE;
       }
@@ -200,9 +202,9 @@ void serverBotCapacityPoll(ServerSim *sim) {
       if (cpuSpeedStoreLoad(WINBOLO_VERSION, &stored)) {
         sbcUseStored(sim, false);
       } else {
-        fprintf(stderr,
-                "Bot capacity: the CPU speed test gave no result, so no "
-                "cap\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Bot capacity: the CPU speed test gave no result, so no "
+                        "cap");
         sbcSetSim(sim, SERVER_HOST_BOT_CAPACITY_NONE);
         s_state = SBC_DONE;
       }
@@ -211,9 +213,9 @@ void serverBotCapacityPoll(ServerSim *sim) {
 
   case SBC_CANCELLING:
     if (!cpuSpeedBackgroundRunning()) {
-      fprintf(stderr,
-              "Bot capacity: the game started before the CPU speed test "
-              "finished; nothing stored, the next lobby tries again\n");
+      WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                      "Bot capacity: the game started before the CPU speed test "
+                      "finished; nothing stored, the next lobby tries again");
       s_state = SBC_IDLE;
     }
     return;
@@ -231,18 +233,20 @@ void serverBotCapacityPoll(ServerSim *sim) {
         brainCapacityGetMachine(&machine);
         capacity = brainCapacityDefault(&machine);
       }
-      fprintf(stderr, "Bot capacity: %d bots of %s (CPU speed test, %s%s)\n",
-              capacity, s_brainName,
-              s_fromStore ? "stored result" : "measured now",
-              loaded ? "" : "; the brain did not load, default answer");
+      WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                      "Bot capacity: %d bots of %s (CPU speed test, %s%s)",
+                      capacity, s_brainName,
+                      s_fromStore ? "stored result" : "measured now",
+                      loaded ? "" : "; the brain did not load, default answer");
       sbcSetSim(sim, capacity);
       {
         /* The brain's "less capacity" band, when it gave one. */
         int less = loaded ? brainCapacityLookupNameLess(s_brainName)
                           : BRAIN_CAPACITY_UNKNOWN;
         if (less > capacity) {
-          fprintf(stderr, "Bot capacity: less capacity up to %d bots of %s "
-                  "(bots play a little weaker)\n", less, s_brainName);
+          WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                          "Bot capacity: less capacity up to %d bots of %s "
+                          "(bots play a little weaker)", less, s_brainName);
         }
         threadsWaitForMutex();
         serverSimSetHostBotCapacityLess(sim, less > capacity ? less : -1);

@@ -534,12 +534,12 @@ static void sec_host_takes(const BotHostSyncTake *t, int kind, uint32_t gen,
     if (!botHostSyncTakesData(t, kind, gen)) return;
     if (!brainSyncDataIs(&br->files[0], data, len)) return;
     if (!brainSyncStageDir(stage, sizeof(stage), cacheRoot, br->name,
-                           br->version)) {
+                           br->version, 0)) {
         return;
     }
     SDL_snprintf(path, sizeof(path), "%s/%s", stage, br->files[0].path);
     if (!brainSyncWriteFile(path, data, len)) return;
-    (void)brainSyncCommitStage(cacheRoot, br);
+    (void)brainSyncCommitStage(cacheRoot, br, 0, true, NULL);
 }
 
 static bool sec_dir_exists(const char *path) {
@@ -869,6 +869,25 @@ int run_bot_host_release_brain_pick(void) {
     UT_ASSERT(botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_DIFFERS));
     UT_ASSERT(botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_MISSING));
     UT_ASSERT(!botHostReleaseOffersSlots(BOT_HOST_BRAIN_NOTE_NONE));
+    return 0;
+}
+
+/* Official brains only, on a server that sends its code: a host offers
+ * slots for a named brain only when that brain is in place; before any
+ * bot named a brain (a lobby with no bot yet) it offers when any brain of
+ * the server's list is in place. */
+int run_bot_host_install_only_offer(void) {
+    const bool none[3] = { false, false, false };
+    const bool second[3] = { false, true, false };
+    UT_ASSERT(botHostInstallOnlyOffersSlots(1, second, 3));
+    UT_ASSERT(!botHostInstallOnlyOffersSlots(0, second, 3));
+    UT_ASSERT(!botHostInstallOnlyOffersSlots(3, second, 3));
+    UT_ASSERT_MSG(botHostInstallOnlyOffersSlots(-1, second, 3),
+                  "no brain named yet and one brain in place: no slots "
+                  "offered");
+    UT_ASSERT(!botHostInstallOnlyOffersSlots(-1, none, 3));
+    UT_ASSERT(!botHostInstallOnlyOffersSlots(-1, second, 0));
+    UT_ASSERT(!botHostInstallOnlyOffersSlots(-1, NULL, 3));
     return 0;
 }
 

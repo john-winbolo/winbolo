@@ -1454,9 +1454,12 @@ int botHostChildMain(int argc, char **argv) {
     BotHostEmbedConfig cfg;
     BotHostEmbedStatus last, now;
     SDL_Thread *reader;
-    uint32_t lastSentMs, waitStartMs;
+    uint32_t lastSentMs, waitStartMs, passMs;
+    BotHostChildStall stall;
     char line[BOT_HOST_CHILD_LINE_MAX];
     int exitCode = BOT_HOST_CHILD_EXIT_OK, testCode;
+    int frameUs;
+    char brainName[BOT_HOST_BRAIN_NAME_LEN];
 
 #ifdef _WIN32
     /* A crash ends the child; no Windows dialog keeps it alive. */
@@ -1571,6 +1574,8 @@ int botHostChildMain(int argc, char **argv) {
                 botHostInprocSetMax(atoi(line + 4));
             } else if (strncmp(line, "reserve ", 8) == 0) {
                 botHostInprocSetReserve(atoi(line + 8));
+            } else if (botHostChildParseFrameLine(line, &frameUs)) {
+                botHostInprocSetClientFrameUs(frameUs);
             } else if (strcmp(line, "quit") == 0) {
                 return BOT_HOST_CHILD_EXIT_OK;
             }
@@ -1619,6 +1624,8 @@ int botHostChildMain(int argc, char **argv) {
     botHostInprocGetStatus(&last);
     sendStatus(&last);
     lastSentMs = (uint32_t)SDL_GetTicks();
+    botHostChildStallInit(&stall);
+    passMs = lastSentMs;
     while (!quit) {
         while (takeLine(line, sizeof(line))) {
             if (takeMachineLine(line)) {
@@ -1629,6 +1636,11 @@ int botHostChildMain(int argc, char **argv) {
                 botHostInprocSetMax(atoi(line + 4));
             } else if (strncmp(line, "reserve ", 8) == 0) {
                 botHostInprocSetReserve(atoi(line + 8));
+            } else if (botHostChildParseFrameLine(line, &frameUs)) {
+                botHostInprocSetClientFrameUs(frameUs);
+            } else if (botHostChildParseBrainLine(line, brainName,
+                                                  sizeof(brainName))) {
+                (void)botHostInprocSetBrain(brainName);
             } else if (strcmp(line, "consent 1") == 0) {
                 botHostInprocConsentAnswer(true);
             } else if (strcmp(line, "consent 0") == 0) {
@@ -1652,6 +1664,23 @@ int botHostChildMain(int argc, char **argv) {
              * refused it. */
             exitCode = BOT_HOST_CHILD_EXIT_REFUSED;
             break;
+        }
+        {
+            /* The host's thread is stuck (botHostChildStallStep): end now.
+             * botHostInprocStop would wait for that thread for ever. */
+            uint32_t t = (uint32_t)SDL_GetTicks();
+            if (botHostChildStallStep(&stall, botHostInprocProgress(),
+                                      t - passMs)) {
+                fprintf(stderr, "[bothost] the Bot Host's bot loop made no "
+                                "progress in %u ms: the child ends (exit "
+                                "code %d)\n",
+                        (unsigned)BOT_HOST_CHILD_STALL_MS,
+                        BOT_HOST_CHILD_EXIT_STALLED);
+                fflush(stderr);
+                fflush(stdout);
+                _Exit(BOT_HOST_CHILD_EXIT_STALLED);
+            }
+            passMs = t;
         }
         SDL_Delay(10);
     }

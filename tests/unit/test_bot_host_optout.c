@@ -45,10 +45,6 @@
  *      stop that or ask for an overrun move, and the under-reserve rule
  *      and the row's fit work. With dynamic slots off too (KEEL) the probe
  *      does nothing, as before.
- *  14. bot_host_server_slots_saved: the lobby's Server max bots from and
- *      to its saved text ("Auto" is no pick, a number above 16 is 16), and
- *      the client config keeps the single player key and the hosted game
- *      key apart, in the section that does not go to WinBolo.net.
  */
 
 #include <stdint.h>
@@ -365,7 +361,7 @@ int run_bot_host_reserve_choice(void) {
     UT_ASSERT(botHostReserveFor(false, true, 10, 25, 30) == 10);
     UT_ASSERT(botHostReserveFor(false, true, -1, 25, 30) == 30);
     UT_ASSERT(botHostReserveFor(false, false, 10, 25, 30) == 30);
-    /* A reserve of 0 (a Bot Host program's --keel) is a value. */
+    /* A reserve of 0 (a Bot Host program's --cpu-reserve 0) is a value. */
     UT_ASSERT(botHostReserveFor(false, true, 0, 25, 30) == 0);
     /* Not a percent: none. */
     UT_ASSERT(botHostReserveFor(true, true, 0xFF, 25, 30) == 25);
@@ -409,13 +405,33 @@ int run_bot_host_max_saved(void) {
     UT_ASSERT(botHostMaxOffer(0, 2, true) == 0);
     UT_ASSERT(botHostMaxOffer(0, 2, false) == 0);
     /* The Bot Host program's ceiling: --slots-max, else the larger of
-     * --slots and CPUs - 1, at most 16; --keel: --slots. */
-    UT_ASSERT(botHostSlotsMaxDefault(6, 2, 12, false) == 6);
-    UT_ASSERT(botHostSlotsMaxDefault(0, 2, 12, false) == 11);
-    UT_ASSERT(botHostSlotsMaxDefault(0, 4, 2, false) == 4);
-    UT_ASSERT(botHostSlotsMaxDefault(0, 2, 64, false) == BOT_HOST_MAX_TOP);
-    UT_ASSERT(botHostSlotsMaxDefault(0, 3, 12, true) == 3);
-    UT_ASSERT(botHostSlotsMaxDefault(6, 3, 12, true) == 6);
+     * --slots and CPUs - 1, at most 16. */
+    UT_ASSERT(botHostSlotsMaxDefault(6, 2, 12) == 6);
+    UT_ASSERT(botHostSlotsMaxDefault(0, 2, 12) == 11);
+    UT_ASSERT(botHostSlotsMaxDefault(0, 4, 2) == 4);
+    UT_ASSERT(botHostSlotsMaxDefault(0, 2, 64) == BOT_HOST_MAX_TOP);
+    /* No --slots: the start is the ceiling. */
+    {
+        int s, m;
+        botHostSlotsResolve(0, 0, 12, &s, &m);
+        UT_ASSERT(s == 11 && m == 11);
+        botHostSlotsResolve(0, 0, 64, &s, &m);
+        UT_ASSERT(s == BOT_HOST_MAX_TOP && m == BOT_HOST_MAX_TOP);
+        botHostSlotsResolve(0, 0, 1, &s, &m);
+        UT_ASSERT(s == 1 && m == 1);
+        botHostSlotsResolve(0, 6, 12, &s, &m);
+        UT_ASSERT(s == 6 && m == 6);
+        /* --slots given: the start is --slots; the ceiling is --slots-max,
+         * else the larger of --slots and CPUs - 1. */
+        botHostSlotsResolve(2, 0, 12, &s, &m);
+        UT_ASSERT(s == 2 && m == 11);
+        botHostSlotsResolve(4, 0, 2, &s, &m);
+        UT_ASSERT(s == 4 && m == 4);
+        botHostSlotsResolve(3, 8, 12, &s, &m);
+        UT_ASSERT(s == 3 && m == 8);
+        botHostSlotsResolve(4, 4, 12, &s, &m);
+        UT_ASSERT(s == 4 && m == 4);
+    }
 
     /* The client config keeps it for later games. */
     UT_ASSERT(utScratchPath(path, sizeof(path), "bothost_max_prefs.json"));
@@ -444,95 +460,6 @@ int run_bot_host_max_saved(void) {
     UT_ASSERT_MSG(botHostMaxParse(buf) == 3, "saved Max slots read '%s'",
                   buf);
     printf("  Max slots 3 saved and read back\n");
-    return 0;
-}
-
-/* 14. The lobby's Server max bots, saved. */
-int run_bot_host_server_slots_saved(void) {
-    char path[1024], buf[32], sp[32], mp[32];
-    char *body;
-    PrefsDoc *up;
-
-    /* From its saved text: a number, else no pick; above 16 is 16. */
-    UT_ASSERT(serverBotSlotsParse(NULL) == SERVER_BOT_SLOTS_AUTO);
-    UT_ASSERT(serverBotSlotsParse("") == SERVER_BOT_SLOTS_AUTO);
-    UT_ASSERT(serverBotSlotsParse("Auto") == SERVER_BOT_SLOTS_AUTO);
-    UT_ASSERT(serverBotSlotsParse("-2") == SERVER_BOT_SLOTS_AUTO);
-    UT_ASSERT(serverBotSlotsParse("3x") == SERVER_BOT_SLOTS_AUTO);
-    UT_ASSERT(serverBotSlotsParse("0") == 0);
-    UT_ASSERT(serverBotSlotsParse("9") == 9);
-    UT_ASSERT(serverBotSlotsParse("16") == SERVER_BOT_SLOTS_TOP);
-    UT_ASSERT(serverBotSlotsParse("17") == SERVER_BOT_SLOTS_TOP);
-    UT_ASSERT(serverBotSlotsParse("99999") == SERVER_BOT_SLOTS_TOP);
-    /* To its saved text, and back. */
-    serverBotSlotsFormat(SERVER_BOT_SLOTS_AUTO, buf, sizeof(buf));
-    UT_ASSERT(strcmp(buf, "Auto") == 0);
-    UT_ASSERT(serverBotSlotsParse(buf) == SERVER_BOT_SLOTS_AUTO);
-    serverBotSlotsFormat(0, buf, sizeof(buf));
-    UT_ASSERT(strcmp(buf, "0") == 0 && serverBotSlotsParse(buf) == 0);
-    serverBotSlotsFormat(12, buf, sizeof(buf));
-    UT_ASSERT(strcmp(buf, "12") == 0 && serverBotSlotsParse(buf) == 12);
-    serverBotSlotsFormat(40, buf, sizeof(buf));
-    UT_ASSERT(strcmp(buf, "16") == 0);
-    /* The two keys are not the same. */
-    UT_ASSERT(strcmp(SERVER_BOT_SLOTS_PREFS_KEY,
-                     SERVER_BOT_SLOTS_SP_PREFS_KEY) != 0);
-
-    /* The client config keeps both for later games, each on its own. */
-    UT_ASSERT(utScratchPath(path, sizeof(path), "server_bot_slots_prefs.json"));
-    remove(path);
-    prefsInit(path);
-    serverBotSlotsFormat(2, buf, sizeof(buf));
-    UT_ASSERT(prefsSetString(BOT_HOST_MAX_PREFS_SECTION,
-                             SERVER_BOT_SLOTS_SP_PREFS_KEY, buf));
-    serverBotSlotsFormat(0, buf, sizeof(buf));
-    UT_ASSERT(prefsSetString(BOT_HOST_MAX_PREFS_SECTION,
-                             SERVER_BOT_SLOTS_PREFS_KEY, buf));
-    /* It fits this computer only: it does not go to WinBolo.net. */
-    body = prefsSerializeForUpload();
-    UT_ASSERT(body != NULL);
-    up = prefsDocParseJson(body);
-    free(body);
-    UT_ASSERT(up != NULL);
-    prefsDocGetString(up, BOT_HOST_MAX_PREFS_SECTION,
-                      SERVER_BOT_SLOTS_PREFS_KEY, "<absent>", buf, sizeof(buf));
-    prefsDocGetString(up, BOT_HOST_MAX_PREFS_SECTION,
-                      SERVER_BOT_SLOTS_SP_PREFS_KEY, "<absent>", sp,
-                      sizeof(sp));
-    prefsDocFree(up);
-    UT_ASSERT_MSG(strcmp(buf, "<absent>") == 0 && strcmp(sp, "<absent>") == 0,
-                  "Server bot slots went into the upload body: '%s' '%s'",
-                  buf, sp);
-    prefsShutdown();
-    prefsInit(path);
-    prefsGetString(BOT_HOST_MAX_PREFS_SECTION, SERVER_BOT_SLOTS_SP_PREFS_KEY,
-                   "Auto", sp, sizeof(sp));
-    prefsGetString(BOT_HOST_MAX_PREFS_SECTION, SERVER_BOT_SLOTS_PREFS_KEY,
-                   "Auto", mp, sizeof(mp));
-    /* A hand-edited value above the range reads back as 16. */
-    UT_ASSERT(prefsSetString(BOT_HOST_MAX_PREFS_SECTION,
-                             SERVER_BOT_SLOTS_PREFS_KEY, "40"));
-    prefsShutdown();
-    prefsInit(path);
-    prefsGetString(BOT_HOST_MAX_PREFS_SECTION, SERVER_BOT_SLOTS_PREFS_KEY,
-                   "Auto", buf, sizeof(buf));
-    prefsShutdown();
-    remove(path);
-    UT_ASSERT_MSG(serverBotSlotsParse(sp) == 2,
-                  "saved single player slots read '%s'", sp);
-    UT_ASSERT_MSG(serverBotSlotsParse(mp) == 0,
-                  "saved hosted game slots read '%s'", mp);
-    UT_ASSERT_MSG(serverBotSlotsParse(buf) == SERVER_BOT_SLOTS_TOP,
-                  "out of range slots read '%s'", buf);
-    /* No key at all: no pick. */
-    prefsInit(path);
-    prefsGetString(BOT_HOST_MAX_PREFS_SECTION, SERVER_BOT_SLOTS_PREFS_KEY,
-                   "Auto", buf, sizeof(buf));
-    prefsShutdown();
-    remove(path);
-    UT_ASSERT(serverBotSlotsParse(buf) == SERVER_BOT_SLOTS_AUTO);
-    printf("  Server bot slots 2 (single player) and 0 (hosted) saved and "
-           "read back\n");
     return 0;
 }
 
@@ -831,11 +758,11 @@ int run_bot_host_dyn_keel(void) {
     UT_ASSERT(st->limit == -1 && botHostOverrunLimit(st, 8) == 8);
     (void)dynRun(st, &cfg, &dynGood, 120);
     UT_ASSERT(st->limit == -1 && botHostOverrunLimit(st, 8) == 8);
-    /* The Bot Host program's --keel: its ceiling is --slots, and an older
+    /* A Bot Host program with --slots-max equal to --slots: an older
      * server or this one gets the same slots. */
-    UT_ASSERT(botHostMaxOffer(botHostSlotsMaxDefault(0, 4, 12, true), 4,
+    UT_ASSERT(botHostMaxOffer(botHostSlotsMaxDefault(4, 4, 12), 4,
                               true) == 4);
-    UT_ASSERT(botHostMaxOffer(botHostSlotsMaxDefault(0, 4, 12, true), 4,
+    UT_ASSERT(botHostMaxOffer(botHostSlotsMaxDefault(4, 4, 12), 4,
                               false) == 4);
     free(st);
     return 0;
@@ -1104,5 +1031,86 @@ int run_bot_host_embed_server_ipv6(void) {
     UT_ASSERT(!botHostEmbedServerHostText(&a, host, sizeof(host)));
     UT_ASSERT(host[0] == 0);
     UT_ASSERT(!botHostEmbedServerHostText(NULL, host, sizeof(host)));
+    return 0;
+}
+
+/* The free slots a Bot Host announces count against the ceiling a server
+ * with dynamic slots is offered, not the start: a host with --slots 4 and
+ * a ceiling of 16 that runs 4 bots for one server announces 12 free, so
+ * another server invites it (a server invites no host that announces 0
+ * free). A host with fixed slots announces its start less its bots. The
+ * announce carries the ceiling as its slots, so the free count fits. */
+int run_bot_host_optout_announce_free(void) {
+    BotHostAnnounce a, b;
+    uint8_t buf[512];
+    int len;
+
+    UT_ASSERT_MSG(botHostAnnounceFree(16, 4) == 12, "free %d",
+                  botHostAnnounceFree(16, 4));
+    UT_ASSERT(botHostAnnounceFree(16, 0) == 16);
+    UT_ASSERT(botHostAnnounceFree(16, 16) == 0);
+    UT_ASSERT(botHostAnnounceFree(16, 20) == 0);
+    /* Fixed slots (the ceiling is the start). */
+    UT_ASSERT(botHostAnnounceFree(4, 4) == 0);
+    UT_ASSERT(botHostAnnounceFree(4, 1) == 3);
+    UT_ASSERT(botHostAnnounceFree(4, 0) == 4);
+    /* A player's Max of 2: the Max less its bots. */
+    UT_ASSERT(botHostAnnounceFree(2, 1) == 1);
+    UT_ASSERT(botHostAnnounceFree(0, 0) == 0);
+    UT_ASSERT(botHostAnnounceFree(-1, 0) == 0);
+    UT_ASSERT(botHostAnnounceFree(4, -1) == 4);
+
+    /* The announce of the 4-bot host: 12 of 16 free goes on the wire. */
+    memset(&a, 0, sizeof(a));
+    a.verMajor = 1;
+    a.listenPort = 28950;
+    a.slots = 16;
+    a.freeSlots = (uint8_t)botHostAnnounceFree(16, 4);
+    SDL_strlcpy(a.name, "test-host", sizeof(a.name));
+    len = botHostAnnounceEncode(&a, buf, sizeof(buf));
+    UT_ASSERT(len > 0);
+    UT_ASSERT(botHostAnnounceDecode(buf, (size_t)len, &b));
+    UT_ASSERT(b.slots == 16 && b.freeSlots == 12);
+    return 0;
+}
+
+/* An overrun move or a free CPU batch steps a place's limit down to its
+ * bots less the bots given, never up: a server with -botcapacity 0 (start
+ * and ceiling 0) running 6 bots in-process gives 2 and its limit stays 0,
+ * not 4. A place with no live limit gets bots less the bots given. */
+int run_bot_host_dyn_move_keeps_limit(void) {
+    BotHostOverrunState *st = (BotHostOverrunState *)calloc(1, sizeof(*st));
+    BotHostOverrunCfg cfg;
+
+    UT_ASSERT(st != NULL);
+    botHostOverrunCfgDefaults(&cfg);
+    cfg.dynamic = true;
+    botHostOverrunReset(st);
+
+    /* The server: start 0, ceiling 0, 6 bots in-process. */
+    botHostOverrunSetStart(st, 0, 0, 0.0, false);
+    UT_ASSERT(st->limit == 0);
+    UT_ASSERT_MSG(botHostOverrunMovedN(st, 6, 2) == 0, "limit %d", st->limit);
+    UT_ASSERT(botHostOverrunMoved(st, 6) == 0);
+    UT_ASSERT(botHostLiveTableSlots(st, &cfg, 0, 0, 0) == 0);
+
+    /* A host at a lowered limit of 2 with 5 bots: it stays 2. */
+    botHostOverrunReset(st);
+    botHostOverrunSetStart(st, 2, 8, 0.0, false);
+    UT_ASSERT(botHostOverrunMoved(st, 5) == 2);
+    /* At its limit: a step down. */
+    botHostOverrunReset(st);
+    botHostOverrunSetStart(st, 5, 8, 0.0, false);
+    UT_ASSERT(botHostOverrunMoved(st, 5) == 4);
+    UT_ASSERT(botHostOverrunMovedN(st, 4, 2) == 2);
+    UT_ASSERT(st->cut);
+
+    /* No live limit (fixed slots): bots less the bots given. */
+    botHostOverrunReset(st);
+    UT_ASSERT(st->limit == -1);
+    UT_ASSERT(botHostOverrunMoved(st, 4) == 3);
+    botHostOverrunReset(st);
+    UT_ASSERT(botHostOverrunMovedN(st, 1, 3) == 0);
+    free(st);
     return 0;
 }

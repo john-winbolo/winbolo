@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include <SDL3/SDL.h>
+#include "../common/wb_log.h"
 
 #if defined(_WIN32)
 #  include <direct.h>   /* _mkdir */
@@ -334,8 +335,9 @@ static bool machineLoadId(const char *dir, uint8_t out[MACHINE_ID_LEN]) {
         SDL_Delay(10);
     }
     /* No file: an id for this program only (it matches no other). */
-    fprintf(stderr, "[machine] no id file in %s; this program's id matches "
-                    "no other program\n", dir);
+    WB_CONSOLE_WARN(WB_LOG_CAT_PLATFORM,
+                    "[machine] no id file in %s; this program's id matches "
+                    "no other program", dir);
     memcpy(out, fresh, sizeof(fresh));
     return true;
 }

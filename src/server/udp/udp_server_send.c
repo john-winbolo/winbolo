@@ -147,9 +147,11 @@ void serverHandleInput(const uint8_t *buf, int len,
 
         /* The bots are paused: a bot whose brain runs on a Bot Host does
          * what a paused bot on the server does (runBotPausedJob in
-         * bot_manager.c). It slows down and gives no other order. The
-         * host's brain is not told of the pause, so what it sends is
-         * replaced here. */
+         * bot_manager.c). It slows down and gives no other order. The host
+         * sees the pause on its bot connection and sends only this brake
+         * input then, with no think; the input is still replaced here, for
+         * an input sent before the host saw the pause and for an older
+         * host. */
         if (udpServer.clients[clientIdx].botSlot &&
             serverSimAreBotsPaused(sim)) {
             pkt.buttons = INPUT_BTN_DECEL;

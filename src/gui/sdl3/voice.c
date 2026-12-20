@@ -45,6 +45,7 @@
 #include "global.h"
 #include "voice_core.h"
 #include "voice_backend.h"
+#include "../../common/wb_log.h"
 #if defined(__ANDROID__)
 #include "../../android/android_voice.h"  /* androidVoiceMicPermitted */
 #endif
@@ -331,7 +332,8 @@ bool voiceBackendInit(void) {
     SDL_AudioSpec spec;
 
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-        fprintf(stderr, "Voice error: init audio: %s\n", SDL_GetError());
+        WB_CONSOLE_ERROR(WB_LOG_CAT_AUDIO,
+                         "Voice error: init audio: %s", SDL_GetError());
         fflush(stderr);
         return false;
     }
@@ -345,8 +347,9 @@ bool voiceBackendInit(void) {
      * nothing - re-applying a name that is already the choice does no work -
      * and needs no suppressing. */
     if (!SDL_AddEventWatch(voiceDeviceEventWatch, NULL)) {
-        fprintf(stderr, "Voice error: watch audio devices: %s\n",
-                SDL_GetError());
+        WB_CONSOLE_ERROR(WB_LOG_CAT_AUDIO,
+                         "Voice error: watch audio devices: %s",
+                         SDL_GetError());
         fflush(stderr);
     }
 
@@ -360,8 +363,9 @@ bool voiceBackendInit(void) {
                       SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK),
         &spec);
     if (!playbackStream) {
-        fprintf(stderr, "Voice error: open playback device: %s\n",
-                SDL_GetError());
+        WB_CONSOLE_ERROR(WB_LOG_CAT_AUDIO,
+                         "Voice error: open playback device: %s",
+                         SDL_GetError());
         fflush(stderr);
         voiceBackendShutdown();
         return false;
@@ -445,8 +449,9 @@ bool voiceBackendCaptureStart(void) {
                           SDL_AUDIO_DEVICE_DEFAULT_RECORDING),
             &spec);
         if (!captureStream) {
-            fprintf(stderr, "Voice error: open recording device: %s\n",
-                    SDL_GetError());
+            WB_CONSOLE_ERROR(WB_LOG_CAT_AUDIO,
+                             "Voice error: open recording device: %s",
+                             SDL_GetError());
             fflush(stderr);
             return false;
         }
@@ -599,8 +604,9 @@ bool voiceBackendSpeakerOpen(int player) {
                       SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK),
         &spec);
     if (speakerStreams[player] == NULL) {
-        fprintf(stderr, "Voice error: open playback device: %s\n",
-                SDL_GetError());
+        WB_CONSOLE_ERROR(WB_LOG_CAT_AUDIO,
+                         "Voice error: open playback device: %s",
+                         SDL_GetError());
         fflush(stderr);
         return false;
     }
@@ -910,8 +916,9 @@ bool voiceBackendSetPlaybackDevice(const char *name) {
         if (playbackStream) {
             SDL_ResumeAudioStreamDevice(playbackStream);
         } else {
-            fprintf(stderr, "Voice error: open playback device: %s\n",
-                    SDL_GetError());
+            WB_CONSOLE_ERROR(WB_LOG_CAT_AUDIO,
+                             "Voice error: open playback device: %s",
+                             SDL_GetError());
             fflush(stderr);
         }
     }

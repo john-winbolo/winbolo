@@ -215,3 +215,78 @@ int run_bothost_child_two_relays_frames(void) {
     UT_ASSERT(frameA[BOT_HOST_RELAY_HDR + BOT_HOST_RELAY_ADDR] == 0xA5);
     return 0;
 }
+
+/* The client's frame time to its child: the "frame" line is read only
+ * whole and in range, and the game sends a new one at most once a second
+ * and only when it moved by a meaningful step. */
+int run_bothost_child_frame_line(void) {
+    int us = -1;
+    char line[64];
+    UT_ASSERT(botHostChildParseFrameLine("frame 0", &us) && us == 0);
+    UT_ASSERT(botHostChildParseFrameLine("frame 4321", &us) && us == 4321);
+    UT_ASSERT(botHostChildParseFrameLine("frame 4321\r", &us) && us == 4321);
+    SDL_snprintf(line, sizeof(line), "frame %d", BOT_HOST_CHILD_FRAME_US_MAX);
+    UT_ASSERT(botHostChildParseFrameLine(line, &us) &&
+              us == BOT_HOST_CHILD_FRAME_US_MAX);
+    SDL_snprintf(line, sizeof(line), "frame %d",
+                 BOT_HOST_CHILD_FRAME_US_MAX + 1);
+    UT_ASSERT(!botHostChildParseFrameLine(line, &us));
+    UT_ASSERT(!botHostChildParseFrameLine("frame -1", &us));
+    UT_ASSERT(!botHostChildParseFrameLine("frame", &us));
+    UT_ASSERT(!botHostChildParseFrameLine("frame x", &us));
+    UT_ASSERT(!botHostChildParseFrameLine("frame 12 34", &us));
+    UT_ASSERT(!botHostChildParseFrameLine("frames 12", &us));
+    UT_ASSERT(!botHostChildParseFrameLine("frame 99999999999999999999", &us));
+    UT_ASSERT(!botHostChildParseFrameLine("reserve 10", &us));
+    UT_ASSERT(!botHostChildParseFrameLine(NULL, &us));
+
+    /* The first one at once. */
+    UT_ASSERT(botHostChildFrameSendDue(false, 0, 0u, 5000, 10u));
+    /* Not twice in a second, however far it moved. */
+    UT_ASSERT(!botHostChildFrameSendDue(true, 5000, 1000u, 20000, 1999u));
+    UT_ASSERT(botHostChildFrameSendDue(true, 5000, 1000u, 20000, 2000u));
+    /* A tenth of the last value, or 250 us, is the least step. */
+    UT_ASSERT(!botHostChildFrameSendDue(true, 5000, 1000u, 5499, 5000u));
+    UT_ASSERT(botHostChildFrameSendDue(true, 5000, 1000u, 5500, 5000u));
+    UT_ASSERT(botHostChildFrameSendDue(true, 5000, 1000u, 4500, 5000u));
+    UT_ASSERT(!botHostChildFrameSendDue(true, 1000, 1000u, 1249, 5000u));
+    UT_ASSERT(botHostChildFrameSendDue(true, 1000, 1000u, 1250, 5000u));
+    /* The 32-bit time wraps. */
+    UT_ASSERT(!botHostChildFrameSendDue(true, 5000, 0xFFFFFF00u, 9000,
+                                        0x00000010u));
+    UT_ASSERT(botHostChildFrameSendDue(true, 5000, 0xFFFFFF00u, 9000,
+                                       0xFFFFFF00u + 1000u));
+    return 0;
+}
+
+/* The bots' brain to the child: the line carries only a printable name
+ * that fits; the child reads back what was sent. */
+int run_bothost_child_brain_line(void) {
+    char line[128], name[64];
+    char longName[80];
+    UT_ASSERT(botHostChildFormatBrainLine("GoalHunter", line, sizeof(line)));
+    UT_ASSERT(strcmp(line, "brain GoalHunter") == 0);
+    UT_ASSERT(botHostChildParseBrainLine(line, name, sizeof(name)));
+    UT_ASSERT(strcmp(name, "GoalHunter") == 0);
+    UT_ASSERT(botHostChildParseBrainLine("brain GoalHunter\r", name,
+                                         sizeof(name)) &&
+              strcmp(name, "GoalHunter") == 0);
+    /* No name: no bot named one. */
+    UT_ASSERT(botHostChildFormatBrainLine("", line, sizeof(line)));
+    UT_ASSERT(botHostChildParseBrainLine(line, name, sizeof(name)) &&
+              name[0] == '\0');
+    /* A name that would split the line, or not fit, is refused. */
+    UT_ASSERT(!botHostChildFormatBrainLine("Goal\nquit", line, sizeof(line)));
+    UT_ASSERT(!botHostChildParseBrainLine("brain Goal\x01", name,
+                                          sizeof(name)));
+    memset(longName, 'a', sizeof(longName) - 1);
+    longName[sizeof(longName) - 1] = '\0';
+    UT_ASSERT(!botHostChildFormatBrainLine(longName, line, sizeof(line)));
+    SDL_snprintf(line, sizeof(line), "brain %s", longName);
+    UT_ASSERT(!botHostChildParseBrainLine(line, name, sizeof(name)));
+    UT_ASSERT(!botHostChildParseBrainLine("brainGoalHunter", name,
+                                          sizeof(name)));
+    UT_ASSERT(!botHostChildParseBrainLine("frame 10", name, sizeof(name)));
+    UT_ASSERT(!botHostChildFormatBrainLine("GoalHunter", line, 8));
+    return 0;
+}

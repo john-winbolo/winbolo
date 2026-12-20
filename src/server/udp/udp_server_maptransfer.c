@@ -220,7 +220,8 @@ static void serverCompleteMapTransferIfAcked(ServerSim *sim, int slot) {
 
     if (dl->xferKind == MAP_XFER_DOWNLOAD) {
         dl->downloadComplete = TRUE;
-        fprintf(stderr, "[UDP SERVER] Client %d map download complete\n", slot);
+        WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                        "[UDP SERVER] Client %d map download complete", slot);
     } else { /* MAP_XFER_RESYNC */
         dl->resyncInProgress = FALSE;
         dl->resyncGen = 0;

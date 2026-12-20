@@ -14,6 +14,7 @@
 
 #include "../bothost_child/bothost_child.h"
 #include "bot_manager.h"     /* botManagerGameStarts */
+#include "server_sim.h"      /* serverSimGetState */
 #include "control_event.h"   /* BOT_HOST_TICKET_LEN */
 #include "cpu_speed_store.h" /* cpuSpeedStorePath, for the child */
 #include "threads.h"         /* threadsWaitForMutex */
@@ -25,6 +26,9 @@
 #define DS_CHILD_JOIN_WAIT_MS 30000u
 /* How often the thread looks at the child. */
 #define DS_CHILD_POLL_MS 20u
+/* How often the thread asks the server whether a joined child is still
+ * linked (botHostDsChildUnlinkedStep). */
+#define DS_CHILD_LINK_CHECK_MS 500u
 /* How often a start that waits for the sandbox's folders asks again. */
 #define DS_CHILD_PREP_RETRY_MS 100u
 /* After its last stop, the thread waits at most this long for a child that
@@ -44,10 +48,9 @@ static char dsAddr[64];
 static char dsLog[1100];
 
 static void dsInProcess(const char *why) {
-    fprintf(stderr, "[bothost] the server runs its bots in its own process "
-                    "(%s)\n", why);
-    WB_LOG_INFO(WB_LOG_CAT_NET, "[bothost] the server runs its bots in its "
-                "own process (%s)", why);
+    WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                    "[bothost] the server runs its bots in its own process "
+                    "(%s)", why);
 }
 
 /* "Brains/GoalHunter/init.lua" or "Brains/GoalHunter": "GoalHunter". */
@@ -169,6 +172,38 @@ static void dsGiveUp(const char *why) {
     dsReapWait();
 }
 
+/* The child is lost for this game (it ended by itself too often, or could
+ * not come back after a crash): it is dropped and each bot still held for
+ * it leaves the game. The server still wants the child. Returns the game
+ * start count and whether the server was in the lobby, for dsWaitNextGame. */
+static void dsLost(const char *why, uint32_t *startsOut, bool *lobbyOut) {
+    WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                    "[bothost] the server's Bot Host child is lost for this "
+                    "game (%s): the bots it held leave the game, and it "
+                    "starts again at the next game", why);
+    threadsWaitForMutex();
+    transportUdpServerDsChildLost(dsSim, why);
+    *startsOut = botManagerGameStarts(dsSim);
+    *lobbyOut = serverSimGetState(dsSim) == serverStateLobby;
+    threadsReleaseMutex();
+    dsReapWait();
+}
+
+/* Waits for the next game: a new game start count, or the lobby after a
+ * game. False when the server stops first. */
+static bool dsWaitNextGame(uint32_t starts, bool wasLobby) {
+    while (!SDL_GetAtomicInt(&dsStop)) {
+        bool next;
+        threadsWaitForMutex();
+        next = botManagerGameStarts(dsSim) != starts ||
+               (!wasLobby && serverSimGetState(dsSim) == serverStateLobby);
+        threadsReleaseMutex();
+        if (next) return true;
+        SDL_Delay(DS_CHILD_PREP_RETRY_MS);
+    }
+    return false;
+}
+
 static const char *dsEndWhy(BotHostChildEnd e) {
     switch (e) {
     case BOT_HOST_CHILD_ENDED_REFUSED:
@@ -184,9 +219,16 @@ static int SDLCALL dsThreadFn(void *unused) {
     BotHostDsChildIn in;
     BotHostChildRestart restart;
     uint8_t secret[BOT_HOST_TICKET_LEN];
-    uint32_t restartStarts = 0, startMs = 0;
+    uint32_t restartStarts = 0, startMs = 0, lostStarts = 0;
     bool running = false, joined = false, haveStarts = false;
-    bool haveSecret = false;
+    bool haveSecret = false, lostLobby = false;
+    /* The child ended by itself and its start since has not joined yet:
+     * its bots are held (botSeatLeaveHost), so a failure now loses the
+     * child for this game (dsLost) and never puts them in this process. */
+    bool afterCrash = false;
+    const char *lostWhy = NULL;
+    BotHostDsUnlinked unlinked;
+    uint32_t linkCheckMs = 0;
     const char *why = NULL;
     (void)unused;
 
@@ -194,6 +236,24 @@ static int SDLCALL dsThreadFn(void *unused) {
     botHostChildRestartInit(&restart);
     while (!SDL_GetAtomicInt(&dsStop)) {
         uint32_t now = (uint32_t)SDL_GetTicks();
+        if (lostWhy != NULL) {
+            dsLost(lostWhy, &lostStarts, &lostLobby);
+            lostWhy = NULL;
+            running = false;
+            afterCrash = false;
+            restart.waiting = false;
+            if (!dsWaitNextGame(lostStarts, lostLobby)) break;
+            /* A new game: its own restarts. */
+            botHostChildRestartInit(&restart);
+            threadsWaitForMutex();
+            restartStarts = botManagerGameStarts(dsSim);
+            threadsReleaseMutex();
+            haveStarts = true;
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "[bothost] a new game: the server's Bot Host "
+                            "child starts again");
+            continue;
+        }
         if (!running) {
             BotHostDsWhere where;
             if (restart.waiting && !botHostChildRestartDue(&restart, now)) {
@@ -219,6 +279,11 @@ static int SDLCALL dsThreadFn(void *unused) {
              * attempt makes a new one. */
             SDL_memset(secret, 0, sizeof(secret));
             haveSecret = false;
+            if (where == BOT_HOST_DS_INPROC && afterCrash) {
+                botHostChildClientStop(false);
+                lostWhy = "it could not start again";
+                continue;
+            }
             if (where == BOT_HOST_DS_INPROC) {
                 const char *detail = botHostChildClientFailWhy();
                 char line[400];
@@ -235,18 +300,28 @@ static int SDLCALL dsThreadFn(void *unused) {
             running = true;
             joined = false;
             startMs = now;
+            memset(&unlinked, 0, sizeof(unlinked));
             continue;
         }
         botHostChildClientPoll();
         {
             BotHostChildStatus st;
+            bool cutOff;
             botHostChildClientStatus(&st);
             if (st.connected && !joined) {
                 joined = true;
-                fprintf(stderr, "[bothost] the server's bots run in its Bot "
+                afterCrash = false;
+                WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                                "[bothost] the server's bots run in its Bot "
                                 "Host child (sandbox on, lockstep wait %d "
-                                "ms)\n",
-                        transportUdpServerGetLockstepWaitMs());
+                                "ms)",
+                                transportUdpServerGetLockstepWaitMs());
+            }
+            if (st.running && !joined &&
+                now - startMs >= DS_CHILD_JOIN_WAIT_MS && afterCrash) {
+                botHostChildClientStop(false);
+                lostWhy = "it did not join again in 30 s";
+                continue;
             }
             if (st.running && !joined &&
                 now - startMs >= DS_CHILD_JOIN_WAIT_MS) {
@@ -255,11 +330,37 @@ static int SDLCALL dsThreadFn(void *unused) {
                 dsInProcess("the child did not join the server in 30 s");
                 return 0;
             }
+            /* A joined child that the server dropped and that does not join
+             * again: its bots wait with no brain. It is ended and counts as
+             * a crash. */
+            cutOff = false;
+            if (st.running && joined &&
+                now - linkCheckMs >= DS_CHILD_LINK_CHECK_MS) {
+                bool linked;
+                linkCheckMs = now;
+                threadsWaitForMutex();
+                linked = transportUdpServerDsChildConnected();
+                threadsReleaseMutex();
+                cutOff = botHostDsChildUnlinkedStep(&unlinked, linked, now);
+            }
+            if (cutOff) {
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] the server's Bot Host child "
+                                "runs but has not been linked to the "
+                                "server for %u ms: it is ended",
+                                (unsigned)BOT_HOST_DS_CHILD_UNLINKED_MS);
+                st.running = false;
+            }
             if (!st.running) {
-                BotHostChildEnd e = botHostChildClientEnd();
+                BotHostChildEnd e = cutOff ? BOT_HOST_CHILD_ENDED_CRASH
+                                           : botHostChildClientEnd();
                 uint32_t starts;
                 botHostChildClientStop(false);
                 running = false;
+                if (e != BOT_HOST_CHILD_ENDED_CRASH && afterCrash) {
+                    lostWhy = dsEndWhy(e);
+                    continue;
+                }
                 if (e != BOT_HOST_CHILD_ENDED_CRASH) {
                     dsGiveUp("the server's Bot Host child ended");
                     dsInProcess(dsEndWhy(e));
@@ -276,19 +377,19 @@ static int SDLCALL dsThreadFn(void *unused) {
                     restartStarts = starts;
                     haveStarts = true;
                 }
+                afterCrash = true;
                 if (!botHostChildRestartAfterExit(&restart, now)) {
-                    in.restartLimit = true;
-                    (void)botHostDsChildWhere(&in, &why);
-                    dsGiveUp("the server's Bot Host child ended by itself "
-                             "too often");
-                    dsInProcess(why);
-                    return 0;
+                    /* Its bots that are still held leave the game; the
+                     * child is tried again at the next game. */
+                    lostWhy = "it ended by itself too often";
+                    continue;
                 }
-                fprintf(stderr, "[bothost] the server's Bot Host child ended "
+                WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                "[bothost] the server's Bot Host child ended "
                                 "by itself: it starts again in %u ms "
-                                "(restart %d of %d this game)\n",
-                        (unsigned)BOT_HOST_CHILD_RESTART_WAIT_MS,
-                        restart.restarts, BOT_HOST_CHILD_MAX_RESTARTS);
+                                "(restart %d of %d this game)",
+                                (unsigned)BOT_HOST_CHILD_RESTART_WAIT_MS,
+                                restart.restarts, BOT_HOST_CHILD_MAX_RESTARTS);
                 continue;
             }
         }

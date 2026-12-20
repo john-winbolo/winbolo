@@ -61,11 +61,11 @@ M.slots = {}
 -- false→true edge, clear decrements on a true→false edge. init() needs no
 -- maintenance — it only ever sets slots inactive, and runs once before any
 -- activation, so the counter stays 0. Lets iter_active skip the 16-slot
--- scan (and its per-call closure) when nothing is active.
+-- scan when nothing is active.
 local n_active = 0
 
 -- Shared no-op iterator returned by iter_active when n_active == 0, so the
--- empty case yields nothing without allocating a fresh closure per call.
+-- empty case yields nothing and runs no scan.
 local function iter_none() return nil end
 
 -- Review round 4 (finding 12): the blitz blocker's "/info bbk" store lives
@@ -73,6 +73,33 @@ local function iter_none() return nil end
 local function bbk_rx_clear(pn)
   local BB = package.loaded["blitz_blocker"]
   if type(BB) == "table" and BB.rx_clear then BB.rx_clear(pn) end
+end
+
+-- Stateless iterators for iter_active: the generic `for` passes back the
+-- invariant value and the last player number, so no call allocates.
+-- iter_any_age yields every active slot after player number pn.
+local function iter_any_age(_, pn)
+  local slots = M.slots
+  while pn < MAX_TANKS - 1 do
+    pn = pn + 1
+    local slot = slots[pn]
+    if slot ~= nil and slot.active then return pn, slot end
+  end
+  return nil
+end
+
+-- iter_fresh yields every active slot after pn last heard from at tick
+-- min_tick or later.
+local function iter_fresh(min_tick, pn)
+  local slots = M.slots
+  while pn < MAX_TANKS - 1 do
+    pn = pn + 1
+    local slot = slots[pn]
+    if slot ~= nil and slot.active and slot.last_tick >= min_tick then
+      return pn, slot
+    end
+  end
+  return nil
 end
 
 -- Initialization
@@ -247,19 +274,11 @@ function M.iter_active(now, max_age)
   -- yield nothing, so hand back the shared no-op iterator instead — no
   -- closure allocated, no scan run.
   if n_active == 0 then return iter_none end
-  local pn = -1
-  return function()
-    while pn < MAX_TANKS - 1 do
-      pn = pn + 1
-      local slot = M.slots[pn]
-      if slot ~= nil and slot.active then
-        if max_age == nil or (now - slot.last_tick) <= max_age then
-          return pn, slot
-        end
-      end
-    end
-    return nil
-  end
+  -- No closure: the generic `for` carries the two values the scan needs. The
+  -- age test (now - last_tick) <= max_age is last_tick >= now - max_age, so
+  -- one number stands for both now and max_age.
+  if max_age == nil then return iter_any_age, nil, -1 end
+  return iter_fresh, now - max_age, -1
 end
 
 -- =============================================================================

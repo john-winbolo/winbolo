@@ -103,7 +103,10 @@
                                      * only between games) */
 #define BOT_HOST_REC_OP_HOLD     4  /* a game starts: stop sending, keep
                                      * the place, go on at the next UPLOAD */
-#define BOT_HOST_REC_OP_CLEAR    5  /* delete this server's recordings */
+#define BOT_HOST_REC_OP_CLEAR    5  /* delete this server's recordings; a:
+                                     * the cleardebug run's id (0 from an
+                                     * older server): a host acts on each
+                                     * id once */
 #define BOT_HOST_REC_OP_ACK      6  /* a block upload was taken (state) */
 /* Host to server: */
 #define BOT_HOST_REC_OP_STATE    16 /* the recording state and progress;
@@ -691,7 +694,7 @@ typedef enum {
      * (or -botcapacity's) number in the same form, locked non-zero when
      * -botcapacity set it. Sent with every lobby settings event and on
      * join. A type of its own, so an older client skips it; a client with
-     * none shows no Server max bots row. */
+     * none shows no Server max bots line. */
     CTRL_SERVER_BOT_SLOTS,
     /* CTRL_BOT_HOST_MACHINE_SALT — server to Bot Host: a new random salt.
      * The host answers with CTRL_BOT_HOST_MACHINE_ANSWER, so the server can
@@ -1052,8 +1055,8 @@ typedef struct LobbyScriptEntry {
 
 /* The optional tail after the fixed base body, one byte per rule: first the
  * CTRL_SIM_RULES_EXT_U8_FIELDS rules, then CTRL_SIM_RULES_EXT2_U8_FIELDS,
- * then CTRL_SIM_RULES_EXT3_U8_FIELDS. The three lists are one ordered tail
- * on the wire. The encoder sends the tail
+ * then CTRL_SIM_RULES_EXT3_U8_FIELDS, then CTRL_SIM_RULES_EXT4_U8_FIELDS.
+ * The four lists are one ordered tail on the wire. The encoder sends the tail
  * only as far as its last rule that is not at its classic value, and the
  * rules in front of that one ride along whatever they hold. So a classic
  * game sends only the base body, and a game that turns on only the first
@@ -1083,6 +1086,24 @@ typedef struct LobbyScriptEntry {
  * it from the table. */
 #define CTRL_SIM_RULES_EXT3_U8_FIELDS(F) F(lgm_blast_shape)
 #define CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC 2
+/* The fourth list, after lgm_blast_shape on the wire: the ground height
+ * rules, classic at zero again, and in the order of the rule list.
+ * height_slope_speed and height_step_block change where a tank may drive and
+ * how fast, and the client predicts its own tank, so the client has to hold
+ * the server's values. height_sight is read only by the client: it is the
+ * client that works out which squares its player can see.
+ * The three bytes are members of the event in every build. A build without
+ * WINBOLO_HEIGHTS has no rule behind them: it leaves them at zero, their
+ * classic value, so its tail stops before them, and it reads past the ones a
+ * build with heights sent. CTRL_SIM_RULES_ALL_FIELDS, which is the rules the
+ * event and the rule table share, leaves them out there. */
+#define CTRL_SIM_RULES_EXT4_U8_FIELDS(F)                                     \
+    F(height_slope_speed) F(height_step_block) F(height_sight)
+#ifdef WINBOLO_HEIGHTS
+#define CTRL_SIM_RULES_EXT4_RULE_FIELDS(F) CTRL_SIM_RULES_EXT4_U8_FIELDS(F)
+#else
+#define CTRL_SIM_RULES_EXT4_RULE_FIELDS(F)
+#endif
 
 /* Every carried rule, whatever its width, for the callers that do not care
  * how wide one goes — the check for whether a changed rule is one this
@@ -1094,7 +1115,8 @@ typedef struct LobbyScriptEntry {
     CTRL_SIM_RULES_F32_FIELDS(F)                                             \
     CTRL_SIM_RULES_EXT_U8_FIELDS(F)                                          \
     CTRL_SIM_RULES_EXT2_U8_FIELDS(F)                                         \
-    CTRL_SIM_RULES_EXT3_U8_FIELDS(F)
+    CTRL_SIM_RULES_EXT3_U8_FIELDS(F)                                         \
+    CTRL_SIM_RULES_EXT4_RULE_FIELDS(F)
 
 /* The member each list entry becomes. Integer rules keep the int32_t
  * SimRules declares them as whatever width they travel in, so reading one
@@ -1119,10 +1141,14 @@ typedef struct LobbyScriptEntry {
 #define CTRL_SIM_RULES_EXT2_BODY_LEN                                         \
     (CTRL_SIM_RULES_BODY_LEN +                                              \
      (size_t)(0 CTRL_SIM_RULES_EXT2_U8_FIELDS(CTRL_SIM_RULES_COUNT_ONE)))
-/* The base and the whole tail, all three lists: the longest body there is. */
+/* The base and the first three lists. */
 #define CTRL_SIM_RULES_EXT3_BODY_LEN                                         \
     (CTRL_SIM_RULES_EXT2_BODY_LEN +                                         \
      (size_t)(0 CTRL_SIM_RULES_EXT3_U8_FIELDS(CTRL_SIM_RULES_COUNT_ONE)))
+/* The base and the whole tail, all four lists: the longest body there is. */
+#define CTRL_SIM_RULES_EXT4_BODY_LEN                                         \
+    (CTRL_SIM_RULES_EXT3_BODY_LEN +                                         \
+     (size_t)(0 CTRL_SIM_RULES_EXT4_U8_FIELDS(CTRL_SIM_RULES_COUNT_ONE)))
 
 /* `quiet` on the five variants that carry one is the announce policy's
  * answer, stamped by the server where it built the event: 0 to announce the
@@ -1674,6 +1700,7 @@ typedef struct ControlEvent {
             CTRL_SIM_RULES_EXT_U8_FIELDS(CTRL_SIM_RULES_INT_MEMBER)
             CTRL_SIM_RULES_EXT2_U8_FIELDS(CTRL_SIM_RULES_INT_MEMBER)
             CTRL_SIM_RULES_EXT3_U8_FIELDS(CTRL_SIM_RULES_INT_MEMBER)
+            CTRL_SIM_RULES_EXT4_U8_FIELDS(CTRL_SIM_RULES_INT_MEMBER)
         } simRules;
 
         /* CTRL_SCN_PANEL — one panel's display list, replacing whatever
@@ -1934,9 +1961,9 @@ typedef struct ControlEvent {
             uint8_t value;
             uint8_t recommended;
             uint8_t locked;
-            /* The slot floor of the server's own process: the lowest value
-             * it may be set to now, and the bots it runs. 0 and 0 from an
-             * older server: no floor. */
+            /* The slot floor of the server's own process: the bots it runs
+             * that the Bot Hosts have no room for, and the bots it runs. 0
+             * and 0 from an older server: no floor. */
             uint8_t floor;
             uint8_t bots;
             /* The top of the "less capacity" band of the recommended value

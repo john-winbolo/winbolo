@@ -36,6 +36,11 @@ extern "C" {
  * one. Safe when none is. */
 void lobbyReelEnd(void);
 
+/* Lets go of the picture the 3D reel fades through, which is made on the
+ * window's renderer. lobbyReelEnd does this too; the game's teardown calls it
+ * so the picture never outlives the renderer. Safe when there is none. */
+void lobbyReelDropFade(void);
+
 /* A reel outside the lobby, for a client with no modal log viewer to open a
  * downloaded game in. The reel owns zipData from the call on. lobbyReelEnd
  * closes it. */

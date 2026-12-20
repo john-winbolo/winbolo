@@ -186,6 +186,112 @@ float mapPreviewViewGetZoom(const MapPreviewView *v);
 float mapPreviewViewZoomIn(MapPreviewView *v);
 float mapPreviewViewZoomOut(MapPreviewView *v);
 
+/* ── 2D / 3D ──────────────────────────────────────────────────────
+ * In the desktop game a preview can show its map in 3D instead
+ * (map_preview_3d.h), as the player chooses with the switch
+ * mapPreviewViewDrawControls draws; the choice is one for every
+ * preview (map_preview_mode.h). In 3D, RenderOffscreen draws the 3D
+ * picture and GetTexture hands it out once its first frames are
+ * built (the flat one until then); HandleInput takes the map editor's
+ * 3D view's hands (a right drag only turns the camera, a middle or
+ * Shift and right drag moves it over the ground, Page Up and Page Down
+ * tilt it), moves it on a left drag as the flat preview pans, zooms on
+ * the wheel or a pinch and moves it on the arrow keys; GetZoom and
+ * ZoomIn/ZoomOut are the 3D camera's, 1.0 being the whole map;
+ * WorldToScreen gives the middle of the square rather than its
+ * corner, and ScreenToWorld picks the square under the pixel. Every
+ * other build has no 3D and these calls change nothing. */
+
+/* Whether previews are to be drawn in 3D: the player's choice, where the 3D
+ * view can be drawn. False in builds with no 3D. For a host that keeps a
+ * view only for its 3D picture, to know when it needs one. */
+bool mapPreviewViewWants3d(void);
+
+/* Whether the last RenderOffscreen drew the 3D picture. */
+bool mapPreviewViewIs3d(const MapPreviewView *v);
+
+/* Draws the switch over the shown preview, whose rect on screen is
+ * (x, y, w, h): a button in its top-left corner captioned with the
+ * view it goes to, disabled with the reason in its tooltip where 3D
+ * cannot be drawn, and in 3D a ring on each start where the host
+ * asked for rings (mapPreviewViewSetStartRings) and, once the
+ * camera has been moved, a Reset button beside the switch that puts
+ * it back on the whole map. While 3D is chosen and its first picture
+ * is still being made the switch carries a turning spinner after its
+ * caption. In 3D the controller's right stick turns and tilts and
+ * its triggers zoom, while the preview's window has focus. Call it
+ * after the picture and HandleInput. Returns true when the pointer is
+ * on one of its buttons or one was pressed, so a click there is not
+ * also taken as a click on the map. */
+bool mapPreviewViewDrawControls(MapPreviewView *v, float x, float y,
+                                float w, float h);
+/* The same in the top-right corner when topRight is set, for a host
+ * whose top-left corner is taken (the lobby's compass rose). */
+bool mapPreviewViewDrawControlsAt(MapPreviewView *v, float x, float y,
+                                  float w, float h, bool topRight);
+
+/* True once, on the frame a left press on the 3D picture is let go
+ * having hardly moved: a click, where a drag moves the camera. */
+bool mapPreviewViewTakeClick(MapPreviewView *v);
+
+/* Off for a host that draws its own flat picture and wants only the 3D
+ * one from this view: RenderOffscreen then builds nothing flat. On by
+ * default. */
+void mapPreviewViewSetDrawFlat(MapPreviewView *v, bool drawFlat);
+
+/* How the 3D picture shows the map's starts. Off, the default: a tank on
+ * its boat at each start, facing the start's way, in one plain colour, as
+ * a player arrives there in a game; for a preview that only shows a map.
+ * On: a ring on each start, in the colours of who holds it
+ * (mapPreviewViewSetStartOwners), drawn by mapPreviewViewDrawControls, for
+ * a host where a start is picked by clicking its ring. The flat picture
+ * keeps its boats either way. */
+void mapPreviewViewSetStartRings(MapPreviewView *v, bool rings);
+
+/* Whether the 3D picture has the game's beams of light over the bases
+ * (mapPreview3dShowBaseBeams). Off unless set: for the enlarged preview. */
+void mapPreviewViewSetBaseBeams(MapPreviewView *v, bool on);
+
+/* The starts whose rings the 3D picture shows in focus, each a start's
+ * number from 1, or -1 for none: the one under the pointer and the one a
+ * list or the controller has in focus. Each ring in focus gets a white
+ * outline, as the lobby's flat picture outlines its dot. Kept until set
+ * again; none unless set. */
+void mapPreviewViewSetStartsInFocus(MapPreviewView *v, int pointer,
+                                    int focus);
+
+/* A start's label over the 3D picture's ring: its text, its colour and its
+ * shadow's (ImGui's packed colours, the shadow drawn a pixel down and
+ * right), and which way the map's edge is from the start, -1, 0 or 1 across
+ * and down the map, as the lobby's flat picture puts its label that way. */
+typedef struct MapPreviewStartLabel {
+  char     text[96];
+  uint32_t colour;
+  uint32_t shadow;
+  int      dirX;
+  int      dirY;
+} MapPreviewStartLabel;
+
+/* Labels for the rings, labels[i] start i + 1's, at most MAX_STARTS; one
+ * with no text is left out. Drawn by mapPreviewViewDrawControls over the
+ * rings, in the font the lobby's labels use, beside each ring towards the
+ * map's edge and clear of the switch and Reset buttons
+ * (mapPreviewStartLabelPlace). Copied; a count of 0 clears them. None
+ * unless set. */
+void mapPreviewViewSetStartLabels(MapPreviewView *v,
+                                  const MapPreviewStartLabel *labels,
+                                  int count);
+
+#if defined(WINBOLO_SCENE3D)
+/* Reads the .map file at path into the squares a map preview's 3D picture
+ * draws (mapPreview3dSetMap), worked out the same way: om the squares,
+ * heights (256 x 256 bytes, x * 256 + y; may be NULL) and box the land with
+ * a square of sea round it. False when the file cannot be read. */
+struct OverviewMap;
+bool mapPreviewViewRead3d(const char *path, struct OverviewMap *om,
+                          uint8_t *heights, int box[4]);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

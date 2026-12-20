@@ -62,7 +62,7 @@
  *      the server's full slots, and the bots of the server's process plus
  *      those of its linked child Bot Host; with no child, the server's.
  *  19. bot_host_child_slots_cap: the server's own child gets at most the
- *      lobby's Server max bots (server and child together), and the
+ *      server's own slots (server and child together), and the
  *      over-slots warning names the same count.
  */
 

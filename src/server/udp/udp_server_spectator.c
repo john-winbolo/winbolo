@@ -657,8 +657,9 @@ void serverAcceptSpectator(ServerSim *sim,
                 serverSimRegisterSubscriber(sim, serverSpectatorDeliverControl,
                                             &udpServer.spectators[s]);
             if (sub == SUBSCRIBER_HANDLE_INVALID) {
-                /* Subscriber budget full (unreachable within the 49-slot budget
-                 * today): stay not-live with no bus handle rather than a live
+                /* Subscriber budget full (SUBSCRIBER_SLOT_COUNT covers every
+                 * tank, hosted bot and spectator, so this is not expected):
+                 * stay not-live with no bus handle rather than a live
                  * state backed by a dead subscription that delivers nothing. */
                 WB_LOG_WARN(WB_LOG_CAT_NET,
                             "spectator %d: control-bus subscriber budget full; "
@@ -1121,8 +1122,9 @@ void serverServiceSpectators(ServerSim *sim) {
                     SubscriberHandle sub = serverSimRegisterSubscriber(
                         sim, serverSpectatorDeliverControl, sp);
                     if (sub == SUBSCRIBER_HANDLE_INVALID) {
-                        /* Subscriber budget full (unreachable within the 49-slot
-                         * budget today): leave the spectator not-live so it stays
+                        /* Subscriber budget full (SUBSCRIBER_SLOT_COUNT covers
+                         * every tank, hosted bot and spectator, so this is not
+                         * expected): leave the spectator not-live so it stays
                          * on the delayed path and re-seeds/retries next service
                          * tick, rather than flip to a live state with no real
                          * subscription. Skip the live-lobby payload below —

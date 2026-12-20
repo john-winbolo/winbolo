@@ -53,10 +53,10 @@ extern "C" {
  *  False when that slot has no tank in the list, which is
  *  what keeps a follow marker off the screen when its
  *  player is dead, has not joined, or is somewhere the view
- *  does not reach. Both desktop views prepare the same
- *  screenTanks the tank sprites come out of, so a follow
- *  marker rides exactly the tank the player can see and the
- *  two views cannot disagree about where it is.
+ *  does not reach. Every desktop view passes the
+ *  screenTanks it draws its tanks from, so a follow marker
+ *  rides exactly the tank the player can see and the views
+ *  cannot disagree about where it is.
  *
  *ARGUMENTS:
  *  tks          - the tanks this view is drawing
@@ -100,6 +100,31 @@ bool scnMarkerTankSquare(const screenTanks *tks, uint8_t slot,
 void scnMarkerDraw(SDL_Renderer *renderer, uint8_t colour,
                    float cx, float cy, float tileW, float tileH,
                    unsigned int nowMs);
+
+struct ScnMarkerGround;
+
+/*********************************************************
+ *NAME:          scnMarkerDrawGround
+ *PURPOSE:
+ *  The same marker over a view that sees the map in
+ *  perspective: the outline follows the square's four
+ *  corners on the ground, and the pointer stands upright
+ *  above it, both at the colour, breath and proportions
+ *  scnMarkerDraw uses, sized from the placement's one
+ *  square (scenario_marker_ground.h works the placement
+ *  out). The outline lies inside the corners, as the flat
+ *  one lies inside the square's edges.
+ *
+ *ARGUMENTS:
+ *  renderer     - the renderer to draw on
+ *  colour       - a ScnPanelColour index
+ *  ground       - the placement, in the renderer's current
+ *                 coordinates
+ *  nowMs        - the wall clock
+ *********************************************************/
+void scnMarkerDrawGround(SDL_Renderer *renderer, uint8_t colour,
+                         const struct ScnMarkerGround *ground,
+                         unsigned int nowMs);
 
 #ifdef __cplusplus
 }

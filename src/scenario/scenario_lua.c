@@ -50,6 +50,7 @@
  *  nothing under src/bolo/internal/.
  *********************************************************/
 
+#include <float.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -1830,7 +1831,7 @@ static const ScnLuaWordSet kScnSounds = {
     "a sound"
 };
 
-/* The seven panel primitives, by the word a list entry names one with. */
+/* The panel primitives, by the word a list entry names one with. */
 static const ScnLuaWord kScnPanelOpWords[] = {
     { "rect",   (int)SCN_PANEL_OP_RECT   },
     { "line",   (int)SCN_PANEL_OP_LINE   },
@@ -1839,6 +1840,9 @@ static const ScnLuaWord kScnPanelOpWords[] = {
     { "sprite", (int)SCN_PANEL_OP_SPRITE },
     { "bar",    (int)SCN_PANEL_OP_BAR    },
     { "timer",  (int)SCN_PANEL_OP_TIMER  },
+    { "rose",   (int)SCN_PANEL_OP_ROSE   },
+    { "needle", (int)SCN_PANEL_OP_NEEDLE },
+    { "needle_to", (int)SCN_PANEL_OP_NEEDLE_TO },
 };
 static const ScnLuaWordSet kScnPanelOps = {
     kScnPanelOpWords, sizeof(kScnPanelOpWords) / sizeof(kScnPanelOpWords[0]),
@@ -3926,7 +3930,7 @@ static bool scnArgColour(lua_State *L, int idx, lua_Integer def,
  * bytes did not fit": nothing else it refuses an item for is left. */
 
 /* What kind of operand sits at one position, so the order is written once
- * as data rather than seven times as code. */
+ * as data rather than once a primitive as code. */
 typedef enum {
     SCN_ARG_END = 0,
     SCN_ARG_BYTE,     /* a coordinate, a width, a height, a tile id */
@@ -3938,7 +3942,8 @@ typedef enum {
     SCN_ARG_SLOT,     /* the seat a name primitive names */
     SCN_ARG_U16,      /* a bar's value and max */
     SCN_ARG_TICK,     /* a timer's game tick */
-    SCN_ARG_TEXT      /* a text primitive's bytes */
+    SCN_ARG_TEXT,     /* a text primitive's bytes */
+    SCN_ARG_DELTA     /* a needle's way across the map, fractions kept */
 } ScnPanelArg;
 
 /* Room for one primitive's operands and the SCN_ARG_END that closes its row.
@@ -3951,7 +3956,7 @@ typedef enum {
 static const struct {
     ScnPanelArg kind;
     const char *name;
-} kScnPanelArgs[SCN_PANEL_OP_TIMER + 1][SCN_PANEL_ARGS_MAX] = {
+} kScnPanelArgs[SCN_PANEL_OP_LAST + 1][SCN_PANEL_ARGS_MAX] = {
     /* 0 is not a primitive */
     { { SCN_ARG_END, NULL } },
     /* rect */
@@ -3984,6 +3989,19 @@ static const struct {
       { SCN_ARG_COLOUR, "colour" }, { SCN_ARG_SIZE, "size" },
       { SCN_ARG_ALIGN, "align" }, { SCN_ARG_MODE, "mode" },
       { SCN_ARG_TICK, "tick" }, { SCN_ARG_END, NULL } },
+    /* rose */
+    { { SCN_ARG_BYTE, "x" }, { SCN_ARG_BYTE, "y" }, { SCN_ARG_BYTE, "r" },
+      { SCN_ARG_COLOUR, "colour" }, { SCN_ARG_COLOUR, "north" },
+      { SCN_ARG_END, NULL } },
+    /* needle: the way is a vector across the map, and the bearing the wire
+       carries is worked out from it here */
+    { { SCN_ARG_BYTE, "x" }, { SCN_ARG_BYTE, "y" }, { SCN_ARG_BYTE, "r" },
+      { SCN_ARG_COLOUR, "colour" }, { SCN_ARG_DELTA, "dx" },
+      { SCN_ARG_DELTA, "dy" }, { SCN_ARG_END, NULL } },
+    /* needle_to */
+    { { SCN_ARG_BYTE, "x" }, { SCN_ARG_BYTE, "y" }, { SCN_ARG_BYTE, "r" },
+      { SCN_ARG_COLOUR, "colour" }, { SCN_ARG_U16, "wx" },
+      { SCN_ARG_U16, "wy" }, { SCN_ARG_END, NULL } },
 };
 
 /* The word a primitive begins with, as the opcode byte it names. A word the
@@ -4083,6 +4101,26 @@ static bool scnPanelFill(lua_State *L, int entry, int n, int pos,
     return *out == 0 || *out == 1;
 }
 
+/* A needle's dx or dy: any finite number, fractions kept, since a way a few
+ * squares long turns by degrees with a fraction of a square. A missing one
+ * and one that is not a number raise, as any other operand does; false for
+ * an infinity or a NaN, which point nowhere. */
+static bool scnPanelDelta(lua_State *L, int entry, int n, int pos,
+                          const char *name, lua_Number *out) {
+    lua_rawgeti(L, entry, pos);
+    if (lua_type(L, -1) != LUA_TNUMBER) {
+        if (lua_isnoneornil(L, -1)) {
+            luaL_error(L, "list entry %d has no %s", n, name);
+        }
+        luaL_error(L, "list entry %d: %s is %s, not a number", n, name,
+                   luaL_typename(L, -1));
+        return false;   /* luaL_error does not return */
+    }
+    *out = lua_tonumber(L, -1);
+    lua_pop(L, 1);
+    return *out == *out && *out <= DBL_MAX && *out >= -DBL_MAX;
+}
+
 /* The bytes of a text primitive, into the item's own buffer. False for a
  * string longer than one primitive carries, and for one holding a byte no
  * panel draws — both are lists the parser turns down, so both are refusals
@@ -4138,6 +4176,7 @@ static bool scnPanelText(lua_State *L, int entry, int n, int pos,
  * hands back. */
 static int scnPanelItem(lua_State *L, int listIdx, int n, ScnPanelItem *item) {
     lua_Integer v[SCN_PANEL_ARGS_MAX];
+    lua_Number  d[SCN_PANEL_ARGS_MAX];
     size_t      len = 0;
     int         bad = 0;
     int         entry;
@@ -4152,6 +4191,7 @@ static int scnPanelItem(lua_State *L, int listIdx, int n, ScnPanelItem *item) {
     item->op = (uint8_t)scnPanelOpcode(L, entry, n);
 
     memset(v, 0, sizeof(v));
+    memset(d, 0, sizeof(d));
     for (i = 0; kScnPanelArgs[item->op][i].kind != SCN_ARG_END; i++) {
         const char *name = kScnPanelArgs[item->op][i].name;
         int         pos  = i + 2;   /* the name is at 1, so operands start at 2 */
@@ -4212,6 +4252,13 @@ static int scnPanelItem(lua_State *L, int listIdx, int n, ScnPanelItem *item) {
                 v[i] = scnPanelOperand(L, entry, n, pos, name);
                 if (v[i] < 0) {
                     return scnPanelRange(L, n, name, v[i], 0, SCN_LUA_INT_MAX);
+                }
+                break;
+            case SCN_ARG_DELTA:
+                if (!scnPanelDelta(L, entry, n, pos, name, &d[i])) {
+                    return scnRefused(L, SCN_OP_RANGE,
+                                      "list entry %d: %s is not a finite "
+                                      "number", n, name);
                 }
                 break;
             case SCN_ARG_TEXT:
@@ -4286,6 +4333,35 @@ static int scnPanelItem(lua_State *L, int listIdx, int n, ScnPanelItem *item) {
             item->u.bar.colour = (uint8_t)v[4];
             item->u.bar.value  = (uint16_t)v[5];
             item->u.bar.max    = (uint16_t)v[6];
+            break;
+        case SCN_PANEL_OP_ROSE:
+            item->u.rose.x      = (uint8_t)v[0];
+            item->u.rose.y      = (uint8_t)v[1];
+            item->u.rose.r      = (uint8_t)v[2];
+            item->u.rose.colour = (uint8_t)v[3];
+            item->u.rose.north  = (uint8_t)v[4];
+            break;
+        case SCN_PANEL_OP_NEEDLE:
+            item->u.needle.x      = (uint8_t)v[0];
+            item->u.needle.y      = (uint8_t)v[1];
+            item->u.needle.r      = (uint8_t)v[2];
+            item->u.needle.colour = (uint8_t)v[3];
+            /* The wire carries the bearing, not the vector: the client
+               turns it by its own view and has no use for the length. */
+            if (!scnPanelBearingOf((double)d[4], (double)d[5],
+                                   &item->u.needle.bearing)) {
+                return scnRefused(L, SCN_OP_RANGE,
+                                  "list entry %d: dx and dy are both 0, "
+                                  "which is no way to point", n);
+            }
+            break;
+        case SCN_PANEL_OP_NEEDLE_TO:
+            item->u.needleTo.x      = (uint8_t)v[0];
+            item->u.needleTo.y      = (uint8_t)v[1];
+            item->u.needleTo.r      = (uint8_t)v[2];
+            item->u.needleTo.colour = (uint8_t)v[3];
+            item->u.needleTo.wx     = (uint16_t)v[4];
+            item->u.needleTo.wy     = (uint16_t)v[5];
             break;
         case SCN_PANEL_OP_TIMER:
         default:
@@ -5999,7 +6075,9 @@ static const ScnLuaRow kScnLuaRows[] = {
     { "panel", scnLuaPanel,
       "panel(id, list[, target]) — draw a panel from a list of primitives, "
       "each an array with its name first: { \"rect\", x, y, w, h, colour, "
-      "fill }, { \"text\", x, y, colour, size, align, s } and so on. An "
+      "fill }, { \"text\", x, y, colour, size, align, s } and so on; "
+      "\"rose\", \"needle\" and \"needle_to\" are turned by the client to "
+      "match its view. An "
       "empty list clears the panel, and one update per panel per audience "
       "per tick is taken.",
       SCN_OP_PARAMS(panel), SCN_OP_ACTS },

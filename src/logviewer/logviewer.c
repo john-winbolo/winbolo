@@ -82,9 +82,16 @@
 #include "lv_fullscreen_game.h"
 #include "lv_window_size.h" /* -size: a window of a fixed size in pixels */
 #include "../common/wb_log.h"
+#include "../common/debug_switches.h"
+#include "../common/frame_fallback.h"
 #include "imgui/imgui_game_view.h"
 #include "imgui/imgui_logviewer_menu.h"
 #include "game_view.h"
+#include "game_view3d.h"
+#include "../gui/sdl3/view3d_setting.h"  /* the game's 3D View setting and its key */
+#if defined(LV_SCENE3D)
+#include "../gui/sdl3/scene3d/scene3d_photo.h"  /* scene3dPhotoFileName */
+#endif
 
 /* Platform abstraction */
 #include "platform/platform_config.h"
@@ -326,6 +333,8 @@ static void lvWindowJumpToEvent(uint32_t ms, int hasCell, int mapX, int mapY, in
         float startX, startY, lenX, lenY;
         lvHostVisibleMap(&startX, &startY, &lenX, &lenY);
         lv_screenCentreCellIn(mapX, mapY, startX, startY, lenX, lenY, lv_drawGetZoomLevel());
+        /* The 3D view's camera goes there too, and is then the viewer's. */
+        if (lv_view3dIsOn()) lv_view3dLookAt((float)mapX + 0.5f, (float)mapY + 0.5f);
         /* After the seek: the ring is tied to the seek count as it is now. */
         lv_drawEventFlashStart(mapX, mapY, team);
     } else if (hasCell && view == LV_JUMP_VIEW_SHOW) {
@@ -341,6 +350,7 @@ static void lvWindowJumpToEvent(uint32_t ms, int hasCell, int mapX, int mapY, in
                           (float)(winH - (int)lv_imgui_get_menu_bar_height() -
                                   dock.top - dock.bottom),
                           lv_drawGetZoomLevel());
+        if (lv_view3dIsOn()) lv_view3dLookAt((float)mapX + 0.5f, (float)mapY + 0.5f);
         /* After the seek: the ring is tied to the seek count as it is now. */
         lv_drawEventFlashStart(mapX, mapY, team);
     } else if (hasCell) {
@@ -786,6 +796,15 @@ static void lvHostLoadBegin(void) {
     g_lv->isLoaded = FALSE;
     s_loading = begun;
     s_loadStartMs = SDL_GetTicks();
+    /* The 3D view starts over with the new log's map, and where the log
+       will open in it, is made now if it has not been, while the log
+       loads. */
+    lv_view3dReset();
+#if defined(LV_SCENE3D)
+    if (view3dSettingOn()) {
+        lv_view3dPrepare();
+    }
+#endif
 }
 
 /* Give the load in progress this frame's share of work. The log is loaded
@@ -1319,9 +1338,23 @@ void lv_windowSaveLog(void) {
 /* --------------------------------------------------------------------------
  * Preferences
  * -------------------------------------------------------------------------- */
-/* The settings the viewer takes from the game's own [SETTINGS] section rather
- * than keys of its own. Read when the viewer opens, and again when the game's
- * Settings window, opened over the viewer inside WinBolo, closes. */
+#if defined(LV_SCENE3D)
+/* Photo mode, and what it puts back when it goes off. */
+static bool   s_photoMode = FALSE;
+static bool   s_photoWas3d = FALSE;
+/* The replay was playing when photo mode came up and photo mode paused it,
+ * to play again when it goes; and the help line hidden by H. */
+static bool   s_photoPaused = FALSE;
+static bool   s_photoHelpHidden = FALSE;
+/* The view the game's 3D View setting says is put up at the first frame of
+ * a log, when there is a renderer to ask whether it can be. */
+static bool s_view3dFromSetting = FALSE;
+#endif
+
+/* The settings the viewer takes from the game's own [SETTINGS] and [WINDOW]
+ * sections rather than keys of its own. Read when the viewer opens, and again
+ * when the game's Settings window, opened over the viewer inside WinBolo,
+ * closes. */
 static void lvHostReadGameSettings(void) {
     char line[16];
 
@@ -1342,6 +1375,35 @@ static void loadPreferences(void) {
     char val[FILENAME_MAX];
     bool dns;
     BYTE count;
+
+#if defined(LV_SCENE3D)
+    /* The 3D view: on or off as the game's setting says (view3d_setting.h),
+     * and where its camera was left. */
+    s_view3dFromSetting = TRUE;
+    lv_platform_config_get_string("LOGVIEWER", "3D View Slide", "0.30", line, sizeof(line));
+    lv_view3dSetSlide((float)SDL_atof(line));
+    lv_platform_config_get_string("LOGVIEWER", "3D View Zoom", "1.00", line, sizeof(line));
+    lv_view3dSetZoom((float)SDL_atof(line));
+    lv_platform_config_get_string("LOGVIEWER", "3D View Quality", "1", line, sizeof(line));
+    lv_view3dSetQuality(SDL_atoi(line));
+    /* The beams over bases follow the game's own setting, which the game
+     * saves in the same file. */
+    lv_platform_config_get_string("WINDOW", "3D View Base Beams", "Yes", line, sizeof(line));
+    lv_view3dSetBaseBeams(tolower((unsigned char)line[0]) == 'y');
+    /* So do the clouds. */
+    lv_platform_config_get_string("WINDOW", "3D View Clouds", "Yes", line, sizeof(line));
+    {
+        bool clouds = tolower((unsigned char)line[0]) == 'y';
+        lv_platform_config_get_string("WINDOW", "3D View Clouds Overhead", "Yes",
+                                      line, sizeof(line));
+        lv_view3dSetClouds(clouds, tolower((unsigned char)line[0]) == 'y');
+    }
+    lv_platform_config_get_string("LOGVIEWER", "3D View Tank Smoke", "Yes", line, sizeof(line));
+    lv_view3dSetTankSmoke(tolower((unsigned char)line[0]) == 'y');
+    /* And the wind in the trees and ground cover. */
+    lv_platform_config_get_string("WINDOW", "3D View Wind", "Yes", line, sizeof(line));
+    lv_view3dSetWind(tolower((unsigned char)line[0]) != 'n');
+#endif
 
     /* Tank Centred */
     lv_platform_config_get_string("LOGVIEWER", "Tank Centred", "No", line, sizeof(line));
@@ -1444,6 +1506,19 @@ static void savePreferences(void) {
     /* ImGui module save (mode, dns, tank centred, window visibility) */
     lv_imgui_main_menu_save();
     lv_imgui_dialogs_save();
+
+#if defined(LV_SCENE3D)
+    /* The 3D view's camera. On or off is the game's 3D View setting, which
+     * the switch saves when it is pressed (lvHostSwitchView3d). */
+    snprintf(val, sizeof(val), "%.2f", (double)lv_view3dSlide());
+    lv_platform_config_set_string("LOGVIEWER", "3D View Slide", val);
+    snprintf(val, sizeof(val), "%.2f", (double)lv_view3dZoom());
+    lv_platform_config_set_string("LOGVIEWER", "3D View Zoom", val);
+    snprintf(val, sizeof(val), "%d", lv_view3dQuality());
+    lv_platform_config_set_string("LOGVIEWER", "3D View Quality", val);
+    lv_platform_config_set_string("LOGVIEWER", "3D View Tank Smoke",
+                                  lv_view3dTankSmoke() ? "Yes" : "No");
+#endif
 
     /* Sound Effects */
     lv_platform_config_set_string("LOGVIEWER", "Sounds", g_lv->isSoundsPlaying ? "Yes" : "No");
@@ -1899,6 +1974,506 @@ static void lvHostHandleFullScreenChange(const SDL_Event *e) {
  * ,-. seek. Both hosts, the viewer and the spectator, pass TRUE for both: a
  * live feed can change between the views and step through time as a log
  * file can. */
+/* Turns the 3D view on or off. The 2D map is drawn afresh when it comes
+ * back, since nothing kept its picture up to date meanwhile. A build without
+ * the view has game_view3d.h's call that does nothing. */
+#if defined(LV_SCENE3D)
+void lvHostSetView3d(bool on) {
+    lv_view3dSetOn(on);
+    lv_drawForgetTerrain();
+    if (g_lv != NULL) {
+        g_lv->wantScreenUpdate = TRUE;
+    }
+}
+
+/* The 2D/3D switch: the key, the menu item and the button. The other view
+ * from the one shown, and the game's 3D View setting with it, so the game,
+ * the menu's background and the next log open in the same view. Nothing
+ * where the 3D view cannot be drawn. Photo mode's own going on and off is
+ * lvHostSetView3d alone: it is not a choice of view. */
+void lvHostSwitchView3d(void) {
+    /* Zoomed out to the 2D map, the key brings the 3D view back, as zooming
+     * in does: the setting is on, and the key is the way to the 3D
+     * picture. */
+    if (lv_view3dHandoverBack()) {
+        return;
+    }
+    bool on = !lv_view3dIsOn();
+    if (on && !lv_view3dAvailable()) {
+        return;
+    }
+    view3dSettingSet(on);
+    lvHostSetView3d(on);
+}
+#endif
+
+#if defined(LV_SCENE3D)
+static int    s_photoWasCamera = LV_VIEW3D_CAMERA_FOLLOW;
+/* A picture asked for and not yet written: 0 for none, else its scale. */
+static int    s_pictureWanted = 0;
+/* A line of words over the top of the map for a few seconds. */
+static char   s_noteText[FILENAME_MAX + 64];
+static Uint64 s_noteUntil = 0;
+
+static void lvHostNote(const char *text, Uint32 ms) {
+    SDL_strlcpy(s_noteText, text, sizeof(s_noteText));
+    s_noteUntil = SDL_GetTicks() + ms;
+}
+
+bool lvHostPhotoMode(void) {
+    return s_photoMode;
+}
+
+void lvHostSetPhotoMode(bool on) {
+    if (on == s_photoMode) {
+        return;
+    }
+    if (on) {
+        if (g_lv == NULL || !g_lv->isLoaded || g_lv->gameView ||
+            !lv_view3dAvailable()) {
+            return;
+        }
+        s_photoWas3d = lv_view3dIsOn();
+        s_photoWasCamera = lv_view3dCameraMode();
+        lvHostSetView3d(TRUE);
+        if (!lv_view3dIsOn()) {
+            return;
+        }
+        lv_view3dSetCameraMode(LV_VIEW3D_CAMERA_FREE);
+        s_photoMode = TRUE;
+        s_photoHelpHidden = FALSE;
+        /* The replay stands still while the picture is framed, as the
+         * Pause button stops it, and plays on after if it was playing. */
+        s_photoPaused = g_lv->playIsPlaying;
+        if (s_photoPaused) {
+            lv_windowPause();
+        }
+        s_noteUntil = 0;
+    } else {
+        s_photoMode = FALSE;
+        lv_view3dSetCameraMode(s_photoWasCamera);
+        if (!s_photoWas3d) {
+            lvHostSetView3d(FALSE);
+        }
+        if (s_photoPaused && g_lv != NULL && g_lv->isLoaded &&
+            !g_lv->playIsPlaying) {
+            lv_windowPlay();
+        }
+        s_photoPaused = FALSE;
+        s_noteUntil = 0;
+    }
+}
+
+/* The line along the top of the picture while photo mode is up: the help
+ * line, hidden by H, with a note over it for a few seconds after a
+ * picture. */
+static const char *lvHostPhotoLine(void) {
+    if (SDL_GetTicks() < s_noteUntil) {
+        return s_noteText;
+    }
+    if (s_photoMode && !s_photoHelpHidden) {
+        return langGetText(STR_PHOTO_LV_HELP);
+    }
+    return NULL;
+}
+
+/* Whether a file is there already, for a picture's name. */
+static bool lvHostPathTaken(const char *path, void *ctx) {
+    (void)ctx;
+    return SDL_GetPathInfo(path, NULL);
+}
+
+void lvHostSavePicture(int scale) {
+    if (lv_view3dIsOn() && g_lv != NULL && !g_lv->gameView) {
+        s_pictureWanted = scale < 1 ? 1 : scale;
+    }
+}
+
+/* Writes the picture that was asked for into <pref folder>/clips, where the
+ * viewer's GIFs go, and says where on the window. */
+static void lvHostWritePicture(void) {
+    char dir[FILENAME_MAX], path[FILENAME_MAX], note[FILENAME_MAX + 64];
+    const char *prefDir;
+    SDL_DateTime dt;
+    SDL_Time now = 0;
+    int scale = s_pictureWanted, w = 0, h = 0;
+
+    s_pictureWanted = 0;
+    if (scale == 0 || !lv_view3dIsOn()) {
+        return;
+    }
+    prefDir = SDL_GetPrefPath("WinBolo", "WinBolo");
+    SDL_snprintf(dir, sizeof(dir), "%sclips", prefDir != NULL ? prefDir : "");
+    SDL_free((void *)prefDir);
+    SDL_CreateDirectory(dir);
+    SDL_zero(dt);
+    if (SDL_GetCurrentTime(&now)) {
+        SDL_TimeToDateTime(now, &dt, true);
+    }
+    /* Named for the moment, never over a picture that is there. */
+    if (!scene3dPhotoFileName(path, sizeof(path), dir, dt.year, dt.month,
+                              dt.day, dt.hour, dt.minute, dt.second,
+                              lvHostPathTaken, NULL, NULL)) {
+        langFillString1(langGetText(STR_VIEW3D_PICTURE_NOT_SAVED), dir, note,
+                        sizeof(note));
+    } else if (lv_view3dSavePng(path, scale, &w, &h)) {
+        /* The path goes in last: it may be longer than a MessageArgs
+           string holds. */
+        MessageArgs args;
+        SDL_zero(args);
+        args.number = w;
+        args.number2 = h;
+        SDL_strlcpy(args.string1, "{string1}", sizeof(args.string1));
+        langFillString1(langGetTextFmt(STR_LV_VIEW3D_PICTURE_SAVED, &args), path,
+                        note, sizeof(note));
+    } else {
+        langFillString1(langGetText(STR_VIEW3D_PICTURE_NOT_SAVED), path, note,
+                        sizeof(note));
+    }
+    lvHostNote(note, 5000);
+    fprintf(stderr, "%s\n", note);
+}
+#endif /* LV_SCENE3D */
+
+/* The 3D scene's place for a frame whose 2D map is drawn first, under it,
+ * as the change to the 2D map fades (lvHostDrawView3dOverMap). */
+static bool  s_view3dOverMap = FALSE;
+static float s_view3dOverAt[4];
+
+/* The scene over the rectangle, in window pixels, and what goes over it. */
+static bool lvHostDrawView3dScene(float x, float y, float w, float h) {
+    SDL_SetRenderTarget(g_lv->renderer, NULL);
+    if (!lv_view3dFrame(x, y, w, h)) {
+        return FALSE;
+    }
+#if defined(LV_SCENE3D)
+    /* Photo mode is the scene alone, and once the 2D map has the pointer
+     * its marks are the map's. */
+    if (!lvHostPhotoMode() && lv_view3dHasInput() &&
+        lv_view3dRect(&x, &y, &w, &h)) {
+        lv_drawView3dOverlays(lv_view3dView(), x, y, w, h);
+    }
+#endif
+    return TRUE;
+}
+
+/* After the 2D map of a frame of the change to it: the scene over the map,
+ * by its share of the picture. */
+static void lvHostDrawView3dOverMap(void) {
+    if (!s_view3dOverMap) {
+        return;
+    }
+    s_view3dOverMap = FALSE;
+    lvHostDrawView3dScene(s_view3dOverAt[0], s_view3dOverAt[1],
+                          s_view3dOverAt[2], s_view3dOverAt[3]);
+}
+
+/* The 3D view in place of the 2D map: over the part of the window the
+ * sidebars and the menu bar leave, or over all of it in photo mode. FALSE
+ * when it is off or could not be drawn, or when the 2D map is to be drawn:
+ * zoomed out past the 3D view's furthest, the 2D map alone, or the 2D map
+ * with the scene fading over it after (lvHostDrawView3dOverMap). */
+static bool lvHostDrawView3d(void) {
+    float x, y, w, h, density;
+
+#if defined(LV_SCENE3D)
+    if (s_photoMode && (!lv_view3dIsOn() || g_lv->gameView)) {
+        /* The 3D view went off under it: the camera goes back to what it was
+           doing, as it does when photo mode is left by its own key. */
+        lvHostSetPhotoMode(FALSE);
+    }
+    if (s_view3dFromSetting && g_lv->isLoaded) {
+        s_view3dFromSetting = FALSE;
+        if (!g_lv->gameView && view3dSettingOn() != lv_view3dIsOn()) {
+            lvHostSetView3d(view3dSettingOn());
+        }
+    }
+#endif
+    if (!lv_view3dIsOn() || g_lv->gameView) {
+        return FALSE;
+    }
+#if defined(LV_SCENE3D)
+    lvHostWritePicture();
+#endif
+    lvHostMapArea(&x, &y, &w, &h);
+    if (lvHostPhotoMode()) {
+        int winW = 0, winH = 0;
+        SDL_GetWindowSize(g_lv->window, &winW, &winH);
+        x = y = 0.0f;
+        w = (float)winW;
+        h = (float)winH;
+    }
+    density = SDL_GetWindowPixelDensity(g_lv->window);
+    if (!(density > 0.0f)) density = 1.0f;
+    x = SDL_floorf(x * density);
+    y = SDL_floorf(y * density);
+    w = SDL_floorf(w * density);
+    h = SDL_floorf(h * density);
+    lv_view3dSetPixelScale(density);
+    lv_view3dHandoverFrame(w, h);
+    if (!lv_view3dSceneShown()) {
+        return FALSE;
+    }
+    if (lv_view3dMapShare() > 0.0f) {
+        s_view3dOverMap = TRUE;
+        s_view3dOverAt[0] = x;
+        s_view3dOverAt[1] = y;
+        s_view3dOverAt[2] = w;
+        s_view3dOverAt[3] = h;
+        return FALSE;
+    }
+    return lvHostDrawView3dScene(x, y, w, h);
+}
+
+/* A check for machines with nobody at them, in the style of the client's
+ * WINBOLO_DEBUG_SHOTS. With WINBOLO_DEBUG_LV_SHOTS set to a path prefix, the
+ * viewer waits for the log named on its command line to open, pauses it at
+ * WINBOLO_DEBUG_LV_SEEK seconds (5 when unset), selects the tank of player
+ * WINBOLO_DEBUG_LV_FOLLOW (0 when unset), writes one picture of the 2D map
+ * and then the 3D view of the same moment with its camera in several places,
+ * and quits:
+ *   <prefix>-2d.bmp       the 2D map
+ *   <prefix>-3d-000.bmp   following the tank, slide 0 (chase)
+ *   <prefix>-3d-050.bmp   following, slide 0.5
+ *   <prefix>-3d-100.bmp   following, slide 1 (top-down)
+ *   <prefix>-3d-free.bmp  the free camera, moved, turned and low
+ *   <prefix>-3d-far.bmp   the free camera straight down from far off
+ *   <prefix>-photo.bmp    photo mode, which also saves a picture at each size
+ *                         into the clips folder
+ *   <prefix>-after.bmp    following again, with the panels back
+ * Called just before the frame is presented. */
+static void lvHostDebugShots(void) {
+    struct Step { const char *name; bool view3d; int mode; float slide; float zoom; float turn; bool photo; int wheel; int wait; };
+    /* With WINBOLO_DEBUG_LV_HANDOVER=1 the pictures are of the wheel alone
+     * over the 3D view from where it opens: out along the zoom rungs, up to
+     * straight down, on to the 2D map and back in, a wheel notch a frame as
+     * lvHostWheelView3d gives them (the 2D map's zoom once it has the
+     * wheel): <prefix>-w-*.bmp. A step with a wait is that many frames, so
+     * the fade's frames are caught one by one. */
+    static const struct Step handoverSteps[] = {
+        { "w-1-default",  TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 14 },
+        { "w-2-rungs",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE, -2, 14 },
+        { "w-3-last-3d",  TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE, -6, 14 },
+        { "w-4-out-a",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE, -1, 2 },
+        { "w-4-out-b",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-4-out-c",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-4-out-d",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-4-out-e",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-4-out-f",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-5-2d",       TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 20 },
+        { "w-6-in-a",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  1, 2 },
+        { "w-6-in-b",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-6-in-c",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-6-in-d",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-6-in-e",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-6-in-f",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-7-back-3d",  TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 20 },
+    };
+    static int wheelLeft = 0;
+    static const struct Step plainSteps[] = {
+        { "2d",      FALSE, LV_VIEW3D_CAMERA_FOLLOW, 0.0f,  1.0f, 0.0f },
+        { "3d-000",  TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 0.0f,  1.0f, 0.0f },
+        { "3d-050",  TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 0.5f,  1.0f, 0.0f },
+        { "3d-100",  TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 1.0f,  1.0f, 0.0f },
+        { "3d-free", TRUE,  LV_VIEW3D_CAMERA_FREE,   0.2f,  1.5f, 2.2f },
+        { "3d-far",  TRUE,  LV_VIEW3D_CAMERA_FREE,   1.0f,  2.5f, 0.0f },
+        /* Photo mode, with a picture saved at each size into the clips
+         * folder, and then the panels as they come back. */
+        { "photo",   TRUE,  LV_VIEW3D_CAMERA_FREE,   0.25f, 1.3f, 0.9f, TRUE },
+        { "after",   TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 0.4f,  1.0f, 0.0f },
+    };
+    static const struct Step *steps = plainSteps;
+    static int stepCount = (int)(sizeof(plainSteps) / sizeof(plainSteps[0]));
+    static int step = -2;      /* -2 not looked yet, -1 off or finished */
+    static int framesIn = 0;
+    static const char *prefix = NULL;
+
+    if (step == -1 || g_lv == NULL) return;
+    if (step == -2) {
+        prefix = debugSwitchGet("WINBOLO_DEBUG_LV_SHOTS");
+        if (prefix == NULL || prefix[0] == '\0') { step = -1; return; }
+        {
+            const char *ho = debugSwitchGet("WINBOLO_DEBUG_LV_HANDOVER");
+            if (ho != NULL && SDL_strcmp(ho, "1") == 0) {
+                steps = handoverSteps;
+                stepCount = (int)(sizeof(handoverSteps) / sizeof(handoverSteps[0]));
+            }
+        }
+        step = -3;
+    }
+    if (!g_lv->isLoaded || s_loading) return;
+    if (step == -3) {
+        const char *at = debugSwitchGet("WINBOLO_DEBUG_LV_SEEK");
+        const char *who = debugSwitchGet("WINBOLO_DEBUG_LV_FOLLOW");
+        double secs = (at != NULL) ? SDL_atof(at) : 5.0;
+        if (secs < 0.0) secs = 0.0;
+        lv_windowPause();
+        lv_clientMutexWaitFor();
+        lv_screenSeekToTimeMs((uint32_t)(secs * 1000.0));
+        lv_screenSelectTank(who != NULL ? SDL_atoi(who) : 0);
+        lv_clientMutexRelease();
+        {
+            /* WINBOLO_DEBUG_LV_BARS=1 turns on the tanks' bars and the
+             * builders' markers, which are off unless the viewer's menu
+             * turned them on. */
+            const char *bars = debugSwitchGet("WINBOLO_DEBUG_LV_BARS");
+            if (bars != NULL && SDL_strcmp(bars, "1") == 0) {
+                lv_drawSetTankBars(TRUE);
+                lv_drawSetBuilderStatus(TRUE);
+            }
+        }
+        lv_windowNeedRedraw();
+        g_lv->wantScreenUpdate = TRUE;
+        step = 0;
+        framesIn = 0;
+        lvHostSetView3d(steps == handoverSteps);
+        if (steps == handoverSteps) {
+            lv_view3dSetSlide(steps[0].slide);
+            lv_view3dSetZoom(steps[0].zoom);
+            lv_view3dSetCameraMode(steps[0].mode);
+            wheelLeft = steps[0].wheel;
+        }
+        return;
+    }
+    /* WINBOLO_DEBUG_LV_GIF=1 makes a GIF during the 3d-050 picture's wait,
+     * as the GIF button would, and the pictures carry on when it is done. */
+    {
+        static int gifStage = -1;   /* -1 not looked, 0 off, 1 to start, 2 making */
+        if (gifStage == -1) {
+            const char *gif = debugSwitchGet("WINBOLO_DEBUG_LV_GIF");
+            gifStage = (gif != NULL && SDL_strcmp(gif, "1") == 0) ? 1 : 0;
+        }
+        if (gifStage == 1 && SDL_strcmp(steps[step].name, "3d-050") == 0 &&
+            framesIn == 10) {
+            lv_clip_gif_debug_make();
+            gifStage = 2;
+            fprintf(stderr, "debug shots: GIF started, active %d\n",
+                    (int)lv_clip_gif_active());
+        }
+        if (gifStage == 2) {
+            if (lv_clip_gif_active()) return;
+            fprintf(stderr, "debug shots: GIF finished\n");
+            gifStage = 0;
+            lv_windowPause();
+        }
+    }
+    /* The 3D view's pictures are counted from its first, which a driver with
+     * no shaders cached can take seconds to make: the 2D map is shown till
+     * then. */
+    if (steps[step].view3d && lv_view3dIsOn() && !lv_view3dReady()) return;
+    /* Long enough for the view to come up and its camera to settle. */
+    if (framesIn == 6) {
+        /* WINBOLO_DEBUG_LV_FLASH=x,y starts the ring of an event at that
+         * map square in every picture. */
+        const char *flash = debugSwitchGet("WINBOLO_DEBUG_LV_FLASH");
+        int fx = 0, fy = 0;
+        if (flash != NULL && SDL_strcmp(flash, "tank") == 0) {
+            /* Three squares east of the selected tank. */
+            BYTE tx = 0, ty = 0, tpx = 0, tpy = 0, tframe = 0;
+            bool onBoat = FALSE;
+            int slot = lv_screenSelectedTank();
+            if (slot >= 0) {
+                lv_playersGetTankDetails((BYTE)slot, &tx, &ty, &tpx, &tpy, &tframe, &onBoat);
+                lv_drawEventFlashStart((int)tx + 3, (int)ty, -1);
+            }
+        } else if (flash != NULL && SDL_sscanf(flash, "%d,%d", &fx, &fy) == 2) {
+            lv_drawEventFlashStart(fx, fy, -1);
+        }
+    }
+    if (wheelLeft != 0) {
+        /* A notch this frame, where the wheel over the picture would go. */
+        int notch = wheelLeft > 0 ? 1 : -1;
+        wheelLeft -= notch;
+        if (lv_view3dHasInput()) {
+            Scene3dFreeCamInput in = { 0 };
+            in.zoomSteps = notch;
+            lv_view3dCameraInput(&in, 1.0f);
+        } else {
+            float x, y, w, h;
+            lvHostMapArea(&x, &y, &w, &h);
+            if (notch > 0) {
+                lv_drawZoomIn((int)(x + w * 0.5f), (int)(y + h * 0.5f));
+            } else {
+                lv_drawZoomOut((int)(x + w * 0.5f), (int)(y + h * 0.5f));
+            }
+        }
+        return;
+    }
+    if (steps[step].photo && framesIn == 8) lvHostSavePicture(1);
+    if (steps[step].photo && framesIn == 10) lvHostSavePicture(2);
+    {
+        /* WINBOLO_DEBUG_LV_FRAMES=N draws N frames before each picture in
+         * place of 14, for what builds up over time in the 3D view, such as
+         * the smoke from a damaged tank. */
+        static int framesWait = -1;
+        int wait;
+        if (framesWait < 0) {
+            const char *frames = debugSwitchGet("WINBOLO_DEBUG_LV_FRAMES");
+            framesWait = (frames != NULL && SDL_atoi(frames) > 14) ? SDL_atoi(frames) : 14;
+        }
+        wait = framesWait;
+        if (steps[step].wait > 0) wait = steps[step].wait;
+        if (++framesIn < wait) return;
+    }
+    {
+        char path[FILENAME_MAX];
+        SDL_Surface *shot = SDL_RenderReadPixels(g_lv->renderer, NULL);
+        SDL_snprintf(path, sizeof(path), "%s-%s.bmp", prefix, steps[step].name);
+        if (shot != NULL) {
+            SDL_SaveBMP(shot, path);
+            SDL_DestroySurface(shot);
+        }
+        if (steps[step].view3d && !lv_view3dIsOn()) {
+            fprintf(stderr, "debug shots: %s was asked for with the 3D view off "
+                            "(no GPU renderer?)\n", steps[step].name);
+        }
+    }
+    step++;
+    framesIn = 0;
+    if (step >= stepCount) {
+        step = -1;
+        g_lv->quit = TRUE;
+        return;
+    }
+    if (steps == handoverSteps) {
+        /* The camera as the wheel leaves it. */
+        wheelLeft = steps[step].wheel;
+        return;
+    }
+    lvHostSetPhotoMode(steps[step].photo);
+    lvHostSetView3d(steps[step].view3d);
+    lv_view3dSetSlide(steps[step].slide);
+    lv_view3dSetZoom(steps[step].zoom);
+    if (steps[step].mode == LV_VIEW3D_CAMERA_FREE) {
+        float x, y, w, h;
+        if (steps[step].turn != 0.0f && lv_view3dRect(&x, &y, &w, &h)) {
+            lv_view3dPan(w * 0.5f, h * 0.6f, w * 0.35f, h * 0.7f);
+        }
+        lv_view3dTurn(steps[step].turn);
+    }
+    lv_view3dSetCameraMode(steps[step].mode);
+}
+
+/* The wheel over the 3D view, for both of the viewer's loops: it steps the
+ * zoom as the game's 3D view does (lv_view3dCameraInput). FALSE when the 3D
+ * view is not what the wheel is over, and the 2D map's zoom has it. */
+static bool lvHostWheelView3d(const SDL_Event *sdlEvent) {
+    if (lv_imgui_want_capture_mouse() || g_lv->gameView || !lv_view3dHasInput()) {
+        return FALSE;
+    }
+#if defined(LV_SCENE3D)
+    {
+        /* A notch a step along the zoom rungs, with or without a
+         * modifier, as the game's 3D view zooms. */
+        Scene3dFreeCamInput in = { 0 };
+        in.zoomSteps = sdlEvent->wheel.y > 0.0f ? 1
+                     : sdlEvent->wheel.y < 0.0f ? -1 : 0;
+        lv_view3dCameraInput(&in, 1.0f);
+    }
+#endif
+    return TRUE;
+}
+
 static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
                                     bool allowSeek) {
     /* While a GIF is made, the view stays as it was when it started: the
@@ -1928,6 +2503,40 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
         g_lv->gameView = !g_lv->gameView;
         g_lv->wantScreenUpdate = TRUE;
         return TRUE;
+    }
+
+#if defined(LV_SCENE3D)
+    /* The game's 2D/3D key (F3 unless Key Setup changed it, and in WinBolo
+     * the controller's binding for it) changes between the 2D map and the
+     * 3D view, and the game's setting with it. Not in the game view, which
+     * is the game's own 2D screen, nor while a text field has the keyboard. */
+    if (!g_lv->gameView && lv_view3dAvailable() &&
+        view3dSettingIsSwitchPress(&sdlEvent) && !lv_imgui_want_text_input()) {
+        lvHostSwitchView3d();
+        return TRUE;
+    }
+#endif
+    /* F8 is photo mode, which Esc also leaves, and F9 saves the 3D scene as a
+     * picture: with Shift, at twice the size. */
+    if (sdlEvent.type == SDL_EVENT_KEY_DOWN && !sdlEvent.key.repeat &&
+        !g_lv->gameView && lv_view3dAvailable() && g_lv->isLoaded) {
+        if (sdlEvent.key.key == SDLK_F8 ||
+            (sdlEvent.key.key == SDLK_ESCAPE && lvHostPhotoMode())) {
+            lvHostSetPhotoMode(!lvHostPhotoMode());
+            return TRUE;
+        }
+        if (sdlEvent.key.key == SDLK_F9 && lv_view3dIsOn()) {
+            lvHostSavePicture((sdlEvent.key.mod & SDL_KMOD_SHIFT) ? 2 : 1);
+            return TRUE;
+        }
+#if defined(LV_SCENE3D)
+        /* H hides photo mode's help line and brings it back. */
+        if (sdlEvent.key.key == SDLK_H && lvHostPhotoMode() &&
+            !lv_imgui_want_text_input()) {
+            s_photoHelpHidden = !s_photoHelpHidden;
+            return TRUE;
+        }
+#endif
     }
 
     /* Tab cycles cameraSlot to the next in-use player. Run BEFORE
@@ -2248,7 +2857,10 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_screenCheckPerspective();
             lv_clientMutexRelease();
         }
-        if (g_lv->wantScreenUpdate == TRUE || g_lv->gameView) {
+        if (lvHostDrawView3d()) {
+            /* The scene is drawn afresh every frame; the 2D map is left as
+             * it was and redrawn whole when the 3D view goes off. */
+        } else if (g_lv->wantScreenUpdate == TRUE || g_lv->gameView) {
             BYTE savedSelf = 0;
             bool didSetSelf = FALSE;
             if (g_lv->gameView) {
@@ -2272,6 +2884,7 @@ static void lvHostRenderFrame(const char *overlay) {
         } else {
             lv_drawBlitGameTexture();
         }
+        lvHostDrawView3dOverMap();
     }
 
     /* This frame's share of a GIF being made (the GIF button of recording mode): the log
@@ -2384,7 +2997,7 @@ static void lvHostRenderFrame(const char *overlay) {
     } else {
         bool compact = (uiModeIsTablet() || uiModeIsSteamDeck());
         const unsigned panels = lvPanelSetDesktop(lv_screenSpecIsLiveMode() ? 1 : 0);
-        if (compact) {
+        if (compact && !lvHostPhotoMode()) {
             /* Start opens the popup menu — replaces the desktop top
              * menu bar in tablet/Deck compact mode. */
             lvMenuPollOpenInput();
@@ -2436,6 +3049,8 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_g_show_game_info_window = save_gi;
             lv_g_show_item_info_window = save_ii;
             lv_g_show_comments_window  = save_cmt;
+        } else if (lvHostPhotoMode()) {
+            /* Only the scene: no menu bar and no panel. */
         } else {
             lv_imgui_main_menu_bar();
             lv_imgui_cache_menu_bar_height();
@@ -2469,9 +3084,13 @@ static void lvHostRenderFrame(const char *overlay) {
             /* Whose screen the map shows, while the lag view is on. */
             float mapX, mapY, mapW, mapH;
             lvHostMapArea(&mapX, &mapY, &mapW, &mapH);
-            lv_imgui_lag_banner_at(mapX, mapY, mapW);
+            if (!lvHostPhotoMode()) {
+                lv_imgui_lag_banner_at(mapX, mapY, mapW);
+            }
         }
-        if ((panels & LV_PANEL_SET_SPEC_BADGE) || overlay != NULL) {
+        if (lvHostPhotoMode()) {
+            /* No badge either. */
+        } else if ((panels & LV_PANEL_SET_SPEC_BADGE) || overlay != NULL) {
             float mapX, mapY, mapW, mapH;
             lvHostMapArea(&mapX, &mapY, &mapW, &mapH);
             if (panels & LV_PANEL_SET_SPEC_BADGE) {
@@ -2488,16 +3107,32 @@ static void lvHostRenderFrame(const char *overlay) {
         }
         lv_g_reset_window_positions = false;
         /* Popup stacks over panels, under blocking modal dialogs. */
-        if (compact) {
+        if (compact && !lvHostPhotoMode()) {
             lvMenuRender(g_lv);
         }
-        lv_imgui_zoom_label();
-        lv_imgui_game_viewport_draw_marks();
-        /* The pointer is the Settings window's while a frame is drawn again
-         * for its backdrop: nothing on the map is under it. */
-        if (!s_settingsRedraw) {
-            lv_imgui_game_viewport_hover();
+        if (!lvHostPhotoMode()) {
+            lv_imgui_zoom_label();
+            lv_imgui_game_viewport_draw_marks();
+            /* The pointer is the Settings window's while a frame is drawn
+             * again for its backdrop: nothing on the map is under it. */
+            if (!s_settingsRedraw) {
+                lv_imgui_game_viewport_hover();
+            }
         }
+#if defined(LV_SCENE3D)
+        const char *photoLine = lvHostPhotoLine();
+        if (photoLine != NULL) {
+            float mapX, mapY, mapW, mapH;
+            lvHostMapArea(&mapX, &mapY, &mapW, &mapH);
+            if (lvHostPhotoMode()) {
+                int winW = 0, winH = 0;
+                SDL_GetWindowSize(g_lv->window, &winW, &winH);
+                mapX = mapY = 0.0f;
+                mapW = (float)winW;
+            }
+            lv_imgui_center_message_at(photoLine, mapX, mapY, mapW, 60.0f);
+        }
+#endif
         lvHostDrawLoadProgress();
         /* Recording mode's crop frame, a GIF's progress and the Clips
          * window. */
@@ -2509,6 +3144,8 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_imgui_game_viewport_process_input();
         }
     }
+
+    lvHostDebugShots();
 
     /* The frame the game's Settings window is drawn over (lvHostRunSettings),
      * read back before it is presented. */
@@ -2524,11 +3161,13 @@ static void lvHostRenderFrame(const char *overlay) {
     }
 
     SDL_RenderPresent(g_lv->renderer);
-    /* The host's wait between frames, if it has one. Only after a present:
-     * the frame drawn again for the Settings window's backdrop returned
-     * above, and that window's own loop makes its own wait. No mutex is held
-     * here, so the timer that plays the log runs on through the wait. */
+    /* The host's wait between frames, or the fallback wait when there is no
+     * host (frame_fallback.h). Only after a present: the frame drawn again
+     * for the Settings window's backdrop returned above, and that window's
+     * own loop makes its own wait. No mutex is held here, so the timer that
+     * plays the log runs on through the wait. */
     if (logViewerFrameEndHook != NULL) logViewerFrameEndHook();
+    else frameFallbackWait(false);
 }
 
 /* --------------------------------------------------------------------------
@@ -2621,9 +3260,9 @@ void logViewerSetSettingsHandler(LogViewerSettingsFn fn) {
 }
 
 /* Take up what the game's Settings window may have changed that the viewer
- * draws with: the skin and the Tile Detail (the tile atlas) and the
- * simplified view, with the whole map drawn again. The language and the
- * font come back with the viewer's ImGui context. */
+ * draws with: the skin and the Tile Detail (the tile atlas and the tank
+ * sheets) and the simplified view, with the whole map drawn again. The
+ * language and the font come back with the viewer's ImGui context. */
 static void lvHostTakeUpSettings(void) {
     lv_clientMutexWaitFor();
     lv_drawReloadSkinTiles();
@@ -2795,7 +3434,9 @@ void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
                  * game-view mode — the trailer window size is fixed and
                  * mouse-wheel zoom would invalidate the saved teardown
                  * dimensions. */
-                if (!lv_imgui_want_capture_mouse() && !g_lv->gameView &&
+                if (lvHostWheelView3d(&sdlEvent)) {
+                    /* The 3D view took it. */
+                } else if (!lv_imgui_want_capture_mouse() && !g_lv->gameView &&
                     !lv_clip_gif_active()) {
                     int mx = (int)sdlEvent.wheel.mouse_x;
                     int my = (int)sdlEvent.wheel.mouse_y;
@@ -3118,9 +3759,10 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
         }
         lv_imgui_context_render();
         SDL_RenderPresent(g_lv->renderer);
-        /* The host's wait between frames, as after lvHostRenderFrame's
-         * present. */
+        /* The host's wait between frames, or the fallback wait, as after
+         * lvHostRenderFrame's present. */
         if (logViewerFrameEndHook != NULL) logViewerFrameEndHook();
+        else frameFallbackWait(false);
     }
 
     /* Seed the decoder and open in the block-grid overview. The seed load is
@@ -3229,7 +3871,9 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
              * (cursor over a panel) and in game view (fixed size; 1-4 keys
              * zoom there). */
             if (sdlEvent.type == SDL_EVENT_MOUSE_WHEEL) {
-                if (!lv_imgui_want_capture_mouse() && !g_lv->gameView &&
+                if (lvHostWheelView3d(&sdlEvent)) {
+                    /* The 3D view took it, as in logViewerRun. */
+                } else if (!lv_imgui_want_capture_mouse() && !g_lv->gameView &&
                     !lv_clip_gif_active()) {
                     int mx = (int)sdlEvent.wheel.mouse_x;
                     int my = (int)sdlEvent.wheel.mouse_y;

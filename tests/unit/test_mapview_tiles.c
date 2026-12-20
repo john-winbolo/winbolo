@@ -58,7 +58,7 @@
 /* The highest tile number mapViewInit gives a sheet cell, plus one. Every
  * number from 0 up to it goes in the buffer; the case checks that no number
  * above it has a cell. */
-#define MVT_TILE_COUNT (CRATER_RIGHT + 1)
+#define MVT_TILE_COUNT (CRATER_MIDDLE + 1)
 
 /* Pixels left around everything the buffer's squares can reach. */
 #define MVT_MARGIN 5

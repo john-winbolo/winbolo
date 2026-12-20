@@ -110,8 +110,10 @@ extern "C" {
 /* The line protocol's version, in the child's hello. 2: fullmap= in the
  * hello, the sandbox lines and the relay. 3: the dedicated server's child
  * (--ds-child, --lockstep and the brain options). 4: "max <n>" (Max
- * bots) in place of "withhold 0|1". */
-#define BOT_HOST_CHILD_PROTOCOL 5
+ * bots) in place of "withhold 0|1". 5 also gained "reserve <pct>" (Keep
+ * CPU free) without a new number. 6: "frame <us>" (the client's frame
+ * time) and "brain <name>" (the server's bots' brain changed). */
+#define BOT_HOST_CHILD_PROTOCOL 6
 /* The largest protocol number a hello may give; a larger one is not read. */
 #define BOT_HOST_CHILD_PROTOCOL_MAX 65535
 
@@ -132,6 +134,7 @@ extern "C" {
 #define BOT_HOST_CHILD_EXIT_NO_MEM   4  /* --test-alloc-mb: memory refused */
 #define BOT_HOST_CHILD_EXIT_SANDBOX  5  /* it is not in its sandbox */
 #define BOT_HOST_CHILD_EXIT_DENIED   6  /* a --test-* access was refused */
+#define BOT_HOST_CHILD_EXIT_STALLED  7  /* its bot loop stopped (a crash) */
 
 #define BOT_HOST_CHILD_MAX_ARGS 64
 
@@ -151,6 +154,30 @@ extern "C" {
  * BOT_HOST_CHILD_STATUS_WAIT_MS or more before nowMs (the 32-bit time
  * wraps). */
 bool botHostChildStatusLate(uint32_t lastMs, uint32_t nowMs);
+
+/* The child's watch on its own bot loop. The status lines come from the
+ * child's main thread, which runs on while the host's thread is stuck (a
+ * brain think that never returns), so the game cannot see that. The main
+ * thread reads the host's progress count (botHostInprocProgress) each pass:
+ * when it has not changed for BOT_HOST_CHILD_STALL_MS of the main thread's
+ * own running time, the child writes one log line and ends with
+ * BOT_HOST_CHILD_EXIT_STALLED, which the game counts as a crash. Each pass
+ * counts at most BOT_HOST_CHILD_STALL_PASS_MS, so a computer that slept
+ * (one long pass) does not end it. */
+#define BOT_HOST_CHILD_STALL_MS       20000u
+#define BOT_HOST_CHILD_STALL_PASS_MS  100u
+
+typedef struct {
+    bool     have;      /* progress holds a reading */
+    uint32_t progress;  /* the last count read */
+    uint32_t stillMs;   /* running time since it last changed */
+} BotHostChildStall;
+
+void botHostChildStallInit(BotHostChildStall *s);
+/* One pass of the main thread, passMs after the last: true when the loop
+ * has stalled. */
+bool botHostChildStallStep(BotHostChildStall *s, uint32_t progress,
+                           uint32_t passMs);
 /* How long a kill waits for the child to end. A child that has not ended
  * by then is reaped later (botHostChildClientPoll), so no caller waits
  * longer than this for a kill. */
@@ -264,6 +291,33 @@ void botHostChildFormatFirstLines(const uint8_t *ticket, size_t ticketLen,
                                   int max, char *ticketLine,
                                   size_t ticketLineSize, char *maxLine,
                                   size_t maxLineSize);
+
+/* The client's frame time to its child: "frame <us>", the client's
+ * averaged main-thread game and drawing time of one frame, in
+ * microseconds, 0 to BOT_HOST_CHILD_FRAME_US_MAX. The child sets it as it
+ * comes (it is averaged already). The dedicated server's child is never
+ * sent one. botHostChildParseFrameLine: false for any other line, or a
+ * number out of range. */
+#define BOT_HOST_CHILD_FRAME_US_MAX       1000000
+#define BOT_HOST_CHILD_FRAME_GAP_MS       1000u
+#define BOT_HOST_CHILD_FRAME_MIN_STEP_US  250
+bool botHostChildParseFrameLine(const char *line, int *us);
+/* Whether the game sends frame time us to its child at nowMs: the first
+ * one at once (sentAny false), then at most one each
+ * BOT_HOST_CHILD_FRAME_GAP_MS, and only when it moved from sentUs by at
+ * least BOT_HOST_CHILD_FRAME_MIN_STEP_US and a tenth of sentUs. */
+bool botHostChildFrameSendDue(bool sentAny, int sentUs, uint32_t sentMs,
+                              int us, uint32_t nowMs);
+
+/* A new brain for the server's bots, from the game to its child:
+ * "brain <name>" ("brain " with no name for none). The name is shorter
+ * than BOT_HOST_BRAIN_NAME_LEN and printable ASCII, so it cannot split
+ * the line; the child's host checks it again as a brain folder name
+ * (brainSyncNameSafe). Format: false, and nothing written, for a name
+ * that does not fit. Parse: false for any other line, or a bad name. */
+bool botHostChildFormatBrainLine(const char *name, char *out, size_t outSize);
+bool botHostChildParseBrainLine(const char *line, char *name,
+                                size_t nameSize);
 
 /* The game's answer to a child's "saltask <salt hex>" line: "saltanswer
  * <salt hex> <hash hex>", or "saltanswer <salt hex> none" when allowed is
@@ -664,7 +718,6 @@ typedef struct {
      * move to it at a tick that changes from run to run). */
     bool              repeatable;
     bool              allowUnsafe;    /* -allow-unsafe-brains */
-    bool              restartLimit;   /* it ended by itself too often */
     bool              tried;          /* start is the last start's answer */
     BotHostChildStart start;
 } BotHostDsChildIn;
@@ -678,6 +731,25 @@ BotHostDsWhere botHostDsChildWhere(const BotHostDsChildIn *in,
  * slots argument. Max 0 would offer the server 0 slots, and the server
  * would keep every bot in its own process. */
 int botHostDsChildMax(void);
+
+/* The server's own child joined, and the server then dropped its link (it
+ * sent nothing for 5 s: a slow or suspended child, or a suspended server).
+ * Its bots are held with no brain meanwhile. A child that still runs joins
+ * again by itself after its own 5 s of silence and a 5 s wait, so it is
+ * given BOT_HOST_DS_CHILD_UNLINKED_MS to do so; after that the server ends
+ * it, and that counts as a crash (the restart rule applies). */
+#define BOT_HOST_DS_CHILD_UNLINKED_MS 30000u
+
+typedef struct {
+    bool     unlinked;  /* the link was seen down */
+    uint32_t sinceMs;   /* when it was first seen down */
+} BotHostDsUnlinked;
+
+/* One look at the link at nowMs: true when it has been down for
+ * BOT_HOST_DS_CHILD_UNLINKED_MS or more (the 32-bit time wraps). A link
+ * that is up starts the count again. */
+bool botHostDsChildUnlinkedStep(BotHostDsUnlinked *u, bool linked,
+                                uint32_t nowMs);
 
 /* Starts the child for one join; sandbox: in the file sandbox. On POSIX
  * the spawn sets SIGPIPE to SIG_IGN for the whole program, once, when it
@@ -727,6 +799,14 @@ void botHostChildClientSetMax(int max);
  * "reserve N" line, and kept for a child that starts later, which gets it
  * after its first lines. */
 void botHostChildClientSetReserve(int pct);
+/* The client's averaged frame time, in us: sent to a running child as a
+ * "frame N" line when botHostChildFrameSendDue says so, and kept for a
+ * child that starts later, which gets it after its first lines. */
+void botHostChildClientSetFrameUs(int us);
+/* The server's bots' brain changed for the same ticket: sent to a running
+ * child as a "brain <name>" line. A child started later gets the brain
+ * on its command line. False for a name the line cannot carry. */
+bool botHostChildClientSetBrain(const char *name);
 void botHostChildClientConsent(bool yes);
 
 /* How the child ended (valid when botHostChildClientActive and the status

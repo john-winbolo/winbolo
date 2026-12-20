@@ -16,6 +16,8 @@ binaries (`WinBolo`, `WinBoloDS`, `LogViewer`, `MapEditor`, `WinBoloHeadless`,
 | [`tools/test_lang_roundtrip.py`](#toolstest_lang_roundtrippy) | Proves `en.txt` round-trips against `langTable[]` |
 | [`tools/gen_countries.py`](#toolsgen_countriespy) | One-shot generator for the country-name strings |
 | [`tools/gen_word_filter.py`](#toolsgen_word_filterpy) | Regenerates the offensive word filter's table |
+| [`tools/build_scene3d_shaders.py`](#toolsbuild_scene3d_shaderspy) | Regenerates the 3D view's committed shaders |
+| [`tests/sdl_gpu_web/build_test_shaders.py`](#testssdl_gpu_webbuild_test_shaderspy) | Regenerates the SDL GPU test's shaders |
 | [`scripts/analyze_optimize_log.py`](#scriptsanalyze_optimize_logpy) | Summarises GoalHunter brain timings from `optimize.log` |
 | [Fixture capture entries](#fixture-capture-entries) | Regenerate committed test fixtures on demand |
 | [Headless test harness](#headless-test-harness) | Scripted server + bot scenario tests |
@@ -228,6 +230,48 @@ and fails on any line the filter changes. When it fails, the changed lines it
 prints are the entries to add to `tools/word_filter_remove.txt`. The
 `word_filter_table_sorted_and_folded` test fails if the script's case folding
 and `wordFilterFoldCp` in `word_filter.c` no longer agree.
+
+## tools/build_scene3d_shaders.py
+
+Compiles the 3D view's HLSL shaders (`src/gui/sdl3/scene3d/shaders/`) into the
+files the builds compile. The outputs are committed and the build does not run
+it (except `--gles-js`, below), so no shader compiler is a build dependency.
+Re-run it after editing a shader and commit the source and the outputs
+together. Each mode writes one file:
+
+| Mode | Writes | Needs |
+|------|--------|-------|
+| (none) | `src/gui/sdl3/scene3d/scene3d_shaders.inc`: SPIR-V, DXIL and MSL for the desktop | `glslc`, `dxc`, `spirv-cross` |
+| `--gles` | `src/gui/sdl3/scene3d/scene3d_shaders_gles.inc`: GLSL ES 3.00 for WebGL2 | `glslc`, `spirv-cross` |
+| `--wgsl-inc` | `src/wasm/scene3d_shaders_wgsl.inc`: WGSL, which the web build's 3D view uses | `glslc`, `naga` |
+| `--wgsl` | `src/wasm/web/js/webshader_wgsl.js`: GLSL and WGSL of every shader and of the shader test's own smaller builds, for `webshader.html` alone | `glslc`, `spirv-cross`, `naga` |
+| `--gles-js FILE` | the GLSL in `scene3d_shaders_gles.inc` as a script | nothing |
+
+```bash
+python3 tools/build_scene3d_shaders.py --wgsl-inc            # regenerate
+python3 tools/build_scene3d_shaders.py --wgsl-inc --check    # verify without writing
+```
+
+Each tool is taken from the `GLSLC`, `DXC`, `SPIRV_CROSS` or `NAGA`
+environment variable, then `PATH`, then the usual install places (the Android
+NDK for `glslc`, the Vulkan SDK or a build directory for `spirv-cross`; the
+script's header says how to build `spirv-cross` from source). `naga` is
+`naga-cli` (`cargo install naga-cli`). `--gles-js` is what the web build runs
+under `WINBOLO_WEB_GPU_TESTS` to give `webshader.html` its sources; it needs no
+tools. `webshader_wgsl.js` stays committed because the shader test's smaller
+builds are in no other file.
+
+## tests/sdl_gpu_web/build_test_shaders.py
+
+Writes `tests/sdl_gpu_web/gputest_shaders.inc` from the HLSL in
+`tests/sdl_gpu_web/shaders/`: SPIR-V for the native SDL GPU test and WGSL for
+the web build's (`?gpu1`), numbered as `build_scene3d_shaders.py` numbers the
+3D view's WGSL. Needs `glslc` and `naga`, found the same way; `--check`
+reports whether the file would change.
+
+```bash
+python3 tests/sdl_gpu_web/build_test_shaders.py
+```
 
 ## scripts/analyze_optimize_log.py
 
@@ -494,5 +538,6 @@ frame's target uses; tick_ms - brain_ms is the sample the auto reserve takes.
 - **`scripts/upload-sentry-symbols.sh`** — uploads debug symbols for
   symbolicated crash reports; see the usage block at the top of the script and
   the debug-symbols section of [BUILDING.md](BUILDING.md#release-builds-and-debug-symbols).
-- **Skins and tile sheets** — [SKINS.md](SKINS.md).
+- **Skins and tile sheets** — [SKINS.md](SKINS.md), and
+  [SKINS_3D.md](SKINS_3D.md) for the 3D view.
 - **Replay logging and the `.wbv` format** — [logging.md](logging.md).

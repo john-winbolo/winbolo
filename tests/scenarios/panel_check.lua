@@ -29,6 +29,11 @@ local function board(fill, ends_at)
     { "sprite",  4,  56, BASE_GOOD }, { "sprite", 24, 56, PILL_GOOD },
     { "bar",     4,  80, 120,  10, "green", fill, 100 },
     { "timer",  64,  98, "yellow", "normal", "centre", "down", ends_at },
+    -- A rose with a needle to the north-east and one to the square marker,
+    -- both turned with the view.
+    { "rose",      100, 62, 10, "grey", "white" },
+    { "needle",    100, 62, 10, "orange", 1, -1 },
+    { "needle_to", 100, 62, 10, "cyan", MARK_X * 256 + 128, MARK_Y * 256 + 128 },
     { "rect",  112, 112,  40,  40, "red", true },   -- clipped at the edge
   }
 end

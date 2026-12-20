@@ -51,6 +51,10 @@
 
 #include "../../common/wb_log.h"
 #include "../../common/prefs.h"
+#include "../../common/debug_switches.h"
+#if !defined(__EMSCRIPTEN__) && !defined(__IPHONEOS__) && !defined(__ANDROID__)
+#include "display_mode_window.h"  /* the kind of full screen set at start */
+#endif
 #include "bolo_rand.h"
 #include "brain_list.h"   /* BrainModes, brainListLoadModesForPath — bot modes */
 #include "client_frontend_connect.h"
@@ -70,6 +74,7 @@
 #include "../../scenario/scenario_host.h"
 #include "../../server/threads.h"
 #include "../input.h"
+#include "key_claims.h"  /* keyDefaultGiveWay */
 #include "../lang.h"
 #include "../sound.h"
 #include "../ui_mode.h"
@@ -94,6 +99,9 @@
 #include "skin_source.h"
 #include "gfx_settings.h"
 #include "gfx_prefs.h"
+#include "view3d_detail.h"
+#include "auto_quality.h"
+#include "frame_graph.h"
 
 #include "everard_map.h"
 #include "lobby_bot_pools.h"
@@ -327,10 +335,11 @@ bool           gameFrontHostingBotHostCustom = false;
 char           gameFrontLobbyServerName[SERVER_NAME_LEN] = "";
 
 /* Visibility rules a hosted game starts with ([GAME OPTIONS] section).
- * The stock set from view_policy.h, the same one serverSimInit writes —
- * a pillbox shows only while it is watched, bases and allied tanks not
- * at all — so hosting with an untouched INI leaves the sim exactly as
- * it was created. */
+ * These are the values before the preferences are read: the stock set from
+ * view_policy.h, the same one serverSimInit writes — a pillbox shows only
+ * while it is watched, bases and allied tanks not at all.
+ * gameFrontGetPrefs then puts a new player on the "Line of sight" preset
+ * and everyone else on what their file holds. */
 int gameFrontViewPillPolicy    = VIEW_POLICY_STOCK_PILL;
 int gameFrontViewBasePolicy    = VIEW_POLICY_STOCK_BASE;
 int gameFrontViewAllyPolicy    = VIEW_POLICY_STOCK_ALLY;
@@ -454,6 +463,7 @@ bool  gameFrontShowMapOverview = FALSE;
 
 /* App full screen mode, and with it the in-window Full Screen Map view. */
 bool  gameFrontFullScreen = FALSE;
+#include "view3d_prefs.inc"
 
 /* Dialog states */
 openingStates dlgState = openStart;
@@ -565,8 +575,8 @@ static SDL_TimerID hostedServerTimerID = 0;
  * and the bot brain's answer go into the sim, which sends them to every
  * lobby with the Server max bots. True from the hosted start until the
  * server shuts down. A single-player game never sets it: its lobby works
- * the numbers out itself (lobbyLocalBotSlots). iOS and Android have no CPU
- * speed test, so a game they host sends no recommendation. */
+ * the numbers out itself (lobbyAddBotState). iOS and Android have no CPU
+ * speed test, so a game they host sends no number. */
 static bool spHostedBotCapacity = false;
 #endif
 
@@ -826,8 +836,6 @@ void gameFrontTickSteamPresenceGame(ClientSim *cs) {
  * openTutorial case and read where the single-player path builds the
  * server. */
 static bool isScenarioTutorial = FALSE;
-static void gameFrontApplySavedServerBotSlots(ServerSim *sim,
-                                              const char *key);
 
 /* Used to set the preferences — defined in winbolo.c */
 extern int frameRate;
@@ -1028,6 +1036,10 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
       if (sdl3DrawSetup(zf) == FALSE) {
         OKStart = FALSE;
       }
+      /* Every screen of the game draws the 3D view's loading screen
+         (sdl3ImguiView3dSwitchNotice and the game's frame), so the view is
+         made the first time over frames behind it. */
+      sdl3DrawScene3dSetPrepareInFrames(true);
     }
 
 /* Compiled on iOS and Android as well, as it always has been; neither shows
@@ -1045,6 +1057,15 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
        switch to finish; otherwise the first dialog frames draw at the
        windowed size and the menu background jumps when the size changes.
        The dialogs' own SDL_ShowWindow is then a no-op. */
+#if !defined(__IPHONEOS__) && !defined(__ANDROID__)
+    /* The kind of full screen chosen in Settings (the desktop's own, or a
+       resolution of the player's) is set on the window before anything takes
+       it full screen, here or later from a key or a menu. A saved resolution
+       the display no longer offers falls back to the desktop's own. */
+    if (OKStart && !uiModeIsTablet() && !uiModeIsSteamDeck()) {
+      displayModeWindowStartup(sdl3DrawGetWindow());
+    }
+#endif
     if (OKStart && gameFrontFullScreen && !uiModeIsTablet() &&
         !uiModeIsSteamDeck() && !steam_is_big_picture()) {
       SDL_Window *win = sdl3DrawGetWindow();
@@ -1081,7 +1102,15 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
       BgGame *bg = (BgGame *)SDL_calloc(1, sizeof(BgGame));
       if (bg != NULL) {
         char mapPath[512];
-        if (pickRandomMap(mapPath, sizeof(mapPath)) &&
+        /* A check for machines with nobody at them: WINBOLO_DEBUG_BG_MAP
+         * names the map the menu's game is played on. */
+        const char *debugMap = debugSwitchGet("WINBOLO_DEBUG_BG_MAP");
+        bool picked = pickRandomMap(mapPath, sizeof(mapPath));
+        if (debugMap != NULL && debugMap[0] != '\0') {
+          SDL_strlcpy(mapPath, debugMap, sizeof(mapPath));
+          picked = TRUE;
+        }
+        if (picked &&
             bgGameCreate(bg, mapPath, sdl3DrawGetRenderer())) {
           bgGameSetShared(bg);
         } else {
@@ -1516,6 +1545,44 @@ static bool gameFrontDialogs(void) {
     switch (dlgState) {
     case openStart:
       dlgState = openWelcome;
+      /* A check for machines with nobody at them: WINBOLO_DEBUG_WATCH_LOG is
+       * a recording, opened in the viewer as "Watch a Log" opens one, with
+       * no list of WinBolo.net's games before it. WinBolo quits when the
+       * viewer closes. */
+      {
+        const char *watch = debugSwitchGet("WINBOLO_DEBUG_WATCH_LOG");
+        if (watch != NULL && watch[0] != '\0') {
+          char watchPath[FILENAME_MAX];
+          SDL_strlcpy(watchPath, watch, sizeof(watchPath));
+          logViewerSetSettingsHandler(imguiSettingsShowInTool);
+          /* The welcome screen, which shows the window, has not run. A
+           * window still hidden is given no picture to present and so no
+           * wait for the display: the viewer's frames would then be drawn
+           * as fast as they can be made, and pile up on a graphics driver
+           * slower than that. */
+          SDL_ShowWindow(sdl3DrawGetWindow());
+          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), watchPath, true);
+          done = TRUE;
+          userQuit = TRUE;
+        }
+      }
+#if !defined(__EMSCRIPTEN__)
+      /* The same for the map editor: WINBOLO_DEBUG_EDITOR=1 opens it in the
+       * game's window as the welcome screen's Map Editor button does, where
+       * the editor's own WINBOLO_EDITOR_SCRIPT can drive it. WinBolo quits
+       * when the editor closes. */
+      {
+        const char *editor = debugSwitchGet("WINBOLO_DEBUG_EDITOR");
+        if (!done && editor != NULL && SDL_strcmp(editor, "1") == 0) {
+          mapEditorSetSettingsHandler(imguiSettingsShowInTool);
+          /* Shown first, as for the viewer above. */
+          SDL_ShowWindow(sdl3DrawGetWindow());
+          mapEditorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
+          done = TRUE;
+          userQuit = TRUE;
+        }
+      }
+#endif
       break;
     case openWelcome: {
       const DialogBackend *db = dialogBackendGet();
@@ -1936,12 +2003,14 @@ static void gameFrontApplyWbnValidate(bool ok, bool tokenRejected,
       gameFrontSetPlayerName((char *)playerName);
     }
   } else if (tokenRejected) {
-    fprintf(stderr, "[gameFront] WBN token validation failed: %s\n", errorMsg);
+    WB_CONSOLE_WARN(WB_LOG_CAT_GUI,
+                    "[gameFront] WBN token validation failed: %s", errorMsg);
     gameFrontClearWinbolonetToken();
   } else {
     /* No answer from WinBolo.net: keep the token for the next try rather
      * than signing the player out over a dropped connection. */
-    fprintf(stderr, "[gameFront] WBN token not checked: %s\n", errorMsg);
+    WB_CONSOLE_INFO(WB_LOG_CAT_GUI,
+                    "[gameFront] WBN token not checked: %s", errorMsg);
   }
 }
 
@@ -2265,8 +2334,9 @@ static void gameFrontJoinStartClient(void) {
    * WinBolo.net first. The client answers that itself, while the join
    * screen waits. */
   clientSimSetSignInFirst(humanSim, !spServerSimActive);
-  fprintf(stderr, "[gameFront] openUdpJoin: addr=%s port=%u myPort=%u\n",
-          gameFrontUdpAddress, (unsigned)gameFrontTargetUdp, (unsigned)gameFrontMyUdp);
+  WB_CONSOLE_INFO(WB_LOG_CAT_GUI,
+                  "[gameFront] openUdpJoin: addr=%s port=%u myPort=%u",
+                  gameFrontUdpAddress, (unsigned)gameFrontTargetUdp, (unsigned)gameFrontMyUdp);
   fflush(stderr);
 
   /* Create UDP client transport. The transport drives the JOIN
@@ -2814,6 +2884,22 @@ bool gameFrontSetDlgState(openingStates newState) {
           gameFrontBotSetupData.playerTeamNumber   = 1;
           gameFrontBotSetupData.bots[0].teamNumber = 2;
           /* brainPath left empty -> the bot loop falls back to spBrainPath. */
+          /* WINBOLO_DEBUG_AUTOSTART (winbolo.c) seats a second one, so the
+           * pictures it is for have more than one tank to show. */
+          {
+            const char *autoStart = debugSwitchGet("WINBOLO_DEBUG_AUTOSTART");
+            if (autoStart != NULL && autoStart[0] != '\0') {
+              gameFrontBotSetupData.count              = 2;
+              gameFrontBotSetupData.bots[1].teamNumber = 2;
+              /* WINBOLO_DEBUG_ALLY=1 puts both on the player's team, so
+               * the pictures have allies in them. */
+              const char *ally = debugSwitchGet("WINBOLO_DEBUG_ALLY");
+              if (ally != NULL && SDL_strcmp(ally, "1") == 0) {
+                gameFrontBotSetupData.bots[0].teamNumber = 1;
+                gameFrontBotSetupData.bots[1].teamNumber = 1;
+              }
+            }
+          }
         }
         if (isScenarioTutorial && !scenarioHostMapCarriesScript(fileName)) {
           /* The Tutorial is its script: without one beside the map the round
@@ -3107,10 +3193,6 @@ bool gameFrontSetDlgState(openingStates newState) {
               clientSimSetInLobby(humanSim, true);
               clientSimSetNetStatus(humanSim, netLobby);
               clientSimSetMapDownloadComplete(humanSim, true);
-              /* The lobby's Server max bots box opens on the player's
-               * last single player pick. */
-              gameFrontApplySavedServerBotSlots(spServerSim,
-                                                SERVER_BOT_SLOTS_SP_PREFS_KEY);
             } else {
               /* No lobby, but a single-player game all the same: the
                * scenario's popups pause it, as a solo session's do. */
@@ -3994,6 +4076,9 @@ typedef struct {
 static SDL_Thread *s_prefsSyncThread = NULL;
 static PrefsSyncWork s_prefsSyncWork;
 static bool s_prefsSyncedThisSession = false;
+/* Downloaded preferences turned the full screen choice on or off, and the
+ * window has not been looked at since. */
+static bool s_prefsSyncFullScreenChanged = false;
 
 static int gameFrontPrefsSyncThreadFunc(void *data) {
   PrefsSyncWork *w = (PrefsSyncWork *)data;
@@ -4115,9 +4200,13 @@ void gameFrontPumpPrefsSync(void) {
          * and push the keys/tank options onto the running client without a
          * restart (mirrors the Key Setup confirm path). */
         keyItems liveKeys;
+        const bool wasFullScreen = gameFrontFullScreen;
         windowGetKeys(&liveKeys);
         gameFrontGetPrefs(&liveKeys, &useAutoslow, &useAutohide);
         windowSetKeys(&liveKeys);
+        if (gameFrontFullScreen != wasFullScreen) {
+          s_prefsSyncFullScreenChanged = true;
+        }
         if (humanSim != NULL) {
           clientSimSetTankAutoSlowdown(humanSim, useAutoslow);
           clientSimSetTankAutoHideGunsight(humanSim, useAutohide);
@@ -4150,6 +4239,25 @@ void gameFrontPumpPrefsSync(void) {
     free(s_prefsSyncWork.uploadSnapshot);
     s_prefsSyncWork.uploadSnapshot = NULL;
   }
+}
+
+/* Takes the window in or out of full screen after downloaded preferences
+ * changed the choice, as the main menu's button does. In a game it waits: the
+ * first screen after the game calls this again. */
+static void gameFrontFollowSyncedFullScreen(void) {
+#if !defined(__IPHONEOS__) && !defined(__ANDROID__)
+  SDL_Window *win = sdl3DrawGetWindow();
+  const bool inGame = sdl3ImguiIsGameWindowUp();
+  if (!s_prefsSyncFullScreenChanged || win == NULL) return;
+  if (displaySyncedChoiceMovesWindow(
+          true, inGame,
+          !uiModeIsTablet() && !uiModeIsSteamDeck() && !steam_is_big_picture(),
+          gameFrontFullScreen,
+          (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0)) {
+    windowFullScreenChoose(gameFrontFullScreen);
+  }
+  if (!inGame) s_prefsSyncFullScreenChanged = false;
+#endif
 }
 
 void gameFrontResetPrefsSyncSession(void) {
@@ -4621,9 +4729,6 @@ static bool gameFrontStartServerSim(ServerSim *sim,
  * ServerVoiceMode would turn all three into off with no line changing. */
 BOLO_STATIC_ASSERT(serverVoiceOn == 0, server_voice_default_is_on);
 
-BOLO_STATIC_ASSERT(SERVER_BOT_SLOTS_TOP == MAX_TANKS,
-                   server_bot_slots_top_is_max_tanks);
-
 /* The saved Keep CPU free, or its default when none is saved. */
 static int gameFrontOwnServerReservePct(void) {
   const int pct = botHostEmbedGetReserve();
@@ -4635,25 +4740,6 @@ void gameFrontApplyOwnServerReserve(void) {
   if (spServerSimActive && spServerSim != NULL) {
     serverBotHostOwnReserveApply(gameFrontOwnServerReservePct());
   }
-  threadsReleaseMutex();
-}
-
-/* The player's last Server max bots pick (key: SERVER_BOT_SLOTS_PREFS_KEY
- * for a hosted game, SERVER_BOT_SLOTS_SP_PREFS_KEY for single player) on
- * the server this process just started. Only this computer's own server
- * gets it: a join to another server never comes here. No pick ("Auto")
- * leaves the CPU test's answer. Under the mutex: the host timer already
- * ticks the sim. */
-static void gameFrontApplySavedServerBotSlots(ServerSim *sim,
-                                              const char *key) {
-  char text[16];
-  int slots;
-  if (sim == NULL) return;
-  prefsGetString(BOT_HOST_MAX_PREFS_SECTION, key, "Auto", text, sizeof(text));
-  slots = serverBotSlotsParse(text);
-  if (slots < 0) return;
-  threadsWaitForMutex();
-  (void)serverSimSetServerBotSlots(sim, slots);
   threadsReleaseMutex();
 }
 
@@ -4898,13 +4984,11 @@ bool gameFrontSetupServer(void) {
     serverSimScenarioApplyLobbyRules(spServerSim);
     threadsReleaseMutex();
   }
-  /* The host's last Server max bots pick for a hosted game. */
-  gameFrontApplySavedServerBotSlots(spServerSim, SERVER_BOT_SLOTS_PREFS_KEY);
 #ifdef WINBOLO_CPU_SPEED_TEST
   /* The host bot capacity, as the dedicated server finds it: without it the
-   * lobby's Server max bots has no recommendation, so no band colours and
-   * no warning past what this computer runs. No override; the frame loop
-   * steps it (gameFrontPollHostedBotCapacity). */
+   * lobby's Server max bots has no number, and no warning shows past what
+   * this computer runs. No override; the frame loop steps it
+   * (gameFrontPollHostedBotCapacity). */
   serverBotCapacityInit(spServerSim, -1);
   spHostedBotCapacity = true;
 #endif
@@ -4961,6 +5045,73 @@ bool gameFrontSetupServer(void) {
   return TRUE;
 }
 
+#if defined(WINBOLO_SCENE3D)
+/* The 3D view's keys came after the others, so a player's preferences may
+   already give one of their defaults to another action. Such a key, when the
+   player's file does not name it, is left unbound for this run, and it is not
+   written back while it stays unbound: the file keeps no entry for it, so the
+   default is offered again on a later run if the key is free by then. The
+   player's own binding is untouched, and Key Setup binds the 3D key as any
+   other. */
+#define VIEW3D_KEY_COUNT 6
+static bool gameFrontView3dKeyHeld[VIEW3D_KEY_COUNT];
+
+/* The field of the i'th of those keys and its name in [KEYS]; NULL past the
+   last or for the frame graph's key in a build without the graph. */
+static int *gameFrontView3dKey(keyItems *keys, int i, const char **name) {
+  switch (i) {
+    case 0: *name = "3D View";            return &keys->kiView3d;
+    case 1: *name = "3D View Slide Up";   return &keys->kiView3dSlideUp;
+    case 2: *name = "3D View Slide Down"; return &keys->kiView3dSlideDown;
+    case 3: *name = "Photo Mode";         return &keys->kiPhotoMode;
+#if defined(WINBOLO_FRAME_GRAPH)
+    case 4: *name = "Frame Graph";        return &keys->kiFrameGraph;
+#endif
+    case 5: *name = "3D View Straight Down"; return &keys->kiView3dStraightDown;
+    default: *name = NULL;                return NULL;
+  }
+}
+
+static void gameFrontView3dKeysGiveWay(keyItems *keys) {
+  int i;
+  for (i = 0; i < VIEW3D_KEY_COUNT; i++) {
+    const char *name;
+    char buff[32];
+    int *field = gameFrontView3dKey(keys, i, &name);
+    gameFrontView3dKeyHeld[i] = false;
+    if (field == NULL) continue;
+    prefsGetString("KEYS", name, "", buff, sizeof(buff));
+    if (keyDefaultGiveWay(keys, field, buff[0] != '\0')) {
+      gameFrontView3dKeyHeld[i] = true;
+      WB_LOG_INFO(WB_LOG_CAT_GUI,
+                  "Key \"%s\" left unbound: its default key is already bound "
+                  "to another action", name);
+    }
+  }
+}
+
+/* True when the i'th key is one left unbound above and still is, so it is
+   not written. Once the player has bound it, it is written from then on as
+   any other key, unbound again included. */
+static bool gameFrontView3dKeyLeftOut(int i, int code) {
+  if (i < 0 || i >= VIEW3D_KEY_COUNT) return false;
+  if (code != 0) gameFrontView3dKeyHeld[i] = false;
+  return gameFrontView3dKeyHeld[i];
+}
+#endif
+
+/* True when nobody has played the game with these preferences: they hold no
+ * "Player Name", which gameFrontPutPrefs writes on every save. That the file
+ * is there says nothing, because prefsInit makes an empty one, and the Log
+ * Viewer and the Map Editor keep their settings in the same file. Nor does
+ * any one setting's key being missing: a file from an older version has no
+ * key for a setting added since. */
+static bool gameFrontNeverPlayed(void) {
+  char name[PLAYER_NAME_LEN];
+  prefsGetString("SETTINGS", "Player Name", "", name, sizeof(name));
+  return name[0] == '\0';
+}
+
 /* -------------------------------------------------------
  * gameFrontGetPrefs — read preferences from INI file
  * ------------------------------------------------------- */
@@ -4984,6 +5135,19 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   const char *autoScrollDefault = isSteamDeck ? "Yes" : "No";
   const char *autoSlowDefault   = isSteamDeck ? "Yes" : "No";
   const char *autoHideDefault   = isSteamDeck ? "Yes" : "No";
+#endif
+
+  /* Asked once, before anything below can write to the preferences. A new
+     player starts on the "Line of sight" visibility preset and, on Windows,
+     macOS and Linux, in full screen. Anyone else whose file has no key for
+     one of those keeps what that has always meant. Not full screen on the
+     Steam Deck: its window is full screen already, and there the setting
+     only makes a game open on the full screen map. */
+  const bool neverPlayed = gameFrontNeverPlayed();
+#if defined(__IPHONEOS__) || defined(__ANDROID__)
+  const char *fullScreenDefault = "No";
+#else
+  const char *fullScreenDefault = (neverPlayed && !isSteamDeck) ? "Yes" : "No";
 #endif
 
   /* Player Name */
@@ -5275,6 +5439,38 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   intToStr(DEFAULT_OVERVIEW_FOLLOW, def, sizeof(def));
   prefsGetString("KEYS", "Overview Follow", def, buff, FILENAME_MAX);
   keys->kiOverviewFollow = atoi(buff);
+#if defined(WINBOLO_SCENE3D)
+  intToStr(DEFAULT_VIEW3D, def, sizeof(def));
+  prefsGetString("KEYS", "3D View", def, buff, FILENAME_MAX);
+  keys->kiView3d = atoi(buff);
+  intToStr(DEFAULT_VIEW3D_SLIDE_UP, def, sizeof(def));
+  prefsGetString("KEYS", "3D View Slide Up", def, buff, FILENAME_MAX);
+  keys->kiView3dSlideUp = atoi(buff);
+  intToStr(DEFAULT_VIEW3D_SLIDE_DOWN, def, sizeof(def));
+  prefsGetString("KEYS", "3D View Slide Down", def, buff, FILENAME_MAX);
+  keys->kiView3dSlideDown = atoi(buff);
+  intToStr(DEFAULT_VIEW3D_STRAIGHT_DOWN, def, sizeof(def));
+  prefsGetString("KEYS", "3D View Straight Down", def, buff, FILENAME_MAX);
+  keys->kiView3dStraightDown = atoi(buff);
+#else
+  /* No 3D view in this build, so nothing is bound to its keys. */
+  keys->kiView3d = 0;
+  keys->kiView3dSlideUp = 0;
+  keys->kiView3dSlideDown = 0;
+  keys->kiView3dStraightDown = 0;
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+  keys->kiFrameGraph = frameGraphKeyRead();
+#else
+  keys->kiFrameGraph = 0;
+#endif
+#if defined(WINBOLO_SCENE3D)
+  intToStr(DEFAULT_PHOTO_MODE, def, sizeof(def));
+  prefsGetString("KEYS", "Photo Mode", def, buff, FILENAME_MAX);
+  keys->kiPhotoMode = atoi(buff);
+#else
+  keys->kiPhotoMode = 0;
+#endif
   intToStr(DEFAULT_OVERVIEW_ZOOMIN, def, sizeof(def));
   prefsGetString("KEYS", "Overview Zoom In", def, buff, FILENAME_MAX);
   keys->kiOverviewZoomIn = atoi(buff);
@@ -5374,6 +5570,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
       keys->kiPingDirect[pi] = atoi(buff);
     }
   }
+#if defined(WINBOLO_SCENE3D)
+  gameFrontView3dKeysGiveWay(keys);
+#endif
   /* Gamepad — right-stick scroll sensitivity multiplier (0.25..4.0). */
   prefsGetString("SETTINGS", "Gamepad Scroll Sens", "1.00", buff, FILENAME_MAX);
   {
@@ -5609,7 +5808,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
    * hand-edited INI can't inject an out-of-range decay. A key that is
    * absent, and a word that is none of the four, both read as that
    * row's stock policy — the same set the dedicated server's -pillview
-   * / -baseview / -allyview start from. The word handed to
+   * / -baseview / -allyview start from. (For a new player the preset read
+   * at the end of this block then replaces them.) The word handed to
    * prefsGetString is derived from that policy through
    * viewPolicyPrefWord rather than spelled out again, so the INI
    * default and the value it stands for cannot drift apart. */
@@ -5726,20 +5926,23 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
     }
 
     /* What the host last chose, which is what a game hosted from here
-     * starts on. The eight keys above have already put the last values on
-     * the globals; this writes the chosen set over them, so a preset that
+     * starts on. The keys above have already put the last values on the
+     * globals; this writes the chosen set over them, so a preset that
      * is later given a different value follows the host's choice rather
      * than the values it happened to have when they made it. An INI with
      * no "Visibility Preset" key — every INI that predates this — reads as
-     * whichever preset the seven values already add up to, so nothing
-     * moves on the first run. */
+     * whichever preset the values read above already add up to, so nothing
+     * moves on the first run. A new player has chosen nothing yet and
+     * starts on "Line of sight", which reaches the games this machine
+     * hosts only: a dedicated server starts on the stock set. */
     {
       VisibilitySettings cur;
       VisibilityPreset   fallback;
       VisibilityPreset   chosen;
 
       gameFrontGetVisibilitySettings(&cur);
-      fallback = visibilityPresetMatch(&cur);
+      fallback = neverPlayed ? visibilityPresetSight
+                             : visibilityPresetMatch(&cur);
       prefsGetString("GAME OPTIONS", "Visibility Preset",
                      visibilityPresetPrefWord(fallback), buff, FILENAME_MAX);
       chosen = visibilityPresetFromPrefWord(buff, fallback);
@@ -5841,7 +6044,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   /* The key keeps the name it has always had so settings in existing player
      files carry over; what it feeds now drives full screen for the whole app,
      not just the in-window map view a game opens with. */
-  prefsGetString("MENU", "Show Full Screen Map", "No", buff, FILENAME_MAX);
+  prefsGetString("MENU", "Show Full Screen Map", fullScreenDefault, buff, FILENAME_MAX);
   gameFrontFullScreen = YESNO_TO_TRUEFALSE(buff[0]);
   /* The full screen map's three HUD panels: how see-through each is drawn,
      and whether the newswire hides itself between messages. Each falls back
@@ -5936,6 +6139,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontOverviewZoom = (float)atof(buff);
   prefsGetString("WINDOW", "Overview Follow", "Yes", buff, FILENAME_MAX);
   gameFrontOverviewFollow = YESNO_TO_TRUEFALSE(buff[0]);
+  gameFrontView3dPrefsRead();
 
   /* The scenario panel's place inside the main window, the size the player
      has dragged it to, and how opaque its backing and its drawing are. -1
@@ -6212,6 +6416,33 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("KEYS", "Overview Zoom", buff);
   intToStr(keys->kiOverviewFollow, buff, sizeof(buff));
   prefsSetString("KEYS", "Overview Follow", buff);
+#if defined(WINBOLO_SCENE3D)
+  /* A 3D key left unbound on loading, because its default was another
+     action's key, is written only once the player binds it. */
+  intToStr(keys->kiView3d, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(0, keys->kiView3d))
+    prefsSetString("KEYS", "3D View", buff);
+  intToStr(keys->kiView3dSlideUp, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(1, keys->kiView3dSlideUp))
+    prefsSetString("KEYS", "3D View Slide Up", buff);
+  intToStr(keys->kiView3dSlideDown, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(2, keys->kiView3dSlideDown))
+    prefsSetString("KEYS", "3D View Slide Down", buff);
+  intToStr(keys->kiView3dStraightDown, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(5, keys->kiView3dStraightDown))
+    prefsSetString("KEYS", "3D View Straight Down", buff);
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+#if defined(WINBOLO_SCENE3D)
+  if (!gameFrontView3dKeyLeftOut(4, keys->kiFrameGraph))
+#endif
+    frameGraphKeyWrite(keys->kiFrameGraph);
+#endif
+#if defined(WINBOLO_SCENE3D)
+  intToStr(keys->kiPhotoMode, buff, sizeof(buff));
+  if (!gameFrontView3dKeyLeftOut(3, keys->kiPhotoMode))
+    prefsSetString("KEYS", "Photo Mode", buff);
+#endif
   intToStr(keys->kiOverviewZoomIn, buff, sizeof(buff));
   prefsSetString("KEYS", "Overview Zoom In", buff);
   intToStr(keys->kiOverviewZoomOut, buff, sizeof(buff));
@@ -6538,6 +6769,7 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "Overview Zoom", buff);
   prefsSetString("WINDOW", "Overview Follow",
                  TRUEFALSE_TO_STR(gameFrontOverviewFollow));
+  gameFrontView3dPrefsWrite();
 
   intToStr(gameFrontScnPanelX, buff, sizeof(buff));
   prefsSetString("WINDOW", "Scenario Panel X", buff);
@@ -6604,6 +6836,7 @@ void gameFrontPumpDirty(void) {
    * back-off that keeps writes under the server's ~1/sec limit. */
   if (prefsPumpAutosave((uint64_t)SDL_GetTicks())) gameFrontMaybeUploadPrefs();
   gameFrontPumpPrefsSync();
+  gameFrontFollowSyncedFullScreen();
   if (!s_windowSettingsDirty) return;
   Uint64 now = SDL_GetTicks();
   if (now - s_lastWindowWriteTime < 500) return;

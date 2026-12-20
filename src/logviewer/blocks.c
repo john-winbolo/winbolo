@@ -23,6 +23,7 @@
 #include "blocks.h"
 #include "lv_attribution.h"
 #include "scripts_record.h"   /* SCRIPTS_RECORD_MEMBER, SCN_RECORD_TEXT_MAX */
+#include "log_heights.h"      /* LOG_HEIGHTS_MEMBER and its length */
 #include "unzip.h"
 #include "ioapi.h"
 #include "lv_utf8_path.h"
@@ -73,6 +74,9 @@ static size_t   logExpected = 0;  /* log.dat's size as the zip states it */
 /* The scripts.json member's bytes, NUL-terminated, or NULL. */
 static char    *scriptsJson    = NULL;
 static size_t   scriptsJsonLen = 0;
+
+/* The heights member's bytes, LOG_HEIGHTS_MEMBER_LEN of them, or NULL. */
+static BYTE    *mapHeights     = NULL;
 
 /* Grow logData to at least 'needed' bytes. Returns TRUE on success. */
 static bool growBuffer(size_t needed) {
@@ -232,6 +236,57 @@ const char *lv_blocksGetScriptsJson(size_t *len) {
   return scriptsJson;
 }
 
+static void lv_blocksDropHeights(void) {
+  free(mapHeights);
+  mapHeights = NULL;
+}
+
+/* Locate and keep the optional heights member, which a recording of a round
+ * on a map with hills carries. It is exactly LOG_HEIGHTS_MEMBER_LEN bytes; a
+ * member of any other length, or one that cannot be read, leaves the
+ * recording playing flat, as one with no member does. Must be called with no
+ * zip current-file open, and leaves none open. */
+static void lv_blocksLoadHeights(unzFile zf) {
+  BYTE  *buf;
+  size_t size = 0;
+  BYTE   extra;
+  bool   ok = TRUE;
+
+  lv_blocksDropHeights();
+#ifndef WINBOLO_HEIGHTS
+  /* This build draws every recording flat: the member is left unread, so
+     lv_blocksGetHeights answers NULL as it does for a flat map. */
+  (void)zf;
+  (void)buf;
+  (void)size;
+  (void)extra;
+  (void)ok;
+#else
+  if (zf == NULL) return;
+  if (unzLocateFile(zf, LOG_HEIGHTS_MEMBER, 0) != UNZ_OK) return;  /* flat map */
+  if (unzOpenCurrentFile(zf) != UNZ_OK) return;
+  buf = (BYTE *)malloc(LOG_HEIGHTS_MEMBER_LEN);
+  while (buf != NULL && size < LOG_HEIGHTS_MEMBER_LEN) {
+    int got = unzReadCurrentFile(zf, buf + size,
+                                 (unsigned)(LOG_HEIGHTS_MEMBER_LEN - size));
+    if (got <= 0) { ok = FALSE; break; }
+    size += (size_t)got;
+  }
+  /* Nothing may follow the last square. */
+  if (buf != NULL && ok && unzReadCurrentFile(zf, &extra, 1) != 0) ok = FALSE;
+  unzCloseCurrentFile(zf);
+  if (buf != NULL && ok && size == LOG_HEIGHTS_MEMBER_LEN) {
+    mapHeights = buf;
+    return;
+  }
+  free(buf);
+#endif
+}
+
+const uint8_t *lv_blocksGetHeights(void) {
+  return mapHeights;
+}
+
 /* The open of a log's file for minizip: its own open (ioapi.c), with
  * lvFopenUtf8 in the place of fopen. The log is only read. */
 static voidpf ZCALLBACK lv_blocksOpenUtf8(voidpf opaque, const void *filename, int mode) {
@@ -271,6 +326,7 @@ bool lv_blocksCreate(char *fileName, int size) {
   ownedZipLen  = 0;
   sourcePath[0] = 0;
   lv_blocksDropScriptsJson();
+  lv_blocksDropHeights();
 
   /* As unzOpen, but for the open of the file itself: the path is UTF-8 when
    * it comes from the Open File dialog, on Windows too. */
@@ -291,6 +347,8 @@ bool lv_blocksCreate(char *fileName, int size) {
   lv_blocksLoadAttributionTrack(logFile);
   /* And the scripts.json member, for the same reason and at the same point. */
   lv_blocksLoadScriptsJson(logFile);
+  /* And the ground heights, when the round's map had any. */
+  lv_blocksLoadHeights(logFile);
 
   if (unzLocateFile(logFile, "log.dat", 0) != UNZ_OK) {
     unzClose(logFile);
@@ -406,6 +464,7 @@ bool lv_blocksCreateFromMemory(uint8_t *zipData, size_t zipLen) {
   logEOF      = FALSE;
   logFile     = NULL;
   lv_blocksDropScriptsJson();
+  lv_blocksDropHeights();
 
   /* Take ownership of the buffer */
   ownedZipData = zipData;
@@ -442,6 +501,8 @@ bool lv_blocksCreateFromMemory(uint8_t *zipData, size_t zipLen) {
   lv_blocksLoadAttributionTrack(logFile);
   /* And the scripts.json member, for the same reason and at the same point. */
   lv_blocksLoadScriptsJson(logFile);
+  /* And the ground heights, when the round's map had any. */
+  lv_blocksLoadHeights(logFile);
 
   if (unzLocateFile(logFile, "log.dat", 0) != UNZ_OK) {
     unzClose(logFile);
@@ -492,6 +553,7 @@ void lv_blocksBeginStream(void) {
   logExpected = 0;
   /* A stream has no zip, so it has no scripts.json. */
   lv_blocksDropScriptsJson();
+  lv_blocksDropHeights();
 }
 
 /* Append plaintext bytes to the stream buffer. No XOR on write; reads de-XOR
@@ -531,6 +593,7 @@ void lv_blocksDestroy() {
   ownedZipLen  = 0;
   sourcePath[0] = 0;
   lv_blocksDropScriptsJson();
+  lv_blocksDropHeights();
 }
 
 bool lv_blocksIsEOF() {

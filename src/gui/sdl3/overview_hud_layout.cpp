@@ -62,8 +62,8 @@
 #define HUD_MARGIN            8   /* between the column and the map rect's edge */
 #define HUD_STRIP_PAD         4   /* around the newswire slice on its strip */
 
-/* Below this the panel artwork and the digits stop being readable, so the
- * caller draws no HUD rather than a smeared one. */
+/* Below this the panel artwork and the digits stop being easy to read, so the
+ * full screen map draws no HUD rather than a smeared one. */
 #define HUD_MIN_SCALE         0.75f
 /* A short, wide window would otherwise let a height-fitted column eat the
  * map, so the column never takes more than this share of the width. */
@@ -158,6 +158,12 @@ static void hudSourceRects(OverviewHudElement *el) {
 
 bool overviewHudLayout(int viewW, int viewH, bool wantVoice,
                        OverviewHudLayout *out) {
+    return overviewHudLayoutMinScale(viewW, viewH, wantVoice, HUD_MIN_SCALE,
+                                     out);
+}
+
+bool overviewHudLayoutMinScale(int viewW, int viewH, bool wantVoice,
+                               float minScale, OverviewHudLayout *out) {
     if (!out || viewW < 1 || viewH < 1) return false;
 
     OverviewHudLayout lay;
@@ -252,7 +258,7 @@ bool overviewHudLayout(int viewW, int viewH, bool wantVoice,
                   (float)(columnHSrc + lay.el[OVERVIEW_HUD_NEWSWIRE].srcH);
     float widthCap = HUD_MAX_WIDTH_SHARE * (float)viewW / (float)columnWSrc;
     if (scale > widthCap) scale = widthCap;
-    if (scale < HUD_MIN_SCALE) return false;
+    if (scale < minScale) return false;
 
     lay.scale   = scale;
     lay.columnW = (float)columnWSrc * scale;

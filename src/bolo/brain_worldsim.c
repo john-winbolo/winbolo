@@ -1915,12 +1915,14 @@ static int wsim_dodge_man_speed(void *ctx, BYTE mx, BYTE my) {
 }
 
 /* tank.c tankBuildingCollision on what the brain sees (TankSolidFn). */
-static bool wsim_dodge_solid(void *ctx, WORLD x, WORLD y, bool firstBump,
-                             BumpInfo *bumptype) {
+static bool wsim_dodge_solid(void *ctx, WORLD fromX, WORLD fromY, WORLD x,
+                             WORLD y, bool firstBump, BumpInfo *bumptype) {
   const WSimDCtx *c = (const WSimDCtx *) ctx;
   int mx = x >> 8, my = y >> 8;
   int t = wsim_dodge_nibble(c->sim, mx, my);
   int p, b;
+  (void) fromX;
+  (void) fromY;
   (void) firstBump;
   (void) bumptype;
   if (t == 0 || t == 8) return TRUE;

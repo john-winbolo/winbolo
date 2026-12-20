@@ -371,13 +371,17 @@ bool startsExistPos(starts *value, BYTE xValue, BYTE yValue) {
   return returnValue;
 }
 
+static bool startsHasWayOff(GameSim *sim, BYTE mx, BYTE my);
+
 /*********************************************************
 *NAME:          startsIsValidSquare
 *AUTHOR:        John Morrison
 *CREATION DATE: 24/4/26
 *LAST MODIFIED: 24/4/26
 *PURPOSE:
-*  Returns whether a map square is deep sea with no mine.
+*  Returns whether a map square is deep sea with no mine,
+*  and a tank put on it could drive off it
+*  (startsHasWayOff).
 *
 *ARGUMENTS:
 *  sim - Pointer to the game simulation
@@ -385,7 +389,34 @@ bool startsExistPos(starts *value, BYTE xValue, BYTE yValue) {
 *  my  - Map Y coordinate
 *********************************************************/
 static bool startsIsValidSquare(GameSim *sim, BYTE mx, BYTE my) {
-  return (mapGetPos(&sim->mp, mx, my) == DEEP_SEA && mapIsMine(&sim->mp, mx, my) == FALSE);
+  return (mapGetPos(&sim->mp, mx, my) == DEEP_SEA && mapIsMine(&sim->mp, mx, my) == FALSE &&
+          startsHasWayOff(sim, mx, my) == TRUE);
+}
+
+/* Whether a tank put on the square could drive off it: under the
+   height_step_block rule, whether the step to at least one of the four
+   squares beside it is one a tank can cross. With the rule off, and on a
+   flat map at any value, every square has a way off. */
+static bool startsHasWayOff(GameSim *sim, BYTE mx, BYTE my) {
+  static const int kDx[4] = { -1, 1, 0, 0 };
+  static const int kDy[4] = { 0, 0, -1, 1 };
+  int n; /* Looping variable */
+
+  if (SIM_RULES_HEIGHT_STEP_BLOCK(&sim->rules) == 0) {
+    return TRUE;
+  }
+  for (n = 0; n < 4; n++) {
+    int nx = (int)mx + kDx[n];
+    int ny = (int)my + kDy[n];
+
+    if (nx < 0 || nx >= MAP_ARRAY_SIZE || ny < 0 || ny >= MAP_ARRAY_SIZE) {
+      continue;
+    }
+    if (mapHeightStepBlocks(sim, &sim->mp, mx, my, (BYTE)nx, (BYTE)ny) == FALSE) {
+      return TRUE;
+    }
+  }
+  return FALSE;
 }
 
 /* A start the placement passes may put a tank on: a live slot whose square is
@@ -582,7 +613,7 @@ static void startsGetStartOpen(GameSim *sim, starts *value, BYTE *x, BYTE *y, TU
     sx = (*value)->item[idx].x;
     sy = (*value)->item[idx].y;
 
-    /* Must be deep sea with no mine */
+    /* Must be deep sea with no mine and a way off it */
     if (startsIsValidSquare(sim, sx, sy) == FALSE) {
       continue;
     }
@@ -750,7 +781,7 @@ static void startsGetStartTournament(GameSim *sim, starts *value, BYTE *x, BYTE 
     sx = (*value)->item[count].x;
     sy = (*value)->item[count].y;
 
-    /* Must be deep sea with no mine */
+    /* Must be deep sea with no mine and a way off it */
     if (startsIsValidSquare(sim, sx, sy) == FALSE) {
       continue;
     }

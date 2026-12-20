@@ -45,17 +45,22 @@
 #include "lobby_internal.h"
 #include "dialog_footer.h"
 #include "../../imgui_steam_nav.h"
+#include "imgui_settings_rows.h"      /* the tabs draw their settings as rows */
 #include "imgui_settings_workshop.h"  /* desktop only, as is the call below */
 extern "C" {
 #include "client_sim.h"
 #include "client_net.h"   /* clientSimGetConnectState */
 #include "imgui_lobby.h"     /* LobbyPendingWork */
 #include "imgui_settings.h"
+#include "imgui_display_mode.h"  /* the Keep this display mode? box */
 #include "imgui_keyboard.h"
 #include "imgui_keysetup.h"
 #include "imgui_winbolonet.h"
 #include "../../map_preview_popup.h"  /* mapPreviewPopupIsOpen */
 #include "../../settings_locks.h"
+#if defined(WINBOLO_SCENE3D)
+#include "../../skin_turntable_3d.h"  /* letting the Skin tab's turntable go */
+#endif
 #include "../../../ui_mode.h"
 #include "../../../lang.h"
 #include "../../../gamefront.h"
@@ -70,6 +75,8 @@ extern "C" {
 enum LobbySettingsTab {
     LST_GENERAL,
     LST_DISPLAY,
+    LST_SKIN,
+    LST_3D,
     LST_SOUND,
     LST_CONTROLS,
     LST_GAMEHUD,
@@ -134,6 +141,11 @@ void lobbySettingsPanelClose(void) {
 }
 
 void lobbySettingsPanelReset(void) {
+#if defined(WINBOLO_SCENE3D)
+    /* Also with the panel shut a moment ago, before the turntable was let
+       go of: behind the lobby may be the menu, where nothing would do it. */
+    skinTurntable3dRelease();
+#endif
     if (!s_panel.open) return;
     lobbySettingsPanelClose();
 #if defined(WINBOLO_VOICE)
@@ -160,6 +172,12 @@ static bool lobbyConnectionOver(ClientSim *cs) {
 
 static bool lobbySettingsTabPresent(int tab) {
     switch (tab) {
+    case LST_3D:        /* the touch layout has no 3D view to set */
+#if IMGUI_SETTINGS_3D_TAB
+        return !uiModeIsTablet();
+#else
+        return false;
+#endif
     case LST_CONTROLS:
 #if defined(__ANDROID__)
         return false;
@@ -187,6 +205,8 @@ static bool lobbySettingsTabPresent(int tab) {
 static langid lobbySettingsTabLabel(int tab) {
     switch (tab) {
     case LST_DISPLAY:  return STR_DLGSETTINGS_DISPLAY;
+    case LST_SKIN:     return STR_DLGSETTINGS_TAB_SKIN;
+    case LST_3D:       return STR_DLGSETTINGS_TAB_3D;
     case LST_SOUND:    return STR_DLGSETTINGS_SOUND;
     case LST_CONTROLS: return STR_LV_WIN_CONTROLS;
     case LST_GAMEHUD:  return STR_DLGSETTINGS_TAB_GAMEHUD;
@@ -199,6 +219,9 @@ static langid lobbySettingsTabLabel(int tab) {
 }
 
 static void lobbySettingsTabDraw(int tab, SettingsRenderCtx *ctx) {
+    /* Every tab but the two lists draws its settings as rows. */
+    const bool rows = tab != LST_WORKSHOP && tab != LST_BLOCKED;
+    if (rows) settingsRowsBegin("##rows");
     switch (tab) {
     case LST_GENERAL:
         imguiSettingsRenderGeneralTab(ctx);
@@ -208,6 +231,10 @@ static void lobbySettingsTabDraw(int tab, SettingsRenderCtx *ctx) {
 #endif
         break;
     case LST_DISPLAY:  imguiSettingsRenderDisplayTab(ctx);  break;
+    case LST_SKIN:     imguiSettingsRenderSkinTab(ctx);     break;
+#if IMGUI_SETTINGS_3D_TAB
+    case LST_3D:       imguiSettingsRender3dTab(ctx);       break;
+#endif
     case LST_SOUND:    imguiSettingsRenderSoundTab(ctx);    break;
     case LST_CONTROLS: imguiSettingsRenderControlsTab(ctx); break;
     case LST_GAMEHUD:  imguiSettingsRenderGameHudTab(ctx);  break;
@@ -221,6 +248,26 @@ static void lobbySettingsTabDraw(int tab, SettingsRenderCtx *ctx) {
     case LST_BLOCKED:  imguiSettingsRenderBlockedTab(ctx);  break;
     default: break;
     }
+    if (rows) settingsRowsEnd();
+}
+
+/* Takes what the tabs and the Keep box asked for that has to wait until the
+   frame is presented. */
+static void lobbySettingsTakePending(const SettingsRenderCtx *ctx) {
+    if (ctx->wantAtlasRebuild) s_panel.pending.atlasRebuild = true;
+    if (ctx->wantSkinReload)   s_panel.pending.skinReload = true;
+    if (ctx->pendingFullScreen >= 0) {
+        s_panel.pending.fullScreen = ctx->pendingFullScreen;
+    }
+}
+
+static SettingsRenderCtx lobbySettingsCtx(ClientSim *cs) {
+    SettingsRenderCtx ctx = {};
+    ctx.cs                = cs;
+    ctx.inLobby           = true;
+    ctx.pendingZoom       = 255;
+    ctx.pendingFullScreen = -1;
+    return ctx;
 }
 
 /* Darkens the lobby and takes every click and tap meant for it. */
@@ -257,8 +304,8 @@ static bool lobbySettingsFocusIsBehind(void) {
            strcmp(name, "##lobbySettingsBackdrop") == 0;
 }
 
-void lobbySettingsPanelRender(ClientSim *cs, float s, int winW, int winH) {
-    if (!s_panel.open) return;
+/* The panel's own window. */
+static void lobbySettingsPanelWindow(ClientSim *cs, float s, int winW, int winH) {
     if (lobbyConnectionOver(cs)) {
         lobbySettingsPanelClose();
         return;
@@ -308,11 +355,7 @@ void lobbySettingsPanelRender(ClientSim *cs, float s, int winW, int winH) {
     ImGui::BeginChild("##settingsScroll", ImVec2(0.0f, -footerH),
                       ImGuiChildFlags_NavFlattened);
 
-    SettingsRenderCtx ctx = {};
-    ctx.cs                = cs;
-    ctx.inLobby           = true;
-    ctx.pendingZoom       = 255;
-    ctx.pendingFullScreen = -1;
+    SettingsRenderCtx ctx = lobbySettingsCtx(cs);
 
     /* The shoulder buttons step through the tabs, unless a popup such as Key
        Setup is in front of them. */
@@ -329,7 +372,10 @@ void lobbySettingsPanelRender(ClientSim *cs, float s, int winW, int winH) {
         }
     }
 
-    if (ImGui::BeginTabBar("##settingsTabs")) {
+    /* More tabs than a narrow window has room for: the bar scrolls, as the
+       other Settings windows' does. */
+    if (ImGui::BeginTabBar("##settingsTabs",
+                           ImGuiTabBarFlags_FittingPolicyScroll)) {
         for (int tab = 0; tab < LST_COUNT; tab++) {
             if (!lobbySettingsTabPresent(tab)) continue;
             /* The number after ### is the tab's ID, so a language change
@@ -354,11 +400,7 @@ void lobbySettingsPanelRender(ClientSim *cs, float s, int winW, int winH) {
     s_panel.forceTab = -1;
     ImGui::EndChild(); /* ##settingsScroll */
 
-    if (ctx.wantAtlasRebuild) s_panel.pending.atlasRebuild = true;
-    if (ctx.wantSkinReload)   s_panel.pending.skinReload = true;
-    if (ctx.pendingFullScreen >= 0) {
-        s_panel.pending.fullScreen = ctx.pendingFullScreen;
-    }
+    lobbySettingsTakePending(&ctx);
     /* Both hosts draw the popup after the lobby's frame. */
     if (ctx.wantKeySetup) imguiKeySetupOpenInGame();
 
@@ -381,4 +423,21 @@ void lobbySettingsPanelRender(ClientSim *cs, float s, int winW, int winH) {
     ImGui::End();
 
     if (wantClose) lobbySettingsPanelClose();
+}
+
+void lobbySettingsPanelRender(ClientSim *cs, float s, int winW, int winH) {
+    if (s_panel.open) lobbySettingsPanelWindow(cs, s, winW, winH);
+#if defined(WINBOLO_SCENE3D)
+    /* The Skin tab's turntable, let go of once the panel or its tab has been
+       shut for a moment. */
+    skinTurntable3dReleaseIfUnseen();
+#endif
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+    /* The "Keep this display mode?" box after a resolution is applied on the
+       Display tab. Drawn here, not in the panel, so it stays up and counts
+       down with the panel closed. */
+    SettingsRenderCtx keep = lobbySettingsCtx(cs);
+    imguiDisplayModeKeepBox(&keep);
+    lobbySettingsTakePending(&keep);
+#endif
 }

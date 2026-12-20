@@ -733,6 +733,12 @@
             Module.wbRelayProbe();
         }
 
+        /* The page parameters of the WebGPU test and developer modes (?gpu0,
+           ?gpu1, ?gpu3d, ?shadertest) are read by web_gpu_tests.js, which only
+           a build with WINBOLO_WEB_GPU_TESTS carries. The player's 3D view needs
+           none of them: the WebGPU canvas and device are made the first time
+           the 3D view is switched on in a game (web3d.c). */
+
         Module.setStatus('Downloading…');
 
         window.onerror = function(msg, url, line, col, error) {

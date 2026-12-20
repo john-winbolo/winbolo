@@ -99,7 +99,13 @@ find "$BUILD_PATH" \
     -name "WinBoloHeadless" -o \
     -name "WinBoloHeadless.exe" -o \
     -name "LogViewer" -o \
-    -name "LogViewer.exe" \
+    -name "LogViewer.exe" -o \
+    -name "MapEditor" -o \
+    -name "MapEditor.exe" -o \
+    -name "BrainTest" -o \
+    -name "BrainTest.exe" -o \
+    -name "WinBoloBotHost" -o \
+    -name "WinBoloBotHost.exe" \
     \) -print0 | xargs -0 sentry-cli upload-dif \
     --org "$ORG" \
     --project "$PROJECT" \

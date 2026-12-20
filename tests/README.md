@@ -129,6 +129,14 @@ dedicated server places its bots are described in
   and starts each kind. `PATH` is the tracker program, built from
   https://github.com/john-winbolo/tracker with `go build ./cmd/tracker` in
   its `go-tracker` folder. Without it the test is skipped.
+- `python3 tests/bothost_console_test.py --build DIR [--baseline EXE]`
+  runs `WinBoloBotHost` alone with `--quiet` and `--interactive`: the
+  `info`, `help` and `quit` commands, stdin at its end or closed, a
+  stdout whose reader has gone, the error lines that `--quiet` still
+  prints, and stderr without either option (compared with `EXE`, a build
+  without the options, when given). One run sets
+  `WINBOLO_LOG`, so it writes and rotates the real `WinBoloBotHost` log
+  file.
 - Bot Hosts on one computer: run a DS and two headless clients (each has
   its own Bot Host) on one computer, with one `WINBOLO_MACHINE_ID_DIR` for
   all. The console shows both player hosts in the server group and the
