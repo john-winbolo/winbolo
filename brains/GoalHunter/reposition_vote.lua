@@ -74,6 +74,18 @@ local function tdist(ax, ay, bx, by)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+-- C.REPOS_NEED_TREES (bug fix, Andrew, 2026-12-20): trees the mover needs
+-- to place what a reposition picks up: PILL_PLACE_TREE_COST, x2 while a
+-- REPOSITION_DOUBLE pair runs (`pair` true, or state._repo_dbl set).
+-- Returns short (true = not enough), have, need. Knob off: never short.
+function M.trees_need(state, info, pair)
+  local have = info.trees or 0
+  local need = C.PILL_PLACE_TREE_COST or 4
+  if pair or (C.REPOSITION_DOUBLE == true and state._repo_dbl) then need = 2 * need end
+  if not C.REPOS_NEED_TREES then return false, have, need end
+  return have < need, have, need
+end
+
 -- Can THIS bot actually carry a reposition out RIGHT NOW? Mirrors the carry
 -- rejects in goals.eval_reposition_pill, but evaluated fresh every tick (the
 -- position scan that built the candidate only runs ~every 50t on a quiet tick).
@@ -96,6 +108,8 @@ local function can_carry_now(state, info)
     if (info.shells or 0) < (dbl.p2hp or C.PILL_REPOSITION_MIN_SHELLS or 15) then return false end
   elseif (info.shells or 0) < (C.PILL_REPOSITION_MIN_SHELLS or 15) then return false end
   if state.phase == "opening" and not C.PILL_REPOSITION_IN_OPENING then return false end
+  -- C.REPOS_NEED_TREES: no trees to place the pill = cannot carry it out.
+  if M.trees_need(state, info) then return false end
   if not p2 and state._reposition_cooldown_tick
      and (state.tick or 0) - state._reposition_cooldown_tick < (C.PILL_REPOSITION_COOLDOWN_TICKS or 0) then
     return false
@@ -220,6 +234,9 @@ local function dbl_tick(state, world, info, now)
   local d = state._repo_dbl
   if not d then return end
   if C.REPOSITION_DOUBLE ~= true then dbl_release(state, world, now, "knob_off"); return end
+  -- C.REPOS_NEED_TREES: too few trees for both places (the builder spent
+  -- some): end the pair, so pill 1 is placed alone (pill 2 is not taken).
+  if M.trees_need(state, info, true) then dbl_release(state, world, now, "no_trees"); return end
   local carried = info.carried_pills or 0
   if d.phase == "p1" then
     if state._repo_approved_pid ~= d.p1 then dbl_release(state, world, now, "p1_lost") end
@@ -315,6 +332,10 @@ function M.double_pick(state, world, info, now, cand)
   if cand.front_iso then return nil, "front_iso", r end
   if r.front_m == 1 then return nil, "front", r end
   if r.carried ~= 0 then return nil, "carry", r end
+  -- C.REPOS_NEED_TREES: wood for both places, else the move goes alone.
+  local tshort, thave = M.trees_need(state, info, true)
+  r.trees = thave
+  if tshort then return nil, "trees", r end
   local p1 = world.pills[cand.pid]
   if not p1 then return nil, "pill1", r end
   local p1hp  = p1.health or 0

@@ -140,7 +140,7 @@ end
 local function info(o)
   o = o or {}
   return { player_number = 0, man_status = C.LGM_INTANK, inboat = false,
-           shells = 26, armour = 40, carried_pills = 0,
+           shells = 26, armour = 40, carried_pills = 0, trees = 8,
            players = {}, tankx = (o.tx or 111) * 256 + 128, tanky = (o.ty or 113) * 256 + 128,
            allies = 0, player_bots = 0, objects = {} }
 end
