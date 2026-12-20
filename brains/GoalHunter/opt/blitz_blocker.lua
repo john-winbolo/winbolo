@@ -802,6 +802,32 @@ function M.update(state, world, info, goal, pmx, pmy, now)
     goal._bbk_stand = nil
   end
 
+  -- C.BLITZ_PILL_BLOCKER_ONLY (Andrew 2026-12-19, hvm22 g27): one blocker
+  -- pill for the whole blitz. Another member has one building or built, or
+  -- planned with a lower player number (the lower number keeps it, as for
+  -- two members on one square): build none. A start not yet dispatched is
+  -- cancelled, a plan is dropped (picked again if that blocker goes away).
+  if C.BLITZ_PILL_BLOCKER_ONLY and not (bk and bk.sent_tick) then
+    local self_pn = info.player_number or -1
+    local other = nil
+    for k, opn in pairs(others_set) do
+      if (others_fixed[k] or opn < self_pn) and (other == nil or opn < other) then other = opn end
+    end
+    if other then
+      local why = "one_per_blitz p" .. tostring(other)
+      if bk and (bk.phase == "start" or bk.phase == "plan") then
+        bk.phase = (bk.phase == "start") and "cancel" or "none"
+        if bk.phase == "none" then bk.mx, bk.my, bk.key = nil, nil, nil end
+        log(state, bk, now, "cancel", why)
+      elseif goal._bbk_one ~= why then
+        log(state, bk, now, "cancel", why)
+      end
+      goal._bbk_one = why
+      return
+    end
+    goal._bbk_one = nil
+  end
+
   -- (Re)pick when our spot, the members' spots, the walls or the ally
   -- blocker set change; at most once per 25 ticks.
   local mkey = {}

@@ -10051,9 +10051,20 @@ local function update_attack_substate_body(goal, state, world, info)
              and not squad.blitz_only(state) then
             goal._blitz = false
             goal._blitz_solo = true
+            -- C.BLITZ_PILL_BLOCKER_ONLY: a soldier that finishes the pill
+            -- solo still builds no walls (only the commander does).
+            if C.BLITZ_PILL_BLOCKER_ONLY and not goal._blitz_cmdr and state.squad_cmdr ~= nil then
+              goal._pbo_soldier_solo = true
+            end
           else
             local _joined = squad.blitz_ready_status(state, now, info.player_number or -1)
-            if _joined > 0 or not goal._is_ppt then
+            -- C.BLITZ_PILL_BLOCKER_ONLY (Andrew 2026-12-19): only the
+            -- commander builds wall blockers; a soldier of a 2+ blitz skips
+            -- the wall shield. _joined counts only the soldiers that joined
+            -- US, so a soldier always read 0 here and built one (hvm22 g27 p1).
+            local _pbo = C.BLITZ_PILL_BLOCKER_ONLY and blitz_2plus and not goal._blitz_cmdr
+                         and state.squad_cmdr ~= nil and _joined == 0 and goal._is_ppt
+            if _joined > 0 or not goal._is_ppt or _pbo then
               goal.substate = "blitz_wait"
               goal._blitz_ready_since = nil
               goal._approach_start = nil
@@ -10143,6 +10154,12 @@ local function update_attack_substate_body(goal, state, world, info)
         if needs_build and goal._charge_now then
           needs_build = false
           why_no_build = "charge now (attack ping) - no more blockers"
+        end
+        -- C.BLITZ_PILL_BLOCKER_ONLY: a blitz soldier finishing solo
+        -- (BLITZ_ABANDON) builds no walls; only the commander does.
+        if needs_build and goal._pbo_soldier_solo then
+          needs_build = false
+          why_no_build = "blitz soldier finishing solo - only the commander builds walls"
         end
         -- a planned pill drop (pt2_kind "pill") costs a pill's trees
         local trees_needed = needs_build and require("pt2_attack").plan_trees(pots) or 0
@@ -10286,10 +10303,16 @@ local function update_attack_substate_body(goal, state, world, info)
     -- still-approaching tank beyond the threshold keeps closing and joins on GO.
     -- Mirror the in-position skip-walls route: blitz_wait WITHOUT _blitz_shielded,
     -- so on GO everyone (commander included) charges rather than firing from cover.
-    if C.BLITZ_ABORT_BUILD_ON_READY and goal._blitz then
+    -- C.BLITZ_PILL_BLOCKER_ONLY (Andrew 2026-12-19): only the commander
+    -- builds wall blockers. A committed soldier of a 2+ blitz that got here
+    -- by any other route leaves build_walls too. Same exit as the ready
+    -- abort below.
+    local _pbo = C.BLITZ_PILL_BLOCKER_ONLY and goal._blitz and blitz_2plus
+                 and not goal._blitz_cmdr and state.squad_cmdr ~= nil
+    if (C.BLITZ_ABORT_BUILD_ON_READY or _pbo) and goal._blitz then
       local _total, _ready = squad.blitz_ready_status(state, now, info.player_number or -1)
       _ready = _ready or 0
-      if (_ready + 1) >= squad.blitz_min() then
+      if _pbo or (C.BLITZ_ABORT_BUILD_ON_READY and (_ready + 1) >= squad.blitz_min()) then
         -- Do we already have a blocker (built this take OR pre-existing) in our
         -- chosen shield slots? If so KEEP the PPT shield route: on GO we thread to
         -- the exact engage spot and fire from behind cover (firing off-spot would
