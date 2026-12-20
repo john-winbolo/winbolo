@@ -275,10 +275,12 @@ typedef struct {
  * (brain_worldsim.c) so the two cannot drift. Each takes the rule values it
  * reads; the engine passes sim->rules, the brain its BrainRules copy. */
 
-/* Whether the square at (x, y) stops a tank; sets the BumpInfo flags it
- * finds (firstBump: the first pass, when the boat and shore flags count). */
-typedef bool (*TankSolidFn)(void *ctx, WORLD x, WORLD y, bool firstBump,
-                            BumpInfo *bumptype);
+/* Whether the square at (x, y) stops a tank whose centre is at (fromX,
+ * fromY); sets the BumpInfo flags it finds (firstBump: the first pass, when
+ * the boat and shore flags count). The engine uses the from point for
+ * height_step_block (tankSolidFrom). */
+typedef bool (*TankSolidFn)(void *ctx, WORLD fromX, WORLD fromY, WORLD x,
+                            WORLD y, bool firstBump, BumpInfo *bumptype);
 
 /* The push a shell hit sets (tankKnockbackPush). */
 typedef struct {

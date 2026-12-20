@@ -415,6 +415,18 @@ typedef int (*LgmManSpeedFn)(void *ctx, BYTE mx, BYTE my);
 int lgmReturnStepCore(WORLD *x, WORLD *y, BYTE *blessX, BYTE *blessY,
                       TURNTYPE angle, bool onBoat, int refuelSpeed,
                       LgmManSpeedFn speedFn, void *ctx, BYTE *obstructed);
+/* lgmReturnStepCore with the height rules (the engine): slopeFn gives the
+ * speed for the slope ahead (height_slope_speed), stepFn whether a step
+ * between two squares is too tall to cross (height_step_block). Either may
+ * be NULL. */
+typedef BYTE (*LgmSlopeFn)(void *ctx, WORLD x, WORLD y, TURNTYPE angle,
+                           BYTE speed);
+typedef bool (*LgmStepBlockFn)(void *ctx, BYTE fromX, BYTE fromY, BYTE toX,
+                               BYTE toY);
+int lgmReturnStepCoreEx(WORLD *x, WORLD *y, BYTE *blessX, BYTE *blessY,
+                        TURNTYPE angle, bool onBoat, int refuelSpeed,
+                        LgmManSpeedFn speedFn, LgmSlopeFn slopeFn,
+                        LgmStepBlockFn stepFn, void *ctx, BYTE *obstructed);
 
 /*********************************************************
 *NAME:          lgmDoWork

@@ -548,7 +548,40 @@ end
 -- the tank waits for walls that now stand; the undo runs after build_walls.
 -- (20261205_131558_1_shakedown_bcb bot1 t=13612: the tank at the standoff
 -- drove 7 squares south to the saved hold point (140.03,133.07).)
-local function undo_approach(goal, info, now)
+-- C.PT2_FAST_SETUP_UNDO_ON_LINE (Andrew, 2026-12-19, hvm22 g27 REFIT
+-- refit_blitzwall_g27_on): the tank already stands on the old path's line,
+-- between the old approach point and the standoff, so the undo does not
+-- send it back to the approach point; the old path goes on from here
+-- (in_range_position). "On the line" is fast setup's own join rule
+-- (M.can_join): behind the standoff, no further back than the approach
+-- point (ATTACK_APPROACH_OFFSET), side offset / tan(22.5 deg) <= the
+-- distance left to the standoff, and out of the range of every hostile pill
+-- but the target (SH.PILL_RANGE), as the setup point is.
+-- Returns true when the tank may stay, plus the distance back and the side
+-- offset (wu) for the log.
+function M.on_old_line(goal, info, world)
+  if not (goal.standoff_fx and goal.mx) then return false end
+  local fx, fy = goal.standoff_fx * 256, goal.standoff_fy * 256
+  local pcx, pcy = goal.mx * 256 + 128, goal.my * 256 + 128
+  local dx, dy = fx - pcx, fy - pcy
+  local d = sqrt(dx * dx + dy * dy)
+  if d <= 1 then return false end
+  local ux, uy = dx / d, dy / d          -- away from the pill, toward the approach point
+  local x, y = info.tankx, info.tanky
+  local back = (x - fx) * ux + (y - fy) * uy
+  local side = (x - fx) * uy - (y - fy) * ux
+  if back <= 0 or back > (C.ATTACK_APPROACH_OFFSET or 2.25) * 256 then return false, back, side end
+  if abs(side) / math.tan(math.pi / 8) > back then return false, back, side end
+  local R2 = (require("shadow").PILL_RANGE) ^ 2
+  for _, p in ipairs(hostile_pills(world)) do
+    if not (p[1] == pcx and p[2] == pcy) and (x - p[1]) ^ 2 + (y - p[2]) ^ 2 <= R2 then
+      return false, back, side
+    end
+  end
+  return true, back, side
+end
+
+local function undo_approach(goal, info, now, world)
   local saved = goal._fs_appr
   goal._fs_appr = nil
   if not (saved and goal.approach_fx == saved.sfx and goal.approach_fy == saved.sfy) then
@@ -563,6 +596,10 @@ local function undo_approach(goal, info, now)
   goal.approach_fx, goal.approach_fy = fx, fy
   goal.approach_mx, goal.approach_my = mx, my
   goal._fs_off = true
+  if C.PT2_FAST_SETUP_UNDO_ON_LINE and world then
+    local keep, back, side = M.on_old_line(goal, info, world)
+    if keep then return true end
+  end
   goal._approach_start = nil
   goal.substate = "approach"
   local function f2(v) return v and string.format("%.2f", v) or "-" end
@@ -576,7 +613,7 @@ function M.plan_for_goal(state, goal, info, world, now, obs_fn)
   if goal._fs_off then return nil end
   local plan = plan_from_world("in_range", goal, info, world, now, obs_fn)
   if not plan then
-    undo_approach(goal, info, now)
+    undo_approach(goal, info, now, world)
     return nil
   end
   goal._fs_appr = nil

@@ -2006,6 +2006,16 @@ M.PT2_FAST_SETUP = true
 -- drove 7 squares south to (140.03,133.07). A bug fix (fast_setup.lua).
 -- false = the saved point (KEEL / MAST).
 M.PT2_FAST_SETUP_UNDO_FRESH = true
+-- PT2_FAST_SETUP_UNDO_ON_LINE (Andrew, 2026-12-19, hvm22 g27 REFIT
+-- refit_blitzwall_g27_on: "if it's on the line from setup to standoff just
+-- not as far back as it should, that's probably acceptable and it doesn't
+-- need to turn around and reposition"). When the fast setup plan fails at
+-- the in-range step and the tank already stands on the old path's line
+-- between its approach point and the standoff (fast setup's join rule, out
+-- of every other hostile pill's range), the old path goes on from there
+-- instead of driving back to the approach point. No new numbers.
+-- false = back to the approach point (KEEL / MAST).
+M.PT2_FAST_SETUP_UNDO_ON_LINE = true
 -- PT2_FAST_SETUP_BLOCKED_REPLAN (2026-12-10, g066 bot1 t=42253, Andrew:
 -- "fix all 3 problems", problem 1). The standoff point F can sit so close
 -- to a solid square (a wall, a live pill: our own cover pill in g066) that
@@ -9280,6 +9290,25 @@ M.QUICK_REPAIR_OWN_SHELL_EXACT = true  -- 2026-12-08
 -- blitz_soldier_precommit_sub. Log: BLITZ_SOLDIER_SKIP_SOLO_BUILD.
 -- Off (MAST, KEEL) = plan_position and approach only, as before.
 M.BLITZ_SOLDIER_SKIP_SOLO_BUILD = true  -- Andrew 2026-12-08
+-- BLITZ_PILL_BLOCKER_ONLY (Andrew 2026-12-19, HELM; hvm22 r01_g27_oil): in a
+-- blitz of 2+ tanks only the commander builds wall blockers. The soldiers
+-- build no walls; they take part only in the one blocker pill of the blitz
+-- (BLITZ_BLOCKER_PILL), and only one for the whole blitz.
+--   * attack.lua approach, in position: a committed soldier of a 2+ blitz
+--     goes to blitz_wait and builds no wall shield. Before, the test counted
+--     the soldiers that joined US, always 0 for a soldier, so a soldier on a
+--     full pill built a wall shield as if it were a lone commander (g27 p1,
+--     three walls).
+--   * attack.lua build_walls: a committed soldier of a 2+ blitz that got
+--     there by any other route leaves it the same way. The commander's
+--     wall shield is not changed.
+--   * blitz_blocker.lua: a member builds no blocker pill while another
+--     member has one building or built, or planned with a lower player
+--     number (the lower number keeps it, as for two members on one square).
+-- Log: BLITZ_INPOS ... pill_blocker_only, BLITZ_BUILD_ABORT ... soldier
+-- pill_blocker_only, BLITZ_BLOCKER ... cancel why=one_per_blitz.
+-- Off (MAST, KEEL) = the old rules.
+M.BLITZ_PILL_BLOCKER_ONLY = true  -- Andrew 2026-12-19
 -- INFO_EXTRA_KEEP_HANDSHAKE (Andrew 2026-12-08, HELM): an ally key that
 -- arrives on its own verb (set_handshake in ally_state.lua: brj, bac, pblk,
 -- bwl) is not evicted by that ally's next "/info extra", which carries only
@@ -13075,6 +13104,9 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): a committed soldier stays in its solo build
     -- substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD comment).
     BLITZ_SOLDIER_SKIP_SOLO_BUILD = false,
+    -- 2026-12-19 (Andrew): a 2+ blitz soldier may still build a wall shield
+    -- and every carrier its own blocker pill (BLITZ_PILL_BLOCKER_ONLY comment).
+    BLITZ_PILL_BLOCKER_ONLY = false,
     -- 2026-12-08 (Andrew): an ally's /info extra evicts its handshake keys,
     -- as before (INFO_EXTRA_KEEP_HANDSHAKE comment).
     INFO_EXTRA_KEEP_HANDSHAKE = false,
@@ -14020,6 +14052,8 @@ M.PRESETS = {
     PT2_FAST_SETUP = false,
     --   2026-12-05: the fast setup undo puts back the saved approach point (old rule).
     PT2_FAST_SETUP_UNDO_FRESH = false,
+    --   2026-12-19: the fast setup undo always drives back to the approach point (old rule).
+    PT2_FAST_SETUP_UNDO_ON_LINE = false,
     --   2026-12-10: a fast setup run stopped off an unreachable standoff goes the old way (old rule).
     PT2_FAST_SETUP_BLOCKED_REPLAN = false,
     --   2026-12-10: no tank body check at the fast setup standoff (old rule).
@@ -14819,6 +14853,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 a committed soldier
   -- stayed in its solo build substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD).
   BLITZ_SOLDIER_SKIP_SOLO_BUILD     = false,
+  -- Added after 2.2.1 (2026-12-19, Andrew): in 2.2.1 a 2+ blitz soldier
+  -- could build a wall shield (BLITZ_PILL_BLOCKER_ONLY).
+  BLITZ_PILL_BLOCKER_ONLY           = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 an ally's /info extra
   -- evicted its handshake keys (INFO_EXTRA_KEEP_HANDSHAKE comment).
   INFO_EXTRA_KEEP_HANDSHAKE         = false,
@@ -15003,6 +15040,7 @@ M.PRESETS.mast = {
   PT2_FINISH_NO_COVER_MAX_ANGER     = -1,
   PT2_FAST_SETUP                    = false,
   PT2_FAST_SETUP_UNDO_FRESH         = false,  -- 2.2.1 had no fast setup
+  PT2_FAST_SETUP_UNDO_ON_LINE       = false,  -- 2.2.1 had no fast setup
   PT2_FAST_SETUP_BLOCKED_REPLAN     = false,  -- 2.2.1 had no fast setup
   PT2_FAST_SETUP_BODY_FIT           = false,  -- 2.2.1 had no fast setup
   PT2_FAST_SETUP_BUILDER_SAFE       = false,  -- 2.2.1 had no fast setup
