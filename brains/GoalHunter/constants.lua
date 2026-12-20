@@ -7941,6 +7941,23 @@ M.REPOS_APPROVAL_RESUME = true
 -- being picked up is not held by it. No new numbers. Arena
 -- refit_repos_trees_off / _on. KEEL / MAST: false.
 M.REPOS_NEED_TREES = true
+-- REPOS_TREE_SCARCE (Andrew, 2026-12-20, HELM; the three numbers approved
+-- the same day): a reposition picks the pill up and places it again, and
+-- every place costs trees. Where the pill stands with almost no forest
+-- around it, the builder has to travel far for wood (arena
+-- refit_repos_trees_off: one forest 40 squares away, the pill off the board
+-- 77 s). On: the position scan counts the forest squares the brain knows
+-- (its own map, U.ttype_peek) within REPOS_TREE_SCARCE_RADIUS of the pill;
+-- fewer than REPOS_TREE_SCARCE_MIN_FOREST (1 forest square = 4 trees =
+-- 1 pill) adds REPOS_TREE_SCARCE_PENALTY to that pill's reposition score.
+-- A soft cost, not a block: an urgent move (score far below 0) still wins.
+-- hvm22 (598 vote opens): median score 168; 31.9% had fewer than 4 forest
+-- squares within 12. Logged as REPOS_TREE_SCARCE; shown in the pool row.
+-- Arena refit_repos_scarce_off / _on. KEEL / MAST: false.
+M.REPOS_TREE_SCARCE = true
+M.REPOS_TREE_SCARCE_RADIUS      = 12   -- squares around the pill (a circle)
+M.REPOS_TREE_SCARCE_MIN_FOREST  = 2    -- scarce = fewer known forest squares than this
+M.REPOS_TREE_SCARCE_PENALTY     = 150  -- added to the reposition score (= PILL_REPOSITION_BASE_COST)
 -- INF_GHOST_STAMP (bug fix, Andrew, 2026-12-12; same debug session, the
 -- swap of pills #11 + #1): a picked-up pill stops stamping influence at
 -- once, so the front line jumps back to the next pills and the place scan
@@ -14220,6 +14237,8 @@ M.PRESETS = {
     REPOS_APPROVAL_RESUME = false,
     -- 2026-12-20: a reposition did not check trees; the mover could pick up a pill it could not place (old rule).
     REPOS_NEED_TREES = false,
+    -- 2026-12-20: a reposition score did not look at the forest near the pill (old rule).
+    REPOS_TREE_SCARCE = false,
     -- 2026-12-12: a picked-up own pill stops stamping influence at once; no ghost stamp at its old tile (old rule).
     INF_GHOST_STAMP = false,
     INF_GHOST_YIELD = false,
@@ -15323,6 +15342,7 @@ M.PRESETS.mast = {
   SHIELD_WALL_BEFORE_PAD            = false,  -- 2026-12-15: 2.2.1 had no base shield, so no wall before the base
   REPOS_APPROVAL_RESUME             = false,  -- 2026-12-12: 2.2.1 started the swap cooldown on any interrupt
   REPOS_NEED_TREES                  = false,  -- 2026-12-20: 2.2.1: a reposition did not check the mover's trees
+  REPOS_TREE_SCARCE                 = false,  -- 2026-12-20: 2.2.1: no forest term in the reposition score
   INF_GHOST_STAMP                   = false,  -- 2026-12-12: 2.2.1 dropped a picked-up pill's influence at once
   INF_GHOST_YIELD                   = false,  -- 2026-12-12: 2.2.1 had no ghost to end
   BUILD_OFF_ALLY_FIRE_LINE          = false,  -- 2026-12-12: 2.2.1 built on a human ally's fire lane
