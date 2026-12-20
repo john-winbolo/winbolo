@@ -252,8 +252,7 @@ void lv_windowStop(int corruptLog) {
     }
     if (corruptLog == TRUE) {
         if (s_errorsToStderr) {
-            fprintf(stderr, "Error: Corrupt Log File
-");
+            fprintf(stderr, "Error: Corrupt Log File\n");
         } else {
             nativeDialogShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE,
                                              "Error: Corrupt Log File", NULL);
