@@ -82,10 +82,11 @@
             100% { margin-left: 100%; }
         }
 
-        /* Guest dialog, over the canvas like the loading overlay. Shown by
-           wbMintJoinCode when a logged-out player may join as a guest. */
+        /* Guest dialog, over the whole page and above the canvas. Shown by
+           wbMintJoinCode when a logged-out player may join as a guest.
+           wbGuestDialog puts it directly under <body> each time it opens. */
         .guest {
-            position: absolute; inset: 0;
+            position: fixed; inset: 0; z-index: 1000;
             display: flex; align-items: center; justify-content: center;
             background: rgba(19,21,14,.82);
         }
@@ -655,6 +656,16 @@
                         });
                     };
 
+                    /* SDL's page-filling canvas (SDL_SetWindowFillDocument)
+                       moved everything that was under <body> into a hidden
+                       <div>, this dialog included. Put it back under <body>,
+                       after the canvas, or it cannot be seen or focused.
+                       Done on every open: SDL moves whatever is under <body>
+                       each time the canvas takes the page. */
+                    if (el.parentNode !== document.body ||
+                        el !== document.body.lastElementChild) {
+                        document.body.appendChild(el);
+                    }
                     el.classList.remove('hidden');
                     input.focus();
                     input.select();
