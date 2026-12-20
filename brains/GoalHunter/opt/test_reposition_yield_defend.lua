@@ -56,6 +56,7 @@ cpf.smart_cost_dij_only = function() return 10 end
 U.is_placeable     = function() return true end
 U.los_coverage     = function() return 0 end
 U.ttype            = function() return 4 end
+U.ttype_peek       = function() return 4 end   -- REPOS_TREE_SCARCE forest count (no forest)
 threat.at          = function() return 0 end
 threat.coverage_at = function() return 0 end
 threat.pill_at     = function() return 0 end

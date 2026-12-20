@@ -9279,6 +9279,34 @@ function M.repo_yield_row(state)
           and g.reposition and g.target_id == y.pid) and true or false
 end
 
+-- C.REPOS_TREE_SCARCE: forest squares the brain knows (its own map,
+-- U.ttype_peek: no terrain-change marks) within REPOS_TREE_SCARCE_RADIUS
+-- (a circle) of (mx, my). Runs only in the position scan (quiet tick);
+-- cached per square for 500 brain ticks in state._repo_forest.
+function M.repo_forest_count(state, mx, my)
+  local key = my * 256 + mx
+  local now = state.tick or 0
+  local fc = state._repo_forest
+  if not fc then fc = {}; state._repo_forest = fc end
+  local e = fc[key]
+  if e and now - e.tick < 500 and now >= e.tick then return e.n end
+  local R = C.REPOS_TREE_SCARCE_RADIUS or 12
+  local R2, n = R * R, 0
+  for dy = -R, R do
+    for dx = -R, R do
+      if dx * dx + dy * dy <= R2 then
+        local fx, fy = mx + dx, my + dy
+        if fx >= 0 and fx < 256 and fy >= 0 and fy < 256
+           and U.ttype_peek(fx, fy) == C.T_FOREST then
+          n = n + 1
+        end
+      end
+    end
+  end
+  fc[key] = { tick = now, n = n }
+  return n
+end
+
 -- score_only=true (called via M.rescan_reposition from init.lua's quiet-tick
 -- scheduler) runs ONLY the heavy position scan, caches it, and returns nil. The
 -- normal replan call reads that cache (cheap) and adds the fresh per-tick terms.
@@ -9435,7 +9463,26 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
         end
       end
 
+      -- C.REPOS_TREE_SCARCE (Andrew, 2026-12-20): almost no known forest
+      -- near the pill = the builder goes far for the wood to place it
+      -- again. Soft: + REPOS_TREE_SCARCE_PENALTY to the position score.
+      local scarce_n, scarce_pen = nil, nil
+      if C.REPOS_TREE_SCARCE and eligible then
+        scarce_n = M.repo_forest_count(state, p.mx, p.my)
+        if scarce_n < (C.REPOS_TREE_SCARCE_MIN_FOREST or 2) then
+          scarce_pen = C.REPOS_TREE_SCARCE_PENALTY or 150
+          local sl = state._repo_scarce_log or {}
+          state._repo_scarce_log = sl
+          local lk = scarce_n .. ":" .. math.floor(pos)
+          if sl[pid] ~= lk then   -- throttle: log when the count or score changes
+            sl[pid] = lk
+          end
+          pos = pos + scarce_pen
+        end
+      end
+
       cands[#cands + 1] = { pid = pid, mx = p.mx, my = p.my, pos = pos,
+                            scarce_n = scarce_n, scarce_pen = scarce_pen,
                             cat = cat, eligible = eligible, front_iso = front_iso,
                             surp = surp_disc, card = card_disc, base = base_pen,
                             act = act_pen, tank = tank_pen,
@@ -9750,13 +9797,15 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
              -- goal_selection skips the influence mult on an "unlock" row.
              _repo_yield_unlock = (ho_act == "unlock") or nil },
     desc = BRAIN_POOL_VIZ and string.format(
-           "%s{%.0f} reposition pill#%d@(%d,%d) cat=%s | base%.0f -surp%.0f -card%.0f +basep%.0f(bases %s/%s) +act%.0f +tank%.0f +trav%.0f adj=%s"..
+           "%s{%.0f} reposition pill#%d@(%d,%d) cat=%s | base%.0f -surp%.0f -card%.0f +basep%.0f(bases %s/%s) +act%.0f +tank%.0f +trav%.0f adj=%s%s"..
            "||list EVERY friendly pill, only BACK eligible (+ isolated FRONT: REPOSITION_FRONT_ISOLATED); lower=more worth moving. if this BID wins the pool a team vote opens; the shoot is gated on approval. surp comes from balance back %d/%d front %d/%d aggro %d/%d util %d/%d @ %s",
            (ho_act == "unlock" and "YIELD" or (repos_locked and "LOCK" or (approved and "APPROVED" or "BID"))),
            cost, best_pid, best_pill.mx, best_pill.my, tostring(bc.cat),
            C.PILL_REPOSITION_BASE_COST or 500, -(bc.surp or 0), -(bc.card or 0),
            (bc.base or 0), tostring(bc.nb_cov or "-"), tostring(bc.nb_all or "-"),
            (bc.act or 0), (bc.tank or 0), (bc.travel or 0), tostring(bc.n_adj or "-"),
+           bc.scarce_pen and string.format(" +scarce%.0f(forest %d<%d r%d REPOS_TREE_SCARCE)", bc.scarce_pen,
+             bc.scarce_n or 0, C.REPOS_TREE_SCARCE_MIN_FOREST or 2, C.REPOS_TREE_SCARCE_RADIUS or 12) or "",
            counts.back, targets.back, counts.front, targets.front, counts.aggro, targets.aggro,
            counts.utility or 0, targets.utility or 0, PP.targets_label()) or "",
   }
