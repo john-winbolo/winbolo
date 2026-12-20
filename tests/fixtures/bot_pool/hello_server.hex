@@ -1,0 +1,8 @@
+# POOL_HELLO (246) from a server
+# pool key "winbolo-pool-test-key-0001" (key id 1)
+# tracker challenge secret 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f, time 1764115200 (step 58803840)
+# server 198.51.100.20:27500, client nonce 2122232425262728, tracker nonce 2eef9606b8316c23432cca2a6a1f097a
+# server session id 5152535455565758, session key 2b0006bf6fdcb83f8f78ff1f5838965c7f6a5edfa046dd29c97a747d8cb15ef2
+# 32 bytes
+57 42 f6 01 02 01 21 22 23 24 25 26 27 28 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00

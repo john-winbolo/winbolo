@@ -68,15 +68,20 @@ extern "C" {
 #include "tilenum.h"
 #include "mapview.h"         /* MapViewCtx */
 #include "mapview_overlay.h" /* mapViewDrawOverlay — the whole entity layer */
+#ifdef WINBOLO_HEIGHTS
+#include "height_shade.h"    /* hill shading, contours and cliff edges */
+#endif
 #include "item_labels.h"     /* mapViewPickItemLabels — which numbers are drawn */
 #include "gfx_settings.h"    /* gfxGetFogStyle — the player's fog of war look */
 #include "../ping_kinds.h"   /* pingDisplayAlpha */
 #include "gfx_settings.h"   /* the simplified view setting */
 #include "map_markers.h"    /* the pill disc and the base square */
+#include "map_terrain.h"    /* mapTerrainDraw — the ground, the mines and the markers */
 #include "ping_marker.h"     /* pingMarkerDraw — the on-map ping pass */
 #include "scenario_marker.h" /* scnMarkerDraw — a scenario's marks, beside it */
 #include "ping_overlay.h"    /* pingOverlayIsMenuOpen — the wheel's gate */
 #include "ring_band.h"       /* the respawn ring's band, sides and curve */
+#include "overview_marks.h"  /* the respawn ring's and the item border's numbers */
 #include "../lang.h"         /* the camera readout's words */
 #include "../ui_mode.h"      /* uiShouldUseControllerMode — no key hint there */
 }
@@ -140,48 +145,12 @@ static inline bool overviewViewSimple(float zoomScale, bool ownsWindow) {
  * being taken away is the picture, not the block. */
 #define OVERVIEW_DEATH_BLACK_FADE_MS 700    /* to reach full black */
 
-/* The respawn ring, and the other half of that answer. The blackout stops
- * drawing on the frame the tank is back — the map cuts in, somewhere the
- * player may not have been looking when they died — so a circle closes on the
- * new square in the half second after it and says where the tank is.
- *
- * The radii are in map squares rather than view pixels, so the ring opens
- * seven squares across at every rung of the zoom ladder. It closes to a little
- * wider than the tank's own square, then opens slightly and shuts again as it
- * fades out, which is what keeps it from ending on a cut. */
-#define OVERVIEW_RESPAWN_RING_START_SQ 3.5f   /* radius: seven squares across */
-#define OVERVIEW_RESPAWN_RING_END_SQ   0.6f   /* just outside the tank sprite */
-#define OVERVIEW_RESPAWN_RING_PULSE_SQ 0.85f  /* how far the pulse reopens */
-#define OVERVIEW_RESPAWN_RING_MS       550    /* the close */
-#define OVERVIEW_RESPAWN_RING_PULSE_MS 200    /* the pulse, and the fade with it */
-#define OVERVIEW_RESPAWN_RING_WEIGHT   6.0f   /* px of stroke, across the band */
-
-/* How many sides the drawn circle has is ring_band.h's business now
- * (RING_BAND_SIDE_PX / MIN_SEG / MAX_SEG), along with the band itself and the
- * two-stage curve above: the smart ping's world marker closes a ring of its
- * own in the same way, so the drawing is shared and only the numbers here are
- * this view's. */
-
-/* The spotlight the ring arrives in: the map dark everywhere but a disc round
- * the tank, lifting over the moment after. The lit disc is wider than the ring
- * opens, so the ring is inside the light rather than crossing its edge, and it
- * opens a little further as the dark goes. Radii in map squares, like the
- * ring's. */
-#define OVERVIEW_RESPAWN_DIM_MS        600  /* dark at the cut, gone by here */
-#define OVERVIEW_RESPAWN_DIM_ALPHA     170  /* how dark, at the cut */
-#define OVERVIEW_RESPAWN_DIM_HOLE_SQ   4.5f /* lit radius at the cut */
-#define OVERVIEW_RESPAWN_DIM_OPEN_SQ   7.0f /* and where it has opened to */
-#define OVERVIEW_RESPAWN_DIM_FEATHER_SQ 2.5f /* squares of soft edge */
-
-/* The frame drawn round the picture while an item view is on. The weight is
- * taken from the view's height so it holds up on a small screen as well as a
- * desktop one, and capped so inset + weight never passes HUD_MARGIN (8): that
- * is what keeps the runs clear of the status column on the right and the build
- * strip on the left rather than under them. */
-#define OVERVIEW_ITEM_BORDER_INSET 2      /* px from the picture's edge */
-#define OVERVIEW_ITEM_BORDER_DIV   240    /* view height per px of weight */
-#define OVERVIEW_ITEM_BORDER_MIN   2
-#define OVERVIEW_ITEM_BORDER_MAX   6      /* inset + weight stays inside HUD_MARGIN (8) */
+/* The respawn ring and its spotlight, and the frame round the picture while an
+ * item view is on: the numbers and the arithmetic are overview_marks.h's, which
+ * the 3D view draws the same marks from. How many sides a drawn circle has is
+ * ring_band.h's business (RING_BAND_SIDE_PX / MIN_SEG / MAX_SEG), along with
+ * the band itself and the ring's two-stage curve: the smart ping's world
+ * marker closes a ring of its own in the same way, so the drawing is shared. */
 
 /* The camera readout — the zoom, and whether the camera follows the tank —
  * is on screen for a moment after either changes, and when the view comes up,
@@ -203,6 +172,20 @@ enum {
 
 struct OverviewView {
     OverviewCamera cam;
+
+    /* Follow keeps the player's tank in the middle, and not the classic
+     * view's window (overviewViewSetFollowTank). */
+    bool           followTank;
+
+    /* The zoom rung a zoom in stops at and is handed on from, -1 for none,
+     * and whether one has been asked for since the host last took it
+     * (overviewViewSetZoomStop). */
+    int            zoomStop;
+    bool           zoomPast;
+
+    /* The camera drives a picture another view draws (overviewViewSetCameraOnly):
+     * the input moves and zooms the camera, and the rest is the other view's. */
+    bool           cameraOnly;
 
     /* The offscreen the host blits. Textures belong to the renderer that
      * made them, so the renderer is tracked alongside the size and all
@@ -262,16 +245,10 @@ struct OverviewView {
     Uint64         blackoutTick;
 
     /* The local tank's state as the last frame left it, and when the respawn
-     * ring started — 0 when none is running.
-     *
-     * aliveKnown is what keeps the first frame from reading as a respawn: the
-     * view is built the first time full screen draws, which can be in the
-     * middle of a game, and a tank that has simply always been alive would
-     * otherwise come up as one that had just come back. The first frame
+     * ring started (overview_marks.h). The view is built the first time full
+     * screen draws, which can be in the middle of a game, so the first frame
      * records what it finds and draws nothing. */
-    bool           aliveKnown;
-    bool           wasAlive;
-    Uint64         respawnTick;
+    OverviewRespawnClock respawn;
 
     /* The item view as it stood last frame, and what the camera did about it.
      * Entering one saves the follow flag and turns following on, aimed at the
@@ -363,45 +340,16 @@ static bool overviewViewEnsureTarget(OverviewView *v, SDL_Renderer *r,
     return true;
 }
 
-/* A pill or a base, for the zooms where its sprite is too small to read: the
- * shapes are map_markers.h's, and what is on the square decides which shape
- * and which allegiance colour. A pill draws the same whatever its health — at
- * these sizes there is no room to show it, and the number pass is off this
- * far out too. */
-static void overviewViewDrawItem(SDL_Renderer *r, const SDL_FRect *dest,
-                                 MapColourItem kind) {
-    bool base = kind >= MAP_COLOUR_ITEM_BASE_GOOD;
-    SDL_FColor color = mapColourMarkerEvil();
-    if (kind == MAP_COLOUR_ITEM_PILL_GOOD || kind == MAP_COLOUR_ITEM_BASE_GOOD) {
-        color = mapColourMarkerGood();
-    } else if (kind == MAP_COLOUR_ITEM_BASE_NEUTRAL) {
-        color = mapColourMarkerNeutral();
-    }
-    float radius = base ? SDL_max(2.5f, dest->w * 0.42f) : SDL_max(2.0f, dest->w * 0.36f);
-    float cx = dest->x + dest->w / 2, cy = dest->y + dest->h / 2;
-    if (base) {
-        mapMarkerBase(r, cx, cy, radius, color);
-    } else {
-        mapMarkerPill(r, cx, cy, radius, color);
-    }
-}
-
-/* A pill or base square seen during the ground pass, held back so its marker
- * goes on after the ground: a marker's minimum size can run a fraction past
- * its square, and the next square's block would clip it. */
-typedef struct {
-    int              mx, my;
-    MapColourItem kind;
-} OverviewItemHit;
-
-static void overviewViewDrawItems(SDL_Renderer *r, const OverviewItemHit *hits,
-                                  int count, float originX, float originY,
-                                  float tilePx) {
-    for (int i = 0; i < count; i++) {
-        SDL_FRect dest = { originX + (float)hits[i].mx * tilePx,
-                           originY + (float)hits[i].my * tilePx, tilePx, tilePx };
-        overviewViewDrawItem(r, &dest, hits[i].kind);
-    }
+/* What the map memory holds for one square, for mapTerrainDraw: nothing for
+ * a square never seen, so the black clear shows there. */
+static bool overviewViewTerrainSquare(void *user, int mx, int my,
+                                      unsigned char *tile, bool *mine) {
+    const OverviewMap *om = static_cast<const OverviewMap *>(user);
+    BYTE seen = om->tile[mx][my];
+    if (seen == OVERVIEW_UNSEEN) return false;
+    *tile = seen;
+    *mine = (om->flags[mx][my] & OVERVIEW_F_MINE) != 0;
+    return true;
 }
 
 /* Every square the view covers, all at full brightness — what the player can
@@ -420,8 +368,6 @@ static void overviewViewDrawTerrain(SDL_Renderer *r, SDL_Texture *tiles, int ss,
 
     float zoomScale = overviewCameraZoomScale(cam);
     float tilePx = (float)OVERVIEW_TILE_PX * zoomScale;
-    SDL_FRect mineSrc = mapViewAtlasSrc(MINE_X, MINE_Y,
-                                        TILE_SIZE_X, TILE_SIZE_Y, ss);
 
     /* The camera's snapped corner of square 0,0, once: every square is a
      * whole number of tiles from it, exactly, so the grid has no seams and
@@ -429,61 +375,15 @@ static void overviewViewDrawTerrain(SDL_Renderer *r, SDL_Texture *tiles, int ss,
     float originX = 0.0f, originY = 0.0f;
     overviewCameraWorldToScreen(cam, viewW, viewH, 0.0f, 0.0f, &originX, &originY);
 
-    /* The pill and base squares met on the way, drawn after the ground. The
-     * map holds MAX_PILLS + MAX_BASES items, but the memory can keep a moved
-     * item's old square as well as its new one, so a full list is drawn out
-     * and started again rather than trusted never to fill. */
-    OverviewItemHit hits[MAX_PILLS + MAX_BASES];
-    int hitCount = 0;
-
-    SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
-    if (simple) {
-        SDL_GetRenderDrawBlendMode(r, &oldBlend);
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    }
-
-    /* x outer, y inner: the memory is [x][y], so the inner walk is
-     * contiguous. */
-    for (int mx = left; mx <= right; mx++) {
-        float sx = originX + (float)mx * tilePx;
-        for (int my = top; my <= bottom; my++) {
-            BYTE tile = om->tile[mx][my];
-            if (tile == OVERVIEW_UNSEEN) continue;  /* the black clear shows */
-
-            BYTE flags = om->flags[mx][my];
-            SDL_FRect dest = { sx, originY + (float)my * tilePx, tilePx, tilePx };
-            SDL_Color color;
-            if (simple && mapColourTerrain(tile, &color)) {
-                SDL_SetRenderDrawColor(r, color.r, color.g, color.b, color.a);
-                SDL_RenderFillRect(r, &dest);
-                MapColourItem kind = mapColourItemKind(tile);
-                if (kind != MAP_COLOUR_ITEM_NONE) {
-                    if (hitCount == (int)(MAX_PILLS + MAX_BASES)) {
-                        overviewViewDrawItems(r, hits, hitCount, originX, originY, tilePx);
-                        hitCount = 0;
-                    }
-                    hits[hitCount].mx   = mx;
-                    hits[hitCount].my   = my;
-                    hits[hitCount].kind = kind;
-                    hitCount++;
-                }
-            } else {
-                SDL_FRect src = mapViewAtlasSrc(mapViewPosX[tile],
-                                                mapViewPosY[tile],
-                                                TILE_SIZE_X, TILE_SIZE_Y, ss);
-                SDL_RenderTexture(r, tiles, &src, &dest);
-            }
-
-            if ((flags & OVERVIEW_F_MINE) != 0) {
-                SDL_RenderTexture(r, tiles, &mineSrc, &dest);
-            }
-        }
-    }
-
-    if (simple) {
-        overviewViewDrawItems(r, hits, hitCount, originX, originY, tilePx);
-        SDL_SetRenderDrawBlendMode(r, oldBlend);
-    }
+    MapTerrain terrain = {};
+    terrain.renderer   = r;
+    terrain.tiles      = tiles;
+    terrain.sheetScale = ss;
+    terrain.square     = overviewViewTerrainSquare;
+    terrain.item       = NULL;
+    terrain.user       = const_cast<OverviewMap *>(om);
+    terrain.simple     = simple;
+    mapTerrainDraw(&terrain, left, top, right, bottom, originX, originY, tilePx);
 }
 
 /* (Re)create the fog texture when the renderer changes. White, so the fog's
@@ -748,21 +648,13 @@ static void overviewViewDrawDeathBlackout(OverviewView *v, SDL_Renderer *r,
 static void overviewViewDrawRespawnDim(SDL_Renderer *r, float cx, float cy,
                                        int viewW, int viewH, float zoomScale,
                                        Uint64 elapsed) {
-    if (elapsed >= OVERVIEW_RESPAWN_DIM_MS) return;
-
-    float t = (float)elapsed / (float)OVERVIEW_RESPAWN_DIM_MS;
-    float u = 1.0f - t;
-
-    /* Squared, so the dark is deepest at the cut and most of it is gone by
-     * halfway — the cue lands, then the map is handed back. */
-    Uint8 alpha = (Uint8)((float)OVERVIEW_RESPAWN_DIM_ALPHA * u * u);
-    if (alpha == 0) return;
+    Uint8 alpha = 0;
+    float holeSq = 0.0f, featherSq = 0.0f;
+    if (!overviewRespawnDimAt(elapsed, &alpha, &holeSq, &featherSq)) return;
 
     float tilePx  = (float)OVERVIEW_TILE_PX * zoomScale;
-    float hole    = (OVERVIEW_RESPAWN_DIM_HOLE_SQ +
-                     (OVERVIEW_RESPAWN_DIM_OPEN_SQ -
-                      OVERVIEW_RESPAWN_DIM_HOLE_SQ) * t) * tilePx;
-    float feather = OVERVIEW_RESPAWN_DIM_FEATHER_SQ * tilePx;
+    float hole    = holeSq * tilePx;
+    float feather = featherSq * tilePx;
 
     /* Far enough out to cover the corner of the view from wherever the tank
      * is, with the slack a polygon needs: its flat sides fall inside the
@@ -784,7 +676,7 @@ static void overviewViewDrawRespawnDim(SDL_Renderer *r, float cx, float cy,
  * The same edge the blackout ends on — both read clientSimIsMyTankAlive — so
  * the ring it starts is on the picture from the first frame there is a map to
  * draw it over. Dying again ends a ring still running: the next respawn is a
- * fresh one, not the rest of the old.
+ * fresh one, not the rest of the old (overviewRespawnClockStep).
  *
  * Answered here rather than where the ring is drawn because the other half of
  * the answer is a camera move, and the camera is settled further down this
@@ -798,25 +690,10 @@ static void overviewViewDrawRespawnDim(SDL_Renderer *r, float cx, float cy,
  * the player parked it. */
 static void overviewViewTickRespawn(OverviewView *v, int viewW, int viewH,
                                     const OverviewSnapshot *snap) {
-    bool alive = overviewSnapshotTankAlive(snap);
-
-    /* The first frame the view sees only records what it found: see
-     * aliveKnown. */
-    if (!v->aliveKnown) {
-        v->aliveKnown = true;
-        v->wasAlive   = alive;
+    if (!overviewRespawnClockStep(&v->respawn, overviewSnapshotTankAlive(snap),
+                                  SDL_GetTicks())) {
         return;
     }
-
-    bool respawned = alive && !v->wasAlive;
-    v->wasAlive = alive;
-    if (!alive) {
-        v->respawnTick = 0;
-        return;
-    }
-    if (!respawned) return;
-
-    v->respawnTick = SDL_GetTicks();
 
     float tankX = 0.0f, tankY = 0.0f;
     if (overviewSnapshotTankPos(snap, &tankX, &tankY)) {
@@ -834,13 +711,12 @@ static void overviewViewTickRespawn(OverviewView *v, int viewW, int viewH,
 static void overviewViewDrawRespawn(OverviewView *v, SDL_Renderer *r,
                                     int viewW, int viewH,
                                     const OverviewSnapshot *snap) {
-    if (v->respawnTick == 0 || snap == NULL) return;
+    if (snap == NULL) return;
 
     /* The ring's two stages outlast the dim, so their end is the whole
      * effect's. */
-    Uint64 elapsed = SDL_GetTicks() - v->respawnTick;
-    if (elapsed >= OVERVIEW_RESPAWN_RING_MS + OVERVIEW_RESPAWN_RING_PULSE_MS) {
-        v->respawnTick = 0;
+    Uint64 elapsed = 0;
+    if (!overviewRespawnClockElapsed(&v->respawn, SDL_GetTicks(), &elapsed)) {
         return;
     }
 
@@ -863,18 +739,14 @@ static void overviewViewDrawRespawn(OverviewView *v, SDL_Renderer *r,
     overviewViewDrawRespawnDim(r, cx, cy, viewW, viewH, zoomScale, elapsed);
 
     /* The close and the pulse, from the shared curve (ring_band.h). The
-     * radii stay here in map squares, so the ring opens seven squares across
+     * radii stay in map squares, so the ring opens seven squares across
      * at every rung of the zoom ladder whatever the ping marker's ring is
      * doing with the same arithmetic.
      *
      * The defaults are what a finished ring would leave, which the guard at
      * the top of this function already means cannot happen — kept so it stays
      * right if that guard changes. */
-    const RingAnim ring = { OVERVIEW_RESPAWN_RING_START_SQ,
-                            OVERVIEW_RESPAWN_RING_END_SQ,
-                            OVERVIEW_RESPAWN_RING_PULSE_SQ,
-                            OVERVIEW_RESPAWN_RING_MS,
-                            OVERVIEW_RESPAWN_RING_PULSE_MS };
+    const RingAnim ring = overviewRespawnRingAnim();
     float radiusSq = OVERVIEW_RESPAWN_RING_END_SQ;
     float fade     = 1.0f;
     ringAnimAt(&ring, elapsed, &radiusSq, &fade);
@@ -888,7 +760,8 @@ static void overviewViewDrawRespawn(OverviewView *v, SDL_Renderer *r,
                      radiusPx - OVERVIEW_RESPAWN_RING_WEIGHT * 0.5f,
                      radiusPx + OVERVIEW_RESPAWN_RING_WEIGHT * 0.5f,
                      ringBandSegments(radiusPx),
-                     255, 205, 40, alpha, alpha);
+                     OVERVIEW_MARK_RED, OVERVIEW_MARK_GREEN, OVERVIEW_MARK_BLUE,
+                     alpha, alpha);
     }
     SDL_SetRenderDrawBlendMode(r, was);
 }
@@ -903,35 +776,15 @@ static void overviewViewDrawRespawn(OverviewView *v, SDL_Renderer *r,
  * as chrome. Rectangle fills only — no texture and no font — so it is valid on
  * either host's renderer. The alpha is 255, so whatever blend mode the entity
  * pass left behind gives the same result and there is nothing to save or put
- * back. */
+ * back. The runs are overviewItemBorderRuns's, which the 3D view draws its
+ * border from too. */
 static void overviewViewDrawItemViewBorder(SDL_Renderer *r, int viewW, int viewH) {
-    int weight = (int)SDL_roundf((float)viewH / (float)OVERVIEW_ITEM_BORDER_DIV);
-    if (weight < OVERVIEW_ITEM_BORDER_MIN) weight = OVERVIEW_ITEM_BORDER_MIN;
-    if (weight > OVERVIEW_ITEM_BORDER_MAX) weight = OVERVIEW_ITEM_BORDER_MAX;
-
-    float inset = (float)OVERVIEW_ITEM_BORDER_INSET;
-    float x = inset;
-    float y = inset;
-    float bw = (float)viewW - 2.0f * inset;
-    float bh = (float)viewH - 2.0f * inset;
-    if (bw <= 0.0f || bh <= 0.0f) return;
-
-    /* A view small enough for the opposite runs to meet is filled solid
-     * instead, rather than asking SDL to draw sides of negative height. */
-    float wt   = (float)weight;
-    float half = (bw < bh ? bw : bh) * 0.5f;
-    if (wt > half) wt = half;
-
-    /* The top and bottom runs span the full width and the sides fit between
-     * them, so the corners are covered and the rectangle closes. */
-    SDL_FRect runs[4] = {
-        { x,           y,           bw, wt },
-        { x,           y + bh - wt, bw, wt },
-        { x,           y + wt,      wt, bh - 2.0f * wt },
-        { x + bw - wt, y + wt,      wt, bh - 2.0f * wt },
-    };
-    SDL_SetRenderDrawColor(r, 255, 205, 40, 255);
-    SDL_RenderFillRects(r, runs, 4);
+    SDL_FRect runs[4];
+    int n = overviewItemBorderRuns(0.0f, 0.0f, viewW, viewH, runs);
+    if (n == 0) return;
+    SDL_SetRenderDrawColor(r, OVERVIEW_MARK_RED, OVERVIEW_MARK_GREEN,
+                           OVERVIEW_MARK_BLUE, 255);
+    SDL_RenderFillRects(r, runs, n);
 }
 
 /* The pill and base numbers the shared pass draws. The snapshot lists every
@@ -1012,6 +865,8 @@ static void overviewViewDrawEntities(OverviewView *v,
     ctx.spritesTex = sprites;
     ctx.sprites    = atlas;
     ctx.precise    = NULL;
+    ctx.tankLook     = NULL;
+    ctx.tankLookUser = NULL;
 
     SDL_memset(&ov, 0, sizeof(ov));
     ov.simpleTanks = simple;
@@ -1076,6 +931,7 @@ extern "C" OverviewView *overviewViewCreate(void) {
      * a frame first. */
     mapViewInit();
     overviewCameraInit(&v->cam);
+    v->zoomStop = -1;
     /* A fresh view is one coming up, so it says what it came up with. */
     overviewViewShowCameraNotice(v);
     return v;
@@ -1107,6 +963,37 @@ extern "C" void overviewViewGetSize(const OverviewView *v, int *outW, int *outH)
 
 extern "C" OverviewCamera *overviewViewCamera(OverviewView *v) {
     return v ? &v->cam : NULL;
+}
+
+extern "C" void overviewViewSetFollowTank(OverviewView *v, bool on) {
+    if (v) v->followTank = on;
+}
+
+extern "C" void overviewViewSetZoomStop(OverviewView *v, int zoomIndex) {
+    if (!v) return;
+    v->zoomStop = zoomIndex;
+    if (zoomIndex < 0) v->zoomPast = false;
+}
+
+extern "C" void overviewViewSetCameraOnly(OverviewView *v, bool on) {
+    if (v) v->cameraOnly = on;
+}
+
+extern "C" bool overviewViewTakeZoomPast(OverviewView *v) {
+    if (!v || !v->zoomPast) return false;
+    v->zoomPast = false;
+    return true;
+}
+
+/* A zoom of `steps` rungs asked of the view, held at the stop: one in from
+ * there is counted for the host and leaves the camera where it is. */
+static void overviewZoomAsked(OverviewView *v, int viewW, int viewH,
+                              float atX, float atY, int steps) {
+    if (steps > 0 && v->zoomStop >= 0 && v->cam.zoomIndex >= v->zoomStop) {
+        v->zoomPast = true;
+        return;
+    }
+    overviewCameraZoomAt(&v->cam, viewW, viewH, atX, atY, steps);
 }
 
 extern "C" void overviewViewSetHudInsets(OverviewView *v, float left, float top,
@@ -1261,7 +1148,8 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
             overviewCameraFollowTick(&v->cam, w, h,
                                      (float)itemMX + 0.5f,
                                      (float)itemMY + 0.5f);
-        } else if (overviewSnapshotWindowCentre(snap, &winX, &winY)) {
+        } else if (!v->followTank &&
+                   overviewSnapshotWindowCentre(snap, &winX, &winY)) {
             if (!smoothScrollingEnabled) {
                 winX = SDL_floorf(winX) + 0.5f;
                 winY = SDL_floorf(winY) + 0.5f;
@@ -1285,6 +1173,25 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
                                        &left, &top, &right, &bottom)) {
             overviewViewDrawTerrain(r, tiles, sheetScale, &v->cam, w, h, om,
                                     left, top, right, bottom, simple);
+#ifdef WINBOLO_HEIGHTS
+            /* The hills, over the ground and under the fog, so remembered
+             * ground keeps its shape and is dimmed with the rest. Squares
+             * the player has never seen stay black. Nothing on a flat map. */
+            {
+                HeightShade hs = { overviewSnapshotHeights(snap),
+                                   overviewSnapshotHeightStepBlock(snap),
+                                   &om->tile[0][0], OVERVIEW_UNSEEN };
+                if (hs.heights != NULL) {
+                    float zeroX = 0.0f, zeroY = 0.0f;
+                    float tilePx = (float)OVERVIEW_TILE_PX *
+                                   overviewCameraZoomScale(&v->cam);
+                    overviewCameraWorldToScreen(&v->cam, w, h, 0.0f, 0.0f,
+                                                &zeroX, &zeroY);
+                    heightShadeDraw(r, &hs, left, top, right, bottom,
+                                    zeroX, zeroY, tilePx, tilePx);
+                }
+            }
+#endif
             overviewViewDrawFog(v, r, &v->cam, w, h, om,
                                 left, top, right, bottom);
         }
@@ -1544,7 +1451,9 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
 
     /* The pan InvisibleButton the caller submitted immediately before this
      * owns the press, so a drag that wanders off the image keeps panning. */
-    if (ImGui::IsItemActive()) {
+    /* Not where the camera drives another view's picture: there the right
+     * drag is that view's own. */
+    if (ImGui::IsItemActive() && !v->cameraOnly) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         /* Only a press that actually moved pans — a plain click would
          * otherwise pan by nothing and switch follow off as a side effect.
@@ -1566,7 +1475,7 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
      * set lands the frame after, when the backend has already been through.
      * The restore is this view's own job: cursorMove only tracks the main
      * window's pointer and will not undo a crosshair set from here. */
-    bool dragging = ImGui::IsItemActive();
+    bool dragging = ImGui::IsItemActive() && !v->cameraOnly;
     if (dragging || v->dragWasActive) {
         v->crosshairOn = false;
     } else if (hovered) {
@@ -1597,8 +1506,8 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
         if (overviewWheelZooms(keys)) {
             ImVec2 rectMin = ImGui::GetItemRectMin();
             ImVec2 mouse   = ImGui::GetMousePos();
-            overviewCameraZoomAt(cam, viewW, viewH,
-                                 mouse.x - rectMin.x, mouse.y - rectMin.y, steps);
+            overviewZoomAsked(v, viewW, viewH,
+                              mouse.x - rectMin.x, mouse.y - rectMin.y, steps);
         } else if (cs && clientSimGetNetStatus(cs) == netRunning) {
             inputBumpGunsight(steps);
         }
@@ -1616,7 +1525,14 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
      * keyboard/gamepad affordance; with a mouse it is off and the clamp is a
      * no-op. The click below dispatches from the pointer's square rather than
      * from the cursor, so building is unaffected either way. */
-    if (hovered && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+    /* Where the camera drives another view's picture the square under the
+     * pointer is the one that picture draws there, and that view sets the
+     * build cursor, marks the square and sends the click. */
+    if (v->cameraOnly) {
+        v->mouseOnMap = false;
+    }
+    if (!v->cameraOnly && hovered &&
+        (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
         int mx = 0, my = 0;
         if (overviewSquareUnderMouse(cam, viewW, viewH, &mx, &my)) {
             buildCursorSetTile((BYTE)mx, (BYTE)my);
@@ -1626,7 +1542,7 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
     /* Tested every frame, not just on movement: the flag has to drop the
      * instant the pointer leaves the map so the square fades back to the
      * locked-target rendering. */
-    {
+    if (!v->cameraOnly) {
         int mx = 0, my = 0;
         v->mouseOnMap = hovered &&
                         overviewSquareUnderMouse(cam, viewW, viewH, &mx, &my);
@@ -1637,7 +1553,8 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
      * terrain and cost are the server's to refuse, exactly as for a build
      * dispatched from the main view; clientSimManMoveToMap already drops the
      * request for a dead tank or a failed connection. */
-    if (hovered && cs && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hovered && cs && !v->cameraOnly &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         int mx = 0, my = 0;
         if (overviewSquareUnderMouse(cam, viewW, viewH, &mx, &my)) {
             clientMutexWaitFor();
@@ -1664,10 +1581,10 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
     float midY = (float)viewH * 0.5f;
     if (!io.WantTextInput) {
         if (zoomInPressed) {
-            overviewCameraZoomAt(cam, viewW, viewH, midX, midY, 1);
+            overviewZoomAsked(v, viewW, viewH, midX, midY, 1);
         }
         if (zoomOutPressed) {
-            overviewCameraZoomAt(cam, viewW, viewH, midX, midY, -1);
+            overviewZoomAsked(v, viewW, viewH, midX, midY, -1);
         }
         /* Following on again wants no centring of its own: the follow tick
          * brings the tank back on the next frame. Off leaves the camera

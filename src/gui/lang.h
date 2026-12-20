@@ -145,7 +145,7 @@
 #define STR_DLGSYSINFO_TITLE                280
 #define STR_DLGSYSINFO_CPUUSAGE             281
 #define STR_DLGSYSINFO_SIMMODELING          282
-#define STR_DLGSYSINFO_COMPROCESSING        283
+#define STR_DLGSYSINFO_NETWORK              283
 #define STR_DLGSYSINFO_TOTAL                286
 
 /* TCP/IP setup dialog */
@@ -272,6 +272,11 @@
 #define STR_DLGSYSINFO_GRAPHICS             483
 #define STR_DLGSYSINFO_AITANKS              484
 
+/* System Info panel — the CPU row for the server this game hosts, shown
+   after the Total, and its tooltip */
+#define STR_DLGSYSINFO_HOSTSERVER           4045
+#define STR_DLGSYSINFO_HOSTSERVER_TIP       4046
+
 /* Network Info panel additions */
 #define STR_DLGNETINFO_SERVER               485
 #define STR_DLGNETINFO_THISGAME             486
@@ -350,7 +355,6 @@
 #define STR_MENU_OVERVIEW_IN_WINDOW         1990
 #define STR_MENU_EXIT                       542
 #define STR_MENU_EDIT                       543
-#define STR_MENU_FRAME_RATE                 544
 #define STR_MENU_WINDOW_SIZE                545
 #define STR_MENU_NORMAL                     546
 #define STR_MENU_DOUBLE                     547
@@ -370,7 +374,6 @@
 #define STR_MENU_NO_OWN_LABEL               560
 #define STR_MENU_PILLBOX_LABELS             561
 #define STR_MENU_BASE_LABELS                562
-#define STR_MENU_HIDE_MAIN                  563
 #define STR_MENU_DEVICE                     564
 #define STR_MENU_DESKTOP                    565
 #define STR_MENU_WINBOLO                    566
@@ -383,6 +386,8 @@
 #define STR_MENU_AI_MSGS                    573
 #define STR_MENU_NETSTATUS_MSGS             574
 #define STR_MENU_NETDEBUG_MSGS              575
+/* Settings, Messages, and the Log Viewer's Options menu: the offensive word filter */
+#define STR_MENU_FILTER_WORDS               4060
 #define STR_MENU_SETTINGS                   576
 #define STR_MENU_PLAYERS                    577
 #define STR_MENU_SEND_MESSAGE               578
@@ -459,6 +464,79 @@
 #define STR_DLGLOBBY_SPECTATORS_FMT         1848
 /* Sender-name tag prepended to a spectator's lobby chat line */
 #define STR_DLGLOBBY_SPECTATOR_TAG          1866
+/* A Bot Host row in System Info ({string1} = host name, {string2} = its
+ * state, {number} = bots it runs, {number2} = bots it can run), and the
+ * states, which the lobby's Bot Host rows show too */
+#define STR_DLGLOBBY_BOTHOST_ROW_FMT        3438
+#define STR_DLGLOBBY_BOTHOST_CONNECTED      3430
+#define STR_DLGLOBBY_BOTHOST_SYNCING_FMT    3431
+#define STR_DLGLOBBY_BOTHOST_READY          3432
+#define STR_DLGLOBBY_BOTHOST_LATE           3433
+/* Why Ready is off while a Bot Host gets the brain files ({number} = %) */
+#define STR_DLGLOBBY_READY_BOTHOST_SYNC_FMT 3434
+/* A Bot Host's brain recordings, in place of its state on its row:
+ * sending them ({number} = %, {number2} = bots sent, {number3} = bots to
+ * send), stopped for low disk, and the server merging them */
+#define STR_DLGLOBBY_BOTHOST_REC_UPLOAD_FMT 3435
+#define STR_DLGLOBBY_BOTHOST_REC_LOWDISK    3436
+#define STR_DLGLOBBY_BOTHOST_REC_MERGING    3437
+/* As STR_DLGLOBBY_BOTHOST_REC_UPLOAD_FMT, with the time left ({string1},
+ * H:MM, or "--:--" until it is known) */
+#define STR_DLGLOBBY_BOTHOST_REC_UPLOAD_ETA_FMT 3942
+/* A Bot Host row's second line when the server sends no brain code and
+ * the host runs a brain of its own ({string1} = the brain it runs): its
+ * installed copy differs from the server's, or the server's brain is not
+ * installed there */
+#define STR_DLGLOBBY_BOTHOST_BRAIN_DIFFERS_FMT 4715
+#define STR_DLGLOBBY_BOTHOST_BRAIN_MISSING_FMT 4716
+/* A Bot Host row's capacity line ({number} = the bots its CPU estimate
+ * says fit), the bots shown with a Max bots of Dynamic ({number} = the
+ * number it runs up to now) and its mouse-over */
+#define STR_DLGLOBBY_BOTHOST_FITS_FMT 4717
+#define STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_FMT 4718
+#define STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP 4719
+/* The Keep CPU free box of the player's own Bot Host row, and its
+ * mouse-over */
+#define STR_DLGLOBBY_BOTHOST_RESERVE_LABEL 4721
+#define STR_DLGLOBBY_BOTHOST_RESERVE_TIP 4722
+/* The mouse-over of the Bot Hosts group header */
+#define STR_DLGLOBBY_BOTHOSTS_INTRO 4723
+/* The Bot Hosts group's first line: the bots all places may run */
+#define STR_DLGLOBBY_BOTHOSTS_TOTAL_FMT 4760
+/* The Bot Host inside this client: the newswire line when the count of
+ * bots it runs changes ({number} = bots it runs now) */
+#define STR_CLIENT_BOTHOST_NEWS_FMT         3601
+/* The Server max bots line of the lobby's Bot Hosts group: its label, the
+ * mouse-over when -botcapacity sets it, the value with no cap, the value
+ * while the CPU test runs, and the mouse-over when the CPU test sets it */
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS 3899
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED 3901
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE 3902
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING 3903
+#define STR_DLGLOBBY_SERVER_BOT_SLOTS_TIP 3904
+/* A Bot Host row that runs no bots because it shares its computer with the
+ * server ({string1} the row's name) or with another host ({string2}) */
+#define STR_DLGLOBBY_BOTHOST_SAME_SERVER 3905
+#define STR_DLGLOBBY_BOTHOST_SAME_HOST 3906
+/* Dynamic bot slots in the lobby's Bot Host rows: the note under the
+ * heading; a row ({string1} the row's name, {number} the free CPU percent
+ * it tries to keep); its Max bots box: the label, the mouse-over on a
+ * value above the bots its CPU estimate says fit (also the group's warning
+ * while more bots run than all places have room for), and the mouse-over on
+ * the player's own row, another player's row and a Bot Host program's
+ * row */
+#define STR_DLGLOBBY_BOTHOSTS_NOTE 3931
+#define STR_DLGLOBBY_BOTHOST_MAX_LABEL 3933
+#define STR_DLGLOBBY_BOTHOST_MAX_OVER 3934
+#define STR_DLGLOBBY_BOTHOST_MAX_OWN_TIP 3935
+#define STR_DLGLOBBY_BOTHOST_MAX_PLAYER_TIP 3936
+#define STR_DLGLOBBY_BOTHOST_MAX_DEDICATED_TIP 3937
+/* The question this computer's Bot Host asks before it runs bot code a
+ * server sent (a client built with WINBOLO_BOTHOST_OFFICIAL_ONLY off) */
+#define STR_DLGLOBBY_BOTHOST_CONSENT_TITLE 3927
+#define STR_DLGLOBBY_BOTHOST_CONSENT_TEXT 3928
+#define STR_DLGLOBBY_BOTHOST_CONSENT_YES 3929
+#define STR_DLGLOBBY_BOTHOST_CONSENT_NO 3930
 /* Map-preview start-picker tooltips and the assign-to-someone menu */
 #define STR_STARTPICK_TIP_FREE_HOST         1512
 #define STR_STARTPICK_TIP_FREE              1513
@@ -608,33 +686,8 @@
 
 /* WBN Log Browser dialog */
 #define STR_DLGWBN_WINTITLE                 708
-#define STR_DLGWBN_TITLE                    709
-#define STR_DLGWBN_TAB_RECENT               710
-#define STR_DLGWBN_TAB_TOPRATED             711
-#define STR_DLGWBN_TAB_MOSTDOWNLOADED       712
-#define STR_DLGWBN_TAB_SEARCH               713
-#define STR_DLGWBN_LOADING                  714
-#define STR_DLGWBN_NOCONNECT                715
-#define STR_DLGWBN_MINPLAYERS               716
-#define STR_DLGWBN_SEARCHFILTERS            717
-#define STR_DLGWBN_HINT_PLAYER              718
-#define STR_DLGWBN_HINT_MAP                 719
-#define STR_DLGWBN_SEARCH_BTN               720
-#define STR_DLGWBN_ERROR                    721
-#define STR_DLGWBN_COL_MAP                  722
-#define STR_DLGWBN_COL_TYPE                 723
-#define STR_DLGWBN_COL_PLAYERS              724
 #define STR_DLGWBN_COL_RATING               725
-#define STR_DLGWBN_COL_SIZE                 726
-#define STR_DLGWBN_COL_DATE                 727
-#define STR_DLGWBN_PLAYERS_LBL              728
-#define STR_DLGWBN_NUMPLAYERS_FMT           729
-#define STR_DLGWBN_PLAYERS_OTHERS_FMT       2860
-#define STR_DLGWBN_PLAYERS_OTHER_ONE        2861
-#define STR_DLGWBN_DURATION                 730
 #define STR_DLGWBN_RATING                   731
-#define STR_DLGWBN_DOWNLOADS_FMT            732
-#define STR_DLGWBN_SIZE                     733
 #define STR_DLGWBN_COMMENTS_FMT             734
 #define STR_DLGWBN_NOCOMMENTS               735
 #define STR_DLGWBN_ADDCOMMENT               736
@@ -643,24 +696,207 @@
 #define STR_DLGWBN_POSTED                   739
 #define STR_DLGWBN_LOADINGDETAIL            740
 #define STR_DLGWBN_DOWNLOADING              741
-#define STR_DLGWBN_VIEWLOG                  742
 #define STR_DLGWBN_NOLOG                    743
-#define STR_DLGWBN_PREV                     744
-#define STR_DLGWBN_NEXT                     745
-#define STR_DLGWBN_PAGE                     746
 #define STR_DLGWBN_OPENFILE                 747
-#define STR_DLGWBN_PARSERR                  748
 #define STR_DLGWBN_NETERR                   749
-#define STR_DLGWBN_LOADERR                  750
-#define STR_DLGWBN_DOWNLOAD_FAILED          751
-#define STR_DLGWBN_NOSAVEPATH               752
 #define STR_DLGWBN_SELECTPROMPT             753
-#define STR_DLGWBN_FETCHERR                 754
-#define STR_DLGWBN_UNKNOWN_ERR              755
 #define STR_DLGWBN_FILEFILTER               756
 #define STR_DLGWBN_TAB_MYGAMES              1863
-#define STR_DLGWBN_MYGAMES_SIGNIN           1864
 #define STR_DLGWBN_MYGAMES_NONE             1865
+
+/* Game Logs: Find a game, My games and On this device (imgui_wbn_browser.cpp).
+ * Placeholders: {number}, {number2} counts; {string1} a name or value. */
+#define STR_DLGWBN_GAMELOGS                      4120
+#define STR_DLGWBN_VIEW_FIND                     4121
+#define STR_DLGWBN_VIEW_MINE                     4122
+#define STR_DLGWBN_VIEW_DEVICE                   4123
+#define STR_DLGWBN_GAMES_WHERE                   4124
+#define STR_DLGWBN_ADD_CONDITION                 4125
+#define STR_DLGWBN_ADD_SHORT                     4126
+#define STR_DLGWBN_CLEAR_ALL                     4127
+#define STR_DLGWBN_MAX_CONDITIONS                4128
+#define STR_DLGWBN_CHIP_REMOVE_TIP               4129
+#define STR_DLGWBN_SORT                          4130
+#define STR_DLGWBN_SORT_FMT                      4131
+#define STR_DLGWBN_SORT_NEWEST                   4132
+#define STR_DLGWBN_SORT_OLDEST                   4133
+#define STR_DLGWBN_SORT_LONGEST                  4134
+#define STR_DLGWBN_SORT_RATED                    4135
+#define STR_DLGWBN_GAMES_FMT                     4136
+#define STR_DLGWBN_GAMES_ONE                     4137
+#define STR_DLGWBN_SHOWN_FMT                     4138
+#define STR_DLGWBN_TIMES_UTC                     4139
+#define STR_DLGWBN_FIRST                         4140
+#define STR_DLGWBN_PREVIOUS                      4141
+#define STR_DLGWBN_NEXTPAGE                      4142
+#define STR_DLGWBN_LAST                          4143
+#define STR_DLGWBN_PAGE_OF                       4144
+#define STR_DLGWBN_CAPPED_FMT                    4145
+#define STR_DLGWBN_PAST_END                      4146
+#define STR_DLGWBN_SEARCHING                     4147
+#define STR_DLGWBN_NONE_MATCH                    4148
+#define STR_DLGWBN_NONE_AT_ALL                   4149
+#define STR_DLGWBN_RATED_ONLY                    4150
+#define STR_DLGWBN_REMOVE_FMT                    4151
+#define STR_DLGWBN_ERR_NOREACH                   4152
+#define STR_DLGWBN_ERR_KEPT                      4153
+#define STR_DLGWBN_ERR_HTTP_FMT                  4154
+#define STR_DLGWBN_ERR_BAD                       4155
+#define STR_DLGWBN_ERR_BUSY                      4156
+#define STR_DLGWBN_ERR_WAIT_FMT                  4157
+#define STR_DLGWBN_ERR_UNAVAILABLE               4158
+#define STR_DLGWBN_TRY_AGAIN                     4159
+#define STR_DLGWBN_DEVICE_GAMES                  4160
+#define STR_DLGWBN_MINE_SIGNIN                   4161
+#define STR_DLGWBN_MINE_NOTE                     4162
+#define STR_DLGWBN_GUESTS_FMT                    4163
+#define STR_DLGWBN_AND_GUESTS_FMT                4164
+#define STR_DLGWBN_NOT_RATED                     4165
+#define STR_DLGWBN_PLAYERS_FMT                   4166
+#define STR_DLGWBN_PLAYERS_ONE                   4167
+#define STR_DLGWBN_LEN_MIN                       4168
+#define STR_DLGWBN_LEN_HMIN                      4169
+#define STR_DLGWBN_LEN_SERVER_TIP                4170
+#define STR_DLGWBN_THIS_GAME                     4171
+#define STR_DLGWBN_WHO_ELSE                      4172
+#define STR_DLGWBN_WHO_ON_PAGE                   4173
+#define STR_DLGWBN_WHO_NONE                      4174
+#define STR_DLGWBN_WHO_ADD_TIP                   4175
+#define STR_DLGWBN_GAME_TYPE_FMT                 4176
+#define STR_DLGWBN_OUT_OF_10                     4177
+#define STR_DLGWBN_RATINGS_FMT                   4178
+#define STR_DLGWBN_RATINGS_ONE                   4179
+#define STR_DLGWBN_DOWNLOADS_N                   4180
+#define STR_DLGWBN_DOWNLOADS_ONE                 4181
+#define STR_DLGWBN_PLAYERS_HEAD                  4182
+#define STR_DLGWBN_COMMENTS_N                    4183
+#define STR_DLGWBN_COMMENT_FAILED                4184
+#define STR_DLGWBN_WATCH                         4185
+#define STR_DLGWBN_SAVE_COPY                     4186
+#define STR_DLGWBN_WEBSITE                       4187
+#define STR_DLGWBN_COPY_LINK                     4188
+#define STR_DLGWBN_ADD_COMMENT                   4189
+#define STR_DLGWBN_LINK_COPIED                   4190
+#define STR_DLGWBN_SAVED                         4191
+#define STR_DLGWBN_SAVE_FAILED                   4192
+#define STR_DLGWBN_DL_FAILED                     4193
+#define STR_DLGWBN_GAME_N_OF                     4194
+#define STR_DLGWBN_COPY_SEARCH                   4195
+#define STR_DLGWBN_OPEN_SEARCH                   4196
+#define STR_DLGWBN_PASTE_SEARCH                  4197
+#define STR_DLGWBN_PASTE_NONE                    4198
+#define STR_DLGWBN_PASTE_DONE                    4199
+#define STR_DLGWBN_PASTE_SKIPPED                 4200
+#define STR_DLGWBN_EDIT_TITLE                    4201
+#define STR_DLGWBN_EDIT_TITLE_CHANGE             4202
+#define STR_DLGWBN_TICK_NOTE                     4203
+#define STR_DLGWBN_REMOVE_CONDITION              4204
+#define STR_DLGWBN_APPLY                         4205
+#define STR_DLGWBN_F_MAP                         4206
+#define STR_DLGWBN_F_PLAYERS                     4207
+#define STR_DLGWBN_F_COUNT                       4208
+#define STR_DLGWBN_F_DATE                        4209
+#define STR_DLGWBN_F_TYPE                        4210
+#define STR_DLGWBN_F_REPLAY                      4211
+#define STR_DLGWBN_F_LENGTH                      4212
+#define STR_DLGWBN_F_RATING                      4213
+#define STR_DLGWBN_OP_MAP_IS                     4214
+#define STR_DLGWBN_OP_MAP_LIKE                   4215
+#define STR_DLGWBN_OP_PLAYERS_ALL                4216
+#define STR_DLGWBN_OP_PLAYERS_ANY                4217
+#define STR_DLGWBN_OP_PLAYERS_NOT                4218
+#define STR_DLGWBN_OP_EXACTLY                    4219
+#define STR_DLGWBN_OP_AT_LEAST                   4220
+#define STR_DLGWBN_OP_AT_MOST                    4221
+#define STR_DLGWBN_OP_ON                         4222
+#define STR_DLGWBN_OP_ON_AFTER                   4223
+#define STR_DLGWBN_OP_ON_BEFORE                  4224
+#define STR_DLGWBN_OP_IS                         4225
+#define STR_DLGWBN_OP_IS_NOT                     4226
+#define STR_DLGWBN_CHIP_MAP                      4227
+#define STR_DLGWBN_CHIP_MAP_LIKE                 4228
+#define STR_DLGWBN_CHIP_PLAYERS                  4229
+#define STR_DLGWBN_CHIP_PLAYERS_ANY              4230
+#define STR_DLGWBN_CHIP_PLAYERS_NOT              4231
+#define STR_DLGWBN_CHIP_COUNT                    4232
+#define STR_DLGWBN_CHIP_COUNT_MIN                4233
+#define STR_DLGWBN_CHIP_COUNT_MAX                4234
+#define STR_DLGWBN_CHIP_DATE                     4235
+#define STR_DLGWBN_CHIP_DATE_FROM                4236
+#define STR_DLGWBN_CHIP_DATE_TO                  4237
+#define STR_DLGWBN_CHIP_TYPE                     4238
+#define STR_DLGWBN_CHIP_TYPE_NOT                 4239
+#define STR_DLGWBN_CHIP_REPLAY                   4240
+#define STR_DLGWBN_CHIP_LENGTH_MIN               4241
+#define STR_DLGWBN_CHIP_LENGTH_MAX               4242
+#define STR_DLGWBN_CHIP_RATING                   4243
+#define STR_DLGWBN_YES_LOWER                     4244
+#define STR_DLGWBN_NO_LOWER                      4245
+#define STR_DLGWBN_TYPE_OPEN                     4246
+#define STR_DLGWBN_TYPE_TOURNAMENT               4247
+#define STR_DLGWBN_TYPE_STRICT                   4248
+#define STR_DLGWBN_TYPE_SCRIPTED                 4249
+#define STR_DLGWBN_MAP_NAME                      4250
+#define STR_DLGWBN_PLAYER_NAME                   4251
+#define STR_DLGWBN_ADD_NAME                      4252
+#define STR_DLGWBN_UNIT_PLAYERS                  4253
+#define STR_DLGWBN_UNIT_MINUTES                  4254
+#define STR_DLGWBN_UNIT_RATING                   4255
+#define STR_DLGWBN_YEAR                          4256
+#define STR_DLGWBN_MONTH                         4257
+#define STR_DLGWBN_DAY                           4258
+#define STR_DLGWBN_TODAY                         4259
+#define STR_DLGWBN_7DAYS                         4260
+#define STR_DLGWBN_30DAYS                        4261
+#define STR_DLGWBN_NOTE_MAP_IS                   4262
+#define STR_DLGWBN_NOTE_MAP_LIKE                 4263
+#define STR_DLGWBN_NOTE_PLAYERS                  4264
+#define STR_DLGWBN_NOTE_COUNT                    4265
+#define STR_DLGWBN_NOTE_DATE                     4266
+#define STR_DLGWBN_NOTE_LENGTH                   4267
+#define STR_DLGWBN_NOTE_RATING                   4268
+#define STR_DLGWBN_NOTE_TYPE_NOT                 4269
+#define STR_DLGWBN_HINT_OPEN                     4270
+#define STR_DLGWBN_HINT_ADD                      4271
+#define STR_DLGWBN_HINT_SORT                     4272
+#define STR_DLGWBN_HINT_PAGE                     4273
+#define STR_DLGWBN_HINT_CLOSE                    4274
+#define STR_DLGWBN_HINT_PRESS                    4275
+#define STR_DLGWBN_HINT_PREVNEXT                 4276
+#define STR_DLGWBN_HINT_BACKLIST                 4277
+#define STR_DLGWBN_NAME_CONTAINS                 4278
+#define STR_DLGWBN_REFRESH                       4279
+#define STR_DLGWBN_DELETE                        4280
+#define STR_DLGWBN_DELETE_TITLE                  4281
+#define STR_DLGWBN_DELETE_BODY                   4282
+#define STR_DLGWBN_DEV_GAME                      4283
+#define STR_DLGWBN_DEV_DOWNLOADED                4284
+#define STR_DLGWBN_DEV_RECORDED                  4285
+#define STR_DLGWBN_DEV_NONE                      4286
+#define STR_DLGWBN_DEV_NONE_MATCH                4287
+#define STR_DLGWBN_MON_1                         4288
+#define STR_DLGWBN_MON_2                         4289
+#define STR_DLGWBN_MON_3                         4290
+#define STR_DLGWBN_MON_4                         4291
+#define STR_DLGWBN_MON_5                         4292
+#define STR_DLGWBN_MON_6                         4293
+#define STR_DLGWBN_MON_7                         4294
+#define STR_DLGWBN_MON_8                         4295
+#define STR_DLGWBN_MON_9                         4296
+#define STR_DLGWBN_MON_10                        4297
+#define STR_DLGWBN_MON_11                        4298
+#define STR_DLGWBN_MON_12                        4299
+#define STR_DLGWBN_F_ACCOUNTS                    4300
+#define STR_DLGWBN_CHIP_ACCOUNTS                 4301
+#define STR_DLGWBN_CHIP_ACCOUNTS_MIN             4302
+#define STR_DLGWBN_CHIP_ACCOUNTS_MAX             4303
+#define STR_DLGWBN_NOTE_ACCOUNTS                 4304
+#define STR_DLGWBN_DELETE_ALL_FMT                4305
+#define STR_DLGWBN_DELETE_SHOWN_FMT              4306
+#define STR_DLGWBN_DELETE_ALL_TITLE              4307
+#define STR_DLGWBN_DELETE_ALL_BODY               4308
+#define STR_DLGWBN_DELETE_SHOWN_BODY             4309
+#define STR_DLGWBN_HINT_DELETE_ALL               4310
 
 /* Lobby "Last round" panel — between-rounds scoreboard + awards.
  * 1866 reserved for STR_DLGLOBBY_SPECTATOR_TAG (merges from main). */
@@ -730,6 +966,14 @@
 #define STR_DLGLOBBY_REEL_SPAWN_SAVE_FAILED  2913
 #define STR_DLGLOBBY_REEL_SPAWN_START_FAILED 2914
 #define STR_DLGLOBBY_REEL_SPAWN_STARTED      2916
+/* The lobby replay's view switch and automatic camera button. */
+#define STR_DLGLOBBY_REEL_VIEW_3D            4800
+#define STR_DLGLOBBY_REEL_VIEW_2D            4801
+#define STR_DLGLOBBY_REEL_VIEW_3D_TIP        4802
+#define STR_DLGLOBBY_REEL_VIEW_2D_TIP        4803
+#define STR_DLGLOBBY_REEL_AUTO_CAM           4804
+#define STR_DLGLOBBY_REEL_AUTO_CAM_TIP       3952
+#define STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP    3953
 
 /* SetName dialog additions */
 #define STR_DLGSETNAME_WINTITLE             757
@@ -1509,7 +1753,7 @@
 #define STR_DLGSETTINGS_LANGUAGE_LBL        1187
 #define STR_DLGLANG_MIDGAME_NOTE            1188
 
-/* Hosted multiplayer / NAT traversal — Phase 1-4 networking work */
+/* Hosted multiplayer / NAT traversal */
 #define STR_DLGBROWSER_NEWGAME_PORTFWD_TIP  1189
 #define STR_GAMEFRONTERR_MAPLOAD            1190
 #define STR_GAMEFRONTERR_STARTSERVER        1191
@@ -1531,20 +1775,24 @@
 #define STR_DLGSETTINGS_NET_HELP            1206
 #define STR_DLGSETTINGS_USE_UPNP            1207
 #define STR_DLGSETTINGS_USE_NATTRAV         1208
+/* Settings window — the short names of the two above for the name column;
+   the full sentences above are their tooltips */
+#define STR_DLGSETTINGS_USE_UPNP_SHORT      4492
+#define STR_DLGSETTINGS_USE_NATTRAV_SHORT   4493
 
-/* Player-name validation (Phase 2). */
+/* Player-name validation. */
 #define STR_NAME_INVALID_EMPTY              1209
 #define STR_NAME_INVALID_CHARS              1210
 #define STR_NAME_INVALID_MIXED_SCRIPTS      1211
 #define STR_NAME_INVALID_RESERVED_PREFIX    1212
 #define STR_NAME_INVALID_RESERVED_SUFFIX    1213
 
-/* Verified-priority collision policy (Phase 5). */
+/* Verified-priority collision policy. */
 #define STR_NAME_RENAMED_BY_VERIFIED        1215
 #define STR_NAME_TAKEN_BY_VERIFIED          1216
 #define STR_NAME_TAKEN_BY_OTHER_VERIFIED    1217
 
-/* Localized server→client messages (Phase 9d). Sent over the wire as
+/* Localized server→client messages. Sent over the wire as
  * langid + args by serverSendJoinReject / serverSendServerMessage so
  * each client renders in its own locale. */
 #define STR_REJECT_INCORRECT_PASSWORD       1218
@@ -1578,6 +1826,12 @@
 #define STR_DLGSYSINFO_SIMULATION           1236
 #define STR_DLGSYSINFO_BOTPREP              1237
 #define STR_DLGSYSINFO_BRAIN_OVERRUNS       1238
+/* The header over each host's bot rows, in System Info and in the Log
+   Viewer's Server timing: HOST_SERVER for bots in the server's process,
+   HOST_BOTHOST_FMT for a Bot Host, string1 its name as the lobby rows show
+   it ("?" when the name is not known). */
+#define STR_DLGSYSINFO_HOST_SERVER          3185
+#define STR_DLGSYSINFO_HOST_BOTHOST_FMT     3186
 
 /* macOS native menu — App / File / Window menu items mirrored by
  * src/gui/sdl3/platform/mac_menubar.mm. Not used by the in-window menu. */
@@ -1616,6 +1870,9 @@
 
 /* Settings → Network: WinBolo.net news auto-show toggle. */
 #define STR_DLGSETTINGS_NEWS_AUTOSHOW       1261
+/* Its short name for the Settings window's name column; the sentence above
+   is its tooltip */
+#define STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT 4494
 
 /* News popup + welcome News button strings. */
 #define STR_DLGWELCOME_NEWS                 1262
@@ -1695,6 +1952,12 @@
 #define STR_DLGLOBBY_BOT_NAMING             1315
 #define STR_DLGLOBBY_ADDBOT_LBL             1316
 #define STR_DLGLOBBY_TOOLTIP_ADDBOT         1317
+/* Why Add Bot is off: the CPU speed test is running, or the bots that run
+   on this computer have reached the brain's capacity answer. */
+#define STR_DLGLOBBY_ADDBOT_MEASURING       3490
+#define STR_DLGLOBBY_ADDBOT_FULL            3491
+#define STR_DLGLOBBY_ADDBOT_SERVER_MEASURING 3492
+#define STR_DLGLOBBY_ADDBOT_SERVER_FULL     3493
 #define STR_DLGLOBBY_TOOLTIP_RMTEAM         1318
 #define STR_DLGLOBBY_TOOLTIP_DRAG           1319
 #define STR_DLGLOBBY_TAG_HOST               1320
@@ -1728,11 +1991,9 @@
 #define STR_DLGLOBBY_BOTCFG_CURRENTLY       1847
 
 /* Middle bot difficulty (wire value 1; Easy / Hard reuse 1337 / 1339).
- * 2172, not 2164: main's #323 claimed 2164 for STR_DLGPLAYERS_SELECT while
- * this branch was out, and the two defines live far enough apart in this
- * file that the merge kept both without a conflict. langGetText linear-scans
- * and returns the first hit, so the collision would have drawn the Players
- * panel's "Select:" as "Medium". The already-merged id keeps 2164. */
+ * 2172, not 2164: 2164 is STR_DLGPLAYERS_SELECT. langGetText linear-scans
+ * and returns the first hit, so sharing the id would draw the Players
+ * panel's "Select:" as "Medium". */
 #define STR_DLGLOBBY_BOTCFG_MEDIUM          2172
 
 /* Bot difficulty blurbs: tagline (leading token coloured) + description. */
@@ -1824,6 +2085,12 @@
 #define STR_DLGLOBBY_ALLIES_TREES_TIP       2012
 #define STR_DLGLOBBY_POSITIONAL_SOUND_CB    2694
 #define STR_DLGLOBBY_POSITIONAL_SOUND_TIP   2695
+#define STR_DLGLOBBY_PILLS_HEATED_CB        4005
+#define STR_DLGLOBBY_PILLS_HEATED_TIP       4006
+/* Pauses per player: the label, the choice that allows none, and its tooltip */
+#define STR_DLGLOBBY_PAUSES_PER_PLAYER      4031
+#define STR_DLGLOBBY_PAUSES_NONE            4032
+#define STR_DLGLOBBY_PAUSES_PER_PLAYER_TIP  4033
 /* Map overview live block, and what blocks sight inside it */
 #define STR_DLGLOBBY_OVERVIEW_WINDOW        2154
 #define STR_DLGLOBBY_OVERVIEW_WINDOW_TIP    2155
@@ -1881,6 +2148,11 @@
 #define STR_DLGSETTINGS_STATUS_TRANSPARENCY 2020
 #define STR_DLGSETTINGS_STATUS_TRANSPARENCY_TIP 2021
 #define STR_DLGSETTINGS_FULLSCREEN_TIP      2022
+/* Settings > Display > Frame rate: the two choices that are words, and the
+   help line. The choices 60 and 30 are numbers and are not strings. */
+#define STR_FRAMELIMIT_MATCH_DISPLAY        4047
+#define STR_FRAMELIMIT_UNLIMITED            4048
+#define STR_FRAMELIMIT_HELP                 4049
 /* Item view caption — the corner label and the full screen map's caption */
 #define STR_ITEMVIEW_PILL                   2023
 #define STR_ITEMVIEW_BASE                   2024
@@ -1969,6 +2241,10 @@
 #define STR_DLGSETTINGS_TAB_HOSTING             1906
 #define STR_DLGSETTINGS_HOSTING_PORT            1907
 #define STR_DLGSETTINGS_HOSTING_ALLOWSPEC       1908
+#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS     4061
+#define STR_DLGSETTINGS_HOSTING_ALLOWGUESTS_TIP 4062
+#define STR_DLGSETTINGS_HOSTING_PAUSES          4311
+#define STR_DLGSETTINGS_HOSTING_PAUSES_TIP      4312
 #define STR_DLGSETTINGS_HOSTING_MAXSPEC         1909
 #define STR_DLGSETTINGS_HOSTING_MAPUPLOADS      1910
 #define STR_DLGSETTINGS_HOSTING_UPLOAD_OFF      1911
@@ -1981,6 +2257,7 @@
 #define STR_DLGSETTINGS_HOSTING_LOGDIR          1919
 #define STR_DLGSETTINGS_HOSTING_SERVEREPLAY     1937
 #define STR_DLGSETTINGS_HOSTING_APPLYNOTE       1920
+#define STR_DLGSETTINGS_HOSTING_LOCKED          4613
 #define STR_DLGSETTINGS_HOSTING_VOICE           2119
 #define STR_DLGSETTINGS_HOSTING_VOICE_ON        2120
 #define STR_DLGSETTINGS_HOSTING_VOICE_OFF       2121
@@ -2011,6 +2288,9 @@
 #define STR_DLGSETTINGS_VOICE_NOTTRANSMITTING   2041
 #define STR_DLGSETTINGS_VOICE_VOLUME            2042
 #define STR_DLGSETTINGS_VOICE_TANKICONS         2052
+/* Its short name for the Settings window's name column; the sentence above
+   is its tooltip */
+#define STR_DLGSETTINGS_VOICE_TANKICONS_SHORT   4495
 #define STR_DLGSETTINGS_VOICE_ECHOCANCEL        2053
 #define STR_DLGSETTINGS_VOICE_MICTEST_RECORDING 2054
 #define STR_DLGSETTINGS_VOICE_MICTEST_PLAYING   2055
@@ -2026,6 +2306,44 @@
 
 /* Key setup — self-mute binding */
 #define STR_DLGKEYSETUP_MUTEMIC                 2059
+
+/* Key setup — pause game binding */
+#define STR_DLGKEYSETUP_PAUSE                   4007
+
+/* WinBolo menu — pause and resume a single player game */
+#define STR_MENU_PAUSE_GAME                     4008
+#define STR_MENU_RESUME_GAME                    4009
+
+/* WinBolo menu — the same item in a network game where the server lets
+   players pause: the pauses this player has left, and the seconds until the
+   item can be used, during the cooldown or before another player's pause
+   may be resumed */
+#define STR_MENU_PAUSE_GAME_LEFT                4036
+#define STR_MENU_PAUSE_GAME_IN                  4037
+#define STR_MENU_RESUME_GAME_IN                 4038
+
+/* Game view — the note shown while the player has paused a single player
+   game, and its button that resumes it */
+#define STR_PAUSE_NOTE                          4010
+#define STR_PAUSE_RESUME                        4011
+
+/* Game view — the note shown while the server has paused the whole game or
+   its AI players, on a player's screen and a spectator's. WAITING is the game
+   line while the server waits for a human player to join. */
+#define STR_PAUSE_NOTE_GAME                     4012
+#define STR_PAUSE_NOTE_AI                       4013
+#define STR_PAUSE_NOTE_WAITING                  4030
+
+/* Game view — the same note for a player's pause of a network game: who
+   paused it, the time left, that player's pauses left (one id for 1 and one
+   for any other count), the countdown before play starts again, and the
+   Resume button with the seconds until this player may press it */
+#define STR_PAUSE_NOTE_BY                       4039
+#define STR_PAUSE_NOTE_TIME_LEFT                4040
+#define STR_PAUSE_NOTE_PAUSES_LEFT              4041
+#define STR_PAUSE_NOTE_PAUSES_LEFT_ONE          4042
+#define STR_PAUSE_NOTE_COUNTDOWN                4043
+#define STR_PAUSE_RESUME_IN                     4044
 
 /* Players panel — microphone state icon */
 #define STR_PLAYER_TIP_VOICE_TALKING            2044
@@ -2155,7 +2473,7 @@
 #define STR_KICK_MAP_DESYNC                 1495
 
 /* Reject toast — server refused an Add Bot because the lobby is already
- * at the operator-configured -maxbots cap. */
+ * at the game bot limit. */
 #define STR_DLGLOBBY_REJECT_BOT_LIMIT       1496
 
 /* WinBolo.net 1v1 ladder position shown in the status block.
@@ -2226,6 +2544,8 @@
 #define STR_DLGWBN_LINK_HINT                1457
 #define STR_DLGWBN_ERR_STEAM_NOT_LINKED     1458
 #define STR_DLGWBN_CREATE_BROWSER           1459
+/* My Stats dialog: link that opens the account deletion page on the website */
+#define STR_DLGWBN_DELETE_ACCOUNT           4050
 #define STR_DLGWBN_EMAIL                    1460
 #define STR_DLGWBN_OR                       1461
 #define STR_DLGWBN_ERR_STEAM_TICKET         1462
@@ -2509,6 +2829,70 @@
 #define STR_WEB_JOIN_CODE_UNREACHABLE       1871
 #define STR_WEB_CONNECT_FAILED              1872
 #define STR_WEB_JOIN_NO_RESPONSE            1873
+#define STR_WEB_GUEST_PROMPT                4063
+#define STR_WEB_GUEST_NAME                  4064
+#define STR_WEB_GUEST_PLAY                  4065
+#define STR_WEB_GUEST_NAME_INVALID          4066
+#define STR_WEB_GUEST_NAME_TAKEN            4067
+#define STR_WEB_GUEST_NOT_ALLOWED           4068
+#define STR_WEB_GUEST_TRY_LATER             4069
+#define STR_WEB_GUEST_NAME_TOO_LONG         4070
+#define STR_WEB_JOIN_CANCELLED              4071
+
+/* Blocked players: the Settings tab and the players panel's row actions */
+#define STR_DLGSETTINGS_TAB_BLOCKED             4072
+#define STR_BLOCKED_HELP                        4073
+#define STR_BLOCKED_COL_CHAT                    4074
+#define STR_BLOCKED_COL_VOICE                   4075
+#define STR_BLOCKED_COL_PINGS                   4076
+#define STR_BLOCKED_STATE_BLOCKED               4077
+#define STR_BLOCKED_STATE_ALLOWED               4078
+#define STR_BLOCKED_REMOVE                      4079
+#define STR_BLOCKED_TAG_WBN                     4080
+#define STR_BLOCKED_TAG_UNVERIFIED              4081
+#define STR_BLOCKED_EMPTY                       4082
+#define STR_BLOCKED_ADD_LABEL                   4083
+#define STR_BLOCKED_ADD_HINT                    4084
+#define STR_BLOCKED_ADD                         4085
+#define STR_BLOCKED_ADD_BAD_NAME                4086
+#define STR_BLOCKED_LIST_FULL                   4087
+#define STR_BLOCKED_RECENT                      4088
+#define STR_BLOCKED_RECENT_EMPTY                4089
+#define STR_BLOCKED_BLOCK                       4090
+#define STR_BLOCKED_UNBLOCK                     4091
+#define STR_BLOCKED_LOAD_PROBLEM                4092
+#define STR_BLOCKED_TIP_UNVERIFIED              4093
+#define STR_DLGPLAYERS_SCORES                   4094
+#define STR_DLGPLAYERS_YOU                      4095
+#define STR_DLGPLAYERS_HIDE_PINGS               4100
+#define STR_DLGPLAYERS_SHOW_PINGS               4101
+#define STR_DLGPLAYERS_VOLUME                   4102
+#define STR_DLGPLAYERS_MORE                     4103
+#define STR_DLGPLAYERS_TIP_ALLIED               4107
+#define STR_DLGPLAYERS_TIP_NOT_ALLIED           4108
+#define STR_DLGPLAYERS_TIP_BLOCK                4109
+#define STR_DLGPLAYERS_HINT_OPEN                4110
+#define STR_DLGPLAYERS_HINT_CLOSE_ROW           4111
+#define STR_DLGPLAYERS_HINT_SELECT              4112
+#define STR_DLGPLAYERS_COL_PING                 4113
+/* The chat toggle on a player row, and the lobby's Block toggle beside it */
+#define STR_PLAYER_TIP_CHAT_SHOWN               4117
+#define STR_PLAYER_TIP_CHAT_MUTED               4118
+#define STR_DLGLOBBY_TOOLTIP_PLAYER_ACTIONS     4119
+/* Report: the button beside Block, and the reason choice it opens */
+#define STR_REPORT_BUTTON                       4600
+#define STR_REPORT_TIP                          4601
+#define STR_REPORT_TITLE                        4602
+#define STR_REPORT_PICK_REASON                  4603
+#define STR_REPORT_REASON_CHAT                  4604
+#define STR_REPORT_REASON_VOICE                 4605
+#define STR_REPORT_REASON_NAME                  4606
+#define STR_REPORT_REASON_CHEATING              4607
+#define STR_REPORT_REASON_OTHER                 4608
+#define STR_REPORT_OPENED                       4609
+#define STR_REPORT_OPEN_FAILED                  4610
+#define STR_REPORT_SUGGEST_BLOCK                4611
+#define STR_REPORT_BLOCKED                      4612
 
 /* Players menu — open the players panel */
 #define STR_MENU_PLAYERS_PANEL                  2058
@@ -2773,6 +3157,9 @@
 #define STR_DLGSETTINGS_MAPVIEW             2227
 #define STR_DLGSETTINGS_SIMPLEZOOM          2228
 #define STR_DLGSETTINGS_SIMPLEZOOM_TIP      2229
+/* The short name of the first for the Settings window's name column; the
+   sentence is the start of its tooltip */
+#define STR_DLGSETTINGS_SIMPLEZOOM_SHORT    4496
 #define STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW 2230
 #define STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP 2231
 
@@ -3102,24 +3489,10 @@
  * rule's own name is not translated — it is what a manifest, a script and an
  * operator line all spell — so there is no id for it here.
  *
- * The numbers run in six stretches rather than one. The first eleven rules
- * had 2334 to 2344, which the fog style strings took as well; moving these
- * eleven to the end was the smaller change of the two. Fifty-three more are
- * the rules the table gained after the middle stretch was numbered, and the
- * next pair are the pillmassage rules, which start again past the map
- * editor's scenario strings because everything up to them was taken.
- * The pill shell cap pair, pill_base_defend_shape and then the Mac Bolo
- * shell push pair came after all of those and took the next free numbers,
- * at the end of the file, and tank_deep_sea_safe took the next free one
- * after those. tank_hit_sets_off_mines took the next free one at the end of
- * the file after that, and man_dead_pill_terrain_speed took the next free one
- * at the end of the file after that. lgm_blast_shape took 3478. The Log
- * Viewer's strings took 3470, 3471 and 3480 to 3484 since, and the lobby's
- * IPv6 reachability text took 3429, so 3430 to
- * 3469, 3472 to 3477 and 3479 are left free. The
- * order of the block is SIM_RULE_LIST's throughout, which is the order that
- * matters, and a hole in the numbers costs nothing: langTable is searched by
- * id rather than indexed by it. */
+ * The numbers are not one run: a rule takes whatever id is free when its
+ * text is added. The order of the block is SIM_RULE_LIST's throughout, which
+ * is the order that matters, and a hole or a jump in the numbers costs
+ * nothing: langTable is searched by id rather than indexed by it. */
 #define STR_RULE_DESC_tank_reload_ticks          2539
 #define STR_RULE_DESC_tank_full_shells           2540
 #define STR_RULE_DESC_tank_full_mines            2541
@@ -3278,6 +3651,17 @@
 #define STR_RULE_DESC_tank_hit_sets_off_mines    3042
 #define STR_RULE_DESC_man_dead_pill_terrain_speed 3428
 #define STR_RULE_DESC_lgm_blast_shape            3478
+#define STR_RULE_DESC_pill_start_from_map        4004
+/* The three ground height rules, which only a build with WINBOLO_HEIGHTS
+ * has. Their English text is the row each has in lang.c, under the same
+ * switch. tools/dump_lang_en.py leaves what is under the switch out of
+ * data/lang/en.txt and lang_names.inc, so no language file names them and a
+ * build without the rules is never handed a name it does not know. */
+#ifdef WINBOLO_HEIGHTS
+#define STR_RULE_DESC_height_slope_speed         3955
+#define STR_RULE_DESC_height_step_block          3956
+#define STR_RULE_DESC_height_sight               3957
+#endif
 
 /* Rule range wording */
 
@@ -3405,6 +3789,9 @@
  * and scenarios, and its tooltip. */
 #define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS     2652
 #define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP 2653
+/* Its short name for the Settings window's name column; the sentence is the
+ * start of its tooltip */
+#define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT 4497
 
 /* The Mods chooser's Save a copy arrow on a row only the server holds: its
  * tooltip, the three reasons it is greyed (a spectator, a server that does
@@ -3518,6 +3905,47 @@
 #define STR_DLGSYSINFO_MEM_RUBBLE                2795
 #define STR_DLGSYSINFO_MEM_SWAMP                 2796
 #define STR_DLGSYSINFO_MEM_GRASS                 2797
+
+/* System Info panel — the Graphics card block. Bare nouns as the Memory
+ * block's are. The 3D view's own count of the video memory it asked for,
+ * its tooltip, and the kinds it is made of. */
+#define STR_DLGSYSINFO_GPU                       4498
+#define STR_DLGSYSINFO_VRAM3D                    4499
+#define STR_DLGSYSINFO_VRAM3D_TIP                4500
+#define STR_DLGSYSINFO_VRAM_GROUND               4501
+#define STR_DLGSYSINFO_VRAM_MODELS               4502
+#define STR_DLGSYSINFO_VRAM_SKIN                 4503
+#define STR_DLGSYSINFO_VRAM_SHADOW               4504
+#define STR_DLGSYSINFO_VRAM_TARGETS              4505
+#define STR_DLGSYSINFO_VRAM_EFFECTS              4506
+#define STR_DLGSYSINFO_VRAM_UPLOADS              4507
+#define STR_DLGSYSINFO_VRAM_OTHER                4508
+/* The 3D benchmark's column of the most video memory the 3D view asked for
+ * during a run. */
+#define STR_BENCH3D_COL_VRAM                     4509
+/* The CPU Usage block's row of the time spent drawing a frame, and the
+ * Graphics card block's time spent waiting on the card, with their
+ * tooltips. */
+#define STR_DLGSYSINFO_DRAWING                   4510
+#define STR_DLGSYSINFO_DRAWING_TIP               4511
+#define STR_DLGSYSINFO_GPU_WAIT                  4512
+#define STR_DLGSYSINFO_GPU_WAIT_TIP              4513
+/* The Graphics card block's figures from the operating system
+ * (gpu_usage.h), each with its tooltip, and the card they are for. */
+#define STR_DLGSYSINFO_GPU_USE                   4514
+#define STR_DLGSYSINFO_GPU_USE_TIP               4515
+#define STR_DLGSYSINFO_GPU_BUSY                  4516
+#define STR_DLGSYSINFO_GPU_BUSY_TIP              4517
+#define STR_DLGSYSINFO_GPU_LOCAL                 4518
+#define STR_DLGSYSINFO_GPU_LOCAL_TIP             4519
+#define STR_DLGSYSINFO_GPU_SHARED                4520
+#define STR_DLGSYSINFO_GPU_SHARED_TIP            4521
+#define STR_DLGSYSINFO_GPU_BUDGET                4522
+#define STR_DLGSYSINFO_GPU_CARDMEM               4523
+#define STR_DLGSYSINFO_GPU_CARDMEM_TIP           4524
+#define STR_DLGSYSINFO_GPU_CARD                  4525
+#define STR_DLGSYSINFO_GPU_CARD_TIP              4526
+#define STR_DLGSYSINFO_GPU_CARD_GUESS            4527
 
 /* The Scenario Text window: the status line and the announcement a
  * scenario or mod shows, in a window the player moves and resizes. 2905 to
@@ -3680,6 +4108,89 @@
 /* The replay's recording mode button, which shows the GIF controls */
 #define STR_REEL_RECORD_MODE_TIP                 3150
 
+/* The Log Viewer's Bot Hosts window (log_BotHostData): title, the line for a
+ * replay with no records, host names, the graph's lines, the decisions and
+ * the lines of a marker's tooltip */
+#define STR_LV_WIN_BOT_HOSTS                     3860
+#define STR_LV_BOTHOST_NONE                      3861
+#define STR_LV_BOTHOST_SERVER                    3862
+#define STR_LV_BOTHOST_PLAYER                    3863
+#define STR_LV_BOTHOST_LISTED                    3864
+#define STR_LV_BOTHOST_UNNAMED                   3865
+#define STR_LV_BOTHOST_RATE                      3866
+#define STR_LV_BOTHOST_FREE                      3867
+#define STR_LV_BOTHOST_BOT_CPU                   3868
+#define STR_LV_BOTHOST_BOTS                      3869
+#define STR_LV_BOTHOST_LIMIT                     3870
+#define STR_LV_BOTHOST_DEC_TRIGGER               3871
+#define STR_LV_BOTHOST_DEC_MOVE                  3872
+#define STR_LV_BOTHOST_DEC_CUT                   3873
+#define STR_LV_BOTHOST_DEC_RAISE                 3874
+#define STR_LV_BOTHOST_DEC_RAISE_REFUSED         3875
+#define STR_LV_BOTHOST_DEC_PLACE_REFUSED         3876
+#define STR_LV_BOTHOST_DEC_OTHER                 3877
+#define STR_LV_BOTHOST_TIP_TIME                  3878
+#define STR_LV_BOTHOST_TIP_REASON                3879
+#define STR_LV_BOTHOST_TIP_PREDICTED             3880
+#define STR_LV_BOTHOST_TIP_COST                  3881
+#define STR_LV_BOTHOST_TIP_FREE_AVG              3882
+#define STR_LV_BOTHOST_TIP_LOWEST_CLEAN          3883
+#define STR_LV_BOTHOST_TIP_HIGHEST_BAD           3884
+#define STR_LV_BOTHOST_TIP_LIMIT                 3885
+#define STR_LV_BOTHOST_TIP_BAD_SHARE             3886
+#define STR_LV_BOTHOST_TIP_SEAT                  3887
+#define STR_LV_BOTHOST_TIP_TO                    3888
+#define STR_LV_BOTHOST_NOT_KNOWN                 3889
+#define STR_LV_BOTHOST_NO_LIMIT                  3890
+#define STR_LV_BOTHOST_TIP_PROBE                 3891
+#define STR_LV_BOTHOST_TIP_BAD_PROBE             3892
+#define STR_LV_BOTHOST_TIP_READING               3893
+#define STR_LV_BOTHOST_TIP_BOTS                  3894
+/* A decision marker: the bot would move, but -bothost-nomove keeps it */
+#define STR_LV_BOTHOST_DEC_WOULD_MOVE            3895
+/* The overrun move (bothost record version 2): the decision, the window
+ * rate, the rates, rule, m and stay of a move, and the rule names */
+#define STR_LV_BOTHOST_DEC_NO_BETTER             3915
+#define STR_LV_BOTHOST_TIP_WINDOW_RATE           3916
+#define STR_LV_BOTHOST_TIP_RATES                 3917
+#define STR_LV_BOTHOST_TIP_MOVE_RULE             3918
+#define STR_LV_BOTHOST_TIP_STAY                  3919
+#define STR_LV_BOTHOST_RULE_NORMAL               3920
+#define STR_LV_BOTHOST_RULE_EMERGENCY            3921
+#define STR_LV_BOTHOST_RULE_TRIAL                3922
+/* Dynamic slots (bothost record version 3): the decisions (a raise, a game
+ * at the start, a game at the last game's limit) and a probe's start
+ * ({string1}) and ceiling ({number}) */
+#define STR_LV_BOTHOST_DEC_LIMIT_RAISE           3938
+#define STR_LV_BOTHOST_DEC_LIMIT_START           3939
+#define STR_LV_BOTHOST_DEC_LIMIT_CARRY           3940
+#define STR_LV_BOTHOST_TIP_DYNAMIC               3941
+/* The spread's decisions (bothost record): a server bot offered to a Bot
+ * Host, and a bot moved off a Bot Host */
+#define STR_LV_BOTHOST_DEC_PLACE                 4713
+#define STR_LV_BOTHOST_DEC_SPREAD_MOVE           4714
+
+/* The dedicated server's newswire line when it runs more bots than its own
+ * slots and no Bot Host can take one (-bothost-enforce-server-limit):
+ * {string1} = the bots it runs, {string2} = its slots */
+#define STR_BOTHOST_OVER_SLOTS                   3943
+
+/* The lobby reject toast's line for an Add Bot or a team move onto a new
+ * team that the map's scenario does not allow (CMD_REJECT_SCENARIO_TEAM) */
+#define STR_DLGLOBBY_REJECT_SCENARIO_TEAM        3944
+
+/* The Settings dialog's Network tab: the Bot Host Max bots row (the same
+ * setting as the lobby's Max bots box), its mouse-over line and its
+ * "Dynamic" item */
+#define STR_DLGSETTINGS_BOTHOST_MAX              3947
+#define STR_DLGSETTINGS_BOTHOST_MAX_TIP          3948
+#define STR_DLGSETTINGS_BOTHOST_MAX_AUTO         3949
+
+/* The lobby's Bot Host row of a player's computer when the server sent no
+ * name: the player's number, or, when that is not known, a plain name */
+#define STR_DLGLOBBY_BOTHOST_PLAYER_NAME         3925
+#define STR_DLGLOBBY_BOTHOST_NO_NAME             3926
+
 /* The Log Viewer's Chat panel: title, empty line, team and private notes */
 #define STR_LV_WIN_CHAT                          3100
 #define STR_LV_CHAT_NONE                         3101
@@ -3776,6 +4287,577 @@
  * of parts. */
 #define STR_LV_SLOW_TICK_PART_SEP                4002
 #define STR_LV_SLOW_TICK_PARTS_END               4003
+/* The switch in the corner of a map preview between the flat map and the
+ * map in 3D, its tooltips, the reset button shown in 3D, and why the switch
+ * cannot be used. */
+#define STR_MAPPREVIEW_TO_3D_TIP                 4438
+#define STR_MAPPREVIEW_TO_2D_TIP                 4439
+/* The Settings window's 3D preview of a skin (settings_skin_turntable.cpp). */
+#define STR_DLGSKIN_TURNTABLE_TIP                4345
+#define STR_DLGSKIN_TURNTABLE_2D_NOTE            4346
+/* Beside each skin in the Skin tab's and the 3D tab's pickers: which views
+ * the skin has art or models for. */
+#define STR_DLGSKIN_HAS_2D                       4615
+#define STR_DLGSKIN_HAS_3D                       4616
+#define STR_DLGSKIN_HAS_2D_3D                    4617
+#define STR_MAPPREVIEW_RESET                     4342
+#define STR_MAPPREVIEW_RESET_TIP                 4343
+#define STR_MAPPREVIEW_3D_NEXT_START             4344
+#define STR_MAPPREVIEW_3D_NEVER                  4356
+#define STR_DLGSETTINGS_3D_TANK_FLAGS            4805
+#define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4806
+#define STR_DLGSETTINGS_3D_WIND                  4353
+#define STR_DLGSETTINGS_3D_WIND_TIP              4354
+/* The Settings dialog's Skin tab, which holds the skin picker and the
+ * settings for how the skin's art is drawn. */
+#define STR_DLGSETTINGS_TAB_SKIN                 4355
+/* The Settings dialog's tab for the 3D view, and the headings its settings are
+ * grouped under below the quality and the skin. */
+#define STR_DLGSETTINGS_TAB_3D                   4807
+#define STR_DLGSETTINGS_3D_VIEW                  4808
+#define STR_DLGSETTINGS_3D_CAMERA                4809
+#define STR_DLGSETTINGS_3D_MARKERS               4810
+#define STR_DLGSETTINGS_3D_SKY                   4811
+/* The 3D Renderer tab's Benchmark section: its headings, choices and
+ * buttons, the line shown over a run, the results' columns and header, and
+ * why a run has no figures. */
+#define STR_BENCH3D_HEADING                      4812
+#define STR_BENCH3D_INTRO                        4059
+#define STR_BENCH3D_RESOLUTION                   4357
+#define STR_BENCH3D_SKIN                         4358
+#define STR_BENCH3D_QUALITY                      4359
+#define STR_BENCH3D_RES_WINDOW                   4360
+#define STR_BENCH3D_Q_LOW                        4361
+#define STR_BENCH3D_Q_MEDIUM                     4362
+#define STR_BENCH3D_Q_HIGH                       4363
+#define STR_BENCH3D_Q_ULTRA                      4364
+#define STR_BENCH3D_QUICK                        4365
+#define STR_BENCH3D_FULL                         4366
+#define STR_BENCH3D_COUNT_ONE                    4367
+#define STR_BENCH3D_COUNT_MANY                   4368
+#define STR_BENCH3D_MINUTE_ONE                   4369
+#define STR_BENCH3D_MINUTES                      4370
+#define STR_BENCH3D_RUN                          4371
+#define STR_BENCH3D_WHY_IN_GAME                  4372
+#define STR_BENCH3D_WHY_IN_LOBBY                 4627
+#define STR_BENCH3D_WHY_NO_3D                    4373
+#define STR_BENCH3D_WHY_RESTART                  4374
+#define STR_BENCH3D_WHY_NOTHING                  4375
+#define STR_BENCH3D_WHY_TOO_MANY                 4376
+#define STR_BENCH3D_RUN_LINE                     4377
+#define STR_BENCH3D_SECONDS_LEFT                 4378
+#define STR_BENCH3D_GETTING_READY                4379
+#define STR_BENCH3D_STOP_HINT                    4380
+#define STR_BENCH3D_COL_AVG                      4381
+#define STR_BENCH3D_COL_LOW                      4382
+#define STR_BENCH3D_COL_MIN                      4383
+#define STR_BENCH3D_COL_MAX                      4384
+#define STR_BENCH3D_COL_MEDIAN                   4385
+#define STR_BENCH3D_COL_CPU                      4386
+#define STR_BENCH3D_COL_WAIT                     4387
+#define STR_BENCH3D_COL_TRIANGLES                4388
+#define STR_BENCH3D_COL_DRAWS                    4389
+#define STR_BENCH3D_COL_READY                    4390
+#define STR_BENCH3D_COL_ERROR                    4391
+#define STR_BENCH3D_TABLE_TIP                    4392
+#define STR_BENCH3D_COPY                         4393
+#define STR_BENCH3D_SAVE                         4394
+#define STR_BENCH3D_COPIED                       4395
+#define STR_BENCH3D_SAVED                        4396
+#define STR_BENCH3D_SAVE_FAILED                  4397
+#define STR_BENCH3D_STOPPED_NOTE                 4398
+#define STR_BENCH3D_TITLE                        4399
+#define STR_BENCH3D_H_GPU                        4400
+#define STR_BENCH3D_H_OS                         4401
+#define STR_BENCH3D_H_BUILD                      4402
+#define STR_BENCH3D_H_SCENE                      4403
+#define STR_BENCH3D_H_LENGTH                     4404
+#define STR_BENCH3D_H_DATE                       4405
+#define STR_BENCH3D_STATIC_SCENE                 4406
+#define STR_BENCH3D_LENGTH_TEXT                  4407
+#define STR_BENCH3D_ERR_STOPPED                  4408
+#define STR_BENCH3D_ERR_SKIN                     4409
+#define STR_BENCH3D_ERR_MAP                      4410
+#define STR_BENCH3D_ERR_VIEW                     4411
+#define STR_BENCH3D_ERR_NOT_READY                4412
+#define STR_BENCH3D_ERR_NO_PICTURE               4413
+/* The Display tab's Window group: windowed or full screen, which kind of full
+ * screen, the resolution for the kind that has one, why it cannot be chosen
+ * where it cannot, the Apply button, and the box that asks whether to keep a
+ * new display mode. */
+#define STR_DISPLAYMODE_HEADING                  4414
+#define STR_DISPLAYMODE_MODE                     4415
+#define STR_DISPLAYMODE_WINDOWED                 4416
+#define STR_DISPLAYMODE_DESKTOP                  4417
+#define STR_DISPLAYMODE_RESOLUTION               4418
+#define STR_DISPLAYMODE_MODE_TIP                 4419
+#define STR_DISPLAYMODE_RES_LABEL                4420
+#define STR_DISPLAYMODE_DESKTOP_MARK             4421
+#define STR_DISPLAYMODE_APPLY                    4422
+#define STR_DISPLAYMODE_NOTE_WINDOWED            4423
+#define STR_DISPLAYMODE_NOTE_DESKTOP             4424
+#define STR_DISPLAYMODE_NOTE_MONITOR             4425
+#define STR_DISPLAYMODE_NOTE_SCALED              4426
+#define STR_DISPLAYMODE_WHY_NO_MODES             4427
+#define STR_DISPLAYMODE_WHY_FIXED                4428
+#define STR_DISPLAYMODE_WHY_GAMESCOPE            4429
+#define STR_DISPLAYMODE_WHY_MAC                  4430
+#define STR_DISPLAYMODE_KEEP_TITLE               4431
+#define STR_DISPLAYMODE_KEEP_TEXT                4432
+#define STR_DISPLAYMODE_KEEP                     4433
+#define STR_DISPLAYMODE_REVERT                   4434
+/* The 3D Renderer tab's Benchmark row: the button that opens the
+ * benchmark's window, and the line beside it saying what it does. */
+#define STR_BENCH3D_OPEN                         4435
+#define STR_BENCH3D_OPEN_NOTE                    4436
+/* The Benchmark window's line over its results: the last run with figures,
+ * {number}x{number2} its size, {string1}, {string2} and {string3} its
+ * average, min and max frame rates as the table shows them. */
+#define STR_BENCH3D_LAST_RUN                     4437
+/* The 3D view's loading screen, shown while the view is made for the first
+ * time in a run: its heading, and the step under way under it. */
+#define STR_VIEW3D_PREP_TITLE                    4323
+#define STR_VIEW3D_PREP_PIPELINES                4324
+#define STR_VIEW3D_PREP_MODELS                   4325
+#define STR_VIEW3D_PREP_IMAGES                   4326
+#define STR_VIEW3D_PREP_GROUND                   4327
+/* The web client's 3D view on the game's message line: the heading its
+ * lines go under, the line when the game's server keeps the view from its
+ * players, the lines when the view cannot be had ({string1} the reason the
+ * browser or the graphics device gave), and the line when the graphics
+ * device is lost while the view is drawn ({string1} its reason). */
+#define STR_VIEW3D_WEB_HEADING                   4556
+#define STR_VIEW3D_WEB_SERVER_REFUSES            4557
+#define STR_VIEW3D_WEB_UNAVAILABLE               4558
+#define STR_VIEW3D_WEB_NOT_MADE                  4559
+#define STR_VIEW3D_WEB_NO_SHADERS                4560
+#define STR_VIEW3D_WEB_NO_PIPELINES              4561
+#define STR_VIEW3D_WEB_DEVICE_LOST               4562
+/* The 3D Renderer tab's Quality: the Custom choice, the Quality
+ * details group with each value's name, tooltip and levels, the notes beside
+ * them, the tank motion setting, and the benchmark's Custom quality: its
+ * tick's tooltip and the title of its values under the results. Then a
+ * run's quality with the samples a pixel it drew with ({string1} the
+ * quality, {number} the samples), and why the anti-aliasing in use is less
+ * than asked ({number} asked, {number2} in use). */
+#define STR_DLG3D_Q_CUSTOM                       4440
+#define STR_DLG3D_QUALITY_TIP                    4441
+#define STR_DLG3D_DETAILS                        4442
+#define STR_DLG3D_DETAILS_NOTE                   4443
+#define STR_DLG3D_D_AA                           4444
+#define STR_DLG3D_D_POST                         4445
+#define STR_DLG3D_D_SHADOWS                      4446
+#define STR_DLG3D_D_BLOOM                        4447
+#define STR_DLG3D_D_CORNERS                      4448
+#define STR_DLG3D_D_TREES                        4449
+#define STR_DLG3D_D_WATER                        4450
+#define STR_DLG3D_D_LIGHTING                     4451
+#define STR_DLG3D_D_EFFECTS                      4452
+#define STR_DLG3D_D_PILL_SMOKE                   4453
+#define STR_DLG3D_D_AMBIENT                      4454
+#define STR_DLG3D_D_AA_TIP                       4455
+#define STR_DLG3D_D_POST_TIP                     4456
+#define STR_DLG3D_D_SHADOWS_TIP                  4457
+#define STR_DLG3D_D_BLOOM_TIP                    4458
+#define STR_DLG3D_D_CORNERS_TIP                  4459
+#define STR_DLG3D_D_TREES_TIP                    4460
+#define STR_DLG3D_D_WATER_TIP                    4461
+#define STR_DLG3D_D_LIGHTING_TIP                 4462
+#define STR_DLG3D_D_EFFECTS_TIP                  4463
+#define STR_DLG3D_D_PILL_SMOKE_TIP               4464
+#define STR_DLG3D_D_AMBIENT_TIP                  4465
+#define STR_DLG3D_LEVEL_OFF                      4466
+#define STR_DLG3D_LEVEL_ON                       4467
+#define STR_DLG3D_LEVEL_LOW                      4468
+#define STR_DLG3D_LEVEL_MEDIUM                   4469
+#define STR_DLG3D_LEVEL_HIGH                     4470
+#define STR_DLG3D_LEVEL_BASIC                    4471
+#define STR_DLG3D_LEVEL_DETAILED                 4472
+#define STR_DLG3D_LEVEL_FLAT                     4473
+#define STR_DLG3D_LEVEL_SWELL                    4474
+#define STR_DLG3D_LEVEL_FULL                     4475
+#define STR_DLG3D_LEVEL_NONE                     4476
+#define STR_DLG3D_LEVEL_PUFFS                    4477
+#define STR_DLG3D_LEVEL_COLUMN                   4478
+#define STR_DLG3D_LEVEL_SAMPLES                  4479
+#define STR_DLG3D_AA_UNSUPPORTED                 4480
+#define STR_DLG3D_AA_REMAKE_NOTE                 4481
+#define STR_DLG3D_NEEDS_POST                     4482
+#define STR_DLG3D_TANK_MOTION                    4483
+#define STR_DLG3D_TANK_MOTION_TIP                4484
+#define STR_DLG3D_SHAKE_TIP                      4485
+#define STR_DLG3D_NEEDS_EFFECTS                  4486
+#define STR_DLG3D_FOCUS_NEEDS                    4487
+/* The values a skin recommends for the 3D view: the row's label, its
+   button, its tip, which is the first words, what the skin names and then the
+   rest, and, of what it names, the dimming. */
+#define STR_DLG3D_SKIN_VALUES                    4620
+#define STR_DLG3D_SKIN_VALUES_USE                4621
+#define STR_DLG3D_SKIN_VALUES_TIP                4622
+#define STR_DLG3D_SKIN_VALUES_DIM                4623
+#define STR_DLG3D_SKIN_VALUES_NAMED              4624
+#define STR_BENCH3D_Q_CUSTOM_TIP                 4488
+#define STR_BENCH3D_CUSTOM_VALUES                4489
+#define STR_BENCH3D_Q_SAMPLES                    4490
+#define STR_DLG3D_AA_FALLS                       4491
+
+/* The automatic 3D quality check (auto_quality.h): the button beside the
+ * quality on the 3D tab and its tooltips; the question asked before every
+ * check (title, body, the line for a single player game, the line naming
+ * the Settings tab ({string1} the tab's name), the line for Custom, the
+ * Yes and No buttons ({string1} the quality kept) and the first-time
+ * offer's line under them); the two lines over its runs ({number} the run
+ * and {number2} the most there can be); the box saying what it came to
+ * (the title with {string1} the level set, the body with {string1} the
+ * level and {number} the frames a second, the title when nothing changed,
+ * the bodies for stopped and failed with {string1} the quality kept, and
+ * the Put it back button); and the last check's lines. {string1} is a
+ * quality's name unless said otherwise. */
+#define STR_AUTOQ_BUTTON                         4528
+#define STR_AUTOQ_BUTTON_TIP                     4529
+#define STR_AUTOQ_WHY_NETWORK                    4530
+#define STR_AUTOQ_CUSTOM_WARN                    4531
+#define STR_AUTOQ_RUN                            4532
+#define STR_AUTOQ_NOT_NOW                        4533
+#define STR_AUTOQ_PROMPT_TITLE                   4534
+#define STR_AUTOQ_PROMPT                         4535
+#define STR_AUTOQ_PROMPT_LATER                   4536
+#define STR_AUTOQ_RUN_LINE                       4537
+#define STR_AUTOQ_SET                            4538
+#define STR_AUTOQ_STOPPED                        4539
+#define STR_AUTOQ_FAILED                         4540
+#define STR_AUTOQ_LAST                           4541
+#define STR_AUTOQ_SYSINFO                        4542
+#define STR_AUTOQ_SYSINFO_VALUE                  4543
+#define STR_AUTOQ_SYSINFO_NONE                   4544
+#define STR_AUTOQ_WHY_NO_3D                      4545
+#define STR_AUTOQ_PAUSE_LINE                     4347
+#define STR_AUTOQ_CHANGE_LINE                    4348
+#define STR_AUTOQ_RUN_COUNT                      4349
+#define STR_AUTOQ_SET_TITLE                      4350
+#define STR_AUTOQ_UNCHANGED_TITLE                4351
+#define STR_AUTOQ_PUT_BACK                       4352
+
+/* The frame-time graph: a strip over the game with a bar for each of the
+ * last few seconds' frames. SHOW is its tick box in the System Info window
+ * and SHOW_TIP the box's tooltip ({string1} the key that turns it on and
+ * off); KEY its row in Key Setup; FIGURES the line under the strip ({string1}
+ * the last frame's milliseconds, {string2} the slowest frame's, {string3}
+ * the 1% low in frames a second); DRAWING and WAITING name the two parts of
+ * a bar; COLUMN heads the small graph in a row of the benchmark's results
+ * and COLUMN_TIP is its tooltip ({string1} the run's slowest frame in
+ * milliseconds). */
+#define STR_FRAMEGRAPH_SHOW                      4546
+#define STR_FRAMEGRAPH_SHOW_TIP                  4547
+#define STR_FRAMEGRAPH_KEY                       4548
+#define STR_FRAMEGRAPH_FIGURES                   4549
+#define STR_FRAMEGRAPH_DRAWING                   4550
+#define STR_FRAMEGRAPH_WAITING                   4551
+#define STR_FRAMEGRAPH_COLUMN                    4552
+#define STR_FRAMEGRAPH_COLUMN_TIP                4553
+/* The 3D view's photo mode: its name in the View menu and the pause menu,
+ * its Key Setup row, the help line along the bottom of the picture (with
+ * the keyboard, {string1} and {string2} the tilt keys and {string3} the key
+ * that leaves; with a controller; and the two for the form that leaves the
+ * camera with the tank), the line after a picture is saved or could not be
+ * ({string1} the file), the line while one is still being saved, why it
+ * cannot be had now, and the Log Viewer's help line. */
+#define STR_PHOTO_MODE                           4554
+#define STR_PHOTO_KEYSETUP                       4555
+#define STR_PHOTO_HELP_KEYS                      4625
+#define STR_PHOTO_HELP_PAD                       4626
+#define STR_PHOTO_HELP_STILL                     4313
+#define STR_PHOTO_HELP_STILL_PAD                 4314
+#define STR_PHOTO_SAVED                          4315
+#define STR_PHOTO_SAVE_FAILED                    4316
+#define STR_PHOTO_SAVE_BUSY                      4317
+#define STR_PHOTO_WHY_NO_GAME                    4318
+#define STR_PHOTO_WHY_NO_3D                      4319
+#define STR_PHOTO_WHY_NO_TANK                    4320
+#define STR_PHOTO_WHY_NETWORK                    4321
+#define STR_PHOTO_LV_HELP                        4322
+/* What the Benchmark window's runs play: the two choices and their
+ * tooltips ({string1} in the second is the scene's map), the line that says
+ * what the recorded game's runs do, and in the results the line for what was
+ * played ({string1} the recording's name, {string2} and {string3} the seconds
+ * of it a run measures from and to), the line for how long a run of it is
+ * ({string1} Quick or Full, {number} and {number2} the frames of the warm-up
+ * and of the measured part, {number3} the ms of the game a frame moves on),
+ * the two lines for runs that drew the fixed scene because the recorded game
+ * could not be played ({string1} the scene's map and {string2} why in the
+ * first, {string1} why in the second) with the three whys, what was played
+ * after the last run's figures ({string1} one of the two choices), and the
+ * name of a recording whose description gives none. */
+#define STR_BENCH3D_SRC_RECORDING                4328
+#define STR_BENCH3D_SRC_SCENE                    4329
+#define STR_BENCH3D_SRC_RECORDING_TIP            4330
+#define STR_BENCH3D_SRC_SCENE_TIP                4331
+#define STR_BENCH3D_INTRO_REC                    4332
+#define STR_BENCH3D_REC_SCENE                    4333
+#define STR_BENCH3D_REC_LENGTH_TEXT              4334
+#define STR_BENCH3D_FALLBACK_SCENE               4335
+#define STR_BENCH3D_FALLBACK_NOTE                4336
+#define STR_BENCH3D_REC_WHY_MISSING              4337
+#define STR_BENCH3D_REC_WHY_UNREADABLE           4338
+#define STR_BENCH3D_REC_WHY_BUSY                 4339
+#define STR_BENCH3D_LAST_RUN_PLAYED              4340
+#define STR_BENCH3D_REC_UNNAMED                  4341
+/* The slot floor of a bot slots box (botHostPlaceSlotFloor): the line on
+ * a value that may not be picked now, when the other places have no room
+ * or room for only some ({number} = bots it runs, {number2} = the lowest
+ * value, {number3} = the room); and the reject toast (CMD_REJECT_SLOT_FLOOR). */
+#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM   4053
+#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM      4054
+#define STR_DLGLOBBY_REJECT_SLOT_FLOOR           4056
+/* -bothostsonly: the lobby reject toast's line for an Add Bot when no Bot
+ * Host has room for another bot (CMD_REJECT_NO_BOT_HOST), and the
+ * dedicated server's newswire line when it drops a bot that no Bot Host
+ * can run: {player} = the bot */
+#define STR_DLGLOBBY_REJECT_NO_BOT_HOST          4761
+#define STR_BOTHOST_NO_LOCAL_DROPPED             4762
+/* The capacity bands of a bot slots box: the mouse-over of a value above
+ * the brain's answer and at most its "less capacity" top, and of a value
+ * above that top. */
+#define STR_DLGLOBBY_SLOTS_LESS                  4057
+#define STR_DLGLOBBY_SLOTS_LIMITED               4058
+
+/* The lobby's Bot Hosts group header, closed by default: {number} = Bot
+ * Hosts, {string1} = their names (the server's row as the _SERVER word) */
+#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_FMT        4700
+#define STR_DLGLOBBY_BOTHOSTS_SUMMARY_SERVER     4701
+
+/* The Hosting tab's Bot Hosts group: the -bothosts, -bothost-code and
+ * -bothostkey of a game hosted from the client (server_bothost_hosting.h).
+ * _BAD comes before the list parser's reason. */
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_GROUP   4702
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS         4703
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_TIP     4704
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTS_BAD     4705
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE      4706
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_TIP  4707
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_OFFICIAL 4708
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_CUSTOM 4709
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTCODE_LOCKED 4710
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY       4711
+#define STR_DLGSETTINGS_HOSTING_BOTHOSTKEY_TIP   4712
+
+/* The Log Viewer's lines for a log_Pause and a log_Resume record (a pause of
+ * the AI players or of the whole game began or ended). {player} is the player
+ * who paused or resumed; {string1} is how long the pause lasted, as m:ss or
+ * h:mm:ss. GAME and AI with no more to their name are the lines for a who or
+ * a reason the viewer does not know. */
+#define STR_LV_PAUSE_GAME_BY                     4014
+#define STR_LV_PAUSE_AI_BY                       4015
+#define STR_LV_PAUSE_GAME_CONSOLE                4016
+#define STR_LV_PAUSE_AI_CONSOLE                  4017
+#define STR_LV_PAUSE_GAME_NO_HUMANS              4018
+#define STR_LV_PAUSE_GAME_SOLO                   4019
+#define STR_LV_PAUSE_GAME                        4020
+#define STR_LV_PAUSE_AI                          4021
+#define STR_LV_RESUME_GAME_BY                    4022
+#define STR_LV_RESUME_AI_BY                      4023
+#define STR_LV_RESUME_GAME_CONSOLE               4024
+#define STR_LV_RESUME_AI_CONSOLE                 4025
+#define STR_LV_RESUME_GAME_NO_HUMANS             4026
+#define STR_LV_RESUME_GAME_SOLO                  4027
+#define STR_LV_RESUME_GAME                       4028
+#define STR_LV_RESUME_AI                         4029
+/* The end of a player's own pause that the pauser did not end: it reached
+ * the longest time a pause may last, or the player who paused left. A
+ * player's pause and its other ends use the lines above. */
+#define STR_LV_RESUME_GAME_TIME_LIMIT            4034
+#define STR_LV_RESUME_GAME_PAUSER_LEFT           4035
+
+/* The 3D view in a game */
+/* The game's 3D view: the notes that it needs a restart ({string1} none),
+ * the Log Viewer's line for a picture it could not save ({string1} the
+ * file's path, which may be long), the menus' items for the 3D view (Save
+ * Picture is the Log Viewer's alone, Top-Down the game's), and the note on
+ * the view's keys at the top of the view the first time it comes up. In the
+ * note {string1}, {string2} and {string3} are the names of bound keys (the
+ * 3D view key, the zoom key, the top-down key, the two tilt keys or the
+ * follow key) and "(no key)" stands for a key that is not bound. The short
+ * lines are used where the long ones do not fit. */
+#define STR_VIEW3D_TURN_ON_RESTART               4628
+#define STR_VIEW3D_NEXT_LAUNCH                   4629
+#define STR_VIEW3D_PICTURE_NOT_SAVED             4631
+#define STR_MENU_VIEW3D                          4632
+#define STR_MENU_VIEW3D_PICTURE                  4633
+#define STR_MENU_VIEW3D_TOP_DOWN                 4831
+#define STR_VIEW3D_HINT_NO_KEY                   4634
+#define STR_VIEW3D_HINT_SHORT_LEAVE              4635
+#define STR_VIEW3D_HINT_LEAVE                    4642
+#define STR_VIEW3D_HINT_SHORT_STRAIGHT           4829
+#define STR_VIEW3D_HINT_STRAIGHT                 4830
+#define STR_VIEW3D_HINT_MOUSE                    4841
+#define STR_VIEW3D_HINT_MOUSE_WHEEL              4842
+#define STR_VIEW3D_HINT_KEYS_ARROWS              4843
+#define STR_VIEW3D_HINT_KEYS_SCROLL              4844
+#define STR_VIEW3D_HINT_SHORT_MOUSE              4845
+#define STR_VIEW3D_HINT_SHORT_MOUSE_WHEEL        4846
+#define STR_VIEW3D_HINT_SHORT_KEYS_ARROWS        4847
+#define STR_VIEW3D_HINT_SHORT_KEYS_SCROLL        4848
+
+/* The 3D view's keys and controls */
+/* Key Setup's rows for the 3D view's keys and the controller's rows for
+ * its actions, and the note over the lobby's replay when a GIF of it is
+ * made from the 2D view. */
+#define STR_DLGKEYSETUP_VIEW3D                   4649
+#define STR_DLGKEYSETUP_VIEW3D_UP                4650
+#define STR_DLGKEYSETUP_VIEW3D_DOWN              4651
+#define STR_DLGKEYSETUP_VIEW3D_STRAIGHT_DOWN     4828
+#define STR_GP_ACTION_VIEW3D_UP                  4652
+#define STR_GP_ACTION_VIEW3D_DOWN                4653
+#define STR_DLGLOBBY_REEL_GIF_2D                 4654
+
+/* Display mode refresh rate */
+/* A screen mode's refresh rate in the Display mode list, after its size:
+ * {string1} is the rate, such as 144 or 59.94. */
+#define STR_DISPLAYMODE_RATE                     4655
+
+/* Settings 3D tab */
+/* Settings, 3D tab: the quality picker's label, the switch for the 3D
+ * view and its tooltip in two parts ({string1} the 3D view key, {string2}
+ * and {string3} the keys that move the camera towards straight above and
+ * towards behind the tank; in the second part {string1} is the follow key
+ * and {string2} the straight down key), the note when it needs a restart,
+ * and the rows of the View, Camera, Markers and Sky sections with their
+ * tooltips. Follow Aim and Bubble are
+ * the camera heading's two choices, named in its tooltip too. */
+#define STR_DLG3D_QUALITY                        4656
+#define STR_DLG3D_ENABLE                         4657
+#define STR_DLG3D_ENABLE_TIP_1                   4658
+#define STR_DLG3D_ENABLE_TIP_2                   4659
+#define STR_DLG3D_RESTART                        4660
+#define STR_DLG3D_TILES                          4661
+#define STR_DLG3D_TILES_TIP                      4662
+#define STR_DLG3D_GRID                           4663
+#define STR_DLG3D_GRID_TIP                       4664
+#define STR_DLG3D_INSET_SIZE                     4667
+#define STR_DLG3D_INSET_SIZE_TIP                 4668
+#define STR_DLG3D_OPENS                          4669
+#define STR_DLG3D_OPENS_LEFT                     4670
+#define STR_DLG3D_OPENS_BEHIND                   4671
+#define STR_DLG3D_OPENS_ABOVE                    4672
+#define STR_DLG3D_HEADING                        4675
+#define STR_DLG3D_HEADING_TIP                    4676
+#define STR_DLG3D_HEADING_FOLLOW                 4677
+#define STR_DLG3D_HEADING_BUBBLE                 4678
+#define STR_DLG3D_TURN                           4679
+#define STR_DLG3D_TURN_TIP                       4680
+#define STR_DLG3D_TOP_ANGLE                      4681
+#define STR_DLG3D_TOP_ANGLE_TIP                  4682
+#define STR_DLG3D_SHAKE                          4683
+#define STR_DLG3D_HUD_ARMOUR                     4684
+#define STR_DLG3D_HUD_BUILDER                    4685
+#define STR_DLG3D_HUD_BASE_STOCK                 4686
+#define STR_DLG3D_HUD_BASE_STOCK_TIP             4687
+#define STR_DLG3D_HUD_PILL_ARMOUR                4688
+#define STR_DLG3D_HUD_PILL_ARMOUR_TIP            4689
+#define STR_DLG3D_HUD_BASE_BEAMS                 4690
+#define STR_DLG3D_HUD_BASE_BEAMS_TIP             4691
+#define STR_DLG3D_CLOUDS                         4692
+#define STR_DLG3D_CLOUDS_TIP                     4693
+#define STR_DLG3D_CLOUDS_OVERHEAD                4694
+#define STR_DLG3D_CLOUDS_OVERHEAD_TIP            4695
+#define STR_DLG3D_TANK_SMOKE                     4696
+#define STR_DLG3D_TANK_SMOKE_TIP                 4697
+
+/* Settings 3D tab: sight and focus */
+/* Settings, 3D tab: the section for ground out of sight and focus blur,
+ * the focus blur's five kinds, and the parts of the line that lists the
+ * values a skin recommends, after STR_DLG3D_SKIN_VALUES_DIM ({number} a
+ * percentage, {string1} one of the focus blur's kinds). */
+#define STR_DLG3D_SIGHT_HEADING                  4698
+#define STR_DLG3D_SIGHT_DIM                      4699
+#define STR_DLG3D_SIGHT_DIM_TIP                  4813
+#define STR_DLG3D_SIGHT_BLUR                     4814
+#define STR_DLG3D_SIGHT_BLUR_TIP                 4815
+#define STR_DLG3D_SIGHT_LINE                     4816
+#define STR_DLG3D_SIGHT_LINE_TIP                 4817
+#define STR_DLG3D_FOCUS                          4818
+#define STR_DLG3D_FOCUS_TIP                      4819
+#define STR_DLG3D_FOCUS_TOP_BOTTOM               4820
+#define STR_DLG3D_FOCUS_DISTANCE                 4821
+#define STR_DLG3D_FOCUS_BAND                     4822
+#define STR_DLG3D_FOCUS_CLOSE                    4823
+#define STR_DLG3D_FOCUS_STRENGTH                 4824
+#define STR_DLG3D_FOCUS_STRENGTH_TIP             4825
+#define STR_DLG3D_SKIN_VALUES_BLUR               4826
+#define STR_DLG3D_SKIN_VALUES_FOCUS              4827
+#define STR_DLG3D_SKIN_VALUES_STRENGTH           4832
+
+/* Log Viewer 3D view */
+/* The Log Viewer's 3D view: its View menu items and the tooltip of the
+ * smoke item, the line after a picture is saved ({number} and {number2} its
+ * width and height in pixels, {string1} the file's path, which may be long),
+ * and the 3D view button's tooltip ({string1} the 3D view key) with the
+ * mouse and keys it takes, one to a line. */
+#define STR_LV_VIEW3D_FOLLOW                     4833
+#define STR_LV_VIEW3D_QUALITY                    4834
+#define STR_LV_VIEW3D_SMOKE                      4835
+#define STR_LV_VIEW3D_SMOKE_TIP                  4836
+#define STR_LV_VIEW3D_PICTURE_TWICE              4837
+#define STR_LV_VIEW3D_PICTURE_SAVED              4838
+#define STR_LV_VIEW3D_TIP_KEY                    4839
+#define STR_LV_VIEW3D_TIP_HELP                   4840
+
+/* Map editor 3D preview */
+/* The map editor's 3D preview: what a tool for the flat view says there
+ * ({string1} the 3D view key), why the preview cannot be had, its View menu
+ * item, the height under the pointer in the status bar ({number}), and what
+ * a build without ground heights says of a map that has them. The error
+ * when a map's heights are too uneven to save names the Smooth brush. */
+#define STR_MAPEDIT_FLAT_ONLY_KEY                4724
+#define STR_MAPEDIT_FLAT_ONLY                    4725
+#define STR_MAPEDIT_VIEW3D_NEEDS_GPU             4726
+#define STR_MAPEDIT_VIEW3D_NO_GPU                4727
+#define STR_MAPEDIT_VIEW3D_FAILED                4728
+#define STR_MAPEDIT_MENU_VIEW3D                  4729
+#define STR_MAPEDIT_STATUS_HEIGHT                4730
+#define STR_MAPEDIT_HEIGHTS_CARRIED              4731
+#define STR_MAPEDIT_HEIGHTS_UNEVEN               4732
+
+/* Web 3D view reasons */
+/* Why the web client's 3D view cannot be had, each the {string1} of
+ * STR_VIEW3D_WEB_UNAVAILABLE ("The 3D view is not available: ..."), and
+ * how its device was lost, each the {string1} of STR_VIEW3D_WEB_DEVICE_LOST
+ * (in brackets after "the graphics device was lost"). The browser's own
+ * words go to the console only. */
+#define STR_VIEW3D_WEB_WHY_NO_WEBGPU             4733
+#define STR_VIEW3D_WEB_WHY_NO_INSTANCE           4734
+#define STR_VIEW3D_WEB_WHY_NO_ADAPTER            4735
+#define STR_VIEW3D_WEB_WHY_REFUSED               4736
+#define STR_VIEW3D_WEB_WHY_NO_CANVAS             4737
+#define STR_VIEW3D_WEB_WHY_LOST                  4738
+#define STR_VIEW3D_WEB_WHY_NO_FLOAT_FILTER       4739
+#define STR_VIEW3D_WEB_WHY_OTHER                 4740
+#define STR_VIEW3D_WEB_LOST_BROWSER              4741
+#define STR_VIEW3D_WEB_LOST_FRAMES               4742
+
+/* Ground heights in the map editor */
+/* The map editor's ground height tools and the map maker's hills, which
+ * only a build with WINBOLO_HEIGHTS has: the View menu item, the Height
+ * brushes with their tooltips, the Hills slider and its tooltip, and the
+ * map chooser's name of a generated map with hills ({string1} the map's
+ * name, {number} its hills). As with the height rules above, what is under
+ * the switch is left out of data/lang/en.txt and lang_names.inc, and its
+ * English is the row in lang.c under the same switch. */
+#ifdef WINBOLO_HEIGHTS
+#define STR_MAPEDIT_MENU_HEIGHTS_ONLY            4743
+#define STR_MAPEDIT_HEIGHT                       4744
+#define STR_MAPEDIT_HEIGHT_RAISE                 4745
+#define STR_MAPEDIT_HEIGHT_RAISE_TIP             4746
+#define STR_MAPEDIT_HEIGHT_LOWER                 4747
+#define STR_MAPEDIT_HEIGHT_LOWER_TIP             4748
+#define STR_MAPEDIT_HEIGHT_SMOOTH                4749
+#define STR_MAPEDIT_HEIGHT_SMOOTH_TIP            4750
+#define STR_MAPEDIT_HEIGHT_FLATTEN               4751
+#define STR_MAPEDIT_HEIGHT_FLATTEN_TIP           4752
+#define STR_MAPGEN_HILLS                         4753
+#define STR_MAPGEN_HILLS_TIP                     4754
+#define STR_MAPCHOOSER_HILLS                     4755
+#endif
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler
@@ -3785,6 +4867,7 @@
 #include "global.h"
 #include "player_flags.h"
 #include "lang_message.h"
+#include "pause_state.h"   /* SIM_PAUSE_FLAG_*, SIM_PAUSE_REASON_* — langPauseNoteLines */
 
 #ifdef __cplusplus
 extern "C" {
@@ -3825,6 +4908,36 @@ char *langGetText(langid id);
  * buffers; the pointer remains valid until the calling thread makes
  * LANG_FMT_RING_BUFFERS more calls (currently 4). */
 const char *langGetTextFmt(langid id, const MessageArgs *args);
+
+/* text (a translated line) with every {string1} in it changed to value,
+ * into out (outLen bytes, always ended with a NUL), for a value longer than
+ * a MessageArgs string holds, such as a file's path. Text that does not fit
+ * is cut on a whole UTF-8 character. A NULL value is read as "". To fill
+ * other placeholders too, expand them first with langGetTextFmt, giving
+ * "{string1}" itself as its string1, and pass the result here. */
+void langFillString1(const char *text, const char *value, char *out,
+                     size_t outLen);
+
+/* The lines of the note that shows the server's pause (CTRL_PAUSE_STATE),
+ * from its SIM_PAUSE_FLAG_* flags and its SimPauseReason. The game line comes
+ * first: "Waiting for a player" while the server waits for a human player to
+ * join, else "Game paused". The AI players' line follows when the bots are
+ * paused. lines gets the ids in that order; returns how many, 0 to 2. The
+ * one place this choice is made, for the game client's note and the Log
+ * Viewer's spectator note alike. */
+static inline int langPauseNoteLines(uint8_t flags, uint8_t reason,
+                                     langid lines[2]) {
+    int n = 0;
+    if ((flags & SIM_PAUSE_FLAG_GAME) != 0) {
+        lines[n++] = (reason == (uint8_t)SIM_PAUSE_REASON_NO_HUMANS)
+                         ? (langid)STR_PAUSE_NOTE_WAITING
+                         : (langid)STR_PAUSE_NOTE_GAME;
+    }
+    if ((flags & SIM_PAUSE_FLAG_BOTS) != 0) {
+        lines[n++] = (langid)STR_PAUSE_NOTE_AI;
+    }
+    return n;
+}
 
 /* -------------------------------------------------------
  * Language picker — scans lang/<code>.txt files for the

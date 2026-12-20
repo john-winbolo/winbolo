@@ -72,6 +72,29 @@ extern "C" {
 /* Air between the bar and the icon, and between the icon and the name. */
 #define PING_EDGE_GAP_PX          3.0f
 
+/* The world marker over the 3D view stands upright facing the camera, at the
+ * size the ping's square is drawn at there: the longer of the square's two
+ * widths across the picture. Perspective makes that tiny near the horizon and
+ * huge beside the camera, so it is held between these two, in squares of the
+ * classic view at the window's zoom — the size the marker is drawn at there,
+ * and the size the sender's name under it is set for. */
+#define PING_SCENE3D_MARKER_MIN_SQUARES 1.0f
+#define PING_SCENE3D_MARKER_MAX_SQUARES 2.0f
+
+/* That size in pixels. `acrossPx` and `alongPx` are the lengths, in the
+ * picture, of the lines through the middle of the square from its west edge
+ * to its east and from its north edge to its south; 0 for one the camera
+ * cannot see. `classicPx` is one square of the classic view. */
+static inline float pingScene3dMarkerPx(float acrossPx, float alongPx,
+                                        float classicPx) {
+    float size = (acrossPx > alongPx) ? acrossPx : alongPx;
+    float lo = classicPx * PING_SCENE3D_MARKER_MIN_SQUARES;
+    float hi = classicPx * PING_SCENE3D_MARKER_MAX_SQUARES;
+    if (!(size >= lo)) size = lo;   /* also a NaN from a degenerate camera */
+    if (size > hi) size = hi;
+    return size;
+}
+
 typedef struct {
     unsigned char r, g, b;   /* the kind's colour, opaque */
     const char   *iconFile;  /* under data/ui/ping/, monochrome white on

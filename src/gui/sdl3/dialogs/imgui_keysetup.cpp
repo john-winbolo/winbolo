@@ -40,6 +40,7 @@ extern "C" {
 #include "../sdl3imgui.h"      /* sdl3ImguiGetUiScale */
 #include "global.h"
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "../glyphs.h"
 #include "../input.h"
 #include "../ping_binding.h"   /* the smart-ping chord slots */
@@ -74,6 +75,9 @@ enum KeySetupField {
     ksScrollUp, ksScrollDown, ksScrollLeft, ksScrollRight,
     ksQuickTree, ksQuickRoad, ksQuickWall, ksQuickPillbox, ksQuickMine,
     ksPushToTalk, ksMuteMic,
+    ksView3d, ksView3dSlideUp, ksView3dSlideDown, ksView3dStraightDown,
+    ksFrameGraph, ksPhotoMode,
+    ksPause,
 };
 
 static keyItems      s_keys;
@@ -116,6 +120,13 @@ static int *fieldPtr(KeySetupField f, keyItems *ki) {
         case ksQuickMine:   return &ki->kiQuickMine;
         case ksPushToTalk:  return &ki->kiPushToTalk;
         case ksMuteMic:     return &ki->kiMuteMic;
+        case ksView3d:          return &ki->kiView3d;
+        case ksView3dSlideUp:   return &ki->kiView3dSlideUp;
+        case ksView3dSlideDown: return &ki->kiView3dSlideDown;
+        case ksView3dStraightDown: return &ki->kiView3dStraightDown;
+        case ksFrameGraph:  return &ki->kiFrameGraph;
+        case ksPhotoMode:       return &ki->kiPhotoMode;
+        case ksPause:       return &ki->kiPause;
         default:            return nullptr;
     }
 }
@@ -610,6 +621,14 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
             keyRow(langGetText(STR_DLGKEYSETUP_OVERVIEWZOOMIN),  ksOverviewZoomIn);
             keyRow(langGetText(STR_DLGKEYSETUP_OVERVIEWZOOMOUT), ksOverviewZoomOut);
             keyRow(langGetText(STR_DLGKEYSETUP_OVERVIEWFOLLOW),  ksOverviewFollow);
+#if defined(WINBOLO_SCENE3D)
+            keyRow(langGetText(STR_DLGKEYSETUP_VIEW3D),      ksView3d);
+            keyRow(langGetText(STR_DLGKEYSETUP_VIEW3D_UP),   ksView3dSlideUp);
+            keyRow(langGetText(STR_DLGKEYSETUP_VIEW3D_DOWN), ksView3dSlideDown);
+            keyRow(langGetText(STR_DLGKEYSETUP_VIEW3D_STRAIGHT_DOWN),
+                   ksView3dStraightDown);
+            keyRow(langGetText(STR_PHOTO_KEYSETUP), ksPhotoMode);
+#endif
             endSection();
 
             section(langGetText(STR_DLGKEYSETUP_SCROLL));
@@ -625,6 +644,15 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
             keyRow(langGetText(STR_DLGKEYSETUP_WALL),         ksQuickWall);
             keyRow(langGetText(STR_DLGKEYSETUP_QUICKPILLBOX), ksQuickPillbox);
             keyRow(langGetText(STR_DLGKEYSETUP_QUICKMINE),    ksQuickMine);
+            endSection();
+
+            /* Pauses and resumes a single player game; does nothing in a
+               network game. */
+            section(langGetText(STR_DLGSETTINGS_GAME));
+            keyRow(langGetText(STR_DLGKEYSETUP_PAUSE), ksPause);
+#if defined(WINBOLO_FRAME_GRAPH)
+            keyRow(langGetText(STR_FRAMEGRAPH_KEY), ksFrameGraph);
+#endif
             endSection();
 
 #if defined(WINBOLO_VOICE)
@@ -722,6 +750,13 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
                           GP_ACT_BUILD_CANCEL);
             controllerRow(langGetText(STR_GP_ACTION_VIEW_CYCLE),          GP_ACT_VIEW_CYCLE);
             controllerRow("Tank view",                                    GP_ACT_TANK_VIEW);
+#if defined(WINBOLO_SCENE3D)
+            /* The 3D view: its switch, and the two that move its camera
+               while held. Unbound until the player binds them. */
+            controllerRow(langGetText(STR_VIEW3D_WEB_HEADING),            GP_ACT_VIEW3D_TOGGLE);
+            controllerRow(langGetText(STR_GP_ACTION_VIEW3D_UP),           GP_ACT_VIEW3D_SLIDE_UP);
+            controllerRow(langGetText(STR_GP_ACTION_VIEW3D_DOWN),         GP_ACT_VIEW3D_SLIDE_DOWN);
+#endif
             controllerRow(langGetText(STR_GP_ACTION_VIEW_PLAYERS),        GP_ACT_VIEW_PLAYERS);
             controllerRow(langGetText(STR_GP_ACTION_QUICK_CHAT),          GP_ACT_QUICK_CHAT);
             controllerRow(langGetText(STR_GP_ACTION_PAUSE),               GP_ACT_PAUSE);
@@ -977,6 +1012,9 @@ extern "C" int imguiKeySetupShow(void) {
                 inputGamepadProcessEvent(&ev);
             }
 
+            /* The 2D/3D switch, as in a game; the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
             dialogHandleGamepadCancelEvent(window, &ev);
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
@@ -1058,6 +1096,7 @@ extern "C" int imguiKeySetupShow(void) {
         ImGui::End(); /* ##KeySetupPanel */
         ImGui::End(); /* ##KeySetupBg */
 
+        sdl3ImguiView3dSwitchNotice();
         dialogDrawNavOutline();
         ImGui::Render();
         SDL_SetRenderDrawColor(renderer, 30, 30, 30, 255);
@@ -1175,9 +1214,20 @@ extern "C" void imguiKeySetupRenderInGamePopup(struct ClientSim *cs) {
      * showing" guard read by imguiKeySetupOpenInGame; reset it whenever the
      * modal is no longer open (X, Escape, or click-through) so a later
      * Ctrl+K can reopen it. */
+    const bool wasOpen = s_inGameOpen;
     if (!ImGui::BeginPopupModal(title, &s_inGameOpen,
                                 ImGuiWindowFlags_NoResize |
                                 ImGuiWindowFlags_NoMove)) {
+        /* Closed without OK or Cancel: by its X, or by another popup opening
+         * in its place. A row still waiting for a key, mouse button or pad
+         * button would take the next one pressed in the game, so stop
+         * waiting. (OK and Cancel are greyed out while a row waits, so this
+         * is the only way the box can close with one armed.) */
+        if (wasOpen) {
+            s_waiting       = ksNone;
+            s_pingWaitSlot  = -1;
+            s_padWaitAction = -1;
+        }
         s_inGameOpen = false;
         return;
     }

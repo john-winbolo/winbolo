@@ -68,7 +68,12 @@ void undoBeginCommand(UndoStack *stack) {
     stack->building = true;
 }
 
-void undoRecordTile(UndoStack *stack, map mp, BYTE x, BYTE y, BYTE newTerrain) {
+/* The one place a square's change is added to the command being built.
+ * A square already in the command keeps its first old values and takes the
+ * new ones. */
+static void recordChange(UndoStack *stack, BYTE x, BYTE y,
+                         BYTE oldTerrain, BYTE newTerrain,
+                         BYTE oldHeight, BYTE newHeight) {
     if (!stack->building) return;
 
     EditCommand *cmd = &stack->commands[stack->count];
@@ -77,6 +82,7 @@ void undoRecordTile(UndoStack *stack, map mp, BYTE x, BYTE y, BYTE newTerrain) {
     for (int i = 0; i < cmd->numTileChanges; i++) {
         if (cmd->tileChanges[i].x == x && cmd->tileChanges[i].y == y) {
             cmd->tileChanges[i].newTerrain = newTerrain;
+            cmd->tileChanges[i].newHeight = newHeight;
             return;
         }
     }
@@ -93,8 +99,81 @@ void undoRecordTile(UndoStack *stack, map mp, BYTE x, BYTE y, BYTE newTerrain) {
     TileChange *tc = &cmd->tileChanges[cmd->numTileChanges++];
     tc->x = x;
     tc->y = y;
-    tc->oldTerrain = mp->mapItem[x][y];
+    tc->oldTerrain = oldTerrain;
     tc->newTerrain = newTerrain;
+    tc->oldHeight = oldHeight;
+    tc->newHeight = newHeight;
+}
+
+void undoRecordTile(UndoStack *stack, map mp, BYTE x, BYTE y, BYTE newTerrain) {
+    BYTE h = mp->height[x][y];
+    recordChange(stack, x, y, mp->mapItem[x][y], newTerrain, h, h);
+}
+
+void undoRecordHeight(UndoStack *stack, map mp, BYTE x, BYTE y, BYTE newHeight) {
+    BYTE t = mp->mapItem[x][y];
+    recordChange(stack, x, y, t, t, mp->height[x][y], newHeight);
+}
+
+void undoRecordTileHeight(UndoStack *stack, map mp, BYTE x, BYTE y,
+                          BYTE newTerrain, BYTE newHeight) {
+    recordChange(stack, x, y, mp->mapItem[x][y], newTerrain,
+                 mp->height[x][y], newHeight);
+}
+
+bool undoRegionSave(UndoRegion *region, map mp, int x1, int y1, int x2, int y2) {
+    memset(region, 0, sizeof(*region));
+    if (x1 < 0) x1 = 0;
+    if (y1 < 0) y1 = 0;
+    if (x2 > MAP_ARRAY_SIZE - 1) x2 = MAP_ARRAY_SIZE - 1;
+    if (y2 > MAP_ARRAY_SIZE - 1) y2 = MAP_ARRAY_SIZE - 1;
+    if (x1 > x2 || y1 > y2) return false;
+
+    size_t w = (size_t)(x2 - x1 + 1);
+    size_t h = (size_t)(y2 - y1 + 1);
+    region->terrain = (BYTE *)malloc(w * h);
+    region->height = (BYTE *)malloc(w * h);
+    if (!region->terrain || !region->height) {
+        undoRegionFree(region);
+        return false;
+    }
+    region->x1 = x1;
+    region->y1 = y1;
+    region->x2 = x2;
+    region->y2 = y2;
+    for (int x = x1; x <= x2; x++) {
+        for (int y = y1; y <= y2; y++) {
+            size_t i = (size_t)(x - x1) * h + (size_t)(y - y1);
+            region->terrain[i] = mp->mapItem[x][y];
+            region->height[i] = mp->height[x][y];
+        }
+    }
+    return true;
+}
+
+void undoRegionRecord(UndoStack *stack, map mp, UndoRegion *region) {
+    if (region->terrain && region->height) {
+        size_t h = (size_t)(region->y2 - region->y1 + 1);
+        for (int x = region->x1; x <= region->x2; x++) {
+            for (int y = region->y1; y <= region->y2; y++) {
+                size_t i = (size_t)(x - region->x1) * h + (size_t)(y - region->y1);
+                BYTE oldT = region->terrain[i];
+                BYTE oldH = region->height[i];
+                BYTE newT = mp->mapItem[x][y];
+                BYTE newH = mp->height[x][y];
+                if (oldT != newT || oldH != newH) {
+                    recordChange(stack, (BYTE)x, (BYTE)y, oldT, newT, oldH, newH);
+                }
+            }
+        }
+    }
+    undoRegionFree(region);
+}
+
+void undoRegionFree(UndoRegion *region) {
+    free(region->terrain);
+    free(region->height);
+    memset(region, 0, sizeof(*region));
 }
 
 static void ensureObjCapacity(EditCommand *cmd) {
@@ -348,6 +427,7 @@ bool undoApply(UndoStack *stack, map mp, pillboxes pb, bases bs, starts ss) {
     for (int i = cmd->numTileChanges - 1; i >= 0; i--) {
         TileChange *tc = &cmd->tileChanges[i];
         mp->mapItem[tc->x][tc->y] = tc->oldTerrain;
+        mp->height[tc->x][tc->y] = tc->oldHeight;
     }
 
     /* Restore objects in reverse order */
@@ -367,6 +447,7 @@ bool redoApply(UndoStack *stack, map mp, pillboxes pb, bases bs, starts ss) {
     for (int i = 0; i < cmd->numTileChanges; i++) {
         TileChange *tc = &cmd->tileChanges[i];
         mp->mapItem[tc->x][tc->y] = tc->newTerrain;
+        mp->height[tc->x][tc->y] = tc->newHeight;
     }
 
     /* Apply objects forward */

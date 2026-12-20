@@ -30,6 +30,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "imgui_nav_outline.h"
 #include "imgui_controller_prompt.h"
 #include "../imgui_steam_nav.h"
@@ -39,10 +40,12 @@
 extern "C" {
 #include "../sdl3draw.h"
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "imgui_welcome.h"
 #include "../../gamefront.h"
 #include "../../ui_mode.h"
 #include "../input_gamepad.h"
+#include "../settings_shortcut.h"  /* the Settings key */
 #include "../../lang.h"
 #include "imgui_winbolonet.h"
 }
@@ -52,6 +55,11 @@ extern "C" {
 #include "../../ios/ios_drops.h"  /* iosDropsWelcomeResult */
 #elif defined(__ANDROID__)
 #include "../../../android/android_drops.h"  /* androidDropsWelcomeResult */
+#elif defined(__EMSCRIPTEN__)
+#include "../../../wasm/web3d.h"  /* web3dFrame */
+#if defined(WINBOLO_WEB_GPU_TESTS)
+#include "../../../wasm/webgpu_triangle.h"  /* the page's WebGPU test */
+#endif
 #endif
 #include "imgui_keyboard.h" /* keyboardUpdate */
 
@@ -249,8 +257,17 @@ extern "C" int imguiWelcomeShow(void) {
         {
             openingStates pending;
             if (gameFrontConsumeRequestedTransition(&pending)) {
-                result = (int)pending;
-                running = false;
+                /* The macOS Preferences item asks for Settings this way. It
+                   is refused where the Settings key is: while one of this
+                   screen's popups is up or a text box has the caret. */
+                if (pending == openSettings &&
+                    (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) ||
+                     ImGui::GetIO().WantTextInput)) {
+                    /* dropped */
+                } else {
+                    result = (int)pending;
+                    running = false;
+                }
             }
         }
 #if defined(__IPHONEOS__) || defined(__ANDROID__)
@@ -286,6 +303,31 @@ extern "C" int imguiWelcomeShow(void) {
             }
 #endif
             ImGui_ImplSDL3_ProcessEvent(&ev);
+            /* Ctrl+, (Cmd+, on Apple) opens Settings, as the Settings button
+               does and as the same key does in a game. Not while one of this
+               screen's popups is up (the news, About, the WinBolo.net login),
+               which leaving the screen would close under the player. */
+            if (ev.type == SDL_EVENT_KEY_DOWN &&
+                ev.key.windowID == SDL_GetWindowID(window) &&
+                !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) &&
+                settingsShortcutMatches(ev.key.scancode == SDL_SCANCODE_COMMA,
+                                        ev.key.mod, ev.key.repeat,
+                                        ImGui::GetIO().WantTextInput, false)) {
+                /* On macOS, once a game has put WinBolo's menu bar up, the
+                   Preferences item answers the same key press and has
+                   already asked for Settings through gamefront. That request
+                   is this one: take it back, or Settings would open a second
+                   time when it is closed. A request for another screen is
+                   put back. */
+                openingStates pending;
+                if (gameFrontConsumeRequestedTransition(&pending) &&
+                    pending != openSettings) {
+                    gameFrontRequestTransition(pending);
+                }
+                result = RESULT_SETTINGS;
+                running = false;
+                continue;
+            }
 #if defined(__ANDROID__)
             /* The system Back key reaches this loop as Escape (main_android.c's
                event filter). With none of this screen's popups up (the news
@@ -343,6 +385,9 @@ extern "C" int imguiWelcomeShow(void) {
                         break;
                 }
             }
+            /* The 2D/3D switch, as in a game: the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             dialogHandleGamepadCancelEvent(window, &ev);
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
             dialogHandleWindowMoveResize(window, &ev);
@@ -834,6 +879,7 @@ extern "C" int imguiWelcomeShow(void) {
         /* About box (opens on version-label click). Renders as a modal
          * popup over the welcome screen. */
         aboutPopupRender();
+        sdl3ImguiView3dSwitchNotice();
 
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for the WinBolo.net login popup */
@@ -848,10 +894,28 @@ extern "C" int imguiWelcomeShow(void) {
             SDL_FRect overlayRect = { 0, 0, (float)winW, (float)winH };
             SDL_RenderFillRect(renderer, &overlayRect);
         }
+#ifdef __EMSCRIPTEN__
+#if defined(WINBOLO_WEB_GPU_TESTS)
+        /* The web page's WebGPU test triangle (?gpu0), under this canvas:
+           while it shows, the background is cleared to let it through
+           under the menu. Nothing without the page's parameter. */
+        webGpuTriangleClearBehind(renderer, NULL);
+        webGpuTriangleFrame();
+#endif
+        /* The web's 3D view, out of a game here: its picture put away and
+           its switch and device kept up as in the page's own loop. */
+        web3dFrame();
+#endif
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        sdl3DrawDebugFrameDump();
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        if (dialogPumpPrefsMovedWindow(window) && running) {
+            /* Back in through the top, as the FullScreen button does. */
+            result = RESULT_WELCOME;
+            running = false;
+        }
         dialogFrameCapEnd(frameCapStart);
     }
 

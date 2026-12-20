@@ -11,8 +11,8 @@
  * Pinned here:
  *   1. With no policy registered every fact carries quiet 0 — the classic
  *      newswire, byte for byte.
- *   2. The policy is asked once per fact, with the kind, subject and actor
- *      Appendix D's table names.
+ *   2. The policy is asked once per fact, with that fact's kind, subject
+ *      and actor.
  *   3. A policy that answers false stamps 1 on every one of them.
  *   4. Every client line site reads the byte: the line appears at 0 and is
  *      held at 1, across all four surfaces that draw one.

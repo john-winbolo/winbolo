@@ -38,6 +38,7 @@
 #include "tiles.h"
 #include "logviewer.h"
 #include "lv_host.h"
+#include "game_view3d.h"
 #include "lv_lag.h"        /* LV_LAG_PREF_KEY, lv_lagPrefIsOn */
 #include "lv_dock_fit.h"   /* lvFitTilesCover */
 #include "lv_spec_feed.h"   /* the embedded spectator's seed and records */
@@ -53,6 +54,7 @@
 #include "platform/platform_config.h"
 #include "platform/platform_dialogs.h"
 #include "../gui/sdl3/macos_pinch.h"
+#include "../gui/sdl3/native_dialog.h"
 #ifdef __APPLE__
 #include "platform/mac_menubar.h"
 #endif
@@ -142,6 +144,20 @@ void lv_windowSetTickHold(bool on) {
     lv_screenSpecSetHold(on);
 }
 
+/* A tick is 20 ms of the game, and the timer plays one every timerSleep ms
+ * (three with doubleSpeed). A live feed plays at the game's own pace. */
+float lv_windowReplayRate(void) {
+    if (g_lv == NULL || g_lv->playIsPlaying != TRUE || s_tickHold) {
+        return 0.0f;
+    }
+    if (lv_screenSpecIsLiveMode()) {
+        return 1.0f;
+    }
+    int sleepMs = g_lv->timerSleep > 0 ? g_lv->timerSleep : 20;
+    float rate = 20.0f / (float)sleepMs;
+    return g_lv->doubleSpeed == TRUE ? rate * 3.0f : rate;
+}
+
 Uint32 SDLCALL lv_windowTimer(void *userdata, SDL_TimerID timerID, Uint32 interval) {
     (void)userdata; (void)timerID; (void)interval;
     lv_clientMutexWaitFor();
@@ -226,8 +242,8 @@ void lv_windowStop(int corruptLog) {
         return;
     }
     if (corruptLog == TRUE) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE,
-                                 "Error: Corrupt Log File", NULL);
+        nativeDialogShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE,
+                                         "Error: Corrupt Log File", NULL);
     }
     lv_windowPause();
 #ifndef __EMSCRIPTEN__
@@ -372,6 +388,8 @@ bool lvHostSetupCore(SDL_Window *window, SDL_Renderer *renderer,
  * never brought up. Ordering matches the standalone shutdown exactly.
  * -------------------------------------------------------------------------- */
 void lvHostTeardownCommon(bool withImGui) {
+    /* The 3D view's textures and meshes are made on the renderer's device. */
+    lv_view3dShutdown();
     lv_windowStop(FALSE);
     if (withImGui) {
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* iOS has no menu bar */
@@ -532,7 +550,6 @@ void lvEmbedSetSelfName(const char *name) {
     strncpy(s_embedSelfName, name, sizeof(s_embedSelfName) - 1);
     s_embedSelfName[sizeof(s_embedSelfName) - 1] = '\0';
     g_lv->allyColours = (s_embedSelfName[0] != '\0');
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     lv_windowNeedRedraw();
 }
@@ -572,7 +589,6 @@ void lvEmbedSetViewportSize(int viewW, int viewH) {
     lv_screenSetSizeY((BYTE)newTilesY);
     lv_screenSetSubOffset(0, 0);
     lv_drawResizeRenderTarget();
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     g_lv->wantScreenUpdate = TRUE;
 }
@@ -638,7 +654,16 @@ bool lvEmbedFrameTexture(void **outTexture, int *outTexW, int *outTexH,
         return false;
     }
     if (outTexture != NULL) *outTexture = tex;
-    lv_drawGetGameTargetSize(outTexW, outTexH);
+    /* The size and the slice in pixels of the map at 1x, 16 a square. The
+     * texture holds lvEmbedTexelScale of its own pixels to each of them, so
+     * UVs made from these pick the same part of it at every scale. */
+    {
+        int texW = 0, texH = 0, k = (int)lv_windowGetZoomFactor();
+        if (k < 1) k = 1;
+        lv_drawGetGameTargetSize(&texW, &texH);
+        if (outTexW != NULL) *outTexW = texW / k;
+        if (outTexH != NULL) *outTexH = texH / k;
+    }
     if (outSrcX != NULL) *outSrcX = subX;
     if (outSrcY != NULL) *outSrcY = subY;
     if (outSrcW != NULL) *outSrcW = lv_screenGetSizeX() * TILE_SIZE_X;
@@ -657,6 +682,21 @@ float lvEmbedGetZoomLevel(void) {
     }
     zoom = lv_drawGetZoomLevel();
     return (zoom > 0.0f) ? zoom : 1.0f;
+}
+
+/* Pixels of the texture lvEmbedFrameTexture hands out to each pixel of its
+ * slice: the map is drawn into it at more than one pixel an art pixel when
+ * the reel is zoomed in (lv_windowGetZoomFactor). A host that reads the
+ * texture's pixels itself, as a GIF export does, multiplies the slice by
+ * this. 1 while no embed is running. */
+int lvEmbedTexelScale(void) {
+    int k;
+
+    if (!s_embedActive || g_lv == NULL) {
+        return 1;
+    }
+    k = (int)lv_windowGetZoomFactor();
+    return (k > 0) ? k : 1;
 }
 
 /* The tank names for the texture the last lvEmbedFrameTexture reported: the
@@ -779,9 +819,50 @@ void lvEmbedPanDelta(float dxScreenPx, float dyScreenPx) {
     if (dxScreenPx != 0.0f || dyScreenPx != 0.0f) {
         g_lv->centredTank = FALSE;
     }
-    lv_drawDirtyScreen();
     lv_screenPanToTotalPixels(totalPxX, totalPxY);
     lv_clientMutexRelease();
+    g_lv->wantScreenUpdate = TRUE;
+}
+
+/* The 2D view as the reel had it before the host's player moved it: the zoom
+ * step, the place in whole map pixels and whether it was following a tank.
+ * lvEmbedViewKeep writes it, lvEmbedViewPutBack puts the view back to it. */
+static int  s_embedKeptZoomStep = 0;
+static int  s_embedKeptPxX = 0;
+static int  s_embedKeptPxY = 0;
+static bool s_embedKeptCentred = false;
+
+void lvEmbedViewKeep(void) {
+    BYTE ox = 0, oy = 0;
+    int  sx = 0, sy = 0;
+
+    if (!s_embedActive || g_lv == NULL) {
+        return;
+    }
+    lv_clientMutexWaitFor();
+    s_embedKeptZoomStep = lv_drawGetZoomStepIndex();
+    lv_screenGetOffsets(&ox, &oy);
+    lv_screenGetSubOffset(&sx, &sy);
+    s_embedKeptCentred = g_lv->centredTank;
+    lv_clientMutexRelease();
+    s_embedKeptPxX = (int)ox * TILE_SIZE_X + sx;
+    s_embedKeptPxY = (int)oy * TILE_SIZE_Y + sy;
+}
+
+void lvEmbedViewPutBack(void) {
+    if (!s_embedActive || g_lv == NULL) {
+        return;
+    }
+    lv_clientMutexWaitFor();
+    /* The zoom first, since it sizes the tile grid the place is kept in. */
+    lv_drawSetZoomStep(s_embedKeptZoomStep, 0, 0);
+    lv_screenPanToTotalPixels(s_embedKeptPxX, s_embedKeptPxY);
+    g_lv->centredTank = s_embedKeptCentred;
+    if (s_embedKeptCentred) {
+        lv_screenFollowCentredTank();
+    }
+    lv_clientMutexRelease();
+    lv_windowNeedRedraw();
     g_lv->wantScreenUpdate = TRUE;
 }
 
@@ -825,9 +906,7 @@ void lvEmbedSeekRatio(float ratio) {
         lv_windowPause();
     }
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenSeekToPosition(ratio);
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     lv_windowNeedRedraw();
     if (wasPlaying) {
@@ -854,12 +933,10 @@ static void lvEmbedSeekWindowMs(uint32_t roundRelMs, bool centreOnCell,
         lv_windowPause();
     }
     lv_clientMutexWaitFor();
-    lv_drawDirtyScreen();
     lv_screenSeekToTimeMs(lv_screenWindowStartMs() + roundRelMs);
     if (centreOnCell) {
         lv_screenCentreOnCell(mapX, mapY);
     }
-    lv_drawDirtyScreen();
     lv_clientMutexRelease();
     lv_windowNeedRedraw();
     if (wasPlaying) {
@@ -888,7 +965,6 @@ bool lvEmbedFocusPlayerByName(const char *name) {
     if (found) {
         g_lv->centredTank = TRUE;
         lv_screenFollowCentredTank();
-        lv_drawDirtyScreen();
     }
     lv_clientMutexRelease();
     if (found) {
@@ -901,6 +977,8 @@ bool lvEmbedFocusPlayerByName(const char *name) {
 /* A clip names a place as well as a moment, so the view follows it there. */
 void lvEmbedSeekToClip(uint32_t roundRelMs, int mapX, int mapY) {
     lvEmbedSeekWindowMs(roundRelMs, true, mapX, mapY);
+    /* And the 3D reel's camera, which has its own. */
+    lv_view3dReelLookAt((float)mapX + 0.5f, (float)mapY + 0.5f);
 }
 
 /* A timestamp names only a moment — the view stays where the player left it. */
@@ -974,7 +1052,6 @@ bool lvEmbedSpecSeed(const uint8_t *seed, uint32_t seedLen) {
     if (!lvSpecFeedSeed(seed, seedLen)) {
         return false;
     }
-    lv_drawDirtyScreen();
     g_lv->wantScreenUpdate = TRUE;
     lv_screenSpecSetLiveMode(TRUE);
     return true;

@@ -43,10 +43,10 @@
 #include "tiles.h"
 #include "lv_pillbox.h"
 #include "lv_bases.h"
-#include "lv_screencalc.h"
-#include "lv_screentank.h"
-#include "lv_screenlgm.h"
-#include "lv_screenbullet.h"
+#include "screencalc.h"
+#include "screentank.h"
+#include "screenlgm.h"
+#include "screenbullet.h"
 #include "lv_starts.h"
 #include "lv_util.h"
 #include "lv_shells.h"
@@ -79,11 +79,14 @@
 #include "lv_first_view.h"       /* the box round everything that is not deep sea */
 #include "lv_pill_numbers.h"     /* the number of each pillbox on the map */
 #include "lv_lag.h"              /* each player's lag and the lag view's history */
+#include "lv_turn_track.h"       /* tanks turning steadily in the 3D view */
+#include "lv_scene_feed.h"       /* the whole world as plain bytes, for the 3D view */
 #include "lv_shell_owner.h"      /* which player fired each shell, for the lag view */
 #include "lv_early_blast.h"      /* own shells explode at once, for the lag view */
 #include "shell_lgm_rewind.h"     /* the builders' shorter rewind */
 #include "lv_server_check.h"      /* the Server Check of the hit boxes */
 #include "builder_check_record.h" /* log_BuilderCheck payload */
+#include "lv_pause_line.h"        /* log_Pause / log_Resume payloads and their lines */
 
 /* The middle of the visible map from the start of the view (defined with
  * lv_screenSetViewInset). */
@@ -145,7 +148,8 @@ LogViewerState *lv_screenGetState(void) { return g_lv; }
  *
  * Memory: a frame is 2668 bytes, so the ring of 32 is 85,384 bytes.
  * The map at the frame before (s_lagMapPrev) and the drawing copy
- * (s_lagMapDraw) are 65,536 bytes each. */
+ * (s_lagMapDraw) are 131,072 bytes each: 65,536 of squares and as many of
+ * ground heights, which are copied with them and never change. */
 #define LV_LAG_HISTORY_MS ((uint32_t) LV_LAG_FRAMES * LV_LAG_ENTRY_MS)
 static LvLagTrack s_lagTracks[LV_LAG_SLOTS];
 static bool       s_lagAny      = FALSE;  /* some record was read */
@@ -184,7 +188,8 @@ static struct mapObj s_lagMapPrev;
 /* The map as the lag view draws it: the present map with the newer frames'
    changes undone. Made again for each draw (lv_screenUpdateView). */
 static struct mapObj s_lagMapDraw;
-BOLO_STATIC_ASSERT(sizeof(struct mapObj) == (size_t) LV_LAG_MAP_SIDE * LV_LAG_MAP_SIDE,
+BOLO_STATIC_ASSERT(sizeof(((struct mapObj *) 0)->mapItem) ==
+                       (size_t) LV_LAG_MAP_SIDE * LV_LAG_MAP_SIDE,
                    lv_lag_map_is_side_by_side);
 BOLO_STATIC_ASSERT(LV_LAG_PILLS_MAX == MAX_PILLS, lv_lag_pills_are_max_pills);
 static int        s_lagViewSlot = -1;     /* the chosen player, -1 for off */
@@ -385,10 +390,38 @@ void lv_screenOverrunNow(LvOverrunNow *out) {
   }
 }
 
+/* --- Bot host records --------------------------------------------------
+ * What the server's bot placement measured and chose for each host, as the
+ * recording's log_BotHostData records state them (bothost_record.h).
+ * Collected the way the overrun records are: by the load's walk and by
+ * playback, which on a live feed is the only collector. */
+static LvBotHostTrack s_botHostTrack;
+
+/* Read the payload at the cursor, evLen bytes, into the track at ms. The
+   caller sets the cursor to the frame's end after. FALSE when the bytes are
+   not there. */
+static bool lv_botHostReadPayload(uint32_t ms, unsigned short evLen) {
+  BYTE b[BOTHOST_RECORD_MAX_BYTES];
+  int want = evLen < (unsigned short) sizeof(b) ? (int) evLen : (int) sizeof(b);
+  if (want < 3) {
+    return TRUE;   /* too short to be one: consumed and ignored */
+  }
+  if (logReadBytes(b, want) != want) {
+    return FALSE;
+  }
+  lv_botHostTrackAddPayload(&s_botHostTrack, ms, b, want);
+  return TRUE;
+}
+
+const LvBotHostTrack *lv_screenBotHostTrack(void) {
+  return &s_botHostTrack;
+}
+
 static void lv_scReset(void);   /* the Server Check, below */
 
 /* Drop the records, the history and the view, as every load and close
-   does. The overrun records go with them, and the Server Check's checks. */
+   does. The overrun and bot host records go with them, and the Server
+   Check's checks. */
 static void lv_lagReset(void) {
   int i;
   for (i = 0; i < LV_LAG_SLOTS; i++) {
@@ -407,6 +440,7 @@ static void lv_lagReset(void) {
   lv_overrunTrackClear(&s_overrunTrack);
   lv_scReset();
   lv_slowTickTrackClear(&s_slowTickTrack);
+  lv_botHostTrackClear(&s_botHostTrack);
 }
 
 /* Take one log_PlayerLag payload's first four bytes (the player, the RTT as
@@ -1185,6 +1219,81 @@ static int lv_lagJoinAt(int slot) {
     return -1;
   }
   return lv_lagTrackIndexAt(&s_lagJoins[slot], g_lv->timeRunning);
+}
+
+/* --- Tanks turning in the 3D view -------------------------------------------
+ * Each tank's direction changes (lv_turn_track.h), from the load walk for a
+ * file and from playback for a feed, which has no walk. s_turnWalked says the
+ * walk read the whole file. On a feed, s_turnKnownMs is how far playback has
+ * read: the track is not used nearer that than LV_TURN_AHEAD_MS, where a
+ * change still to come would alter the answer, and the chase draws those
+ * tanks instead. */
+#define LV_TURN_AHEAD_MS (LV_TURN_STEADY_MS + 200u)
+
+static LvTurnTrack s_turnTracks[LV_TURN_SLOTS];
+static LvTurnChase s_turnChase[LV_TURN_SLOTS];
+static bool        s_turnWalked  = FALSE;
+static uint32_t    s_turnKnownMs = 0;
+
+static void lv_turnReset(void) {
+  int i;
+  for (i = 0; i < LV_TURN_SLOTS; i++) {
+    lv_turnTrackClear(&s_turnTracks[i]);
+  }
+  memset(s_turnChase, 0, sizeof(s_turnChase));
+  s_turnWalked  = FALSE;
+  s_turnKnownMs = 0;
+}
+
+/* A log_PlayerLocation at ms. A tank on the map's edge is dead and waiting
+   to come back, and one at row 0 is not on the map (lv_screenSceneFeed
+   leaves both out). */
+static void lv_turnReadLocation(uint32_t ms, BYTE slot, BYTE mx, BYTE my,
+                                BYTE frame) {
+  if (slot >= LV_TURN_SLOTS) {
+    return;
+  }
+  if (mx == 0 || my == 0 || mx == 255 || my == 255) {
+    (void) lv_turnTrackAdd(&s_turnTracks[slot], ms, LV_TURN_GONE);
+  } else {
+    (void) lv_turnTrackAdd(&s_turnTracks[slot], ms, (uint8_t)(frame & 0x0F));
+  }
+}
+
+/* A player joined or left the slot at ms: the next direction is not a
+   turn from the last one. */
+static void lv_turnReadGone(uint32_t ms, BYTE slot) {
+  if (slot < LV_TURN_SLOTS) {
+    (void) lv_turnTrackAdd(&s_turnTracks[slot], ms, LV_TURN_GONE);
+  }
+}
+
+/* The angle to draw slot's tank at, recorded as dir, at the playhead. */
+static BYTE lv_turnDrawnAngle(BYTE slot, BYTE dir) {
+  const uint32_t now = g_lv->timeRunning;
+  LvTurnTrack *track;
+  LvTurnChase *chase;
+  float angle;
+  if (slot >= LV_TURN_SLOTS) {
+    return (BYTE)((dir & 0x0F) << 4);
+  }
+  track = &s_turnTracks[slot];
+  chase = &s_turnChase[slot];
+  if (!s_turnWalked && now > s_turnKnownMs) {
+    s_turnKnownMs = now;
+  }
+  /* The track is used where every change that bears on the answer is in it
+     and it agrees with the direction the tank is drawn at; with the lag view
+     on, the tank is drawn where it was a round trip back, and the chase
+     follows that. */
+  if ((s_turnWalked || (uint64_t)now + LV_TURN_AHEAD_MS <= s_turnKnownMs) &&
+      lv_turnTrackAngle(track, now, &angle) &&
+      track->marks[lv_turnTrackIndexAt(track, now)].dir == (dir & 0x0F)) {
+    lv_turnChaseSet(chase, now, angle);
+  } else {
+    angle = lv_turnChaseStep(chase, now, dir, lv_turnTrackRateAt(track, now));
+  }
+  return (BYTE)((int)lrintf(angle) & 0xFF);
 }
 
 static bool lv_lagViewPlayerHere(void) {
@@ -2044,6 +2153,7 @@ static void lv_screenSetTankStock(BYTE slot, BYTE shells, BYTE mines, BYTE armou
   g_lv->tankInv[slot].mines  = mines;
   g_lv->tankInv[slot].armour = armour;
   g_lv->tankInv[slot].trees  = trees;
+  g_lv->tankInv[slot].stated = TRUE;
 }
 
 int lv_screenHasTankStock(void) { return lvTankStockSeen ? 1 : 0; }
@@ -2082,6 +2192,11 @@ void lv_windowEventsRewound(void);
 static map       *s_viewMp = NULL;
 static pillboxes *s_viewPb = NULL;
 
+/* Moved on by a load and by every change to the squares, the pillboxes or the
+   bases made other than by playback or a seek, so the 3D view's feed works its
+   squares out again (lv_screenSceneFeed). */
+static uint32_t s_sceneLandEdits = 0;
+
 /*********************************************************
 *NAME:          lv_screenCalcSquare
 *AUTHOR:        John Morrison
@@ -2094,8 +2209,25 @@ static pillboxes *s_viewPb = NULL;
 *  xValue - The x co-ordinate
 *  yValue - The y co-ordinate
 *********************************************************/
+static BYTE lv_screenCalcSquareMine(BYTE xValue, BYTE yValue, bool *mineOut);
+static BYTE lv_screenCalcGround(BYTE xValue, BYTE yValue, bool *mineOut);
+
 BYTE lv_screenCalcSquare(BYTE xValue, BYTE yValue, BYTE scrX, BYTE scrY) {
-  baseAlliance ba;  /* The allience of a base */
+/* Stride is sizeX+1 (not sizeX) because the screen buffer carries a
+ * one-tile margin column/row beyond the visible viewport, used by the
+ * sub-tile-scrolling blit to avoid the trailing-edge bleed. */
+  int a = (scrY*(lv_screenGetSizeX()+1))+scrX ;
+  bool mine = FALSE;
+  BYTE returnValue = lv_screenCalcSquareMine(xValue, yValue, &mine);
+
+  *((*g_lv->mineView).mineItem+a) = mine;
+  return returnValue;
+}
+
+/* The tile the ground of a square shows with any pillbox or base on it left
+ * out, and in *mineOut whether a mine shows on it: what
+ * lv_screenCalcSquareMine gives a square with neither on it. */
+static BYTE lv_screenCalcGround(BYTE xValue, BYTE yValue, bool *mineOut) {
   BYTE returnValue; /* Value to return */
   BYTE currentPos;
   BYTE aboveLeft;
@@ -2106,20 +2238,131 @@ BYTE lv_screenCalcSquare(BYTE xValue, BYTE yValue, BYTE scrX, BYTE scrY) {
   BYTE belowLeft;
   BYTE below;
   BYTE belowRight;
-  /* The map and the pillboxes the view is made from: the lag view's
-     drawing copies while lv_screenUpdateView has them, else the present. */
+  /* The map the view is made from: the lag view's drawing copy while
+     lv_screenUpdateView has it, else the present. */
   map *mp = (s_viewMp != NULL) ? s_viewMp : &g_lv->mp;
+
+  *mineOut = FALSE;
+  currentPos = lv_mapGetPos(mp,xValue,yValue);
+  if (lv_mapIsMine(mp, xValue, yValue) == TRUE) {
+    *mineOut = TRUE;
+    if (currentPos != DEEP_SEA) {
+      currentPos = currentPos - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), (BYTE) (yValue-1)) == TRUE) {
+    aboveLeft = ROAD;
+  } else {
+    aboveLeft = lv_mapGetPos(mp,(BYTE) (xValue-1),(BYTE) (yValue-1));
+    if (aboveLeft >= MINE_START && aboveLeft <= MINE_END) {
+      aboveLeft = aboveLeft - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, xValue, (BYTE) (yValue-1)) == TRUE) {
+    above = ROAD;
+  } else {
+    above = lv_mapGetPos(mp,xValue,(BYTE) (yValue-1));
+    if (above >= MINE_START && above <= MINE_END) {
+      above = above - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), (BYTE) (yValue-1)) == TRUE) {
+    aboveRight = ROAD;
+  } else {
+    aboveRight = lv_mapGetPos(mp,(BYTE) (xValue+1),(BYTE) (yValue-1));
+    if (aboveRight >= MINE_START && aboveRight <= MINE_END) {
+      aboveRight = aboveRight - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), yValue) == TRUE) {
+    leftPos = ROAD;
+  } else {
+    leftPos = lv_mapGetPos(mp,(BYTE) (xValue-1),yValue);
+    if (leftPos >= MINE_START && leftPos <= MINE_END) {
+      leftPos = leftPos - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), yValue) == TRUE) {
+    rightPos = ROAD;
+  } else {
+    rightPos = lv_mapGetPos(mp,(BYTE) (xValue+1),yValue);
+    if (rightPos >= MINE_START && rightPos <= MINE_END) {
+      rightPos = rightPos - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), (BYTE) (yValue+1)) == TRUE) {
+    belowLeft = ROAD;
+  } else {
+    belowLeft = lv_mapGetPos(mp,(BYTE) (xValue-1),(BYTE) (yValue+1));
+    if (belowLeft >= MINE_START && belowLeft <= MINE_END) {
+      belowLeft = belowLeft - MINE_SUBTRACT;
+    }
+  }
+
+
+  if (lv_basesExistPos(&g_lv->bs, xValue, (BYTE) (yValue+1)) == TRUE) {
+    below = ROAD;
+  } else {
+    below = lv_mapGetPos(mp,xValue,(BYTE) (yValue+1));
+    if (below >= MINE_START && below <= MINE_END) {
+      below = below - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), (BYTE) (yValue+1)) == TRUE) {
+    belowRight = ROAD;
+  } else {
+    belowRight = lv_mapGetPos(mp,(BYTE) (xValue+1),(BYTE) (yValue+1));
+    if (belowRight >= MINE_START && belowRight <= MINE_END) {
+      belowRight = belowRight - MINE_SUBTRACT;
+    }
+  }
+
+  switch (currentPos) {
+  case ROAD:
+    returnValue = screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case BUILDING:
+    returnValue = screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case FOREST:
+    returnValue = screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case RIVER:
+    returnValue = screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case DEEP_SEA:
+    returnValue = screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case BOAT:
+    returnValue = screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case CRATER:
+    returnValue = screenCalcCrater(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  default:
+    returnValue = currentPos;
+    break;
+  }
+  return returnValue;
+}
+
+/* The tile a square is drawn with, and in *mineOut whether a mine shows on
+ * it. Writes nothing else, so it can be asked about any square of the map. */
+static BYTE lv_screenCalcSquareMine(BYTE xValue, BYTE yValue, bool *mineOut) {
+  baseAlliance ba;  /* The allience of a base */
+  BYTE returnValue; /* Value to return */
+  /* The pillboxes the view is made from: the lag view's drawing copies while
+     lv_screenUpdateView has them, else the present. */
   pillboxes *pb = (s_viewPb != NULL) ? s_viewPb : &g_lv->pb;
 
-/* Stride is sizeX+1 (not sizeX) because the screen buffer carries a
- * one-tile margin column/row beyond the visible viewport, used by the
- * sub-tile-scrolling blit to avoid the trailing-edge bleed. */
-int a = (scrY*(lv_screenGetSizeX()+1))+scrX ;
-
-  if (a > 1989) {
-    above = 1;
-  }
-  *((*g_lv->mineView).mineItem+a) = FALSE;
+  *mineOut = FALSE;
   /* Set up Items */
   if ((lv_pillsExistPos(pb,xValue,yValue)) == TRUE) {
     returnValue = lv_pillsGetScreenHealth(pb, xValue, yValue,
@@ -2149,112 +2392,7 @@ int a = (scrY*(lv_screenGetSizeX()+1))+scrX ;
       returnValue = BASE_EVIL;
     }
   }  else {
-    currentPos = lv_mapGetPos(mp,xValue,yValue);
-    if (lv_mapIsMine(mp, xValue, yValue) == TRUE) {
-      *((*g_lv->mineView).mineItem+a) = TRUE;
-      if (currentPos != DEEP_SEA) {
-        currentPos = currentPos - MINE_SUBTRACT;
-      }
-    } else {
-      *((*g_lv->mineView).mineItem+a) = FALSE;
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), (BYTE) (yValue-1)) == TRUE) {
-      aboveLeft = ROAD;
-    } else {
-      aboveLeft = lv_mapGetPos(mp,(BYTE) (xValue-1),(BYTE) (yValue-1));
-      if (aboveLeft >= MINE_START && aboveLeft <= MINE_END) {
-        aboveLeft = aboveLeft - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, xValue, (BYTE) (yValue-1)) == TRUE) {
-      above = ROAD;
-    } else {
-      above = lv_mapGetPos(mp,xValue,(BYTE) (yValue-1));
-      if (above >= MINE_START && above <= MINE_END) {
-        above = above - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), (BYTE) (yValue-1)) == TRUE) {
-      aboveRight = ROAD;
-    } else {
-      aboveRight = lv_mapGetPos(mp,(BYTE) (xValue+1),(BYTE) (yValue-1));
-      if (aboveRight >= MINE_START && aboveRight <= MINE_END) {
-        aboveRight = aboveRight - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), yValue) == TRUE) {
-      leftPos = ROAD;
-    } else {
-      leftPos = lv_mapGetPos(mp,(BYTE) (xValue-1),yValue);
-      if (leftPos >= MINE_START && leftPos <= MINE_END) {
-        leftPos = leftPos - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), yValue) == TRUE) {
-      rightPos = ROAD;
-    } else {
-      rightPos = lv_mapGetPos(mp,(BYTE) (xValue+1),yValue);
-      if (rightPos >= MINE_START && rightPos <= MINE_END) {
-        rightPos = rightPos - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), (BYTE) (yValue+1)) == TRUE) {
-      belowLeft = ROAD;
-    } else {
-      belowLeft = lv_mapGetPos(mp,(BYTE) (xValue-1),(BYTE) (yValue+1));
-      if (belowLeft >= MINE_START && belowLeft <= MINE_END) {
-        belowLeft = belowLeft - MINE_SUBTRACT;
-      }
-    }
-
-
-    if (lv_basesExistPos(&g_lv->bs, xValue, (BYTE) (yValue+1)) == TRUE) {
-      below = ROAD;
-    } else {
-      below = lv_mapGetPos(mp,xValue,(BYTE) (yValue+1));
-      if (below >= MINE_START && below <= MINE_END) {
-        below = below - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), (BYTE) (yValue+1)) == TRUE) {
-      belowRight = ROAD;
-    } else {
-      belowRight = lv_mapGetPos(mp,(BYTE) (xValue+1),(BYTE) (yValue+1));
-      if (belowRight >= MINE_START && belowRight <= MINE_END) {
-        belowRight = belowRight - MINE_SUBTRACT;
-      }
-    }
-
-    switch (currentPos) {
-    case ROAD:
-      returnValue = lv_screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case BUILDING:
-      returnValue = lv_screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case FOREST:
-      returnValue = lv_screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case RIVER:
-      returnValue = lv_screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case DEEP_SEA:
-      returnValue = lv_screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case BOAT:
-      returnValue = lv_screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    default:
-      returnValue = currentPos;
-      break;
-    }
+    returnValue = lv_screenCalcGround(xValue, yValue, mineOut);
   }
   return returnValue;
 }
@@ -2335,6 +2473,100 @@ void lv_screenUpdateView(updateType value) {
 
 
 
+/* The frame (timeRunning + 1, 0 for none) on which a recorded health event
+   took each pill from above 0 armour to 0: the hit that killed it. Read by
+   the builder hit box through lv_screenPillHitNow. A stamp, not a flag, so a
+   seek or a rewind that does not read that frame again never shows it. */
+static uint32_t s_pillHitAt[MAX_PILLS];
+
+/* A recorded health event for pill `pill` (0 based): notes a hit that killed
+   it, then sets the armour. pillbox.c's accessors number the pills from 1. */
+static void lv_screenPillSetHealth(BYTE pill, BYTE health) {
+  if (pill < MAX_PILLS && g_lv->pb != NULL) {
+    pillbox item;
+    item.armour = 0;
+    lv_pillsGetPill(&g_lv->pb, &item, (BYTE)(pill + 1));
+    if (item.armour > 0 && health == 0) {
+      s_pillHitAt[pill] = g_lv->timeRunning + 1;
+    }
+  }
+  lv_pillsSetHealth(&g_lv->pb, pill, health);
+}
+
+bool lv_screenPillHitNow(BYTE pill) {
+  if (pill >= MAX_PILLS || g_lv == NULL) return false;
+  return s_pillHitAt[pill] != 0 && s_pillHitAt[pill] == g_lv->timeRunning + 1;
+}
+
+/* The squares a recorded map change shows a shell's hit on, each with the
+   frame (timeRunning + 1) of the change. Read by the builder hit box through
+   lv_screenSquareHitNow. Stamps, as for the pills; a frame holds few such
+   hits, so a small ring is enough. */
+#define LV_SQUARE_HIT_SLOTS 64
+typedef struct {
+  BYTE     x, y;
+  uint32_t at;
+} LvSquareHit;
+static LvSquareHit s_squareHitAt[LV_SQUARE_HIT_SLOTS];
+static unsigned    s_squareHitNext = 0;
+
+/* Whether a map change from old to terrain is what a shell's hit on that
+   square makes (shellsCalcCollision): a wall to rubble (its last hit), a
+   forest to grass, a boat to river, and, for a boat's shell, grass to swamp,
+   swamp or rubble to river and a bridge to river. Each is a hit on the
+   square (outSquareHit). Mines are left out of both: a shell keeps them.
+   The hits that change a square to something solid (a wall to a half
+   building) or change nothing are not needed or not recorded. Two other
+   changes look the same: a tank boarding a boat (boat to river) and a
+   builder cutting a tree (forest to grass). They stamp the square too, which
+   matters only for a blast on that square on that same frame. */
+static bool lv_screenShellHitChange(BYTE old, BYTE terrain) {
+  if (old >= MINE_START && old <= MINE_END) old = (BYTE)(old - MINE_SUBTRACT);
+  if (terrain >= MINE_START && terrain <= MINE_END) terrain = (BYTE)(terrain - MINE_SUBTRACT);
+  switch (old) {
+    case BUILDING:
+    case HALFBUILDING:
+      return terrain == RUBBLE;
+    case FOREST:
+      return terrain == GRASS;
+    case GRASS:
+      return terrain == SWAMP;
+    case BOAT:
+    case SWAMP:
+    case RUBBLE:
+    case ROAD:
+      return terrain == RIVER;
+    default:
+      return false;
+  }
+}
+
+/* A recorded map change: notes a shell's hit on the square, then sets the
+   square. */
+static void lv_screenMapChange(BYTE x, BYTE y, BYTE terrain) {
+  BYTE old = lv_mapGetPos(&g_lv->mp, x, y);
+  if (lv_screenShellHitChange(old, terrain)) {
+    LvSquareHit *w = &s_squareHitAt[s_squareHitNext];
+    w->x = x;
+    w->y = y;
+    w->at = g_lv->timeRunning + 1;
+    s_squareHitNext = (s_squareHitNext + 1) % LV_SQUARE_HIT_SLOTS;
+  }
+  lv_mapSetPos(&g_lv->mp, x, y, terrain);
+}
+
+bool lv_screenSquareHitNow(BYTE x, BYTE y) {
+  unsigned i;
+  if (g_lv == NULL) return false;
+  for (i = 0; i < LV_SQUARE_HIT_SLOTS; i++) {
+    const LvSquareHit *w = &s_squareHitAt[i];
+    if (w->at != 0 && w->at == g_lv->timeRunning + 1 && w->x == x && w->y == y) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /*********************************************************
 *NAME:          lv_screenSetup
 *AUTHOR:        John Morrison
@@ -2349,6 +2581,9 @@ void lv_screenUpdateView(updateType value) {
 *********************************************************/
 void lv_screenSetup() {
   int a = 0;
+  memset(s_pillHitAt, 0, sizeof(s_pillHitAt));
+  memset(s_squareHitAt, 0, sizeof(s_squareHitAt));
+  s_squareHitNext = 0;
   /* Every load path runs through here, so drop the previous log's recorded
      settings before the new one's walk can collect its own. */
   lv_screenStoreGameSettings(NULL, 0);
@@ -2374,6 +2609,7 @@ void lv_screenSetup() {
    * 127 the view would open past column 255 and wrap, so the default is
    * pulled down to the widest the grid allows. */
   lv_screenClampOffsets();
+  s_sceneLandEdits++;
   lv_mapCreate(&g_lv->mp);
   lv_pillsCreate(&g_lv->pb);
   lv_startsCreate(&g_lv->ss);
@@ -2459,6 +2695,76 @@ void lv_screenDestroy() {
 void lv_frontEndDrawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, screenGunsight *gs, screenBullets *sBullet, screenLgm *lgms, int32_t srtDelay, bool isPillView, int edgeX, int edgeY);
 
 
+/* The shells the lag view draws for lagFrame, put into *out in the order
+   they are drawn: the frame's shells at the old time, the chosen player's
+   own shells from the present frame, and the early blasts in place of the
+   server explosions they hide (Screen-True Local Explosions,
+   lv_early_blast.h). keep[i] is set to whether the frame's shell i was put
+   in. lv_screenUpdate's 2D view and the 3D view's feed both draw these. */
+static void lv_screenLagShells(const LvLagFrame *lagFrame, shells *out, bool *keep) {
+  int i;
+  const LvLagFrame *now = &s_lagRing.frames[s_lagRing.newest];
+  /* A frame's shells are in the reverse of the game's draw order (the
+     viewer's shell list is built front first), and lagShells draws in
+     the order items go in. So the kept shells go in from the end of the
+     frame, and the newest explosion is drawn on top, as in the game. */
+  /* Screen-True Local Explosions (lv_early_blast.h): each early
+     blast of the chosen player hides its server explosion, one record
+     per frame. */
+  LvBlastPt explPts[LV_LAG_SHELLS_MAX];
+  int explIdx[LV_LAG_SHELLS_MAX];
+  bool hidden[LV_LAG_SHELLS_MAX];
+  int nExpl = 0;
+  for (i = 0; i < lagFrame->shellCount; i++) {
+    const LvLagShell *sh = &lagFrame->shells[i];
+    /* The chosen player's own shells come from the present frame. A
+       shell has one owner in every frame (lv_lagApplyShellIdEvents), so
+       each one is drawn from one of the two. */
+    keep[i] = ((int) sh->owner != s_lagViewSlot);
+    if (keep[i] && lv_earlyBlastIsExplFrame(sh->frame)) {
+      explPts[nExpl].wx = lv_lagWorld(sh->mx, sh->px);
+      explPts[nExpl].wy = lv_lagWorld(sh->my, sh->py);
+      explPts[nExpl].frame = sh->frame;
+      explIdx[nExpl++] = i;
+    }
+  }
+  if (nExpl > 0) {
+    int k;
+    lv_earlyBlastHideRecords(&s_earlyBlastList, s_lagViewSlot, lagFrame->ms, explPts, nExpl,
+                             hidden);
+    for (k = 0; k < nExpl; k++) {
+      if (hidden[k]) {
+        keep[explIdx[k]] = FALSE;
+      }
+    }
+  }
+  for (i = lagFrame->shellCount - 1; i >= 0; i--) {
+    const LvLagShell *sh = &lagFrame->shells[i];
+    if (keep[i]) {
+      lv_shellsAddItem(out, sh->mx, sh->my, sh->px, sh->py, sh->frame);
+    }
+  }
+  for (i = now->shellCount - 1; i >= 0; i--) {
+    const LvLagShell *sh = &now->shells[i];
+    if ((int) sh->owner == s_lagViewSlot) {
+      lv_shellsAddItem(out, sh->mx, sh->my, sh->px, sh->py, sh->frame);
+    }
+  }
+  /* The early blasts, at the present where the own shells ended. */
+  for (i = 0; i < LV_EARLY_BLAST_MAX; i++) {
+    const LvEarlyBlast *b = &s_earlyBlastList.b[i];
+    BYTE frame;
+    if ((int) b->owner != s_lagViewSlot) {
+      continue;
+    }
+    frame = lv_earlyBlastFrameAt(b, now->ms);
+    if (frame != 0) {
+      lv_shellsAddItem(out, lv_lagMapOf(b->wx), lv_lagMapOf(b->wy),
+                       lv_lagPixelOf(b->wx), lv_lagPixelOf(b->wy), frame);
+    }
+  }
+}
+
 /*********************************************************
 *NAME:          lv_screenUpdate
 *AUTHOR:        John Morrison
@@ -2480,9 +2786,9 @@ void lv_screenUpdate(updateType value) {
   shells lagShells = NULL;
 
 
-  lv_screenLgmCreate(&sl);
-  sb = lv_screenBulletsCreate();
-  lv_screenTanksCreate(&st);
+  screenLgmCreate(&sl);
+  sb = screenBulletsCreate();
+  screenTanksCreate(&st);
 
   if (g_lv->logLoaded == FALSE) {
     return;
@@ -2509,66 +2815,8 @@ void lv_screenUpdate(updateType value) {
     int i;
     lv_playersSetLagFrame(lagFrame, s_lagViewSlot);
     lagShells = lv_shellsCreate();
-    /* A frame's shells are in the reverse of the game's draw order (the
-       viewer's shell list is built front first), and lagShells draws in
-       the order items go in. So the kept shells go in from the end of the
-       frame, and the newest explosion is drawn on top, as in the game. */
     bool keep[LV_LAG_SHELLS_MAX];
-    /* Screen-True Local Explosions (lv_early_blast.h): each early
-       blast of the chosen player hides its server explosion, one record
-       per frame. */
-    LvBlastPt explPts[LV_LAG_SHELLS_MAX];
-    int explIdx[LV_LAG_SHELLS_MAX];
-    bool hidden[LV_LAG_SHELLS_MAX];
-    int nExpl = 0;
-    for (i = 0; i < lagFrame->shellCount; i++) {
-      const LvLagShell *sh = &lagFrame->shells[i];
-      /* The chosen player's own shells come from the present frame. A
-         shell has one owner in every frame (lv_lagApplyShellIdEvents), so
-         each one is drawn from one of the two. */
-      keep[i] = ((int) sh->owner != s_lagViewSlot);
-      if (keep[i] && lv_earlyBlastIsExplFrame(sh->frame)) {
-        explPts[nExpl].wx = lv_lagWorld(sh->mx, sh->px);
-        explPts[nExpl].wy = lv_lagWorld(sh->my, sh->py);
-        explPts[nExpl].frame = sh->frame;
-        explIdx[nExpl++] = i;
-      }
-    }
-    if (nExpl > 0) {
-      int k;
-      lv_earlyBlastHideRecords(&s_earlyBlastList, s_lagViewSlot, lagFrame->ms, explPts, nExpl,
-                               hidden);
-      for (k = 0; k < nExpl; k++) {
-        if (hidden[k]) {
-          keep[explIdx[k]] = FALSE;
-        }
-      }
-    }
-    for (i = lagFrame->shellCount - 1; i >= 0; i--) {
-      const LvLagShell *sh = &lagFrame->shells[i];
-      if (keep[i]) {
-        lv_shellsAddItem(&lagShells, sh->mx, sh->my, sh->px, sh->py, sh->frame);
-      }
-    }
-    for (i = now->shellCount - 1; i >= 0; i--) {
-      const LvLagShell *sh = &now->shells[i];
-      if ((int) sh->owner == s_lagViewSlot) {
-        lv_shellsAddItem(&lagShells, sh->mx, sh->my, sh->px, sh->py, sh->frame);
-      }
-    }
-    /* The early blasts, at the present where the own shells ended. */
-    for (i = 0; i < LV_EARLY_BLAST_MAX; i++) {
-      const LvEarlyBlast *b = &s_earlyBlastList.b[i];
-      BYTE frame;
-      if ((int) b->owner != s_lagViewSlot) {
-        continue;
-      }
-      frame = lv_earlyBlastFrameAt(b, now->ms);
-      if (frame != 0) {
-        lv_shellsAddItem(&lagShells, lv_lagMapOf(b->wx), lv_lagMapOf(b->wy),
-                         lv_lagPixelOf(b->wx), lv_lagPixelOf(b->wy), frame);
-      }
-    }
+    lv_screenLagShells(lagFrame, &lagShells, keep);
     {
       /* The new explosions, for the dot and the frame 8 picture: the old
          time's shells and the own shells as the history noted them when
@@ -2658,9 +2906,224 @@ void lv_screenUpdate(updateType value) {
   if (lagFrame != NULL) {
     lv_shellsDestroy(&lagShells);
   }
-  lv_screenTanksDestroy(&st);
-  lv_screenBulletsDestroy(&sb);
-  lv_screenLgmDestroy(&sl);
+  screenTanksDestroy(&st);
+  screenBulletsDestroy(&sb);
+  screenLgmDestroy(&sl);
+}
+
+static void lvSceneItems(LvSceneFeed *out);
+static void lvSceneDeadBases(LvSceneFeed *out);
+
+/* What the squares lv_screenSceneFeed last worked out were worked out from.
+ * Playback changes the map, the pillboxes, the bases and the alliances their
+ * colours follow only in a tick, which moves timeRunning; a seek moves the
+ * seek serial; a load and the square setters (lv_screenSetPos and the rest)
+ * move s_sceneLandEdits. While none of it has moved, the squares the last
+ * feed gave are still right and are not worked out again. */
+typedef struct {
+  bool               valid;
+  const void        *lv;      /* the decoder, g_lv */
+  const LvSceneFeed *out;
+  uint32_t           timeMs;
+  uint32_t           seek;
+  uint32_t           edits;
+  BYTE               self;
+  int                pillMax;
+  int                lagSlot;
+  const LvLagFrame  *lagFrame;
+  bool               lagMap, lagPills;
+  int                x0, y0, x1, y1;
+} LvSceneLandKey;
+static LvSceneLandKey s_sceneLandKey;
+static unsigned       s_sceneLandBuilds = 0;
+
+unsigned lv_screenSceneLandBuilds(void) { return s_sceneLandBuilds; }
+
+/* The 3D view's feed (lv_scene_feed.h): the lists lv_screenUpdate builds for
+ * the part of the map the 2D view shows, built for the whole map, and every
+ * square's tile. */
+bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
+  screenTanks st;
+  screenBullets sb;
+  screenLgm sl;
+  const LvLagFrame *lagFrame;
+  const LvLagFrame *lagLgmTestFrame;
+  shells lagShells = NULL;
+  /* The lag view's drawing copies, as lv_screenUpdateView takes them. */
+  struct pillsObj lagPills;
+  pillboxes lagPb = &lagPills;
+  map lagMp = &s_lagMapDraw;
+  int x0 = 0, y0 = 0, x1 = LV_SCENE_MAP - 1, y1 = LV_SCENE_MAP - 1;
+  int x, y, i, n;
+
+  if (g_lv == NULL || out == NULL || g_lv->logLoaded == FALSE) {
+    return FALSE;
+  }
+
+  out->haveLand = lv_screenLandBox(&out->landX0, &out->landY0, &out->landX1,
+                                   &out->landY1) != 0;
+  if (!whole) {
+    if (out->haveLand) {
+      /* A square's tile depends on its eight neighbours, and a shell can
+         make a crater a little way off the land. */
+      x0 = out->landX0 - 3; y0 = out->landY0 - 3;
+      x1 = out->landX1 + 3; y1 = out->landY1 + 3;
+      if (x0 < 0) x0 = 0;
+      if (y0 < 0) y0 = 0;
+      if (x1 > LV_SCENE_MAP - 1) x1 = LV_SCENE_MAP - 1;
+      if (y1 > LV_SCENE_MAP - 1) y1 = LV_SCENE_MAP - 1;
+    } else {
+      x1 = y1 = -1;
+    }
+  }
+  /* In the lag view the squares and the pillboxes are those the 2D view
+     draws: one round trip back (lv_lagViewMapFrame). */
+  s_viewPb = lv_lagViewPills(&lagPills) ? &lagPb : NULL;
+  s_viewMp = lv_lagViewMap() ? &lagMp : NULL;
+  {
+    LvSceneLandKey key;
+    memset(&key, 0, sizeof key);
+    key.valid = TRUE;
+    key.lv = g_lv;
+    key.out = out;
+    key.timeMs = g_lv->timeRunning;
+    key.seek = lv_screenSeekSerial();
+    key.edits = s_sceneLandEdits;
+    key.self = lv_playersGetSelf();
+    key.pillMax = g_lv->rules.pillMaxArmour;
+    key.lagSlot = s_lagViewSlot;
+    key.lagFrame = lv_lagViewMapFrame();
+    key.lagMap = (s_viewMp != NULL);
+    key.lagPills = (s_viewPb != NULL);
+    key.x0 = x0; key.y0 = y0; key.x1 = x1; key.y1 = y1;
+    if (!whole && s_sceneLandKey.valid &&
+        ((s_sceneLandKey.x0 <= x0 && s_sceneLandKey.y0 <= y0 &&
+          s_sceneLandKey.x1 >= x1 && s_sceneLandKey.y1 >= y1) || x1 < x0)) {
+      /* The last feed worked out these squares, and maybe more. */
+      key.x0 = s_sceneLandKey.x0; key.y0 = s_sceneLandKey.y0;
+      key.x1 = s_sceneLandKey.x1; key.y1 = s_sceneLandKey.y1;
+    }
+    if (!whole && memcmp(&key, &s_sceneLandKey, sizeof key) == 0) {
+      /* Nothing the squares are made from has moved: out still holds them. */
+      x1 = x0 - 1;
+    } else {
+      key.x0 = x0; key.y0 = y0; key.x1 = x1; key.y1 = y1;
+      memcpy(&s_sceneLandKey, &key, sizeof key); /* padding too, for memcmp */
+      s_sceneLandBuilds++;
+    }
+  }
+  for (x = x0; x <= x1; x++) {
+    for (y = y0; y <= y1; y++) {
+      bool mine = FALSE;
+      out->tile[x][y] = lv_screenCalcSquareMine((BYTE) x, (BYTE) y, &mine);
+      out->mine[x][y] = mine ? 1 : 0;
+      /* The ground under a pillbox, which the 3D view stands it on. */
+      out->under[x][y] = LV_SCENE_NO_UNDER;
+      if (lv_pillsExistPos(s_viewPb != NULL ? s_viewPb : &g_lv->pb, (BYTE) x,
+                           (BYTE) y) == TRUE) {
+        bool underMine = FALSE;
+        out->under[x][y] = lv_screenCalcGround((BYTE) x, (BYTE) y, &underMine);
+      }
+    }
+  }
+
+  out->teamColours = g_lv->useTeamColours && lv_playersHasPerspective() == FALSE;
+  lvSceneItems(out);
+  lvSceneDeadBases(out);
+  s_viewPb = NULL;
+  s_viewMp = NULL;
+
+  screenLgmCreate(&sl);
+  sb = screenBulletsCreate();
+  screenTanksCreate(&st);
+  lagFrame = lv_lagViewFrame(NULL, &lagLgmTestFrame);
+  if (lagFrame != NULL) {
+    /* The tanks, builders and shells as lv_screenUpdate draws them. */
+    bool keep[LV_LAG_SHELLS_MAX];
+    lv_playersSetLagFrame(lagFrame, s_lagViewSlot);
+    lagShells = lv_shellsCreate();
+    lv_screenLagShells(lagFrame, &lagShells, keep);
+  }
+  /* The builders from the pillboxes' frame, one round trip back, as
+     lv_screenUpdate draws them, even with no tanks' frame. */
+  lv_playersSetLagLgmFrames(lv_lagViewMapFrame(), lagLgmTestFrame);
+  lv_playersMakeScreenLgm(&sl, 0, 255, 0, 255);
+  lv_shellsCalcScreenBullets(lagFrame != NULL ? &lagShells : &g_lv->shs, &sb, 0, 255, 0, 255);
+  lv_playersMakeScreenTanks(&st, 0, 255, 0, 255);
+  lv_playersSetLagFrame(NULL, -1);
+  if (lagFrame != NULL) {
+    lv_shellsDestroy(&lagShells);
+  }
+
+  out->tankCount = 0;
+  n = screenTanksGetNumEntries(&st);
+  for (i = 1; i <= n && out->tankCount < LV_SCENE_MAX_TANKS; i++) {
+    LvSceneTank *t = &out->tanks[out->tankCount++];
+    char name[FILENAME_MAX];
+    BYTE team = 0, dir = 0;
+    bool onBoat = FALSE;
+    name[0] = '\0';
+    screenTanksGetItem(&st, (BYTE) i, &t->mx, &t->my, &t->px, &t->py, &t->frame, &t->slot, name);
+    screenTanksGetLook(&st, (BYTE) i, &team, &dir, &onBoat);
+    if (t->mx == 0 || t->my == 0 || t->mx == LV_SCENE_MAP - 1 ||
+        t->my == LV_SCENE_MAP - 1) {
+      /* A tank that is dead and waiting to come back is recorded on the
+         map's edge, at 255,255. The 2D map never has that square in its
+         window; here the whole map is listed, and the view would follow
+         the tank into the corner. It is left out, and the view stays
+         where the tank died. */
+      out->tankCount--;
+      continue;
+    }
+    screenTanksGetSubPixel(&st, (BYTE) i, &t->wx, &t->wy, &t->angle);
+    /* The recording holds 16 directions; the view is given one that turns
+       steadily between them. */
+    t->angle = lv_turnDrawnAngle(t->slot, (BYTE)(t->angle >> 4));
+    t->colour = lv_screenTeamColour(team);
+    /* The bare name: the screen name carries the player's address too. */
+    name[0] = '\0';
+    lv_playersGetPlayerName(t->slot, name, sizeof(name));
+    snprintf(t->name, sizeof(t->name), "%s", name);
+    /* Its armour as the recording states it, for the smoke from a damaged
+       tank. A recording is watched after the fact, so every tank's may be
+       shown, as the Tank panel shows it. */
+    t->damage = -1.0f;
+    if (t->slot < MAX_TANKS && g_lv->tankInv[t->slot].stated &&
+        g_lv->rules.tankFullArmour > 0) {
+      float d = 1.0f - (float)g_lv->tankInv[t->slot].armour /
+                           (float)g_lv->rules.tankFullArmour;
+      t->damage = d < 0.0f ? 0.0f : d;
+    }
+  }
+  out->lgmCount = 0;
+  n = screenLgmGetNumEntries(&sl);
+  for (i = 1; i <= n && out->lgmCount < LV_SCENE_MAX_TANKS; i++) {
+    LvSceneThing *t = &out->lgms[out->lgmCount++];
+    screenLgmGetItem(&sl, (BYTE) i, &t->mx, &t->my, &t->px, &t->py, &t->frame);
+    screenLgmGetSubPixel(&sl, (BYTE) i, &t->wx, &t->wy);
+  }
+  out->bulletCount = 0;
+  n = screenBulletsGetNumEntries(&sb);
+  for (i = 1; i <= n && out->bulletCount < LV_SCENE_MAX_THINGS; i++) {
+    LvSceneThing *t = &out->bullets[out->bulletCount++];
+    screenBulletsGetItem(&sb, i, &t->mx, &t->my, &t->px, &t->py, &t->frame);
+    screenBulletsGetSubPixel(&sb, i, &t->wx, &t->wy);
+  }
+
+  screenTanksDestroy(&st);
+  screenBulletsDestroy(&sb);
+  screenLgmDestroy(&sl);
+  return TRUE;
+}
+
+/* The tank the 3D view's camera follows: the one selected, else the one
+ * whose view the map shows. -1 when that player has no tank to follow. */
+int lv_screenScene3dFollowSlot(void) {
+  int slot = lv_screenSelectedTank();
+  if (slot < 0) {
+    slot = lv_screenFollowedSlot();
+  }
+  return (slot >= 0 && slot < MAX_TANKS) ? slot : -1;
 }
 
 /*********************************************************
@@ -2677,6 +3140,7 @@ void lv_screenUpdate(updateType value) {
 *  terrain - Terraint to set to
 *********************************************************/
 void lv_screenSetPos(BYTE xValue, BYTE yValue, BYTE terrain) {
+  s_sceneLandEdits++;
   lv_mapSetPos(&g_lv->mp, xValue, yValue, terrain);
   lv_basesDeleteBase(&g_lv->bs, xValue, yValue);
   lv_startsDeleteStart(&g_lv->ss, xValue, yValue);
@@ -3963,6 +4427,19 @@ static void lv_rosterTakePlayers(void) {
  * event line in place of the events panel. */
 static const LvDecodeObserver *s_observer = NULL;
 
+/* How playback of the open log ended (LV_PLAY_END_*, backend.h), and how
+ * many snapshots playback has read. Both start again at each load. */
+static int      s_playEnd       = LV_PLAY_END_NONE;
+static uint32_t s_snapshotsRead = 0;
+/* Whether the load's walk read the log through to its LOG_QUIT. */
+static bool     s_logEndsWithQuit = FALSE;
+
+int lv_screenPlayEnd(void) { return s_playEnd; }
+
+bool lv_screenLogEndsWithQuit(void) { return s_logEndsWithQuit; }
+
+uint32_t lv_screenSnapshotsRead(void) { return s_snapshotsRead; }
+
 void lv_screenSetObserver(const LvDecodeObserver *observer) {
   s_observer  = observer;
   s_eventScan = (observer != NULL) ? TRUE : FALSE;
@@ -4061,6 +4538,9 @@ void lv_screenProcessLog(unsigned short numEvents) {
         lv_playersSetPlayer(opt1, name, mem, 0, 0, 0, 0, 0, FALSE, 0, NULL, TRUE, FALSE, accountFlags);
       }
       lv_lagJoinRead(g_lv->timeRunning, opt1);
+      if (!s_turnWalked) {
+        lv_turnReadGone(g_lv->timeRunning, opt1);
+      }
       if (s_scanGathers) {
         /* The join record's own flag, the one the panels' chip is from. */
         lvRosterJoin(&s_roster, opt1, name);
@@ -4078,6 +4558,9 @@ void lv_screenProcessLog(unsigned short numEvents) {
       break;
     case log_PlayerQuit:
       logReadBytes(&opt1, 1);
+      if (!s_turnWalked) {
+        lv_turnReadGone(g_lv->timeRunning, opt1);
+      }
       lv_playersGetPlayerName(opt1, str, sizeof(str));
       lv_playersLeaveGame(opt1, TRUE);
       if (s_eventScan || s_scanGathers) {
@@ -4139,7 +4622,7 @@ void lv_screenProcessLog(unsigned short numEvents) {
       logReadBytes(&opt1, 1);
       logReadBytes(&opt2, 1);
       logReadBytes(&opt3, 1);
-      lv_mapSetPos(&g_lv->mp, opt1, opt2, opt3);
+      lv_screenMapChange(opt1, opt2, opt3);
       break;
     case log_ChangeName:
       logReadBytes(&opt1, 1);
@@ -4233,6 +4716,10 @@ void lv_screenProcessLog(unsigned short numEvents) {
       logReadBytes(&opt5, 1);
       lv_utilGetNibbles(opt4, &px, &py);
       lv_utilGetNibbles(opt5, &frame, &onBoat);
+      if (!s_turnWalked) {
+        /* A feed has no walk: its tracks are filled as it plays. */
+        lv_turnReadLocation(g_lv->timeRunning, opt1, opt2, opt3, frame);
+      }
       if (opt2 != 0) {
         lv_playersUpdateTank(opt1, opt2, opt3, px, py, frame, onBoat);
         if (opt1 < MAX_TANKS && !g_lv->gameViewHud[opt1].alive) {
@@ -4524,6 +5011,14 @@ void lv_screenProcessLog(unsigned short numEvents) {
         lv_overrunReadPayload(g_lv->timeRunning, evLen);
       }
       break;
+    case log_BotHostData:
+      /* The server's bot placement for one host. Only a framed file has
+         them, and the frame's length below ends the record wherever the
+         read stopped. */
+      if (isV2) {
+        lv_botHostReadPayload(g_lv->timeRunning, evLen);
+      }
+      break;
     case log_BuilderCheck:
       /* What the server tested when a shell's blast came near a builder,
          for the Server Check of the hit boxes. Only a framed file has
@@ -4543,6 +5038,32 @@ void lv_screenProcessLog(unsigned short numEvents) {
         if (lv_slowTickReadPayload(evLen, &rec, &ok) && ok) {
           lv_slowTickTrackAdd(&s_slowTickTrack, g_lv->timeRunning, &rec);
           lv_slowTickPostLine(&rec);
+        }
+      }
+      break;
+    case log_Pause:
+    case log_Resume:
+      /* A pause of the AI players or of the whole game began or ended: a
+         line of the events panel, of the game kind (lv_pause_line.h). Only a
+         framed file has them. A payload too short to be one is consumed and
+         ignored, and the frame's length below ends the record wherever the
+         read stopped. */
+      if (isV2) {
+        BYTE b[RESUME_RECORD_BYTES];
+        int want = (code == log_Pause) ? PAUSE_RECORD_BYTES : RESUME_RECORD_BYTES;
+        PauseRecord rec;
+        if (evLen >= want && logReadBytes(b, want) == want &&
+            (code == log_Pause ? pauseRecordDecodePause(b, want, &rec)
+                               : pauseRecordDecodeResume(b, want, &rec))) {
+          MessageArgs args;
+          langid lineId;
+          name[0] = '\0';
+          if (lvPauseWhoIsSlot(rec.who)) {
+            lv_playersGetPlayerName(rec.who, name, sizeof(name));
+          }
+          lineId = lvPauseLineChoose(&rec, code == log_Resume, name, &args);
+          lv_messageAdd(LV_EVK_GAME, networkMessage, MESSAGE_NETSERVER, lineId,
+                        &args);
         }
       }
       break;
@@ -4584,10 +5105,10 @@ void lv_screenProcessLog(unsigned short numEvents) {
       logReadBytes(&opt1, 1);
       if (g_lv->loadedLogVersion >= LOG_VERSION_V3) {
         logReadBytes(&opt2, 1);
-        lv_pillsSetHealth(&g_lv->pb, opt1, opt2);
+        lv_screenPillSetHealth(opt1, opt2);
       } else {
         lv_utilGetNibbles(opt1, &opt2, &opt3);
-        lv_pillsSetHealth(&g_lv->pb, opt2, opt3);
+        lv_screenPillSetHealth(opt2, opt3);
       }
       break;
     case log_PillSetInTank:
@@ -5009,8 +5530,7 @@ void lv_screenProcessLog(unsigned short numEvents) {
       }
       break;
     case log_SpectatorChat:
-      /* No emitter yet (format-reserved for Phase 6); decode so the cursor
-         stays aligned and the line is ready when chat ships. */
+      /* A spectator's lobby chat line (serverSimReceiveSpectatorChat). */
       logReadBytes(&opt1, 1);  /* sender spectator slot */
       logReadBytes((BYTE *)mem, 1);
       logReadBytes((BYTE *)(mem+1), (unsigned char)mem[0]);
@@ -5041,8 +5561,10 @@ void lv_screenProcessLog(unsigned short numEvents) {
            leave the report, and the closing of the log, to the playback
            that reaches this byte for real. */
         g_lv->isPlaying = FALSE;
+        s_playEnd = LV_PLAY_END_BAD;
         count = numEvents;
       } else {
+        s_playEnd = LV_PLAY_END_BAD;
         lv_windowStop(TRUE);
         count = numEvents;
       }
@@ -5140,6 +5662,7 @@ bool lv_screenLogTick() {
            switch on a byte it never read on every tick from now on. */
         if (lv_screenSpecIsLiveMode() == FALSE) {
           g_lv->isPlaying = FALSE;
+          s_playEnd = LV_PLAY_END_SHORT;
           lv_messageAdd(LV_EVK_GAME, networkStatus, MESSAGE_NETSERVER, STR_LV_END_OF_LOG, NULL);
           if (s_eventScan == FALSE && s_scanGathers == FALSE) {
             lv_finished();
@@ -5153,6 +5676,7 @@ bool lv_screenLogTick() {
       switch (code) {
       case LOG_QUIT:
         g_lv->isPlaying = FALSE;
+        s_playEnd = LV_PLAY_END_QUIT;
         lv_messageAdd(LV_EVK_GAME, networkStatus, MESSAGE_NETSERVER, STR_LV_END_OF_LOG, NULL);
         /* The text dump and the load read to the end without playback
            having got there, so the host is not told it finished. */
@@ -5168,6 +5692,7 @@ bool lv_screenLogTick() {
           lv_wtCountTick(g_lv->timeRunning, FALSE);
         }
         snapshotTick = TRUE;
+        s_snapshotsRead++;
         lv_processSnapshot();
         returnValue = TRUE;
         break;
@@ -5320,7 +5845,7 @@ void lv_screenFollowCentredTank(void) {
    * host's blit origin comes from a snapshot taken at render time, so a camera
    * move that triggers no re-render would never reach the screen. Matters most
    * for the paused reel, where a focus jump is the only thing moving; during
-   * playback the sprites dirty the screen every tick anyway, so this costs
+   * playback the screen is drawn again every tick anyway, so this costs
    * nothing extra. Skipping the flag when nothing moved keeps a paused,
    * unfocused reel fully idle. */
   if ((BYTE)newOffX != g_lv->xOffset || (BYTE)newOffY != g_lv->yOffset ||
@@ -6128,6 +6653,7 @@ typedef struct {
   bool     lag;        /* log_PlayerLag into the lag tracks; framed files only */
   bool     overrun;    /* log_OverrunStats into the overrun track; framed files only */
   bool     slowTick;   /* log_SlowTick into the slow tick track; framed files only */
+  bool     botHost;    /* log_BotHostData into the bot host track; framed files only */
   /* Set by walkScanEvents for the block it read, for the server tick count:
      whether it held log_EntityMasks, and its first four-byte log_ServerTick. */
   bool     masks;
@@ -6171,6 +6697,20 @@ static bool walkScanEvents(LvLoadWalk *w, unsigned short numEvents, uint32_t ms)
       if (w->rules && code == log_RuleSet && !walkReadRuleSet(ms)) {
         w->rules = FALSE;
       }
+      if (code == log_PlayerLocation && evLen >= 5) {
+        BYTE b[5];
+        lv_logSetPosition(payloadPos);
+        if (logReadBytes(b, 5) == 5) {
+          lv_turnReadLocation(ms, b[0], b[1], b[2], (BYTE)(b[4] >> 4));
+        }
+      }
+      if ((code == log_PlayerJoined || code == log_PlayerQuit) && evLen >= 1) {
+        BYTE slot;
+        lv_logSetPosition(payloadPos);
+        if (logReadBytes(&slot, 1) == 1) {
+          lv_turnReadGone(ms, slot);
+        }
+      }
       if (w->lag && code == log_PlayerJoined && evLen >= 1) {
         /* The names collector may have read this payload already. */
         BYTE slot;
@@ -6192,6 +6732,12 @@ static bool walkScanEvents(LvLoadWalk *w, unsigned short numEvents, uint32_t ms)
       if (w->overrun && code == log_OverrunStats &&
           !lv_overrunReadPayload(ms, evLen)) {
         w->overrun = FALSE;
+      }
+      if (w->botHost && code == log_BotHostData) {
+        lv_logSetPosition(payloadPos);
+        if (!lv_botHostReadPayload(ms, evLen)) {
+          w->botHost = FALSE;
+        }
       }
       if (code == log_BuilderCheck) {
         /* The Server Check uses the records, and makes no estimate. */
@@ -6237,6 +6783,10 @@ static bool walkScanEvents(LvLoadWalk *w, unsigned short numEvents, uint32_t ms)
         if (!walkReadSlotName(code)) return FALSE;
       } else if (code == log_RuleSet) {
         if (!walkReadRuleSet(ms)) return FALSE;
+      } else if (code == log_PlayerLocation) {
+        BYTE b[5];
+        if (logReadBytes(b, 5) != 5) return FALSE;
+        lv_turnReadLocation(ms, b[0], b[1], b[2], (BYTE)(b[4] >> 4));
       } else if (walkSkipEventBody(code) < 0) {
         return FALSE;
       }
@@ -6280,6 +6830,7 @@ static struct {
   BYTE       savedKey;
   uint64_t   ticks;
   bool       done;
+  bool       sawQuit;
   bool       wantStart;
   uint32_t   startMs;
   LvLoadWalk w;
@@ -6298,9 +6849,11 @@ static void lv_walkLoadBegin(void) {
   s_walk.w.lag     = s_walk.w.framed;
   s_walk.w.overrun = s_walk.w.framed;
   s_walk.w.slowTick = s_walk.w.framed;
+  s_walk.w.botHost = s_walk.w.framed;
 
   lv_ruleChangesClear();
   lv_presReset();
+  lv_turnReset();
   s_presWalked = TRUE;
   lv_serverTickReset();
   s_wtWalked = TRUE;
@@ -6328,6 +6881,7 @@ static bool lv_walkLoadStep(size_t maxBytes) {
       case LOG_QUIT:
         s_walk.ticks++;
         s_walk.done = TRUE;
+        s_walk.sawQuit = TRUE;
         break;
       case LOG_SNAPSHOT: {
         int numRuns = 0;
@@ -6392,9 +6946,11 @@ static void lv_walkLoadEnd(void) {
                                                          : (uint32_t)totalMs;
   }
   s_gameStartMs = s_walk.startMs;
+  s_logEndsWithQuit = s_walk.sawQuit;
   if (s_walk.w.framed) {
     lv_presIndexByKey();
   }
+  s_turnWalked = TRUE;
   lv_logSetPosition(s_walk.savedPos);
   lv_blocksSetKey(s_walk.savedKey);
   /* The whole stream has been read: whatever settings the store holds now are
@@ -6820,6 +7376,7 @@ bool lv_logLoad(char *fileName, int memoryBufferSize) {
   lv_ruleChangesClear();
   lv_serverTickReset();
   lv_presReset();
+  lv_turnReset();
   lvRosterClear(&s_roster);
   lvLobbyMapClear(&s_lobbyMap);
   memset(g_lv->kills,        0, sizeof(g_lv->kills));
@@ -6924,6 +7481,9 @@ static void lv_screenHoverBaseReset(void);
 /* Drop the previous log and everything that belongs to it. */
 static void lv_screenLoadPrepare(void) {
   s_loadActive = FALSE;
+  s_playEnd = LV_PLAY_END_NONE;
+  s_snapshotsRead = 0;
+  s_logEndsWithQuit = FALSE;
   /* The old recording's base hover, so its selection cannot come back. */
   lv_screenHoverBaseReset();
   lv_blocksDestroy();
@@ -7159,6 +7719,7 @@ static bool lv_logLoadCommon(void) {
   lv_ruleChangesClear();
   lv_serverTickReset();
   lv_presReset();
+  lv_turnReset();
   lvRosterClear(&s_roster);
   lvLobbyMapClear(&s_lobbyMap);
   memset(g_lv->kills,        0, sizeof(g_lv->kills));
@@ -7245,6 +7806,7 @@ static bool lv_logLoadFromMemory(uint8_t *zipData, size_t zipLen) {
   lv_ruleChangesClear();
   lv_serverTickReset();
   lv_presReset();
+  lv_turnReset();
   if (created != TRUE) {
     g_lv->logLoaded = FALSE;
     return FALSE;
@@ -7288,6 +7850,7 @@ bool lv_screenLoadFromStream(const uint8_t *bytes, size_t len) {
   lv_ruleChangesClear();
   lv_serverTickReset();
   lv_presReset();
+  lv_turnReset();
   if (lv_blocksAppendBytes(bytes, len) != TRUE) {
     g_lv->logLoaded = FALSE;
     lv_rulesRefresh();
@@ -7458,6 +8021,7 @@ bool lv_screenCloseLog() {
   lv_ruleChangesClear();
   lv_serverTickReset();
   lv_presReset();
+  lv_turnReset();
   lv_screenStoreGameSettings(NULL, 0);
   s_gameSettingsWalked = FALSE;
 
@@ -7499,6 +8063,7 @@ bool lv_screenSetStart(BYTE x, BYTE y) {
   if (num >= MAX_STARTS) {
     return FALSE;
   }
+  s_sceneLandEdits++;
   lv_basesDeleteBase(&g_lv->bs, x, y);
   lv_startsDeleteStart(&g_lv->ss, x, y);
   lv_pillsDeletePill(&g_lv->pb, x, y);
@@ -7520,6 +8085,7 @@ bool lv_screenSetPill(BYTE x, BYTE y) {
   if (num >= MAX_PILLS) {
     return FALSE;
   }
+  s_sceneLandEdits++;
   lv_basesDeleteBase(&g_lv->bs, x, y);
   lv_startsDeleteStart(&g_lv->ss, x, y);
   lv_pillsDeletePill(&g_lv->pb, x, y);
@@ -7546,6 +8112,7 @@ bool lv_screenSetBase(BYTE x, BYTE y) {
   if (num >= MAX_BASES) {
     return FALSE;
   }
+  s_sceneLandEdits++;
   lv_basesDeleteBase(&g_lv->bs, x, y);
   lv_startsDeleteStart(&g_lv->ss, x, y);
   lv_pillsDeletePill(&g_lv->pb, x, y);
@@ -7930,8 +8497,8 @@ void lv_messageAddAt(lvEventKind kind, int mapX, int mapY,
   /* The events panel renders a single line per message — the channel
    * header (topId) is not displayed. Render the body via the lang
    * runtime so each viewer sees its own language; switching languages
-   * mid-replay does not retranslate prior entries (acceptable per the
-   * Phase 1 caveat — the events panel stores rendered strings). */
+   * mid-replay does not retranslate prior entries, because the
+   * events panel stores rendered strings. */
   char body[FILENAME_MAX];
   const char *rendered = langGetTextFmt(bodyId, args);
   body[0] = '\0';
@@ -8229,7 +8796,7 @@ void lv_screenSelectItem(BYTE itemType, BYTE itemNum) {
    perspective is the viewer's "self" player (lv_players.h) with a mark that
    says it was picked on purpose. A second pick of the same player turns it
    off. A slot with no player in it changes nothing. The caller holds the
-   client mutex and marks the map for a redraw (lv_drawDirtyScreen). */
+   client mutex. */
 void lv_screenTogglePerspective(BYTE playerNum) {
   if (g_lv == NULL || g_lv->logLoaded == FALSE ||
       lv_playersIsInUse(playerNum) == FALSE) {
@@ -9232,7 +9799,7 @@ static void lv_screenSeekToAbsoluteMs(uint32_t targetTime) {
 }
 
 /* --- Spectator live-DVR (declared in backend.h) ----------------------------
- * Head-time tracking (decision B, incremental, O(1) per record): following live
+ * Head-time tracking (incremental, O(1) per record): following live
  * re-anchors the tracked head time to the decoder's true timeRunning after the
  * slam-to-head; while parked it extrapolates from the latest drained record's
  * game tick (20ms/tick) off that anchor. Any parked-time drift is wiped on the
@@ -9314,8 +9881,9 @@ void lv_screenSpecResetSegment(void) {
   }
   lv_snapshotDestroy(&g_lv->snap);
   g_lv->snap        = lv_snapshotCreate();
-  /* The old round's pings are not the new round's. */
+  /* The old round's pings are not the new round's, nor its tanks' turns. */
   lv_pingReset();
+  lv_turnReset();
   s_firstWorldSnapKnown = FALSE;
   /* An animation of Rewind or Fast Forward that was running is a seek into
      the old segment: moving the serial drops it on its next frame, and the
@@ -9479,6 +10047,14 @@ bool lv_screenSaveMap(char *fileName, bool saveOwnerships) {
 }
 
 
+/* The team a pillbox's or base's owner is on, NEUTRAL_TEAM for nobody. */
+static BYTE lvItemTeam(BYTE owner) {
+  if (owner == NEUTRAL) {
+    return NEUTRAL_TEAM;
+  }
+  return lv_playersGetTeamForOwner(owner);
+}
+
 BYTE lv_screenGetPillTeam(BYTE x, BYTE y, BYTE *pillHealth) {
   pillbox p;
   BYTE itemNum = lv_pillsItemNumAt(&g_lv->pb,(BYTE) (x+g_lv->xOffset), (BYTE) (y+g_lv->yOffset));
@@ -9487,11 +10063,7 @@ BYTE lv_screenGetPillTeam(BYTE x, BYTE y, BYTE *pillHealth) {
   p.armour = 15;
   lv_pillsGetPill(&g_lv->pb, &p, (BYTE) (itemNum+1));
  *pillHealth = p.armour;
-  if (p.owner == NEUTRAL) {
-    return NEUTRAL_TEAM;
-  }
-
-  return lv_playersGetTeamForOwner(p.owner);
+  return lvItemTeam(p.owner);
 }
 
 BYTE lv_screenGetBaseTeam(BYTE x, BYTE y) {
@@ -9500,9 +10072,63 @@ BYTE lv_screenGetBaseTeam(BYTE x, BYTE y) {
 
   b.owner = NEUTRAL;
   lv_basesGetBase(&g_lv->bs, &b, (BYTE) (itemNum+1));
-  if (b.owner == NEUTRAL) {
-    return NEUTRAL_TEAM;
-  }
+  return lvItemTeam(b.owner);
+}
 
-  return lv_playersGetTeamForOwner(b.owner);
+/* The dead bases someone holds (LvSceneFeed.deadBases): those with no
+   armour left, which the base status crosses out. */
+static void lvSceneDeadBases(LvSceneFeed *out) {
+  BYTE i, total = lv_basesGetNumBases(&g_lv->bs);
+  out->deadBaseCount = 0;
+  for (i = 1; i <= total && out->deadBaseCount < LV_SCENE_MAX_ITEMS; i++) {
+    base b;
+    if (!lv_basesIsActive(&g_lv->bs, i)) continue;
+    lv_basesGetBase(&g_lv->bs, &b, i);
+    if (b.owner == NEUTRAL || b.armour != 0) continue;
+    out->deadBases[out->deadBaseCount][0] = b.x;
+    out->deadBases[out->deadBaseCount][1] = b.y;
+    out->deadBaseCount++;
+  }
+}
+
+/* The 3D view's pillboxes and bases (LvSceneFeed.items) in the colours the
+   2D map draws them in with team colours on: each pillbox on the map in its
+   team's entry, or the Neutral entry when nobody holds it, and each base in
+   its team's, or marked as nobody's, which the 2D map draws with the game's
+   neutral base tile even when the base is empty. */
+static void lvSceneItems(LvSceneFeed *out) {
+  BYTE i, total;
+  /* The lag view's pillboxes while lv_screenSceneFeed has them, else the
+     present. */
+  pillboxes *pb = (s_viewPb != NULL) ? s_viewPb : &g_lv->pb;
+
+  out->itemCount = 0;
+  if (!out->teamColours) {
+    return;
+  }
+  total = lv_pillsGetNumPills(pb);
+  for (i = 1; i <= total && out->itemCount < LV_SCENE_MAX_ITEMS; i++) {
+    pillbox p;
+    LvSceneItem *item;
+    if (!lv_pillsIsActive(pb, i)) continue;
+    lv_pillsGetPill(pb, &p, i);
+    if (p.inTank) continue;
+    item = &out->items[out->itemCount++];
+    item->mx = p.x;
+    item->my = p.y;
+    item->colour = lv_screenTeamColour(lvItemTeam(p.owner));
+    item->neutralBase = 0;
+  }
+  total = lv_basesGetNumBases(&g_lv->bs);
+  for (i = 1; i <= total && out->itemCount < LV_SCENE_MAX_ITEMS; i++) {
+    base b;
+    LvSceneItem *item;
+    if (!lv_basesIsActive(&g_lv->bs, i)) continue;
+    lv_basesGetBase(&g_lv->bs, &b, i);
+    item = &out->items[out->itemCount++];
+    item->mx = b.x;
+    item->my = b.y;
+    item->colour = lv_screenTeamColour(lvItemTeam(b.owner));
+    item->neutralBase = b.owner == NEUTRAL ? 1 : 0;
+  }
 }

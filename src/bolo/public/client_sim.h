@@ -38,16 +38,19 @@
 #include "wire_limits.h"  /* For PACKET_MAX_PLAYER_NAME */
 #include "alliance_enums.h" /* For pillAlliance, baseAlliance */
 #include "screentank.h"     /* For tankAlliance */
+#include "bot_host_rec_eta.h" /* For BotHostRecRate */
 #include "screenlgm.h"      /* For screenLgm  — clientSimPrepareOverviewEntities */
 #include "screenbullet.h"   /* For screenBullets — clientSimPrepareOverviewEntities */
 #include "brain.h"  /* For BuildInfo, ObjectInfo */
 #include "bolo_addr.h" /* BoloAddr — clientSimGetServerAddr */
 #include "brain_list.h"   /* BrainList — value type used by clientSimGetLobbyBrainList */
 #include "round_stats.h"  /* RoundStatsSummary — clientSimGetLastRoundStats return */
+#include "overrun_record.h" /* OverrunRecord — clientSimGetBotTiming */
 #include "upload_policy.h" /* UploadPolicy, ScriptUploadPolicy — upload-policy getters */
 #include "view_policy.h"   /* ViewPolicy / ViewCategory — clientSimGetViewPolicy */
 #include "ping_display.h" /* PingBand — clientSimGetPlayerPingBand return */
 #include "server_voice_mode.h" /* ServerVoiceMode — clientSimGetServerVoiceMode return */
+#include "pause_state.h"  /* SIM_PAUSE_FLAG_*, SimPauseReason — the server pause getters */
 #include "scenario_panel.h" /* ScnPanelList, SCN_PANEL_IDS, SCN_MARKERS_MAX —
                              * the scenario presentation reads below */
 
@@ -55,6 +58,10 @@
 #define GAMESIM_TYPEDEF
 typedef struct GameSim GameSim;
 #endif
+
+/* Declared here, before the function pointer types below name it in their
+ * parameter lists; the typedef follows them. */
+struct ClientSim;
 
 /* Forward declarations for state types whose full layout lives in
  * src/bolo/internal/. External callers reach them only through the
@@ -105,6 +112,126 @@ typedef struct {
     uint8_t clientType;       /* ClientType enum */
     uint8_t clientFlags;      /* PLAYER_FLAG_* bits */
 } ClientSpectatorSlot;
+
+/* Client-side mirror of one row of the server's Bot Host list
+ * (CTRL_BOT_HOST_STATUS). A Bot Host runs bot brains for the server on
+ * another machine; it is not a player and has no roster slot. state is a
+ * BOT_HOST_SYNC_* value (control_event.h). */
+/* One row per Bot Host (MAX_BOT_HOSTS), then the server's own row: the
+ * bots it runs itself, against its own capacity. */
+#define CLIENT_BOT_HOST_ROWS     9
+#define CLIENT_BOT_HOST_SERVER_ROW (CLIENT_BOT_HOST_ROWS - 1)
+/* A Bot Host's brain sync state, as CTRL_BOT_HOST_STATUS carries it.
+ *   WAITING - connected, the manifest not yet answered, or the game
+ *             needs no files from it (no bot, or the host offers 0
+ *             slots); the lobby does not wait for it.
+ *   SYNCING - downloading brain files; the lobby holds Ready.
+ *   READY   - holds the server's brain files; it can take bots.
+ *   LATE    - still downloading after the sync time limit, or no
+ *             progress for 10 s; the lobby no longer waits for it, and
+ *             it takes no bots this game. */
+enum {
+    BOT_HOST_SYNC_WAITING = 0,
+    BOT_HOST_SYNC_SYNCING = 1,
+    BOT_HOST_SYNC_READY   = 2,
+    BOT_HOST_SYNC_LATE    = 3
+};
+/* A Bot Host's brain recording state (-brain-debug servers only).
+ *   NONE      - not recording, nothing to send.
+ *   RECORDING - recording its bots.
+ *   LOWDISK   - not recording: its disk is low.
+ *   UPLOADING - sending its recordings to the server.
+ *   MERGING   - sent; the server merges them. */
+enum {
+    BOT_HOST_REC_STATE_NONE      = 0,
+    BOT_HOST_REC_STATE_RECORDING = 1,
+    BOT_HOST_REC_STATE_LOWDISK   = 2,
+    BOT_HOST_REC_STATE_UPLOADING = 3,
+    BOT_HOST_REC_STATE_MERGING   = 4
+};
+#define CLIENT_BOT_HOST_NAME_LEN 32
+/* A brain's name on a row (== BOT_HOST_BRAIN_NAME_LEN of control_event.h,
+ * checked in client_sim_control.c). */
+#define CLIENT_BOT_HOST_BRAIN_LEN 64
+typedef struct {
+    bool    connected;
+    uint8_t state;
+    uint8_t percent;   /* brain sync progress, 0..100 */
+    uint8_t used;      /* bot seats it runs */
+    uint8_t slots;     /* bot seats it offers */
+    uint16_t seats;    /* its bots: bit n for player n */
+    /* The server's row only (CTRL_BOT_HOST_HELD): the lobby bot seats with
+     * no bot running yet, bit n for player n. Listed with the row's bots by
+     * name, and not in used or seats. 0 from an older server. */
+    uint16_t held;
+    uint8_t recState;  /* BOT_HOST_REC_STATE_* */
+    uint8_t recPercent; /* recording upload progress, 0..100 */
+    uint8_t recBotsDone; /* bots whose recordings are sent */
+    uint8_t recBots;     /* bots with recordings to send */
+    /* How much of its machine's CPU the row's bots use, as the machine
+     * estimates it (CTRL_BOT_HOST_CPU, bot_host_cpu.h): 0..100,
+     * BOT_HOST_CPU_UNDER_ONE, or BOT_HOST_CPU_UNKNOWN until the server
+     * sends one (an older server never does). */
+    uint8_t cpu;
+    /* The part of its machine's CPU one of the row's bots uses, in
+     * thousandths of a percent (CTRL_BOT_HOST_CPU_BOT): cpuBotHave once the
+     * server sends one (an older server or host never does, and the row
+     * then shows cpu), cpuBot BOT_HOST_CPU_MILLI_UNKNOWN while there is no
+     * estimate yet, cpuBotOwner the player whose own computer the host is
+     * or BOT_HOST_CPU_OWNER_NONE. */
+    bool     cpuBotHave;
+    uint8_t  cpuBotOwner;
+    uint32_t cpuBot;
+    /* Where cpuBot comes from (BOT_HOST_CPU_SRC_*): the full budget shows
+     * as "At most", the others as "Estimated". */
+    uint8_t  cpuBotSrc;
+    /* The lag the server measures to the host (CTRL_BOT_HOST_LAG), in ms:
+     * the row's ping. BOT_HOST_LAG_UNKNOWN until the server sends one (an
+     * older server never does). */
+    uint16_t lagMs;
+    /* CTRL_BOT_HOST_ROW_SLOTS: rowSlotsHave once the server sends one (an
+     * older server never does). machineKind is a BOT_HOST_MACHINE_* of
+     * bot_host_machine.h and machineOther the row of the host it shares a
+     * computer with (0xFF: none); machineZero: that gives it 0 slots.
+     * slotOverride: the row's override, 0..16 or 0xFF for none;
+     * slotLocked: -bothost-slots set it. */
+    bool    rowSlotsHave;
+    uint8_t machineKind;
+    uint8_t machineOther;
+    bool    machineZero;
+    uint8_t slotOverride;
+    bool    slotLocked;
+    /* The slot floor from the same event: the lowest Max bots the row may
+     * be set to now (its bots less the room the other places have for
+     * them), and the bots it runs. 0 and 0 from an older server. */
+    uint8_t slotFloor;
+    uint8_t slotFloorBots;
+    /* CTRL_BOT_HOST_ROW_LIMITS: rowLimitsHave once the server sends one
+     * (an older server never does). limitCeiling: the row's Max bots;
+     * limitReserve: the free CPU percent it tries to keep; limitFits: the
+     * slots its CPU estimate says fit while it keeps that free, 0xFF
+     * before the first reading. limitLess: the top of the host brain's
+     * "less capacity" band, 0 for none (an older server or host). */
+    bool    rowLimitsHave;
+    uint8_t limitCeiling;
+    uint8_t limitReserve;
+    uint8_t limitFits;
+    uint8_t limitLess;
+    /* CTRL_BOT_HOST_REC_BYTES while the row uploads its recordings:
+     * recBytesHave once the server sends one (an older server or host
+     * never does), recRate the samples for the time left. Cleared when
+     * the upload ends. */
+    bool     recBytesHave;
+    uint32_t recSentKiB;
+    uint32_t recTotalKiB;
+    BotHostRecRate recRate;
+    /* CTRL_BOT_HOST_BRAIN_NOTE: in release mode, the brain the row's host
+     * runs (brainNoteName) and why (BOT_HOST_BRAIN_NOTE_*). SAME (0, also
+     * from an older server or host) shows no line. */
+    uint8_t brainNote;
+    char    brainNoteName[CLIENT_BOT_HOST_BRAIN_LEN];
+    char    name[CLIENT_BOT_HOST_NAME_LEN];
+} ClientBotHostRow;
 
 /* Live per-slot scoreboard counters, accumulated on the client from the
  * reliable game-event stream (clientSimApplyGameEvents). Field names
@@ -535,6 +662,11 @@ uint8_t  clientSimGetPlayerClientType(ClientSim *cs, BYTE playerNum);
 void     clientSimGetPlayerLocation(ClientSim *cs, BYTE playerNum, char *dest,
                                     size_t destSize);
 uint8_t  clientSimGetPlayerAccountFlags(ClientSim *cs, BYTE playerNum);
+/* The player's name alone, without the location the players list adds to
+ * it, into dest (destSize bytes, NUL included). False, with dest "", when
+ * nobody is in that slot. */
+bool     clientSimGetPlayerNameOf(ClientSim *cs, BYTE playerNum, char *dest,
+                                  size_t destSize);
 void     clientSimGetPlayerCountryCode(ClientSim *cs, BYTE playerNum, char *dest);
 bool     clientSimIsPlayerAlly(ClientSim *cs, BYTE playerA, BYTE playerB);
 
@@ -542,7 +674,6 @@ void netGetStats(ClientSim *cs, char *status, int *ping, int *ppsec, int *retran
 void netGetServerAddressStr(ClientSim *cs, char *dest);
 void netGetOurAddressStr(ClientSim *cs, char *dest);
 void netSecond(void);
-int netGetNetTime(void);
 bool netSetup(ClientSim *cs, netType value, unsigned short myPort, char *targetIp, unsigned short targetPort, char *password, bool usCreate, char *trackerAddr, unsigned short trackerPort, bool useTracker, bool wantRejoin, bool useWinboloNet, const char *wbnApiToken, const char *wbnServerKey);
 void netDestroy(ClientSim *cs);
 void netSendTrackerUpdate(void);
@@ -607,6 +738,10 @@ bool         clientSimIsMapDownloadComplete(const ClientSim *cs);
  * new one lands — so an observer polling clientSimGetServerMapData for NULL
  * can step over the whole window and see nothing. */
 uint32_t     clientSimGetMapInvalidateCount(const ClientSim *cs);
+/* The serverTick of the newest snapshot the UDP transport took (0: none,
+ * or not UDP). It moves as soon as a snapshot comes, before the sim syncs
+ * from it; the Bot Host's lockstep (--lockstep) waits on it. */
+uint32_t     clientSimGetNewestSnapshotTick(const ClientSim *cs);
 /* Map-download progress as 0..100. Returns 100 for the local transport
  * (no download needed) and 0 when no transport is bound. UDP path reads
  * mapDownloadReceived/Total from the transport. */
@@ -615,6 +750,18 @@ bool         clientSimIsMapSkipAvailable(const ClientSim *cs);
 bool         clientSimIsLobbyAvailable(const ClientSim *cs);
 bool         clientSimIsMapSkipMyVote(const ClientSim *cs);
 bool         clientSimIsLobbyHiddenMines(const ClientSim *cs);
+/* Pillboxes start heated: whether the game will start each pillbox at the
+ * speed the map file gives it, and how many of the lobby map's pillboxes
+ * start faster than normal. The lobby offers the option only when the
+ * count is not zero. Both are raw mirrors of the lobby-settings event. */
+bool         clientSimIsLobbyPillsStartHeated(const ClientSim *cs);
+uint8_t      clientSimGetLobbyHeatedPillCount(const ClientSim *cs);
+/* The server's Pauses per player setting: how many times each human player
+ * may pause the game in one game, 0 (players cannot pause) to
+ * SIM_PAUSES_PER_PLAYER_MAX. From the lobby-settings event; a value above
+ * the top reads as the top. 0 for a NULL sim and until the first event
+ * lands. */
+uint8_t      clientSimGetPausesPerPlayer(const ClientSim *cs);
 /* Whether the server accepts smart pings. Positive on purpose: the value
  * is stored and sent in the negative sense (see lobbySmartPingsOff) so a
  * server that predates the setting reads as allowed, and this accessor is
@@ -709,6 +856,43 @@ const ClientPlayerStats *clientSimGetPlayerStats(const ClientSim *cs,
 
 /* Spectator roster slot mirror; out-of-range idx returns NULL. */
 const ClientSpectatorSlot *clientSimGetSpectatorSlot(const ClientSim *cs, uint8_t idx);
+
+/* Bot Host list row mirror; out-of-range idx returns NULL. */
+const ClientBotHostRow *clientSimGetBotHostRow(const ClientSim *cs, uint8_t idx);
+
+/* The connected Bot Host rows (not the server's own row) that run no bot
+ * now, in row order: up to cap row numbers into idx. Returns how many.
+ * System Info lists the hosts by their bots (CTRL_BOT_TIMING), so it shows
+ * these below that list; without them a host that joins a game in progress
+ * is not seen there until it gets a bot. */
+int clientSimBotHostRowsNoBots(const ClientSim *cs, uint8_t *idx, int cap);
+
+/* True while the game has a bot: a bot among the lobby's players, or a
+ * Bot Host row (the server's own included) that runs one. The lobby shows
+ * its Bot Hosts list only then: with no bot the list has nothing to say. */
+bool clientSimGameHasBot(const ClientSim *cs);
+
+/* The bots' think timing from the server's last CTRL_BOT_TIMING (sent once
+ * a second while the game has bots), read into out. False when none came
+ * (an older server, or a game with no bots yet). */
+bool clientSimGetBotTiming(const ClientSim *cs, OverrunRecord *out);
+
+/* The ticket of the last CTRL_BOT_HOST_TICKET: the server lets this
+ * player's computer run bots for it. False when none came on this
+ * connection. ticket takes BOT_HOST_TICKET_LEN bytes and brain
+ * BOT_HOST_BRAIN_NAME_LEN; either may be NULL. *gen rises with each ticket. */
+bool clientSimGetBotHostTicket(const ClientSim *cs, uint8_t *player,
+                               uint8_t *ticket, char *brain, uint32_t *gen);
+
+/* A bot connection of the Bot Host inside the program: it never reaches the
+ * front end (screen, sound, dialogs), as it runs on the host's thread. */
+void clientSimSetNoFrontEnd(ClientSim *cs, bool v);
+bool clientSimGetNoFrontEnd(const ClientSim *cs);
+
+/* True while a connected Bot Host is still downloading the server's brain
+ * files and the lobby waits for it. *percent, when not NULL, is the lowest
+ * progress among those hosts. */
+bool clientSimBotHostSyncing(const ClientSim *cs, int *percent);
 
 /* ── What a scenario is presenting ─────────────────────────────────
  * The four CTRL_SCN_* events store here and the render pass reads.
@@ -882,6 +1066,87 @@ PlayerBitMap clientSimGetVoiceTalkingMap(const ClientSim *cs);
  *********************************************************/
 bool clientSimGetVoiceEveryone(const ClientSim *cs);
 
+/*********************************************************
+ *NAME:          clientSimGetServerPauseFlags
+ *               clientSimGetServerPauseReason
+ *PURPOSE:
+ *  The server's pause state as the last CTRL_PAUSE_STATE
+ *  stated it: the SIM_PAUSE_FLAG_* bits on, and the
+ *  SimPauseReason of the game pause when it is on, else of
+ *  the bot pause. 0 when nothing is paused, before any
+ *  event, and for a NULL ClientSim.
+ *
+ *ARGUMENTS:
+ *  cs - The ClientSim to read
+ *********************************************************/
+uint8_t clientSimGetServerPauseFlags(const ClientSim *cs);
+uint8_t clientSimGetServerPauseReason(const ClientSim *cs);
+
+/*********************************************************
+ *NAME:          clientSimGetServerPauseWho
+ *PURPOSE:
+ *  Who set the pause the last CTRL_PAUSE_STATE names: a
+ *  player slot (for a player's pause, the pauser) or
+ *  SIM_PAUSE_WHO_*. Read it only while a flag is on.
+ *  SIM_PAUSE_WHO_NONE for a NULL ClientSim.
+ *
+ *ARGUMENTS:
+ *  cs - The ClientSim to read
+ *********************************************************/
+uint8_t clientSimGetServerPauseWho(const ClientSim *cs);
+
+/*********************************************************
+ *NAME:          clientSimGetServerPausesPerPlayer
+ *               clientSimGetMyPausesLeft
+ *               clientSimGetPausesLeftOf
+ *PURPOSE:
+ *  The players' pauses as the last CTRL_PAUSE_STATE stated
+ *  them: the server's Pauses per player setting (0 until an
+ *  event arrives; a server where players cannot pause sends
+ *  none with nothing paused), and the pauses a player slot
+ *  may still start. clientSimGetMyPausesLeft is this
+ *  player's own entry: 0 for a spectator. 0 for a slot that
+ *  cannot pause, a slot out of range and a NULL ClientSim.
+ *  clientSimGetPausesPerPlayer is the lobby settings' copy
+ *  of the same setting.
+ *
+ *ARGUMENTS:
+ *  cs   - The ClientSim to read
+ *  slot - The player slot
+ *********************************************************/
+uint8_t clientSimGetServerPausesPerPlayer(const ClientSim *cs);
+uint8_t clientSimGetMyPausesLeft(const ClientSim *cs);
+uint8_t clientSimGetPausesLeftOf(const ClientSim *cs, uint8_t slot);
+
+/*********************************************************
+ *NAME:          clientSimGetServerPauseSecondsLeft
+ *               clientSimGetServerPauseCountdown
+ *               clientSimGetServerPauseCooldown
+ *               clientSimGetServerPauseOthersResumeIn
+ *PURPOSE:
+ *  The times of a player's pause, counted down from the last
+ *  CTRL_PAUSE_STATE: the server sends the seconds when the
+ *  state changes, and these take off the time since the
+ *  event arrived. Each is rounded up to whole seconds, so it
+ *  reads 0 only once the server acts, and never goes below
+ *  0. SecondsLeft is the time until the pause ends by
+ *  itself (0 with no player's pause, or once its countdown
+ *  has started); Countdown the countdown before play starts
+ *  again; Cooldown the time until a player may pause again;
+ *  OthersResumeIn the time until a player other than the
+ *  pauser may resume (SIM_TIMEOUT_OTHERS_RESUME_SECONDS
+ *  less the time the pause has run; 0 with no player's
+ *  pause, and in the countdown). 0 for a NULL ClientSim.
+ *
+ *ARGUMENTS:
+ *  cs    - The ClientSim to read
+ *  nowMs - SDL_GetTicks() now
+ *********************************************************/
+uint32_t clientSimGetServerPauseSecondsLeft(const ClientSim *cs, uint64_t nowMs);
+uint32_t clientSimGetServerPauseCountdown(const ClientSim *cs, uint64_t nowMs);
+uint32_t clientSimGetServerPauseCooldown(const ClientSim *cs, uint64_t nowMs);
+uint32_t clientSimGetServerPauseOthersResumeIn(const ClientSim *cs, uint64_t nowMs);
+
 bool                   clientSimIsMapSkipVote(const ClientSim *cs, BYTE n);
 uint8_t                clientSimGetBalanceProposal(const ClientSim *cs, BYTE n);
 
@@ -975,6 +1240,16 @@ int clientSimGetPings(const ClientSim *cs, uint32_t nowMs,
  * the authority that actually stops delivering the muted player's pings. */
 void clientSimSetPingMuted(ClientSim *cs, uint8_t player, bool muted);
 bool clientSimIsPingMuted(const ClientSim *cs, uint8_t player);
+
+/* This client's chat mute on one player, or on one spectator by roster index.
+ * A muted player's chat lines (CTRL_CHAT) and a muted spectator's lobby lines
+ * (CTRL_SPECTATOR_CHAT) are dropped on arrival, with no sound. Client-only:
+ * nothing is sent to the server. The mute goes with the slot: clear it when
+ * the slot's player changes, which mute_session.c does from the saved list. */
+void clientSimSetChatMuted(ClientSim *cs, uint8_t player, bool muted);
+bool clientSimIsChatMuted(const ClientSim *cs, uint8_t player);
+void clientSimSetSpectatorChatMuted(ClientSim *cs, uint8_t specIdx, bool muted);
+bool clientSimIsSpectatorChatMuted(const ClientSim *cs, uint8_t specIdx);
 
 /* The overview's fog memory: the tile every square carried the last time the
  * player could see it, plus the regions they can see right now. Maintained
@@ -1117,6 +1392,13 @@ bool clientSimTransportTicksServer(const ClientSim *cs);
 bool clientSimIsLanOnly(const ClientSim *cs);
 void clientSimSetIsSinglePlayer(ClientSim *cs, bool v);
 void clientSimSetIsLanOnly(ClientSim *cs, bool v);
+
+/* True when the lobby should play the game-start sound (lobbyGameStart):
+ * the round is running and this is not a single player game. Single
+ * player starts silently, as it plays no countdown sound and shows no
+ * countdown either. The desktop lobby and the browser lobby both ask
+ * this on the way out of the lobby. */
+bool clientSimWantsLobbyStartCue(const ClientSim *cs);
 
 /* ────────────────────────────────────────────────────────────────
  * Layout A lobby accessors (client-side mirror of server state).
@@ -1295,6 +1577,32 @@ bool        clientSimGetAlliesInTrees(const ClientSim *cs);
  * back false until the first event arrives, and false plays every sound
  * centred, which is the classic behaviour. */
 bool        clientSimGetPositionalSound(const ClientSim *cs);
+/* The lobby's Server max bots (CTRL_SERVER_BOT_SLOTS): value is the
+ * number in use and recommended the CPU test's, each 0..16, -1 for none
+ * (no cap) or -2 while the test runs; locked when -botcapacity set it.
+ * False, and *out untouched, until a server sends one (an older server
+ * never does). */
+typedef struct {
+    int  value;
+    int  recommended;
+    bool locked;
+    /* The slot floor: the server's bots less the room the Bot Hosts have
+     * for them, and the bots it runs. 0 and 0 from an older server: no
+     * floor. The lobby does not show them: the server still sends them
+     * for older clients, whose Server max bots box reads them. */
+    int  floor;
+    int  bots;
+    /* The top of the recommended value's "less capacity" band: above
+     * recommended and at most less, bots play a little weaker; above less,
+     * much weaker. -1: none (an older server, or no band). */
+    int  less;
+} ClientServerBotSlots;
+bool        clientSimGetServerBotSlots(const ClientSim *cs,
+                                       ClientServerBotSlots *out);
+/* The server's host bot capacity from the lobby settings: how many bots it
+ * runs in its own process at full strength, 0..16; -1 for no cap (also
+ * before any settings arrive); -2 while its CPU speed test runs. */
+int         clientSimGetLobbyHostBotCapacity(const ClientSim *cs);
 
 /* What the server last asked the map overview for in the lobby-settings
  * event: which block of squares it keeps live around the player's own tank
@@ -1588,8 +1896,8 @@ bool     clientSimLobbyScriptSettingsSupported(const ClientSim *cs);
 
 /* Spectator feed drain — the session uses these to pull the captured seed and
  * the ordered forward records the bulk sink reassembled while connected as a
- * tankless spectator. The raw bytes are translated/fed to the decoder in a
- * later slice; this slice only captures and exposes them.
+ * tankless spectator. The bytes are raw: these only capture and expose them,
+ * and the caller feeds them to the decoder.
  *
  * One forward record handed back by clientSimSpectatorPopRecord: the server's
  * 9-byte transport header is already stripped. payload is owned by the caller
@@ -1709,6 +2017,11 @@ bool         clientSimTankScroll(ClientSim *cs);
 void         clientSimCenterTank(ClientSim *cs);
 void         clientSimSetAutoScroll(ClientSim *cs, bool isAuto);
 void         clientSimSetAutoScrollOverride(ClientSim *cs, bool value);
+/* While suspended the window is not moved to follow the tank by any scroll
+   mechanism: a view that places the window itself (the 3D view) is the only
+   thing moving it. Ending the suspension puts the manual hold back as it was
+   when it began and drops any slide or look towards a threat under way. */
+void         clientSimSetScrollSuspended(ClientSim *cs, bool suspended);
 /* Scroll-method selector. Values match ScrollMechanism (0 = winbolo v1 manual,
    1 = winbolo v1 autoscroll, 2 = enhanced, 3 = andrew enhanced). Exposed as
    int so GUI callers needn't include the internal scroll header. Process-global. */
@@ -1749,6 +2062,10 @@ bool         clientSimGetMyTankMapPos(ClientSim *cs, BYTE *mapX, BYTE *mapY);
  * BYTE version; the map overview's follow camera glides on this where the
  * whole-square read would step a square at a time. */
 bool         clientSimGetMyTankMapPosF(ClientSim *cs, float *mapX, float *mapY);
+/* The local player's builder while it is out of the tank, on foot or under
+   its parachute, in map squares and fractions of one. False, with nothing
+   written, while it is in the tank or there is none. */
+bool         clientSimGetMyLgmMapPosF(ClientSim *cs, float *mapX, float *mapY);
 
 /* Where inside its square the local tank is standing, in world units across
  * the square - the fraction the F version returns, as the whole number it is
@@ -1767,6 +2084,14 @@ bool         clientSimGetGunsightTile(ClientSim *cs, BYTE *mapX, BYTE *mapY);
    dead tank. */
 bool         clientSimGetGunsightPos(ClientSim *cs, BYTE *mapX, BYTE *mapY,
                                      BYTE *pixelX, BYTE *pixelY);
+
+/* Where the local tank's shell would land, as clientSimGetGunsightPos reports
+   it but whether or not the player has the sight hidden: the far end of the
+   line of fire, for a caller that keeps its marks off that line. False, with
+   nothing written, when there is no tank or it is dead and waiting to
+   respawn. */
+bool         clientSimGetShotEnd(ClientSim *cs, BYTE *mapX, BYTE *mapY,
+                                 BYTE *pixelX, BYTE *pixelY);
 
 /* False when the local player has no tank, or has one that is dead and
    waiting to respawn. The overview uses this to stop a dead tank's position
@@ -1802,6 +2127,9 @@ typedef struct OverviewItemLabel {
   BYTE mapY;
   BYTE number;   /* the value drawn, already decremented as the views do */
   bool isBase;
+  bool dead;     /* a base someone holds whose armour is down to the level
+                    it can be taken at: the cross the base status shows.
+                    False for a pillbox and for a base nobody holds */
 } OverviewItemLabel;
 
 OverviewSnapshot *overviewSnapshotCreate(void);
@@ -1813,6 +2141,17 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s);
 
 /* Readers for the render. Each takes a NULL snapshot as nothing to draw. */
 const OverviewMap   *overviewSnapshotMap(const OverviewSnapshot *s);
+/* The ground heights as they stood when the map copy above was taken:
+   MAP_ARRAY_SIZE x MAP_ARRAY_SIZE bytes in MAP_HEIGHT_PER_WALL units, indexed
+   the way OverviewMap.tile is, heights[(x * MAP_ARRAY_SIZE) + y]. NULL when
+   the map is flat, and for a NULL snapshot or one filled from no sim, so a
+   drawer can skip its height work on one test. The whole map's heights are
+   here whatever the player has seen: they come with the map file, as the
+   terrain the memory is seeded from does. */
+const uint8_t       *overviewSnapshotHeights(const OverviewSnapshot *s);
+/* The height_step_block rule as it stood at the same fill: the tallest step
+   a tank can cross, 0 with the rule off or for a NULL snapshot. */
+int                  overviewSnapshotHeightStepBlock(const OverviewSnapshot *s);
 const screenTanks   *overviewSnapshotTanks(const OverviewSnapshot *s);
 const screenLgm     *overviewSnapshotLgms(const OverviewSnapshot *s);
 const screenBullets *overviewSnapshotBullets(const OverviewSnapshot *s);
@@ -1827,6 +2166,12 @@ bool    overviewSnapshotTankAlive(const OverviewSnapshot *s);
 bool    overviewSnapshotTankPos(const OverviewSnapshot *s, float *mapX,
                                 float *mapY);
 bool    overviewSnapshotBlackout(const OverviewSnapshot *s);
+/* The player's own fireball while it flies after their tank has died: its
+   middle in squares, as exact as the sim has it. False, with nothing
+   written, while there is none. Its entry is in overviewSnapshotBullets
+   even where the square it is on is not live. */
+bool    overviewSnapshotOwnFireball(const OverviewSnapshot *s, float *mapX,
+                                    float *mapY);
 /* The gunsight as clientSimGetGunsightPos reported it: false, with nothing
    written, when it declined. */
 bool    overviewSnapshotGunsight(const OverviewSnapshot *s, BYTE *mapX,
@@ -1864,6 +2209,14 @@ const ClientScnMarker *overviewSnapshotScnMarkers(const OverviewSnapshot *s);
 
 void         clientSimShowMessages(ClientSim *cs, BYTE msgType, bool isShown);
 void         clientSimNetStatusMessage(ClientSim *cs, char *messageStr);
+/* Puts a line on this client's own message line as the assistant's, under
+ * the heading top (a repeat of the last heading shows none), shown or hidden
+ * with the assistant's messages. Nothing is sent to the server. Both strings
+ * are copied; a longer one is cut at 255 bytes. */
+void         clientSimAssistantMessage(ClientSim *cs, const char *top,
+                                       const char *bottom);
+/* A newswire line from this program itself (top line "WinBolo"). */
+void         clientSimNewswireText(ClientSim *cs, const char *text);
 
 /* Submits a build request for the local LGM through InputPacket,
  * gated on tank armour and net status. */
@@ -1913,6 +2266,41 @@ BYTE         clientSimGetBaseNumPos(ClientSim *cs, BYTE mx, BYTE my);
  * broadcast); these report counts and per-position state from the
  * live ClientSim. */
 BYTE         clientSimGetMapTerrain(const ClientSim *cs, BYTE x, BYTE y);
+
+/* --- Ground heights ---
+ * One byte a square, in MAP_HEIGHT_PER_WALL units (types.h): 8 is the height
+ * of one wall, 0 the flat ground of a map with no heights. A tank has no
+ * height of its own; it stands at the height of the square under it.
+ *
+ * Every whole-array reader here uses one layout, the one OverviewMap.tile
+ * has: heights[(x * MAP_ARRAY_SIZE) + y] is the square at (x, y).
+ *
+ * clientSimGetMapHeight       - one square; 0 for a NULL sim.
+ * clientSimMapHasHeights      - whether any square is above 0. Walks the
+ *                               array; ask once per map, not per frame.
+ * clientSimGetMapHeights      - the sim's own array, CLIENT_SIM_HEIGHT_BYTES
+ *                               long. Valid only while the caller holds the
+ *                               client mutex; NULL for a NULL sim or one with
+ *                               no map.
+ * clientSimCopyMapHeights     - the same bytes copied into out, for a caller
+ *                               that draws with the mutex released. False,
+ *                               copying nothing, for a NULL sim or out, or a
+ *                               cap under CLIENT_SIM_HEIGHT_BYTES.
+ * A 3D view that already holds an OverviewSnapshot reads
+ * overviewSnapshotHeights instead and needs none of these. */
+#define CLIENT_SIM_HEIGHT_BYTES (MAP_ARRAY_SIZE * MAP_ARRAY_SIZE)
+BYTE           clientSimGetMapHeight(const ClientSim *cs, BYTE x, BYTE y);
+bool           clientSimMapHasHeights(const ClientSim *cs);
+const uint8_t *clientSimGetMapHeights(const ClientSim *cs);
+bool           clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out,
+                                       size_t cap);
+/* The two height rules this client's game is running on: the percent of
+ * speed a unit of climb costs, and the tallest step a tank can cross. 0 for
+ * either is the rule off, and what a NULL sim answers. */
+int            clientSimGetHeightSlopeSpeed(const ClientSim *cs);
+int            clientSimGetHeightStepBlock(const ClientSim *cs);
+/* Whether the height_sight rule is on in this client's game. */
+bool           clientSimGetHeightSight(const ClientSim *cs);
 bool         clientSimMapIsMine(const ClientSim *cs, BYTE x, BYTE y);
 bool         clientSimPillExistsAt(const ClientSim *cs, BYTE x, BYTE y);
 BYTE         clientSimPillGetScreenHealthAt(ClientSim *cs, BYTE x, BYTE y);
@@ -1934,6 +2322,11 @@ bool         clientSimGetBase(ClientSim *cs, BYTE i,
                               BYTE *x, BYTE *y, BYTE *owner);
 bool         clientSimGetBaseStats(ClientSim *cs, BYTE i,
                                    BYTE *shells, BYTE *mines, BYTE *armour);
+/* The base whose stock the status panel's base bars show: the nearest
+   neutral or allied base nearer the player's own tank than the
+   base_status_range rule allows. 0 when no base is that near or there is no
+   tank. */
+BYTE         clientSimGetStatusBase(ClientSim *cs);
 bool         clientSimGetStart(ClientSim *cs, BYTE i,
                                BYTE *x, BYTE *y, BYTE *dir);
 

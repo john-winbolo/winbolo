@@ -29,6 +29,7 @@
 #include "imgui.h"
 #include "imgui_markdown.h"
 #include "imgui_dialog_utils.h"
+#include "imgui_settings_rows.h"
 #include "dialog_footer.h"
 
 extern "C" {
@@ -54,6 +55,9 @@ extern "C" SDL_Texture *sdl3ImguiGetSteamIcon(void);
  * (lower alpha) over a live background, so the account chip/sign-in
  * button mirror that to match the "Single Player" button. */
 extern "C" struct BgGame *bgGameGetShared(void);
+
+/* The website page where a signed-in player deletes their account. */
+#define WBN_DELETE_ACCOUNT_URL "https://www.winbolo.net/playermodify"
 
 /* ---- markdown (inline-link hint) ---- */
 
@@ -88,6 +92,34 @@ static const ImGui::MarkdownConfig &wbnMarkdownConfig(void) {
         init = true;
     }
     return cfg;
+}
+
+/* A link that is all link: the text in the link colour, wrapped to the width
+ * left on the line, opening `url` in the browser when pressed. Unlike a
+ * markdown link it is an item the gamepad and keyboard can move to and press.
+ * `id` keeps it apart from other links in the same window. */
+static void wbnWrappedLink(const char *id, const char *label, const char *url) {
+    float wrapW = ImGui::GetContentRegionAvail().x;
+    if (wrapW < 1.0f) wrapW = 1.0f;
+    ImVec2 size = ImGui::CalcTextSize(label, NULL, false, wrapW);
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
+    bool hovered = ImGui::IsItemHovered();
+    imguiHandOnHover();
+
+    /* Same colours as ImGui::TextLink: brighter while pointed at. */
+    ImVec4 col = ImGui::GetStyleColorVec4(ImGuiCol_TextLink);
+    if (hovered) {
+        float h, s, v;
+        ImGui::ColorConvertRGBtoHSV(col.x, col.y, col.z, h, s, v);
+        if (v > 0.70f) s *= 0.5f; else v += 0.20f;
+        ImGui::ColorConvertHSVtoRGB(h, s, v, col.x, col.y, col.z);
+    }
+    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), pos,
+                                        ImGui::GetColorU32(col), label, NULL, wrapW);
+    if (pressed) {
+        imguiOpenUrl(url);
+    }
 }
 
 /* ---- async login state ---- */
@@ -569,7 +601,9 @@ static void wbnRenderSignInColumn(bool onSteam) {
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text,
                               ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+        ImGui::GetWindowDrawList()->PushDrawFlag(ImDrawFlags_StrokeLegacy, true);
         ImGui::Markdown(hint, SDL_strlen(hint), wbnMarkdownConfig());
+        ImGui::GetWindowDrawList()->PopDrawFlag();
         ImGui::PopStyleColor();
     }
 }
@@ -625,12 +659,11 @@ static void wbnRenderCreateColumn(bool onSteam, const char *persona) {
     }
 
     /* Standalone (browser) signup — captcha + email verification live there.
-     * Rendered as markdown so the link wraps within the column instead of
-     * overflowing it (TextLinkOpenURL is single-line). */
-    char browserMd[256];
-    SDL_snprintf(browserMd, sizeof(browserMd), "[%s](https://www.winbolo.net/signup)",
-                 langGetText(STR_DLGWBN_CREATE_BROWSER));
-    ImGui::Markdown(browserMd, SDL_strlen(browserMd), wbnMarkdownConfig());
+     * wbnWrappedLink so the link wraps within the column instead of
+     * overflowing it (TextLinkOpenURL is single-line) and a controller can
+     * press it. */
+    wbnWrappedLink("##wbnsignup", langGetText(STR_DLGWBN_CREATE_BROWSER),
+                   "https://www.winbolo.net/signup");
 }
 
 /* Renders the shared sign-in popup modal. Must be called every frame by
@@ -1010,6 +1043,15 @@ extern "C" void imguiWinbolonetDrawStatsDialog(void) {
         }
     }
 
+    /* Account deletion. App Store guideline 5.1.1(v) requires that a player
+     * can start deleting their account from inside the app, so the link is
+     * here, in the dialog that shows the signed-in account. The deletion
+     * itself is done on the website. On its own line, away from the footer
+     * buttons, so it is not pressed by mistake. */
+    ImGui::Spacing();
+    wbnWrappedLink("##wbndelete", langGetText(STR_DLGWBN_DELETE_ACCOUNT),
+                   WBN_DELETE_ACCOUNT_URL);
+
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -1059,6 +1101,8 @@ extern "C" void imguiWinbolonetDrawStatsDialog(void) {
     }
     ImGui::SameLine(0.0f, spacing);
     bool close = ImGui::Button(closeLbl, ImVec2(btnW, 0));
+    /* A controller starts on OK, not on the delete link above the footer. */
+    ImGui::SetItemDefaultFocus();
     imguiHandOnHover();
 
     if (signOut) {
@@ -1117,6 +1161,10 @@ extern "C" void imguiWinbolonetStartValidation(void) {
  * disabled control. Wrapped, because the lobby recap draws it in a column
  * narrower than the settings dialog. */
 static void wbnDrawAccountLockedLine(void) {
+    if (settingsRowsActive()) {
+        settingsRowNote(langGetText(STR_DLGWBN_ACCOUNT_LOCKED));
+        return;
+    }
     ImGui::PushStyleColor(ImGuiCol_Text,
                           ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
     ImGui::TextWrapped("%s", langGetText(STR_DLGWBN_ACCOUNT_LOCKED));
@@ -1175,13 +1223,21 @@ static WbnWebAccount wbnWebAccountState(void) {
  * rank, stats and expiry lines are left out; the web has none of them. */
 static void wbnDrawWebSection(bool inGame) {
     WbnWebAccount acct = wbnWebAccountState();
+    /* In the Settings window the section is a row: the label in the name
+       column, the status and the button in the control column. */
+    const bool rows = settingsRowsActive();
     if (acct == WBN_WEB_CHECKING) {
+        if (rows) settingsRowLabel(langGetText(STR_DLGWBN_LABEL));
         wbnDrawSpinner(langGetText(STR_DLGWBN_CHECKING));
         return;
     }
 
-    ImGui::TextUnformatted(langGetText(STR_DLGWBN_LABEL));
-    ImGui::SameLine();
+    if (rows) {
+        settingsRowLabel(langGetText(STR_DLGWBN_LABEL));
+    } else {
+        ImGui::TextUnformatted(langGetText(STR_DLGWBN_LABEL));
+        ImGui::SameLine();
+    }
     if (acct == WBN_WEB_SIGNED_IN) {
         char name[PLAYER_NAME_LEN];
         wasmAccountName(name, sizeof(name));
@@ -1200,6 +1256,7 @@ static void wbnDrawWebSection(bool inGame) {
         wbnDrawAccountLockedLine();
         return;
     }
+    if (rows) settingsRowValueOnly();
     if (acct == WBN_WEB_SIGNED_IN) {
         if (ImGui::Button(langGetText(STR_DLGWBN_SIGN_OUT))) {
             wasmAccountSignOut();
@@ -1306,25 +1363,41 @@ extern "C" void imguiWinbolonetDrawSection(bool inGame) {
     gameFrontGetWinbolonetToken(token, expiry);
     bool loggedIn = (token[0] != '\0');
 
+    /* In the Settings window the section is a row: the label in the name
+       column, the status, rank and buttons in the control column. */
+    const bool rows = settingsRowsActive();
     if (wbnState == WBN_VALIDATING) {
+        if (rows) settingsRowLabel(langGetText(STR_DLGWBN_LABEL));
         wbnDrawSpinner(langGetText(STR_DLGWBN_CHECKING));
         return;
     }
 
-    if (loggedIn) {
+    if (rows) {
+        settingsRowLabel(langGetText(STR_DLGWBN_LABEL));
+    } else {
         ImGui::TextUnformatted(langGetText(STR_DLGWBN_LABEL));
         ImGui::SameLine();
+    }
+    if (loggedIn) {
         ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "%s", langGetText(STR_DLGWBN_SIGNED_IN));
         wbnDrawViaSteamSuffix();
         if (expiry[0] != '\0') {
-            ImGui::SameLine();
+            /* Its own line in the rows, where the column has no room left
+               after the status. */
+            if (rows) {
+                settingsRowValueOnly();
+            } else {
+                ImGui::SameLine();
+            }
             MessageArgs args = {};
             SDL_strlcpy(args.string1, expiry, sizeof(args.string1));
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
             ImGui::TextUnformatted(langGetTextFmt(STR_DLGWBN_EXPIRES, &args));
             ImGui::PopStyleColor();
         }
+        if (rows) settingsRowValueOnly();
         wbnDrawRankLine();
+        if (rows) settingsRowValueOnly();
         if (ImGui::Button(langGetText(STR_DLGWBN_STATS_BTN))) {
             wbnShowStats = true;
         }
@@ -1339,12 +1412,11 @@ extern "C" void imguiWinbolonetDrawSection(bool inGame) {
             imguiHandOnHover();
         }
     } else {
-        ImGui::TextUnformatted(langGetText(STR_DLGWBN_LABEL));
-        ImGui::SameLine();
         ImGui::TextDisabled("%s", langGetText(STR_DLGWBN_NOT_SIGNED_IN));
         if (inGame) {
             wbnDrawAccountLockedLine();
         } else {
+            if (rows) settingsRowValueOnly();
             if (ImGui::Button(langGetText(STR_DLGWBN_SIGN_IN_BTN))) {
                 wbnOpenLoginPopup();
             }

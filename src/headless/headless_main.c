@@ -35,6 +35,10 @@
 *    --log-state FILE  Log verbose JSON state each tick (- for stdout)
 *    --log-state binary  Output fixed-size binary observation frames to stdout
 *    --quiet           Suppress non-error output
+*    --log-net FILE    Network mode: one JSON line per prediction correction
+*                      of the player's own tank, and one a second giving
+*                      where the tank is, the corrections so far and the
+*                      height rules and map heights the client holds
 *
 *  Network-only options:
 *    --server HOST     Server address
@@ -97,10 +101,14 @@
 #include "../gui/gamefront.h"
 #include "../common/sentry_integration.h"
 #include "../common/wb_log.h"
+#include "cpu_speed_test.h"
+#include "cpu_speed_store.h"
+#include "cpu_speed_capacity.h"
 #include "../common/prefs.h"
 #include "../winbolonet/winbolonet_core.h"
 #include "cmd_stdin.h"
 #include "../scenario/scenario_host.h"
+#include "../bothost/bothost_embed.h" /* this computer's own Bot Host */
 
 /* ------------------------------------------------------------------ */
 /* Globals needed by the game engine                                   */
@@ -138,6 +146,7 @@ static char optPassword[256] = "";
 static char optLogState[512] = "";
 static char optLogEvents[512] = "";
 static char optLogChanges[512] = "";
+static char optLogNet[512] = "";
 static bool optLogTerrain = FALSE;
 static char optRecord[512] = "";
 static char optCmdStdin[512] = "";
@@ -152,6 +161,24 @@ static char optScriptUploads[16] = "";
 static ScriptUploadPolicy optScriptUploadPolicy = SCRIPT_UPLOAD_OFF;
 /* Run every scenario script with the full Lua library and no limits. */
 static bool optUnsafeScripts = false;
+/* This computer's own Bot Host (bothost_embed.h): off, a fixed slot count,
+ * its brain cache, and a test of a crash (the host and the player vanish
+ * at that tick with no word to the server). */
+static bool optNoBotHost = false;
+static int optBotHostSlots = 0;
+static char optBotHostCache[1024] = "";
+static int optVanishAtTick = 0;
+/* Where this computer's Bot Host runs: a child process (the default) or a
+ * thread of this program, and the child's limits (-1: the default). */
+static bool optBotHostInProcess = false;
+static int optBotHostMemMb = -1;
+static int optBotHostCpuPct = -1;
+/* The child with no file sandbox and its own network (--bothost-no-sandbox). */
+static bool optBotHostNoSandbox = false;
+/* A test of the lobby's Max bots: set this computer's Max bots to 0 at
+ * one tick and back to the brain's answer at another (0: never). */
+static int optBotHostMaxZeroAtTick = 0;
+static int optBotHostMaxAutoAtTick = 0;
 static bool optLogBinary = FALSE;
 static uint64_t optSeed = 0;
 static bool optSeedSet = FALSE;
@@ -207,6 +234,112 @@ static ScenarioHost *scenarioHost = NULL;
 
 /* Scripted command stream (NULL unless --cmd-stdin was supplied). */
 static CmdStdin *cmdStream = NULL;
+
+/* ------------------------------------------------------------------ */
+/* Prediction-correction logging (--log-net)                           */
+/* ------------------------------------------------------------------ */
+/*
+ * Network mode only. A "corr" line is written on the tick after a snapshot
+ * left the player's own tank somewhere other than where it was predicted,
+ * with both positions in world units (256 to a map square) and the distance
+ * between them. When two corrections fall inside one tick the line carries
+ * the later one, and "n" still counts both. A "stat" line is written on the
+ * first tick and then once a second: where the tank is, the totals, and what
+ * the client holds of the map's heights and the three height rules, so a
+ * reader can tell whether a joiner had them before its tank moved.
+ */
+static FILE *logNetFile = NULL;
+static uint32_t logNetLastCount = 0;
+
+static void logNetOpen(const char *path) {
+  if (path[0] == '\0') {
+    return;
+  }
+  logNetFile = fopen(path, "w");
+  if (logNetFile == NULL) {
+    fprintf(stderr, "Error: cannot open net log file '%s'\n", path);
+  }
+  logNetLastCount = 0;
+}
+
+static void logNetClose(void) {
+  if (logNetFile != NULL) {
+    fclose(logNetFile);
+  }
+  logNetFile = NULL;
+}
+
+/* FNV-1a over the client's height array; 0 for a client with no map. */
+static uint32_t logNetHeightHash(void) {
+  const uint8_t *h = clientSimGetMapHeights(humanSim);
+  uint32_t hash = 2166136261u;
+  size_t i;
+
+  if (h == NULL) {
+    return 0;
+  }
+  for (i = 0; i < (size_t)CLIENT_SIM_HEIGHT_BYTES; i++) {
+    hash ^= (uint32_t)h[i];
+    hash *= 16777619u;
+  }
+  return hash;
+}
+
+static void logNetTick(int tickNum) {
+  WORLD predX, predY, postX, postY;
+  uint32_t count;
+  uint32_t serverTick;
+
+  if (logNetFile == NULL || humanSim == NULL) {
+    return;
+  }
+  serverTick = clientSimGetLastServerTick(humanSim);
+  count = clientSimGetPredictionCorrections(humanSim, &predX, &predY,
+                                            &postX, &postY);
+  if (count < logNetLastCount) {
+    /* A new round started the count again. */
+    logNetLastCount = 0;
+  }
+  if (count != logNetLastCount) {
+    double dx = (double)predX - (double)postX;
+    double dy = (double)predY - (double)postY;
+    fprintf(logNetFile,
+            "{\"type\":\"corr\",\"tick\":%d,\"stick\":%u,\"n\":%u,"
+            "\"predx\":%u,\"predy\":%u,\"postx\":%u,\"posty\":%u,"
+            "\"err\":%.1f,\"slope\":%d,\"step\":%d,\"hills\":%s}\n",
+            tickNum, (unsigned)serverTick, (unsigned)count,
+            (unsigned)predX, (unsigned)predY, (unsigned)postX, (unsigned)postY,
+            sqrt(dx * dx + dy * dy),
+            clientSimGetHeightSlopeSpeed(humanSim),
+            clientSimGetHeightStepBlock(humanSim),
+            clientSimMapHasHeights(humanSim) ? "true" : "false");
+    logNetLastCount = count;
+  }
+  if (tickNum == 1 || tickNum % 50 == 0) {
+    float mx = 0.0f, my = 0.0f;
+    int kills = 0, deaths = 0;
+    int reconPerSec = 0;
+    bool alive = clientSimGetMyTankMapPosF(humanSim, &mx, &my);
+    clientSimGetKillsDeaths(humanSim, &kills, &deaths);
+    clientSimGetReconcileStats(humanSim, &reconPerSec, NULL, NULL, NULL);
+    fprintf(logNetFile,
+            "{\"type\":\"stat\",\"tick\":%d,\"stick\":%u,\"n\":%u,"
+            "\"alive\":%s,\"x\":%.3f,\"y\":%.3f,\"kills\":%d,\"deaths\":%d,"
+            "\"replays\":%d,\"net\":%d,\"resyncs\":%d,"
+            "\"slope\":%d,\"step\":%d,\"sight\":%d,\"hhash\":%u,"
+            "\"hills\":%s}\n",
+            tickNum, (unsigned)serverTick, (unsigned)count,
+            alive ? "true" : "false", (double)mx, (double)my, kills, deaths,
+            reconPerSec, (int)clientSimGetNetStatus(humanSim),
+            clientSimGetMapResyncCount(humanSim),
+            clientSimGetHeightSlopeSpeed(humanSim),
+            clientSimGetHeightStepBlock(humanSim),
+            clientSimGetHeightSight(humanSim) ? 1 : 0,
+            (unsigned)logNetHeightHash(),
+            clientSimMapHasHeights(humanSim) ? "true" : "false");
+    fflush(logNetFile);
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Signal handler for clean shutdown                                   */
@@ -356,6 +489,10 @@ static void logEventsDeliverCb(void *ctx, const ControlEvent *evt) {
    * replaced are dropped too, in case a recording replays one. */
   if (evt->type == CTRL_LOBBY_BOT_POOL_INFO) return;
   if (evt->type == CTRL_LOBBY_BOT_POOL_CHUNK) return;
+
+  /* The bots' think timing for System Info: wall-clock numbers that differ
+   * on each run, so never part of a baseline. */
+  if (evt->type == CTRL_BOT_TIMING) return;
 
   /* Same story for the per-brain announce lines: they are lobby display
    * data whose count depends on which brains exist on the machine the
@@ -663,6 +800,24 @@ static void logEventsDeliverCb(void *ctx, const ControlEvent *evt) {
               evt->u.voiceEveryone.on ? "true" : "false");
       break;
 
+    case CTRL_PAUSE_STATE:
+      fprintf(f, ",\"flags\":%u,\"reason\":%u,\"who\":%u,\"timeLeftSec\":%u"
+                 ",\"countdownSec\":%u,\"cooldownSec\":%u,\"pausesPerPlayer\":%u"
+                 ",\"pausesLeft\":[",
+              (unsigned)evt->u.pauseState.flags,
+              (unsigned)evt->u.pauseState.reason,
+              (unsigned)evt->u.pauseState.who,
+              (unsigned)evt->u.pauseState.timeLeftSec,
+              (unsigned)evt->u.pauseState.countdownSec,
+              (unsigned)evt->u.pauseState.cooldownSec,
+              (unsigned)evt->u.pauseState.pausesPerPlayer);
+      for (int i = 0; i < MAX_TANKS; i++) {
+        fprintf(f, "%s%u", i > 0 ? "," : "",
+                (unsigned)evt->u.pauseState.pausesLeft[i]);
+      }
+      fputc(']', f);
+      break;
+
     case CTRL_LOBBY_BRAIN_DOCS_CHUNK:
     case CTRL_LOBBY_BRAIN_ANNOUNCE:
     case CTRL_LOBBY_BOT_POOL_INFO:
@@ -887,6 +1042,32 @@ static bool cmdDispatchFast(const CmdLine *cmd) {
     case CMD_OP_REAPPLY_ALLIANCES:
       serverSimReapplyTeamAlliances(fastServerSim);
       return true;
+    case CMD_OP_PAUSE_BOTS:
+    case CMD_OP_RESUME_BOTS:
+    case CMD_OP_PAUSE_GAME:
+    case CMD_OP_RESUME_GAME:
+      /* --fast ticks the sim with serverSimTick and runs no pause step and
+       * no server bot tick, so a pause would only look set. Refuse it. */
+      fprintf(stderr,
+              "cmd-stdin: line %d: %s does nothing in --fast mode (it has no "
+              "pause step); line ignored. Use WinBoloDS -cmd-stdin.\n",
+              cmd->lineNumber, cmdOpName(cmd->op));
+      return true;
+    case CMD_OP_PAUSE_STATUS: {
+      char line[256];
+      serverSimFormatPauseStatus(fastServerSim, line, sizeof(line));
+      fprintf(stderr, "cmd-stdin: pause status: %s\n", line);
+      return true;
+    }
+    case CMD_OP_PLAYER_PAUSE:
+    case CMD_OP_PLAYER_RESUME:
+      /* A player's pause is a command a joined player sends to a server;
+       * --fast has no server connection and runs no pause step. Refuse it. */
+      fprintf(stderr,
+              "cmd-stdin: line %d: %s does nothing in --fast mode (it has no "
+              "server to send it to); line ignored. Use --server.\n",
+              cmd->lineNumber, cmdOpName(cmd->op));
+      return true;
     case CMD_OP_SHUTDOWN:
       /* No symmetric "stop now" path on the in-process sim — the
        * server is destroyed at process exit. Treat as a no-op. */
@@ -948,6 +1129,26 @@ static bool cmdDispatchServer(const CmdLine *cmd) {
     case CMD_OP_CHAT:
       clientSimNetSendChat(humanSim, cmd->dest, cmd->body);
       return true;
+    case CMD_OP_PAUSE_BOTS:
+    case CMD_OP_RESUME_BOTS:
+    case CMD_OP_PAUSE_GAME:
+    case CMD_OP_RESUME_GAME:
+      /* A server refuses CMD_PAUSE_SET from every player: it pauses only
+       * from its own console or its own -cmd-stdin. Sending it would do
+       * nothing, so nothing is sent. Refuse it. */
+      fprintf(stderr,
+              "cmd-stdin: line %d: %s refused: a server takes pause commands "
+              "only from its own console or its own -cmd-stdin; line "
+              "ignored.\n",
+              cmd->lineNumber, cmdOpName(cmd->op));
+      return true;
+    case CMD_OP_PLAYER_PAUSE:
+    case CMD_OP_PLAYER_RESUME:
+      /* This player's own pause or resume, under the server's Pauses per
+       * player rules. A refusal comes back as CTRL_COMMAND_REJECTED, which
+       * --log-events prints. */
+      clientSimNetSendPlayerPause(humanSim, cmd->op == CMD_OP_PLAYER_PAUSE);
+      return true;
     case CMD_OP_START_GAME:
     case CMD_OP_REAPPLY_ALLIANCES:
     case CMD_OP_SHUTDOWN:
@@ -961,15 +1162,18 @@ static bool cmdDispatchServer(const CmdLine *cmd) {
   }
 }
 
-/* Drain commands whose tick has arrived. Returns true if the
- * loop should keep running, false on "exit". `fastMode` selects
- * the dispatch table. */
-static bool cmdStreamPump(uint32_t currentTick, bool fastMode) {
+/* Drain commands that are due (cmdStdinLineDue): their tick has
+ * arrived, or the whole game is paused (`gamePaused`). Returns true
+ * if the loop should keep running, false on "exit". `fastMode`
+ * selects the dispatch table. */
+static bool cmdStreamPump(uint32_t currentTick, bool gamePaused, bool fastMode) {
   if (cmdStream == NULL) return true;
   for (;;) {
     CmdLine cmd;
     if (!cmdStdinPeek(cmdStream, &cmd)) return true;     /* EOF */
-    if (cmd.tick > currentTick) return true;             /* not yet due */
+    if (!cmdStdinLineDue(cmd.tick, currentTick, gamePaused)) {
+      return true;                                       /* not yet due */
+    }
     cmdStdinConsume(cmdStream);
     bool keepGoing = fastMode ? cmdDispatchFast(&cmd)
                               : cmdDispatchServer(&cmd);
@@ -2105,6 +2309,7 @@ static void printUsage(const char *prog) {
     "  Fast mode:    %s --fast --map FILE [options]\n"
     "\n"
     "Common options:\n"
+    "  --cputest         Run the 2 s CPU speed test, print the result and exit\n"
     "  --name NAME       Player name (default: HeadlessBot)\n"
     "  --brain PATH      Path to the Lua brain this process's own player runs\n"
     "  --ticks N         Run for N game ticks then exit (0 = unlimited)\n"
@@ -2114,9 +2319,18 @@ static void printUsage(const char *prog) {
     "  --log-state binary  Binary observation frames to stdout (little-endian)\n"
     "  --log-events FILE Log one JSON line per ControlEvent (- for stdout)\n"
     "  --cmd-stdin FILE  Read scripted commands (JSON-per-line) and dispatch at\n"
-    "                    each command's tick (- for stdin)\n"
+    "                    each command's tick (- for stdin). The pause_bots,\n"
+    "                    resume_bots, pause_game and resume_game ops are\n"
+    "                    refused in both modes: a server pauses only from its\n"
+    "                    own console or its own -cmd-stdin. pause_status is\n"
+    "                    --fast only. player_pause and player_resume send\n"
+    "                    this player's own pause or resume, under the\n"
+    "                    server's Pauses per player rules; --server only.\n"
+    "                    With --server, while the server's game is paused\n"
+    "                    every queued line is taken at once\n"
     "  --seed N          Seed the RNG with N for reproducible runs\n"
     "  --quiet           Suppress non-error output\n"
+    "  --log-net FILE    Log prediction corrections and a status line a second\n"
     "  -nocrashreporting Do not start the crash reporter (same flag as\n"
     "                    WinBoloDS; keeps a test run out of the shared\n"
     "                    per-user crash database)\n"
@@ -2150,6 +2364,36 @@ static void printUsage(const char *prog) {
     "                    is packed into the file or sits beside it; every other\n"
     "                    map is unaffected) (default), allow keeps them for\n"
     "                    the session, persist keeps them for good\n"
+    "  --no-bothost      Do not run the server's bots on this computer\n"
+    "  --bothost-slots N Offer the server N bot slots (default: the brain's\n"
+    "                    own capacity answer for this computer)\n"
+    "  --bothost-cache DIR\n"
+    "                    Where this computer's Bot Host keeps the server's\n"
+    "                    brain files (default: bothost_cache beside the program)\n"
+    "  --bothost-record  Let this computer's Bot Host record the bots it runs\n"
+    "                    when the server asks (default: it records nothing)\n"
+    "  --bothost-inproc  Run this computer's Bot Host on a thread of this\n"
+    "                    program, not as a WinBoloBotHost child process\n"
+    "  --bothost-mem-mb N\n"
+    "                    The Bot Host child's memory limit in MiB (default\n"
+    "                    4096; 0: none)\n"
+    "  --bothost-cpu-pct N\n"
+    "                    The Bot Host child's CPU cap, as a percent of the\n"
+    "                    whole machine, 0 to 100 (default 75; 0 or 100: none;\n"
+    "                    Windows only)\n"
+    "  --bothost-no-sandbox\n"
+    "                    Run the Bot Host child with no file sandbox and with\n"
+    "                    its own network (default: in the sandbox, and with no\n"
+    "                    sandbox no bots from this computer)\n"
+    "  --vanish-at-tick N\n"
+    "                    A crash test: at game tick N the program ends at once,\n"
+    "                    with no quit to the server from the player or its Bot Host\n"
+    "  --bothost-max-zero-at-tick N\n"
+    "                    At game tick N, set this computer's Max slots to 0:\n"
+    "                    the server takes this computer's bots back (a test)\n"
+    "  --bothost-max-auto-at-tick N\n"
+    "                    At game tick N, set Max slots to the brain's answer\n"
+    "                    again: this computer offers its slots again (a test)\n"
     "  --allow-unsafe-scripts\n"
     "                    Run scenario scripts with the full Lua standard\n"
     "                    library, no memory cap, no time limits and precompiled\n"
@@ -2249,6 +2493,8 @@ static bool parseArgs(int argc, char **argv) {
       strncpy(optLogState, argv[++i], sizeof(optLogState) - 1);
     } else if (strcmp(argv[i], "--log-events") == 0 && i + 1 < argc) {
       strncpy(optLogEvents, argv[++i], sizeof(optLogEvents) - 1);
+    } else if (strcmp(argv[i], "--log-net") == 0 && i + 1 < argc) {
+      strncpy(optLogNet, argv[++i], sizeof(optLogNet) - 1);
     } else if (strcmp(argv[i], "--log-changes") == 0 && i + 1 < argc) {
       strncpy(optLogChanges, argv[++i], sizeof(optLogChanges) - 1);
     } else if (strcmp(argv[i], "--log-terrain") == 0) {
@@ -2316,6 +2562,32 @@ static bool parseArgs(int argc, char **argv) {
       optNoScenarios = true;
     } else if (strcmp(argv[i], "--scriptuploads") == 0 && i + 1 < argc) {
       strncpy(optScriptUploads, argv[++i], sizeof(optScriptUploads) - 1);
+    } else if (strcmp(argv[i], "--no-bothost") == 0) {
+      optNoBotHost = true;
+    } else if (strcmp(argv[i], "--bothost-slots") == 0 && i + 1 < argc) {
+      optBotHostSlots = atoi(argv[++i]);
+    } else if (strcmp(argv[i], "--bothost-cache") == 0 && i + 1 < argc) {
+      SDL_strlcpy(optBotHostCache, argv[++i], sizeof(optBotHostCache));
+    } else if (strcmp(argv[i], "--bothost-record") == 0 ||
+               strcmp(argv[i], "-bothost-record") == 0) {
+      botHostEmbedSetRecord(true);
+    } else if (strcmp(argv[i], "--bothost-inproc") == 0) {
+      optBotHostInProcess = true;
+    } else if (strcmp(argv[i], "--bothost-mem-mb") == 0 && i + 1 < argc) {
+      optBotHostMemMb = atoi(argv[++i]);
+    } else if (strcmp(argv[i], "--bothost-cpu-pct") == 0 && i + 1 < argc) {
+      optBotHostCpuPct = atoi(argv[++i]);
+      /* As the config clamps it: 100 and 0 are no cap. */
+      if (optBotHostCpuPct < 0) optBotHostCpuPct = 0;
+      if (optBotHostCpuPct > 100) optBotHostCpuPct = 100;
+    } else if (strcmp(argv[i], "--bothost-no-sandbox") == 0) {
+      optBotHostNoSandbox = true;
+    } else if (strcmp(argv[i], "--vanish-at-tick") == 0 && i + 1 < argc) {
+      optVanishAtTick = atoi(argv[++i]);
+    } else if (strcmp(argv[i], "--bothost-max-zero-at-tick") == 0 && i + 1 < argc) {
+      optBotHostMaxZeroAtTick = atoi(argv[++i]);
+    } else if (strcmp(argv[i], "--bothost-max-auto-at-tick") == 0 && i + 1 < argc) {
+      optBotHostMaxAutoAtTick = atoi(argv[++i]);
     } else if (strcmp(argv[i], "--allow-unsafe-scripts") == 0 ||
                strcmp(argv[i], "-allow-unsafe-scripts") == 0) {
       optUnsafeScripts = true;
@@ -2851,7 +3123,8 @@ static int runFastMode(void) {
     if (cmdStream != NULL) {
       uint32_t serverTick = clientSimGetLastServerTick(humanSim);
       uint32_t pumpRef = serverTick > 0 ? serverTick : pumpTick;
-      if (!cmdStreamPump(pumpRef, true)) {
+      /* --fast has no pause step and refuses the pause ops: never paused. */
+      if (!cmdStreamPump(pumpRef, false, true)) {
         if (!optQuiet) {
           fprintf(stderr, "cmd-stdin: exit op received.\n");
         }
@@ -3053,6 +3326,29 @@ static int runNetworkMode(void) {
 
   /* Open state log */
   logStateOpen(optLogState);
+  logNetOpen(optLogNet);
+
+  /* This computer's own Bot Host: it starts when the server's ticket comes. */
+  {
+    BotHostEmbedSettings bh;
+    char cache[1024];
+    botHostEmbedSettingsDefaults(&bh);
+    bh.disabled = optNoBotHost;
+    bh.slots = optBotHostSlots;
+    bh.inProcess = optBotHostInProcess;
+    bh.childMemMb = optBotHostMemMb;
+    bh.childCpuPct = optBotHostCpuPct;
+    bh.childNoSandbox = optBotHostNoSandbox;
+    if (optBotHostCache[0] != '\0') {
+      SDL_strlcpy(cache, optBotHostCache, sizeof(cache));
+    } else {
+      const char *base = SDL_GetBasePath();
+      SDL_snprintf(cache, sizeof(cache), "%sbothost_cache",
+                   base != NULL ? base : "");
+    }
+    bh.cacheDir = cache;
+    botHostEmbedSetSettings(&bh);
+  }
 
   /* Main game loop */
   oldTick = SDL_GetTicks();
@@ -3116,6 +3412,7 @@ static int runNetworkMode(void) {
     if (used) {
       clientMutexWaitFor();
       logStateTick(tickCount);
+      logNetTick(tickCount);
       clientMutexRelease();
     }
 
@@ -3128,7 +3425,15 @@ static int runNetworkMode(void) {
     if (cmdStream != NULL) {
       uint32_t serverTick = clientSimGetLastServerTick(humanSim);
       uint32_t pumpRef = serverTick > 0 ? serverTick : pumpTick;
-      if (!cmdStreamPump(pumpRef, false)) {
+      /* While the server's game is paused its tick stands still, so every
+       * queued line is due at once. The pause comes from the server (its
+       * console or its own -cmd-stdin), never from this client, which
+       * refuses the pause ops; the client learns of it from
+       * CTRL_PAUSE_STATE, so the lines become due once that event has
+       * arrived. */
+      bool gamePaused =
+          (clientSimGetServerPauseFlags(humanSim) & SIM_PAUSE_FLAG_GAME) != 0;
+      if (!cmdStreamPump(pumpRef, gamePaused, false)) {
         if (!optQuiet) {
           fprintf(stderr, "cmd-stdin: exit op received.\n");
         }
@@ -3150,8 +3455,30 @@ static int runNetworkMode(void) {
       break;
     }
 
+    /* The lobby's Max bots, as the player would set it. */
+    if (optBotHostMaxZeroAtTick > 0 && tickCount == optBotHostMaxZeroAtTick) {
+      fprintf(stderr, "Setting this computer's Max slots to 0 at tick %d "
+                      "(a test).\n", tickCount);
+      botHostEmbedSetMax(0);
+    }
+    if (optBotHostMaxAutoAtTick > 0 && tickCount == optBotHostMaxAutoAtTick) {
+      fprintf(stderr, "Setting this computer's Max slots to the brain's "
+                      "answer at tick %d (a test).\n", tickCount);
+      botHostEmbedSetMax(-1);
+    }
+    /* This computer's Bot Host: start, stop, the bot count. */
+    botHostEmbedService(humanSim);
+    if (optVanishAtTick > 0 && tickCount >= optVanishAtTick) {
+      fprintf(stderr, "Vanishing at tick %d (a crash test).\n", tickCount);
+      fflush(stderr);
+      fflush(stdout);
+      botHostEmbedStop(false);
+      _Exit(3);
+    }
+
     SDL_Delay(1); /* Don't busy-wait */
   }
+  botHostEmbedLeave("the player left the game");
 
   /* Cleanup */
   if (!optQuiet) {
@@ -3159,6 +3486,7 @@ static int runNetworkMode(void) {
   }
 
   logStateClose();
+  logNetClose();
 
   clientMutexWaitFor();
   brainsHandlerShutdown();
@@ -3182,8 +3510,46 @@ static int runNetworkMode(void) {
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
 
+/* --cputest (or -cputest): the 2 s CPU speed test, as WinBoloDS -cputest
+   gives it. The line to read and the JSON line go to stdout and the result
+   is stored for this version. WinBoloDS also prints each brain's capacity
+   answer; this does not. Returns 0 when every CRC matched, else 1. */
+static int headlessCpuSpeedTest(void) {
+  CpuSpeedResult result;
+  char line[1024];
+  bool ran;
+
+  if (!SDL_Init(0)) {
+    fprintf(stderr, "Error: SDL_Init failed: %s\n", SDL_GetError());
+    return 1;
+  }
+  ran = cpuSpeedTestRun(NULL, &result);
+  cpuSpeedFormatLine(&result, line, sizeof(line));
+  printf("%s\n", line);
+  cpuSpeedFormatJson(&result, line, sizeof(line));
+  printf("%s\n", line);
+  fflush(stdout);
+  if (ran && result.crcOk) {
+    char path[1024];
+    if (cpuSpeedStoreSave(WINBOLO_VERSION, CPU_SPEED_CONTEXT_CPUTEST,
+                          &result) &&
+        cpuSpeedStorePath(path, sizeof(path))) {
+      fprintf(stderr, "Stored in %s\n", path);
+    } else {
+      fprintf(stderr, "The result could not be stored\n");
+    }
+  }
+  return (ran && result.crcOk) ? 0 : 1;
+}
+
 int main(int argc, char *argv[]) {
   int result;
+
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--cputest") == 0 || strcmp(argv[i], "-cputest") == 0) {
+      return headlessCpuSpeedTest();
+    }
+  }
 
   bolo_srand((uint64_t)time(NULL) ^ (uint64_t)getpid());
   sentryInit("WinBoloHeadless", argc, argv);
@@ -3208,6 +3574,9 @@ int main(int argc, char *argv[]) {
 
   wb_log_init("WinBolo", "WinBoloHeadless", "winbolo-headless.log");
   atexit(wb_log_shutdown);
+
+  /* A stored CPU speed test result gives Brain.capacity its machine facts. */
+  (void)cpuSpeedApplyStoredToBrains(WINBOLO_VERSION);
 
   if (!serverSimBotPoolInit(0)) {
     fprintf(stderr, "serverSimBotPoolInit failed\n");

@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "wbn_key": "",
+  "round": 1,
+  "start_ms": 20,
+  "sample_ms": 1000,
+  "samples": 6,
+  "map": {
+    "bmap_b64": "Qk1BUEJPTE8BAAABeIIABXp4eQEFe3h5CQV8d3qXBX13epcFfnh5AQV/eHkBBYB4eQEFgXh5AQiCeYahlAm0BP///w==",
+    "bounds": [119, 122, 133, 130]
+  },
+  "tanks": [
+    {"pid": 0, "xy_b64": "eIJ5gnuCfoKBgoKC"}
+  ],
+  "terrain": [
+    [2500, 124, 130, 9],
+    [2520, 124, 130, 9],
+    [3520, 128, 130, 1],
+    [3540, 128, 130, 1],
+    [3840, 128, 130, 9],
+    [3860, 128, 130, 9]
+  ],
+  "terrain_truncated": false
+}

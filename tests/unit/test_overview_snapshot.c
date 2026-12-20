@@ -42,6 +42,7 @@
 #include "viewport.h"            /* viewportCalcSquarePure — which square a terrain flip moves */
 #include "bolo_map.h"            /* mapGetPos / mapSetPos */
 #include "tank.h"                /* tankSetArmour, tankSetDestroyed */
+#include "tankexp.h"             /* tkExplosionAddItemFromSnapshot — a fireball to list */
 #include "pillbox.h"
 #include "players.h"
 #include "allience.h"
@@ -326,7 +327,8 @@ static void snapOldFilter(const OverviewMap *om, BYTE me, bool selfAlive,
         screenBulletsGetItem(allSb, bullet, &mx, &my, &px, &py, &frame);
         if (!overviewEntityIsVisible(om, mx, my)) continue;
         screenBulletsGetSubPixel(allSb, bullet, &wx, &wy);
-        screenBulletsAddItem(outSb, mx, my, px, py, frame, wx, wy);
+        screenBulletsAddItem(outSb, mx, my, px, py, frame, wx, wy,
+                             screenBulletsGetAngle(allSb, bullet));
     }
 }
 
@@ -391,7 +393,9 @@ static bool snapBulletsEqual(const screenBullets *a, const screenBullets *b) {
         screenBulletsGetSubPixel(a, count, &awx, &awy);
         screenBulletsGetSubPixel(b, count, &bwx, &bwy);
         if (amx != bmx || amy != bmy || apx != bpx || apy != bpy ||
-            aframe != bframe || awx != bwx || awy != bwy) {
+            aframe != bframe || awx != bwx || awy != bwy ||
+            screenBulletsGetAngle(a, count) !=
+                screenBulletsGetAngle(b, count)) {
             return FALSE;
         }
     }
@@ -840,6 +844,66 @@ int run_overview_snapshot_filter(void) {
     return 0;
 }
 
+/* The player's own fireball, after their tank has blown up: the snapshot
+ * carries where it is to the 256th of a square, for the 3D camera that
+ * follows it, and lists it even on a square that is not live. Another
+ * player's fireball there is not listed, and is not the player's. */
+int run_overview_snapshot_own_fireball(void) {
+    SnapFixture f;
+    const char *err = snapFixtureStart(&f, "Fireball");
+    float x = 0.0f, y = 0.0f;
+    int dir, n, i;
+    bool found = false;
+    UT_ASSERT_MSG(err == NULL, "%s", err);
+    f.gs->pb->numPills = 0;
+    clientSimDisplayTick(f.cs, false);
+
+    /* Alive, a fireball of its own is none: there is none to follow. */
+    clientSimFillOverviewSnapshot(f.cs, f.snap);
+    UT_ASSERT(!overviewSnapshotOwnFireball(f.snap, &x, &y));
+
+    /* Dead, with its fireball twenty squares off, outside the block the
+     * player sees, and another player's beside it. */
+    dir = snapAwayFromEdge(f.tankMX);
+    BYTE farX = (BYTE)((int)f.tankMX + dir * 20);
+    BYTE other = (BYTE)((f.me == 0) ? 1 : 0);
+    WORLD wx = (WORLD)(((WORLD)farX << 8) + 0x85);
+    WORLD wy = (WORLD)(((WORLD)f.tankMY << 8) + 0x47);
+    tankSetDestroyed(&f.gs->tanks[f.me], TRUE);
+    tkExplosionAddItemFromSnapshot(f.gs, wx, wy, 0, 10, 1, f.me);
+    tkExplosionAddItemFromSnapshot(f.gs, (WORLD)(wx + 512), wy, 0, 10, 1,
+                                   other);
+    clientSimFillOverviewSnapshot(f.cs, f.snap);
+    UT_ASSERT(overviewSnapshotOwnFireball(f.snap, &x, &y));
+    UT_ASSERT_MSG(x == (float)farX + 133.0f / 256.0f &&
+                  y == (float)f.tankMY + 71.0f / 256.0f,
+                  "own fireball at %f %f", (double)x, (double)y);
+    n = screenBulletsGetNumEntries(overviewSnapshotBullets(f.snap));
+    for (i = 1; i <= n; i++) {
+        BYTE mx = 0, my = 0, px = 0, py = 0, frame = 0, swx = 0, swy = 0;
+        screenBulletsGetItem(overviewSnapshotBullets(f.snap), i, &mx, &my,
+                             &px, &py, &frame);
+        screenBulletsGetSubPixel(overviewSnapshotBullets(f.snap), i, &swx,
+                                 &swy);
+        UT_ASSERT_MSG(mx != (BYTE)(farX + 2),
+                      "another player's fireball off the block is listed");
+        if (mx == farX && my == f.tankMY && swx == 0x85 && swy == 0x47 &&
+            frame == TANK_EXPLOSION_FRAME) {
+            found = true;
+        }
+    }
+    UT_ASSERT_MSG(found, "the player's own fireball off the block is not "
+                         "listed (%d entries)", n);
+
+    /* Gone off: nothing to follow. */
+    tkExplosionDestroy(&f.gs->tankExplosions);
+    clientSimFillOverviewSnapshot(f.cs, f.snap);
+    UT_ASSERT(!overviewSnapshotOwnFireball(f.snap, NULL, NULL));
+
+    snapFixtureStop(&f);
+    return 0;
+}
+
 int run_overview_snapshot_generation(void) {
     SnapFixture f;
     const char *err = snapFixtureStart(&f, "Generation");
@@ -1218,6 +1282,46 @@ int run_overview_snapshot_fogged_pill_keeps_number(void) {
         UT_ASSERT_MSG(mapViewItemLabelNumber(got, false) == -1,
                       "the classic view draws %d on the square the pill left",
                       mapViewItemLabelNumber(got, false));
+    }
+
+    /* A carried pill's record keeps the square it was lifted from. With a
+     * second pill now standing on that square, the one label there is the
+     * second pill's, and the classic view's lookup agrees. */
+    {
+        BYTE sx = f.gs->pb->item[0].x;
+        BYTE sy = f.gs->pb->item[0].y;
+        const OverviewItemLabel *labels;
+        int total;
+        int onSquare = 0;
+        int i;
+
+        f.gs->pb->numPills = 2;
+        f.gs->pb->active[1] = TRUE;
+        f.gs->pb->item[1] = f.gs->pb->item[0];
+        f.gs->pb->posStale[1] = 0;
+        f.gs->pb->item[0].inTank = TRUE;
+        clientSimFillOverviewSnapshot(f.cs, f.snap);
+        total = overviewSnapshotItemLabelCount(f.snap);
+        labels = overviewSnapshotItemLabels(f.snap);
+        for (i = 0; i < total; i++) {
+            if (labels[i].isBase == false && labels[i].mapX == sx &&
+                labels[i].mapY == sy) {
+                UT_ASSERT_MSG(labels[i].number == 1,
+                              "the pill standing at %u,%u is labelled %u — the "
+                              "carried pill's number, not its own (1)",
+                              (unsigned)sx, (unsigned)sy,
+                              (unsigned)labels[i].number);
+                onSquare++;
+            }
+        }
+        UT_ASSERT_MSG(onSquare == 1,
+                      "%d pill labels at %u,%u, wanted the one for the pill "
+                      "standing there", onSquare, (unsigned)sx, (unsigned)sy);
+        UT_ASSERT_MSG(clientSimGetPillNumPos(
+                          f.cs, (BYTE)(sx - clientSimGetXOffset(f.cs)),
+                          (BYTE)(sy - clientSimGetYOffset(f.cs))) == 2,
+                      "the classic view numbers the square for the carried "
+                      "pill");
     }
 
     snapFixtureStop(&f);

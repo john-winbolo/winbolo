@@ -2,10 +2,9 @@
  * srvImpairPeer (src/server/udp/udp_server_recv.c): the server's test of
  * whether a datagram to or from a peer goes through the -netimpair layer.
  * With lanonly=0 every peer is impaired; with lanonly=1 only LAN peers
- * (netImpairAddrIsLan) are. In a build with Bot Host support a
- * -bothosts address is never impaired, and the second half of the test
- * checks that too. That half is compiled only when BOT_HOST_LINK_H, the
- * include guard of bot_host_link.h, is defined.
+ * (netImpairAddrIsLan) are. A -bothosts address, a connected Bot Host
+ * that is not a player's and the bot connections of such a host are never
+ * impaired, and the second half of the test checks that too.
  *
  * No sockets: the BoloAddr values are filled constants. srvImpairPeer
  * reads only ni->cfg.lanOnly, so the layer itself is never enabled.
@@ -81,7 +80,6 @@ int run_srv_impair_peer_lanonly(void) {
     UT_ASSERT(srvImpairPeer(&ni, &ula6));
     UT_ASSERT(!srvImpairPeer(&ni, &net6));
 
-#ifdef BOT_HOST_LINK_H
     /* A -bothosts address is on the LAN but never impaired, on any port.
      * Another LAN peer still is. The list is put back after. */
     {
@@ -109,6 +107,44 @@ int run_srv_impair_peer_lanonly(void) {
         /* With lanonly=0 the list is not read: the old behaviour. */
         UT_ASSERT(hostOffLanOnly);
     }
-#endif
+    /* A connected Bot Host taken by the key, and its bot connection, are
+     * not impaired; the port must match. A player's built-in host and its
+     * bot connection are impaired as the player is. */
+    {
+        static BotHostConn savedHost;
+        static UdpServerClient savedClient;
+        static BotHostSeat savedSeat;
+        BoloAddr hostAddr = peerAddr(IP4(192, 168, 0, 77), 41000);
+        BoloAddr botAddr = peerAddr(IP4(192, 168, 0, 77), 41001);
+        BoloAddr samePc = peerAddr(IP4(192, 168, 0, 77), 27500);
+        bool keyHost, keyBot, keyOther, playerHost, playerBot;
+
+        savedHost = udpServer.botHosts[0];
+        savedClient = udpServer.clients[3];
+        savedSeat = udpServer.botSeats[3];
+        memset(&udpServer.botHosts[0], 0, sizeof(udpServer.botHosts[0]));
+        udpServer.botHosts[0].connected = true;
+        udpServer.botHosts[0].addr = hostAddr;
+        udpServer.clients[3].connected = true;
+        udpServer.clients[3].botSlot = true;
+        udpServer.clients[3].addr = botAddr;
+        udpServer.botSeats[3].host = 0;
+        ni.cfg.lanOnly = true;
+        keyHost = srvImpairPeer(&ni, &hostAddr);
+        keyBot = srvImpairPeer(&ni, &botAddr);
+        keyOther = srvImpairPeer(&ni, &samePc);
+        udpServer.botHosts[0].playerHost = true;
+        playerHost = srvImpairPeer(&ni, &hostAddr);
+        playerBot = srvImpairPeer(&ni, &botAddr);
+        udpServer.botHosts[0] = savedHost;
+        udpServer.clients[3] = savedClient;
+        udpServer.botSeats[3] = savedSeat;
+
+        UT_ASSERT(!keyHost);
+        UT_ASSERT(!keyBot);
+        UT_ASSERT(keyOther);
+        UT_ASSERT(playerHost);
+        UT_ASSERT(playerBot);
+    }
     return 0;
 }

@@ -32,6 +32,7 @@
 #include "stb_image.h"
 #include "input_gamepad.h"
 #include "../../steam/steam_wrapper.h"
+#include "../../common/wb_log.h"
 
 #define GLYPH_CACHE_MAX 64
 #define PATH_B_CACHE_MAX 128
@@ -136,8 +137,9 @@ SDL_Texture *glyphForAction(const char *action_name) {
   }
 
   if (s_cache_count >= GLYPH_CACHE_MAX) {
-    fprintf(stderr, "glyphs: cache full (%d entries), dropping '%s'\n",
-            GLYPH_CACHE_MAX, action_name);
+    WB_CONSOLE_WARN(WB_LOG_CAT_ASSET,
+                    "glyphs: cache full (%d entries), dropping '%s'",
+                    GLYPH_CACHE_MAX, action_name);
     return NULL;
   }
 
@@ -192,7 +194,8 @@ static SDL_Texture *load_pathb(const char *subdir, const char *filename) {
     }
   }
   if (s_pb_cache_count >= PATH_B_CACHE_MAX) {
-    fprintf(stderr, "glyphs: pathB cache full, dropping '%s'\n", filename);
+    WB_CONSOLE_WARN(WB_LOG_CAT_ASSET,
+                    "glyphs: pathB cache full, dropping '%s'", filename);
     return NULL;
   }
 

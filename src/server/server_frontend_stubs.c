@@ -101,11 +101,12 @@ void frontEndRedrawAll(ClientSim *cs) { (void)cs; }
 /* No screen stubs. screenTanksAddItem and screenLgmAddItem used to be
  * stubbed here: players.c calls them, so the symbols had to resolve, and
  * standing in for them kept screentank.c and screenlgm.c out of the link.
- * client_sim.c now calls screenTanksPrepare and screenLgmPrepare, which live
- * in those two files, so they are pulled from the archive either way and a
- * stub beside them is a duplicate definition. Nothing changes for the server:
- * the two builders are only ever reached through the prepare calls, which no
- * server code makes. */
+ * client_sim.c now calls screenTanksPrepare and screenLgmPrepare
+ * (screen_prepare.c) and the two lists' create, get and add functions itself,
+ * so screentank.c and screenlgm.c are pulled from the archive either way and
+ * a stub beside them is a duplicate definition. Nothing changes for the
+ * server: the two builders are only ever reached through the prepare calls,
+ * which no server code makes. */
 
 
 /* clientSimIncomingMessage lives in client_sim.c (linked into WinBoloDS).

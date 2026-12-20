@@ -27,6 +27,54 @@ M.LOG_STANDOFF_CANDIDATES = false  -- print every standoff candidate (very verbo
 M.MODE = "default"
 M.DIFFICULTY = "hard"
 
+-- How many GoalHunter bots this machine can run at full strength, the
+-- answer Brain.capacity gives the engine (capacity.lua):
+--   floor(physical_cores * (speed_1t / CAPACITY_REF_1T) * CAPACITY_K)
+-- clamped to 1..16. CAPACITY_REF_1T is the 1-thread CPU speed test score of
+-- the reference machine (a 4-core i5-6600, about 25,000); CAPACITY_K scales
+-- the whole answer. Advice only: the server offers this many bot slots for
+-- the machine the bots run on, and the lobby warns when Add Bot passes the
+-- game's limit; the bot is still added, and it changes nothing in a game.
+-- 1.5 (was 1.0): a 6-core Ryzen 5 5600 (speed_1t about 33,500) answers 12.
+M.CAPACITY_K = 1.5
+M.CAPACITY_REF_1T = 25000
+
+-- The "less capacity" band of the lobby's bot slots boxes: with x the raw
+-- answer before it is rounded down (x = physical_cores * (speed_1t /
+-- CAPACITY_REF_1T) * CAPACITY_K, or the CAPACITY_V2 value), a count n is
+--   full capacity     n <= floor(x)
+--   less capacity     floor(x) < n <= floor(x * CAPACITY_LESS_MULT)
+--   limited capacity  n > floor(x * CAPACITY_LESS_MULT)
+-- In the less band the bots play at tiers 7-9 (pill take v2 kept); past it
+-- they fall to tier 6 and lower (the old pill evaluator). Measured Dec 1:
+-- the desktop ran 16 bots (x 10.91) with 0.083% overruns on its worst bot,
+-- the Lenovo 11 bots (x 8.48) with 0.240%, and the tiers stayed 9-10. 1.28
+-- fits the Lenovo, the tighter machine. Advice only (capacity_bands): it
+-- changes nothing in a game.
+M.CAPACITY_LESS_MULT = 1.28
+
+-- CAPACITY_V2 (default false; MAST false): the answer from one core's
+-- speed and the per-bot budget, fitted to the model clock sweep of Nov 29
+-- (D:/Development/pt2_prof_nov25/modelclock/capacity). A think runs on one
+-- core, so one-core speed decides whether a bot fits its budget:
+--   s       = CAPACITY_V2_REF_1T / speed_1t   (1.0 = the Ryzen 5 5600)
+--   runners = worker_threads + 1 (logical_cores when no pool)
+--   B       = 20 - CAPACITY_V2_SERIAL_MS * s - CAPACITY_V2_RESERVE_MS
+--             - CAPACITY_V2_SAFETY_MS          (the server's brain budget)
+--   T(N)    = min(B, B * runners / N)          (the per-bot target)
+-- The answer is the largest N in 1..16 with T(N) / s >= CAPACITY_V2_BOT_MS
+-- (1 when none). CAPACITY_V2_BOT_MS = 3.6 desktop ms is the "playable"
+-- cut (worst bot tier mean >= 7, overrun <= 5%): the sweep passes at 3.76
+-- and 3.42 (tier 7.1) and fails at 3.42 (tier 6.6) and 3.13. 11 gives
+-- "full strength" (tier 9.5, overrun 1%, pill take v2 alive). Advice only.
+M.CAPACITY_V2 = false
+M.CAPACITY_V2_REF_1T = 30314
+M.CAPACITY_V2_BOT_MS = 3.6
+M.CAPACITY_V2_SERIAL_MS = 0.05
+M.CAPACITY_V2_RESERVE_MS = 6.0
+M.CAPACITY_V2_SAFETY_MS = 2.0
+M.CAPACITY_V2_TICK_MS = 20.0
+
 M.TWO_PI = 2 * math.pi
 M.MAP_W  = 256
 M.WU     = 256   -- world-units per map square; centre = +0x80
@@ -235,6 +283,13 @@ M.PILL_ANGER_DECAY = 3000
 -- Per-hit anger increment. 1/3 means three hits saturate to fully angry.
 M.PILL_ANGER_BUMP  = 0.3333
 
+-- How many thinks running a pill square that an ally reported may sit in the
+-- tank's view, with the engine listing no pill on it, before the record is
+-- dropped (world.lua, forget_pills_missing_from_view). The server sends a bot
+-- the pills in its view every FULL_SYNC_INTERVAL (250) engine ticks, which is
+-- 125 thinks; this is that plus a margin.
+M.PILL_ALLY_VIEW_GRACE = 150
+
 -- Wall shielding: how much protection walls give against pill fire
 M.WALL_HP_FULL     = 5    -- shots to destroy a full wall (T_BUILDING)
 M.WALL_HP_HALF     = 2    -- shots to destroy a half wall (T_HALFBUILD)
@@ -436,6 +491,43 @@ M.ALLY_AVOID_COST           = 800
 -- around it (not the soft 800 used for the solo 5x5). Massive but sub-32767 so a
 -- single occupied tile reroutes without hard-walling a tight cluster's approach.
 M.ALLY_BLITZ_TILE_COST      = 12000
+-- Substate sets read on every think by init.lua's ally-avoid stamp and goal
+-- lookahead. They live here, built once at load, because a table literal
+-- inside Brain.think is allocated again on every think, and Brain.think is
+-- too close to LuaJIT's limit of 60 upvalues to take four more file-level
+-- locals. It already reads C. Which substates belong in each set, and why,
+-- is explained where init.lua reads them.
+-- ALLY_COMBAT_SUBS: the ally is committed at its pill-take spot and
+-- shouldn't be driven through.
+M.ALLY_COMBAT_SUBS = {
+  plan_position=true, approach=true, gather_trees=true,
+  aim=true, charge=true, engage=true, shoot_pill=true, swerve=true,
+  in_range_position=true, in_range_aim=true, in_range_aim_pre=true,
+  in_range_aim_finetune=true, build_walls=true, detree=true,
+  blitz_wait=true,
+  ws_prebuild=true, ws_prewait=true, ws_engage=true,
+  ws_advance=true, ws_rebuild=true, ws_retreat=true,
+  kill_hardline=true,
+}
+-- ALLY_AT_SPOT_SUBS: the ally is parked at its standoff.
+M.ALLY_AT_SPOT_SUBS = {
+  blitz_wait = true, aim = true, shoot_pill = true,
+  in_range_position = true, in_range_aim = true, in_range_aim_pre = true,
+  in_range_aim_finetune = true, ws_engage = true, ws_rebuild = true,
+  kill_hardline = true,
+}
+-- ALLY_FIRING_SUBS: the ally is firing at its target pill, is about to, or
+-- just did.
+M.ALLY_FIRING_SUBS = {
+  charge = true, engage = true, shoot_pill = true,
+  kill_hardline = true, ws_engage = true,
+}
+-- LOOKAHEAD_GOAL_KINDS: goals the tank drives through without stopping, so
+-- the next goal is worked out early to keep momentum.
+M.LOOKAHEAD_GOAL_KINDS = {
+  capture_pill = true,
+  explore = true, flee_pill = true,
+}
 -- Penalty added to an ally tank's tile when the Dijkstra route tracer dodges it
 -- at trace time (cpf.path_to obstacles). Large so an occupied tile is a last
 -- resort, but finite so a fully-boxed tank still finds a step.

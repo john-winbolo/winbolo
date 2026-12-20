@@ -1,0 +1,40 @@
+# False positives of the offensive word filter: terms on the upstream word
+# lists (src/third_party/ldnoobw) that hide ordinary text. One entry per
+# line; lines starting with # are comments. Run tools/gen_word_filter.py
+# after changing this file.
+#
+#   term          the term is taken out of the table
+#   code: term    the term stays, but is left shown while the interface
+#                 language is code (the part of the data/lang file name
+#                 before any "-": de, pt, zh)
+#
+# Use the second form for a word that is offensive in the language of its
+# list and an everyday word in another. A term here must be spelled as it is
+# upstream.
+#
+# The unit test word_filter_game_text_unchanged runs every translation of
+# the game's own text through the filter in its own language; each entry
+# below was found by it.
+
+# English list. "negro" is "black" in Spanish, Portuguese and Italian.
+es: negro
+pt: negro
+it: negro
+# English list. "slut" is "end" in Swedish.
+sv: slut
+
+# Italian list: "corpse".
+cadavere
+
+# Japanese list. Matched anywhere in the text, so "guro" hides the end of
+# "Montenegro" and "fukku" hides the word for a hook.
+グロ
+フック
+
+# Korean list. Matched anywhere in the text: hides the end of "password"
+# followed by the particle "ro".
+호로
+
+# Turkish list. "am" is an English word nearly every chat line in English
+# has ("I am"), and the name of one of the game's bots.
+am

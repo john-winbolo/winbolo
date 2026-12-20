@@ -42,12 +42,14 @@
 /* SDL3 before bolo headers — see note above */
 #include <SDL3/SDL.h>
 
+#include <algorithm> /* std::sort — the 3D view's line of fire hull */
 #include <cctype>   /* toupper — country-code normalization */
 #include <cmath>    /* lroundf, fabsf — the scenario panel's resize drag */
 #include <cstdlib>  /* bsearch — country-name lookup */
 #include <cstring>  /* strcmp — bsearch comparator */
 
 #include "../../common/wb_log.h"
+#include "../../common/debug_switches.h"
 
 /* ImGui */
 #include "imgui.h"
@@ -68,6 +70,7 @@ extern "C" {
 #if defined(WINBOLO_VOICE)
 #include "../voice.h"  /* voiceGetTalkingMap / voiceIsPlayerMuted — mic icons */
 #endif
+#include "mute_session.h"  /* the saved mute list, applied per slot */
 }
 
 /* Maps an uppercased alpha-2 code to its localized STR_COUNTRY_* name id
@@ -77,10 +80,33 @@ extern "C" {
 
 /* Our own header */
 #include "sdl3imgui.h"
+#include "view3d_switch.h"
+#include "view3d_setting.h"
+#include "players_panel.h"  /* the players panel, drawn there */
 #include "input_gate.h"
 #include "sdl3draw.h"
 #include "overview_view.h"
+#if defined(WINBOLO_SCENE3D)
+#include "scene3d_view.h"
+#include "scene3d_inset.h"
+#include "scene3d_handover.h"
+#include "scene3d_freecam.h"
+#include "scene3d_prep.h"     /* SCENE3D_PREP_*: the loading screen's steps */
+#include "scene3d_vram.h"   /* the Video memory (3D view) row */
+#include "scene3d_photo.h"
+#include "scene3d_marks.h"  /* the build square, the respawn ring's ground */
+#include "skin_turntable_3d.h"  /* the Settings panel's skin turntable */
+#include "../../logviewer/game_view3d.h"  /* lv_view3dHandoverBack */
+#elif defined(__EMSCRIPTEN__)
+extern "C" {
+#include "../../wasm/web3d.h"  /* web3dPictureUp: the 3D view in the frame */
+}
+/* The marks over the web client's 3D picture and its preparation bar. */
+#include "scene3d/scene3d_view.h"
+#include "scene3d/scene3d_prep.h"
+#endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
+#include "settings_shortcut.h"  /* the Settings key, Ctrl+comma / Cmd+comma */
 #include "key_claims.h"     /* keyIsClaimedByGame */
 #include "tileloader.h"
 #include "luabrainshandler.h"
@@ -88,6 +114,7 @@ extern "C" {
 #include "glyphs.h"
 #include "ping_overlay.h"
 #include "scenario_panel_draw.h" /* the shared drawer behind the scenario panel */
+#include "scenario_panel_arrow.h" /* SCN_PANEL_WORLD_PER_SQUARE, the needle_to targets */
 #include "../scn_panel_prefs.h"  /* pop-out rows and the lost-window rule */
 #include "dialogs/imgui_keycap.h"
 /* The lobby's visibility value renderer and the preset table, so the
@@ -98,15 +125,23 @@ extern "C" {
 
 extern "C" {
 #include "client_net.h"
+#include "client_command.h" /* CMD_PLAYER_PAUSE: a refused player pause */
 #include "../clientmutex.h" /* the overview's render reads sim state */
 #include "../../server/server_lifecycle.h"
 #include "../../server/threads.h"
 }
+#include "client_frontend_pause.h"  /* clientFrontPauseIsOn: the player's own pause */
+#include "client_frontend_pause_control.h"  /* clientFrontPauseControl */
+#include "client_frontend_common.h"  /* clientFrontPopupPausesGame */
+#include "tutorial_maps.h"           /* tutorialMapsPopupMayOpen */
+#include "client_frontend_cpu.h"  /* clientFrontCpuGet: the CPU Usage rows */
+#include "gpu_usage.h"            /* the Graphics card block's system figures */
 
 /* Include input.h for keyItems — SDL3 already included, safe here */
 extern "C" {
 #include "input.h"
 #include "build_cursor.h"
+#include "cursor.h"            /* cursorWarpWorks */
 #include "input_touch.h"
 #include "input_gamepad.h"
 #include "input_source.h"
@@ -114,11 +149,13 @@ extern "C" {
 #include "../../steam/steam_input_actions.h"
 #include "../../steam/steam_wrapper.h"  /* steam_workshop_available — the Workshop tab */
 }
+#include "tank_label.h"    /* the voice glyph beside a name in the 3D view */
 
 #include "sdl3imgui_tablet.h"
 #include "nanosvg.h"
 #include "nanosvgrast.h"
 #include "dialogs/imgui_dialog_utils.h"
+#include "dialogs/imgui_report_player.h"  /* reportPlayerClose / CloseIfNotDrawn */
 #include "dialogs/imgui_deck_pause.h"
 #include "dialogs/imgui_tutorial_overlay.h"
 #include "tutorial_text.h"   /* tutorialExpandTextPlain */
@@ -132,6 +169,16 @@ extern "C" {
 #include "dialogs/dialog_footer.h"
 #include "dialogs/imgui_keysetup.h"
 #include "dialogs/imgui_settings.h"
+#if defined(WINBOLO_SCENE3D)
+#include "dialogs/imgui_autoq.h"   /* the automatic 3D quality check */
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+#include "dialogs/imgui_frame_graph.h"  /* the frame-time graph over the game */
+#endif
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+#include "dialogs/imgui_display_mode.h"  /* the Keep box, and the kind applied after the frame */
+#endif
+#include "dialogs/imgui_settings_rows.h"
 #include "dialogs/imgui_settings_workshop.h"  /* declarations only; the call is
                                                  desktop-only, like the module */
 #include "dialogs/imgui_about.h"
@@ -152,10 +199,6 @@ extern "C" void windowLeaveGame(void);
  * after SDL3 is already compiled.
  * ------------------------------------------------------- */
 extern "C" int  drawGetFrameRate(void);
-extern "C" int  windowGetDrawTime(void);
-extern "C" int  windowGetSimTime(void);
-extern "C" int  windowGetNetTime(void);
-extern "C" int  windowGetAiTime(void);
 /* Dialog helpers — declared without pulling in pragma-pack headers */
 /* gameFrontSetGameOptions: now provided by gamefront.h */
 extern "C" void utilStripName(char *name);
@@ -170,19 +213,10 @@ extern "C" void inputTouchSetAbsoluteSteering(bool enabled);
 extern "C" bool inputTouchGetAbsoluteSteering(void);
 
 /* -------------------------------------------------------
- * Frame-rate / zoom constants (mirrors winbolo.h values).
+ * Zoom constants (mirrors winbolo.h values).
  * Re-defined here to avoid pulling in the full Win32
  * winbolo.h header.
  * ------------------------------------------------------- */
-#ifndef FRAME_RATE_10
-#define FRAME_RATE_10  19
-#define FRAME_RATE_12  23
-#define FRAME_RATE_15  28
-#define FRAME_RATE_20  37
-#define FRAME_RATE_30  55
-#define FRAME_RATE_50  82
-#define FRAME_RATE_60  111
-#endif
 #ifndef ZOOM_FACTOR_NORMAL
 #define ZOOM_FACTOR_NORMAL 1
 #define ZOOM_FACTOR_DOUBLE 2
@@ -232,10 +266,16 @@ extern "C" void windowResumeForeground(struct ClientSim *cs);
 extern "C" void windowControllerLostPause(struct ClientSim *cs, bool active);
 extern "C" void windowDeckPause(struct ClientSim *cs, bool active);
 extern "C" void windowTutorialPause(struct ClientSim *cs, bool active);
+extern "C" void windowUserPause(struct ClientSim *cs, bool active);
+extern "C" void windowSettingsPause(struct ClientSim *cs, bool active);
 /* The tutorial overlay's open state as windowTutorialPause last heard it:
    the render path's edge-detect, and the round-end close, which lifts the
    pause itself. */
 static bool s_lastTutorialPause = false;
+/* When the render path first found the player's memory of the map empty, 0
+   while it has something in it: how long a popup that pauses the game has
+   waited for the first look at the map (tutorialMapsPopupMayOpen). */
+static Uint64 s_popupMapUnseenSince = 0;
 
 extern "C" bool showGunsight;
 extern "C" bool autoScrollingEnabled;
@@ -315,9 +355,6 @@ static bool s_showPlayersPanel = false;
  * declared here because the Players menu asks it thousands of lines
  * earlier. */
 static bool playersPanelShown(void);
-/* Width one players-panel row needs, measured from the rows drawn last frame
-   and used as the panel's resize minimum. 0 until the panel has drawn once. */
-static float s_playersPanelNeedW = 0.0f;
 
 /* Deferred zoom change — the reconfigure mutates the live renderer, so it must
    not run mid-frame; store the requested value and apply it after the frame
@@ -388,14 +425,15 @@ static SDL_Surface *s_iconBotChipSurfGreen = nullptr;
 static SDL_Surface *s_iconBotChipSurfRed   = nullptr;
 
 /* Who this client is allied with, mirrored per frame so code with no
- * ClientSim can ask. tank_label.c is the reason: it draws a bot's chip on the
- * map and has to pick the green one or the red one, but it is handed a player
- * number and a font and nothing else. Refreshed in sdl3ImguiPumpAndRender,
- * which does get a sim, the way s_playerFlags mirrors the flags.
+ * ClientSim can ask. The tank labels are the reason: a bot's chip on the map
+ * is the green one or the red one, and tankLabelFactsLive (tank_label_live.c),
+ * which fills a label's facts, is handed a player number and nothing else.
+ * Refreshed in sdl3ImguiPumpAndRender, which does get a sim, the way
+ * s_playerFlags mirrors the flags.
  *
  * Written on the main thread, read on the render thread, unsynchronised —
- * the same shape s_playerFlags already has (tank_label.c reads that one the
- * same way). Safe in practice for the same reasons: plain bools, so no torn
+ * the same shape s_playerFlags already has (tankLabelFactsLive reads that one
+ * the same way). Safe in practice for the same reasons: plain bools, so no torn
  * value, and the worst a race costs is a label one frame behind on whose
  * side a bot is. Do not widen this to anything that has to be read as a
  * set. */
@@ -404,18 +442,6 @@ static bool s_playerIsAlly[MAX_PLAYERS] = {};
  * data/ui/skull.svg rather than the lobby's — that one lives in the lobby's
  * icon cache behind lobbyIcons(), which is lobby-internal. */
 static SDL_Texture *s_iconSkull[ICON_SLOT_COUNT] = {};
-/* The smart-ping mute toggle's two states, for the players panel. The plain
- * pin the centre of the ping pie sends, and that same pin slashed. Outside
- * the voice test below for the reason the skull is: hiding a player's pings
- * is not a voice feature and ships in -DWINBOLO_VOICE=OFF builds too.
- *
- * Loaded here as white alpha masks through imguiLoadSvgIconWhite, not through
- * pingIconTexture: that cache rasterises for the map at the view's own scale
- * and hands back the kind table's colour, where this cell needs one icon at
- * the badge run's size that it tints itself, dim or red, from the mute
- * state. */
-static SDL_Texture *s_iconPing[ICON_SLOT_COUNT]      = {};
-static SDL_Texture *s_iconPingMuted[ICON_SLOT_COUNT] = {};
 /* The gear in the scenario panel's top-right corner, which opens that
  * panel's settings window. data/ui/settings.svg, the same gear the tablet
  * frontend puts on its settings tab, so one build does not say "settings"
@@ -424,24 +450,14 @@ static SDL_Texture *s_iconPingMuted[ICON_SLOT_COUNT] = {};
  * them and a tint multiplier cannot brighten an authored colour. */
 static SDL_Texture *s_iconScnPanelGear[ICON_SLOT_COUNT] = {};
 /* The speaker. Outside the voice guard because the lobby's visibility table
- * draws it for the positional sound column in every build; the players
- * panel's voice states below use it too. */
+ * draws it for the positional sound column in every build. The player rows'
+ * chat, voice and ping toggles draw their icons from the sized cache below
+ * instead, at the size each is drawn at. */
 static SDL_Texture *s_iconSpeaker[ICON_SLOT_COUNT]      = {};
+/* The players panel's star for the alliance column, in its authored gold,
+ * for an ally (players_panel.cpp draws the outline for everyone else). */
+static SDL_Texture *s_iconStarFull[ICON_SLOT_COUNT]     = {};
 #if defined(WINBOLO_VOICE)
-/* Voice state icons for the players panel. Which shape is drawn says which
- * end the state belongs to: a speaker for the states about playback here —
- * a remote player idle, talking, or muted by this client — and a microphone
- * for the states about capture at the other end, no microphone or muted
- * their own. Talking and idle share the speaker under different tints,
- * because the difference between them is momentary and a shape change would
- * read as flicker. */
-static SDL_Texture *s_iconMic[ICON_SLOT_COUNT]          = {};
-static SDL_Texture *s_iconMicMuted[ICON_SLOT_COUNT]     = {};
-static SDL_Texture *s_iconMicOff[ICON_SLOT_COUNT]       = {};
-/* The own row with voice switched off on this client: a separate icon from
- * no microphone, because the fix is different — a setting, not a device. */
-static SDL_Texture *s_iconMicDisabled[ICON_SLOT_COUNT]  = {};
-static SDL_Texture *s_iconSpeakerMuted[ICON_SLOT_COUNT] = {};
 /* The local player's slot, read once a frame in sdl3ImguiPumpAndRender — the
  * only place here with a ClientSim to ask. PLAYER_SELF_UNKNOWN rather than 0
  * until it has been read: a zero would make slot 0 the local player for a
@@ -455,15 +471,7 @@ static unsigned char s_selfPlayerNum = PLAYER_SELF_UNKNOWN;
  * back so a panel full of idle rows is not a wall of colour. */
 static const ImVec4 MIC_TINT_NORMAL  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
 static const ImVec4 MIC_TINT_TALKING = ImVec4(0.30f, 1.00f, 0.40f, 1.00f);
-static const ImVec4 MIC_TINT_MUTED   = ImVec4(1.00f, 0.35f, 0.35f, 1.00f);
 static const ImVec4 MIC_TINT_DIM     = ImVec4(1.00f, 1.00f, 1.00f, 0.40f);
-/* The resting shape only while a player muted here is talking: the same red
- * held back so the pulsing fill drawn over it has something to show against,
- * the way the talking speaker's green wells up inside a dim glyph. A muted
- * player who is silent keeps the flat MIC_TINT_MUTED. Not MIC_TINT_DIM —
- * that is white, and a red row washing out to white and back as someone
- * speaks reads as a change of state rather than as an animation. */
-static const ImVec4 MIC_TINT_MUTED_DIM = ImVec4(1.00f, 0.35f, 0.35f, 0.40f);
 /* The two dials for that pulse, if it reads wrong on screen. The period is a
  * second and a bit, slow enough to carry the rhythm of speech rather than
  * blink like a warning light. The floor is how empty the glyph gets at the
@@ -535,11 +543,6 @@ static void ensureWbnIconsLoaded(void) {
     /* Outside the voice test below: the counter columns that draw this are
      * not a voice feature and ship in -DWINBOLO_VOICE=OFF builds too. */
     s_iconSkull[slot]   = imguiLoadSvgIconWhite(r, "data/ui/skull.svg", WBN_ICON_RASTER_PX);
-    /* Ping-mute toggle, outside the voice test with the skull. */
-    s_iconPing[slot]      = imguiLoadSvgIconWhite(r, "data/ui/ping/standard.svg",
-                                                  WBN_ICON_RASTER_PX);
-    s_iconPingMuted[slot] = imguiLoadSvgIconWhite(r, "data/ui/ping/standard-muted.svg",
-                                                  WBN_ICON_RASTER_PX);
     /* The scenario panel's settings grip, outside the voice guard with the
      * skull and the ping for the same reason: a scenario panel is drawn in
      * every build. */
@@ -548,13 +551,7 @@ static void ensureWbnIconsLoaded(void) {
     /* The speaker, outside the voice guard: the lobby's visibility table
      * draws it in every build. */
     s_iconSpeaker[slot]      = imguiLoadSvgIconWhite(r, "data/ui/speaker.svg",       WBN_ICON_RASTER_PX);
-#if defined(WINBOLO_VOICE)
-    s_iconMic[slot]          = imguiLoadSvgIconWhite(r, "data/ui/mic.svg",           WBN_ICON_RASTER_PX);
-    s_iconMicMuted[slot]     = imguiLoadSvgIconWhite(r, "data/ui/mic-muted.svg",     WBN_ICON_RASTER_PX);
-    s_iconMicOff[slot]       = imguiLoadSvgIconWhite(r, "data/ui/mic-off.svg",       WBN_ICON_RASTER_PX);
-    s_iconMicDisabled[slot]  = imguiLoadSvgIconWhite(r, "data/ui/mic-disabled.svg",  WBN_ICON_RASTER_PX);
-    s_iconSpeakerMuted[slot] = imguiLoadSvgIconWhite(r, "data/ui/speaker-muted.svg", WBN_ICON_RASTER_PX);
-#endif
+    s_iconStarFull[slot]     = imguiLoadSvgIcon(r, "data/ui/star_full.svg",          WBN_ICON_RASTER_PX);
     /* Renderer-free, so they are loaded once for every slot rather than
      * rasterized again per renderer. */
     /* Colour-keeping, unlike every other surface here: the tank label only
@@ -575,12 +572,152 @@ static void ensureWbnIconsLoaded(void) {
             (void *)r, (void *)s_renderer, (void *)sdl3DrawGetRenderer());
 }
 
-/* How much of a full-height skull the builder-deaths header's second sprite
- * takes. That header is a builder with a skull after it, and at full height
- * the pair is wide enough that the column reads as two columns with a number
- * under only one of them. Drawn small the skull marks the builder rather than
- * standing beside it as an equal. */
-#define PLAYERS_SKULL_BADGE_SCALE 0.6f
+/* ---- Icons rasterised at the size they are drawn at ----------------------
+ *
+ * The textures above are rasterised once at WBN_ICON_RASTER_PX and drawn at
+ * about a font height, so the renderer shrinks them three or four times with
+ * a bilinear sample that reads only the four texels nearest each pixel. A
+ * slash a unit wide in a 24-unit SVG then lands between samples and smears,
+ * and an icon drawn at a fractional position is smeared again across two
+ * pixels. That is what made the players panel's mute marks illegible.
+ *
+ * The player-row toggles (chat, voice, pings) and the platform and Steam
+ * badges beside a name are drawn from here instead: each SVG rasterised at
+ * the whole number of device pixels it covers, and drawn with its corner on
+ * a whole device pixel, so every texel lands on exactly one pixel.
+ *
+ * One cache per icon slot, keyed on path, colour mode and pixel size, so the
+ * lobby's font and the panel's 1.4 em badges can both be live at once. When
+ * it fills, the entry drawn longest ago goes. */
+typedef struct {
+    const char   *path;     /* a string literal from the caller */
+    bool          colour;   /* the artwork's own colours, else a white mask */
+    int           px;       /* device pixels */
+    int           lastUsed; /* ImGui frame it was last drawn in */
+    SDL_Texture  *tex;
+} SizedIcon;
+#define SIZED_ICON_CAP 48
+static SizedIcon s_sizedIcons[ICON_SLOT_COUNT][SIZED_ICON_CAP] = {};
+
+/* Device pixels per ImGui unit: 1 unless the window has a high-density
+ * back buffer. */
+static float iconPixelScale(void) {
+    const float k = ImGui::GetIO().DisplayFramebufferScale.x;
+    return k > 0.0f ? k : 1.0f;
+}
+
+/* `v` moved to the nearest whole device pixel. */
+static float snapToPixel(float v) {
+    const float k = iconPixelScale();
+    return IM_ROUND(v * k) / k;
+}
+
+/* `drawPx` rounded to whole device pixels, in ImGui units. */
+static float iconDrawSize(float drawPx) {
+    const float k = iconPixelScale();
+    float dev = IM_ROUND(drawPx * k);
+    if (dev < 1.0f) dev = 1.0f;
+    return dev / k;
+}
+
+static SDL_Texture *sizedIconTexture(const char *path, bool colour, float drawPx) {
+    const int slot = activeIconSlot();
+    int px = (int)IM_ROUND(drawPx * iconPixelScale());
+    if (px < 4) px = 4;
+    if (px > 256) px = 256;
+    const int frame = ImGui::GetFrameCount();
+    SizedIcon *cache = s_sizedIcons[slot];
+    int freeAt = -1, oldest = 0;
+    for (int i = 0; i < SIZED_ICON_CAP; i++) {
+        SizedIcon *e = &cache[i];
+        if (!e->path) {
+            if (freeAt < 0) freeAt = i;
+            continue;
+        }
+        if (e->px == px && e->colour == colour &&
+            (e->path == path || strcmp(e->path, path) == 0)) {
+            e->lastUsed = frame;
+            return e->tex;
+        }
+        if (cache[i].lastUsed < cache[oldest].lastUsed || !cache[oldest].path) {
+            oldest = i;
+        }
+    }
+    const int at = freeAt >= 0 ? freeAt : oldest;
+    SizedIcon *e = &cache[at];
+    if (e->tex) SDL_DestroyTexture(e->tex);
+    SDL_Surface *surf = imguiRasterizeSvgSurface(path, px, !colour);
+    e->tex = nullptr;
+    if (surf) {
+        e->tex = SDL_CreateTextureFromSurface(activeRenderer(), surf);
+        SDL_DestroySurface(surf);
+    }
+    /* Kept even when the load failed, so a missing file is not read again
+     * every frame. */
+    e->path = path;
+    e->colour = colour;
+    e->px = px;
+    e->lastUsed = frame;
+    return e->tex;
+}
+
+static void destroySizedIcons(int slot) {
+    for (int i = 0; i < SIZED_ICON_CAP; i++) {
+        SizedIcon *e = &s_sizedIcons[slot][i];
+        if (e->tex) SDL_DestroyTexture(e->tex);
+        *e = SizedIcon{};
+    }
+}
+
+/* Draws `path` as a `drawPx` square centred on `centre`, snapped to whole
+ * device pixels. Returns the rectangle drawn, or an empty one when the
+ * icon would not load. */
+static ImRect drawSizedIcon(const char *path, bool colour, ImVec2 centre,
+                            float drawPx, ImU32 tint) {
+    const float sz = iconDrawSize(drawPx);
+    SDL_Texture *tex = sizedIconTexture(path, colour, sz);
+    const ImVec2 p0(snapToPixel(centre.x - sz * 0.5f),
+                    snapToPixel(centre.y - sz * 0.5f));
+    const ImVec2 p1(p0.x + sz, p0.y + sz);
+    if (!tex) return ImRect(p0, p0);
+    ImGui::GetWindowDrawList()->AddImage((ImTextureID)tex, p0, p1,
+                                         ImVec2(0, 0), ImVec2(1, 1), tint);
+    return ImRect(p0, p1);
+}
+
+/* An icon as an ordinary item at the cursor, `drawPx` square, in place of
+ * ImGui::ImageWithBg for the badges beside a name. The item keeps the size
+ * it was given, so the layout does not move; the picture inside it is
+ * snapped. */
+static void sizedIconItem(const char *path, bool colour, float drawPx, ImVec4 tint) {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(drawPx, drawPx));
+    drawSizedIcon(path, colour, ImVec2(p.x + drawPx * 0.5f, p.y + drawPx * 0.5f),
+                  drawPx, ImGui::GetColorU32(tint));
+}
+
+/* A player-row toggle: a button `hit` in size at the cursor, the icon drawn
+ * centred in it by the caller. Hover and press shade the whole button, and a
+ * controller's focus draws the usual frame around it, so it reads as a
+ * control as well as a mark. Returns true on the frame it is pressed; the
+ * button stays the last item, for the caller's tooltip. */
+static bool rowToggleButton(const char *id, ImVec2 hit, ImVec2 *centreOut) {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    /* EnableNav: an InvisibleButton is left out of controller and keyboard
+     * navigation unless asked. It draws the focus frame itself. */
+    const bool pressed = ImGui::InvisibleButton(id, hit, ImGuiButtonFlags_EnableNav);
+    const ImRect bb(p, ImVec2(p.x + hit.x, p.y + hit.y));
+    const float rounding = ImGui::GetStyle().FrameRounding;
+    if (ImGui::IsItemActive()) {
+        ImGui::GetWindowDrawList()->AddRectFilled(bb.Min, bb.Max,
+                                                  IM_COL32(255, 255, 255, 46), rounding);
+    } else if (ImGui::IsItemHovered()) {
+        ImGui::GetWindowDrawList()->AddRectFilled(bb.Min, bb.Max,
+                                                  IM_COL32(255, 255, 255, 26), rounding);
+    }
+    *centreOut = bb.GetCenter();
+    return pressed;
+}
 
 /* Skull for the players panel's death counter columns, drawn square and
  * tinted to the text colour so it sits with the other header art rather than
@@ -588,7 +725,7 @@ static void ensureWbnIconsLoaded(void) {
  * which stands alone, and PLAYERS_SKULL_BADGE_SCALE where it only marks the
  * builder beside it. Returns false when the asset is missing, which is the
  * caller's cue to fall back to the column's written label. */
-static bool playersPanelDrawSkull(float scale = 1.0f) {
+bool sdl3ImguiPanelDrawSkull(float scale) {
     SDL_Texture *skull = s_iconSkull[activeIconSlot()];
     if (!skull) return false;
     float sz = ImGui::GetTextLineHeight() * scale;
@@ -735,6 +872,19 @@ static void drawAtlasIconFrom(SDL_Texture *tex, int srcX, int srcY,
     imguiPopNearestSampling();
 }
 
+/* Each platform's SVG, indexed by ClientType, for the badge drawn at its own
+ * pixel size beside a name. UNKNOWN has none. */
+static const char *const kPlatformIconPath[CLIENT_TYPE_COUNT] = {
+    nullptr,
+    "data/ui/windows.svg",
+    "data/ui/linux.svg",
+    "data/ui/mac.svg",
+    "data/ui/ios.svg",
+    "data/ui/android.svg",
+    "data/ui/steam-deck.svg",
+    "data/ui/globe.svg",
+};
+
 /* Platform icon textures, indexed by ClientType. UNKNOWN slot stays NULL. */
 static SDL_Texture *s_iconPlatform[ICON_SLOT_COUNT][CLIENT_TYPE_COUNT] = {};
 static bool s_platformIconsLoaded[ICON_SLOT_COUNT] = {};
@@ -763,22 +913,11 @@ static void destroyIconSlot(int slot) {
     if (s_iconBotChipGreen[slot]) { SDL_DestroyTexture(s_iconBotChipGreen[slot]); s_iconBotChipGreen[slot] = nullptr; }
     if (s_iconBotChipRed[slot]) { SDL_DestroyTexture(s_iconBotChipRed[slot]); s_iconBotChipRed[slot] = nullptr; }
     if (s_iconSkull[slot]) { SDL_DestroyTexture(s_iconSkull[slot]); s_iconSkull[slot] = nullptr; }
-    /* Outside the voice guard with the skull: the ping-mute toggle is not a
-     * voice feature and is loaded in every build, so it has to be freed in
-     * every build too. */
-    if (s_iconPing[slot]) { SDL_DestroyTexture(s_iconPing[slot]); s_iconPing[slot] = nullptr; }
-    if (s_iconPingMuted[slot]) { SDL_DestroyTexture(s_iconPingMuted[slot]); s_iconPingMuted[slot] = nullptr; }
     if (s_iconScnPanelGear[slot]) { SDL_DestroyTexture(s_iconScnPanelGear[slot]); s_iconScnPanelGear[slot] = nullptr; }
     /* Outside the voice guard: the lobby's visibility table draws the speaker
      * in every build. */
     if (s_iconSpeaker[slot]) { SDL_DestroyTexture(s_iconSpeaker[slot]); s_iconSpeaker[slot] = nullptr; }
-#if defined(WINBOLO_VOICE)
-    if (s_iconMic[slot]) { SDL_DestroyTexture(s_iconMic[slot]); s_iconMic[slot] = nullptr; }
-    if (s_iconMicMuted[slot]) { SDL_DestroyTexture(s_iconMicMuted[slot]); s_iconMicMuted[slot] = nullptr; }
-    if (s_iconMicOff[slot]) { SDL_DestroyTexture(s_iconMicOff[slot]); s_iconMicOff[slot] = nullptr; }
-    if (s_iconMicDisabled[slot]) { SDL_DestroyTexture(s_iconMicDisabled[slot]); s_iconMicDisabled[slot] = nullptr; }
-    if (s_iconSpeakerMuted[slot]) { SDL_DestroyTexture(s_iconSpeakerMuted[slot]); s_iconSpeakerMuted[slot] = nullptr; }
-#endif
+    if (s_iconStarFull[slot]) { SDL_DestroyTexture(s_iconStarFull[slot]); s_iconStarFull[slot] = nullptr; }
     s_wbnIconsLoaded[slot] = false;
     for (int i = 0; i < CLIENT_TYPE_COUNT; i++) {
         /* Entry may alias another (e.g. WEB → globe.svg), but each load returns a
@@ -789,14 +928,24 @@ static void destroyIconSlot(int slot) {
         }
     }
     s_platformIconsLoaded[slot] = false;
+    destroySizedIcons(slot);
 }
 
 /* Settings panel state */
 static bool s_showSettings       = false;
+/* The Settings panel is to come up on its 3D tab. */
+static bool s_settingsWant3dTab  = false;
+extern "C" void sdl3ImguiOpenSettings3dTab(void);
+/* Set by sdl3ImguiOpenSettings when the panel was already open: the next
+   frame raises it to the front and expands it if it was collapsed. */
+static bool s_settingsRaise      = false;
 /* Set when the in-game UI-scale combo changes; the main render loop
    rebuilds the font atlas + style at a safe point (between Present and the
    next NewFrame) rather than mid-frame. */
 static bool s_pendingUiScaleRebuild = false;
+/* The lobby's Settings picked a language that needs other glyphs: the next
+   rebuild loads the fonts again even at the same scale. */
+static bool s_lobbyFontsStale = false;
 /* Set when the Settings Skin combo changes; the main render loop reloads the
    tile sheet and sound set at the same safe point, since gameFrontReloadSkins
    destroys and rebuilds the tile texture. */
@@ -1127,6 +1276,36 @@ static SDL_Texture *overviewEnsureCrosshair(SDL_Renderer *r) {
     return s_overviewCrosshair;
 }
 
+/* A pop-out's renderer is the same kind as the game window's. When the game
+ * window has SDL's GPU 2D renderer, the pop-out gets one too, on the same GPU
+ * device: one device can present to several windows, and the process then
+ * has a single graphics API and device rather than a second one beside it.
+ * When the game window has the default renderer (WINBOLO_GPU_RENDERER=0, or
+ * no GPU device could be made), so does the pop-out, and so does a pop-out
+ * whose GPU renderer could not be made, which is logged the first time.
+ *
+ * Textures still belong to the one renderer that made them, so each pop-out
+ * keeps loading its own copies. The device belongs to the game window's
+ * renderer, which destroys it, so every pop-out renderer must be destroyed
+ * first: sdl3DrawCleanup calls sdl3ImguiDestroyPopOuts before it destroys
+ * that renderer, and a pop-out is otherwise only hidden. */
+static SDL_Renderer *popOutCreateRenderer(SDL_Window *window) {
+    SDL_GPUDevice *device = sdl3DrawGetGpuDevice();
+    if (device != nullptr) {
+        SDL_Renderer *renderer = SDL_CreateGPURenderer(device, window);
+        if (renderer != nullptr) return renderer;
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            WB_LOG_WARN(WB_LOG_CAT_GUI,
+                        "[PopOut] no GPU renderer on the game window's device "
+                        "(%s); this pop-out uses the default renderer",
+                        SDL_GetError());
+        }
+    }
+    return SDL_CreateRenderer(window, NULL);
+}
+
 static bool popOutCreate(PopOutWindow *pw, const char *title, int w, int h, Uint32 flags) {
     /* Re-show an existing pop-out rather than recreating it. We deliberately
      * keep the SDL_Window + Metal SDL_Renderer alive across closes and across
@@ -1165,12 +1344,14 @@ static bool popOutCreate(PopOutWindow *pw, const char *title, int w, int h, Uint
     }
 #endif
 
-    pw->renderer = SDL_CreateRenderer(pw->window, NULL);
+    pw->renderer = popOutCreateRenderer(pw->window);
     if (!pw->renderer) {
         SDL_DestroyWindow(pw->window);
         pw->window = NULL;
         return false;
     }
+    WB_LOG_INFO(WB_LOG_CAT_GUI, "[PopOut] \"%s\" on the %s renderer", title,
+                SDL_GetRendererName(pw->renderer));
 
     pw->imguiCtx = ImGui::CreateContext();
     ImGui::SetCurrentContext(pw->imguiCtx);
@@ -1218,6 +1399,8 @@ static void popOutDestroy(PopOutWindow *pw) {
 static void popOutHideEx(PopOutWindow *pw, bool raiseMain) {
     if (!pw->window || !pw->open) return;
     pw->open = false;
+    /* Report's window goes with the players panel it was opened from. */
+    if (pw == &s_popPlayers) reportPlayerClose();
     /* A pop-out the player took full screen owns a macOS Space of its own,
      * and hiding it there leaves that Space behind with nothing in it — the
      * raise below then carries focus off to wherever the main window is,
@@ -1265,6 +1448,28 @@ static void popOutHideQuiet(PopOutWindow *pw) {
 static bool popOutGeometryIsOsManaged(const PopOutWindow *pw) {
     if (!pw->window) return false;
     return (SDL_GetWindowFlags(pw->window) & POPOUT_OS_MANAGED_FLAGS) != 0;
+}
+
+/* True when at least one pop-out window is open, shown and not minimised.
+ * Every pop-out is in s_popOuts: the five panels, the map overview, each
+ * script's scenario panel and the Scenario Text window. `open` says the
+ * player or the game has the pop-out up; the window's own flags say whether
+ * the OS is showing it, since a pop-out can be minimised on its own and a
+ * scenario pop-out is created hidden and shown a moment later.
+ *
+ * The desktop game loop asks this while the game window is minimised. The
+ * pop-outs are drawn and presented from inside sdl3ImguiPumpAndRender, so
+ * the loop has to keep drawing frames while one can be seen. Always false
+ * where there are no pop-outs (the web, iOS, Android): none is ever opened. */
+bool sdl3ImguiAnyPopoutVisible(void) {
+    for (PopOutWindow *pw : s_popOuts) {
+        if (!pw->open || !pw->window) continue;
+        if ((SDL_GetWindowFlags(pw->window) &
+             (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Whether a remembered overview rect can still be handed back. A rect saved
@@ -1391,6 +1596,26 @@ static void popOutEndContent(PopOutWindow *pw) {
     ImGui::End();
 }
 
+/* The pop-out whose next frame WINBOLO_DEBUG_POPOUTS wants a picture of
+   (debugPopOutsStep), and the file it goes to. */
+static PopOutWindow *s_debugPopOutShot = nullptr;
+static char s_debugPopOutShotPath[FILENAME_MAX];
+
+/* Writes the pop-out's frame, drawn but not yet presented, to the file
+   debugPopOutsStep named. */
+static void popOutDebugShot(PopOutWindow *pw) {
+    SDL_Surface *shot = SDL_RenderReadPixels(pw->renderer, NULL);
+    if (shot != nullptr && SDL_SaveBMP(shot, s_debugPopOutShotPath)) {
+        fprintf(stderr, "debug popouts: wrote %s (%s renderer)\n",
+                s_debugPopOutShotPath, SDL_GetRendererName(pw->renderer));
+    } else {
+        fprintf(stderr, "debug popouts: %s not written: %s\n",
+                s_debugPopOutShotPath, SDL_GetError());
+    }
+    SDL_DestroySurface(shot);
+    s_debugPopOutShot = nullptr;
+}
+
 static void popOutEndFrame(PopOutWindow *pw) {
     dialogDrawNavOutline();
     ImGui::EndFrame();
@@ -1399,8 +1624,24 @@ static void popOutEndFrame(PopOutWindow *pw) {
     SDL_SetRenderDrawColor(pw->renderer, 30, 30, 30, 255);
     SDL_RenderClear(pw->renderer);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), pw->renderer);
+    if (s_debugPopOutShot == pw) popOutDebugShot(pw);
+    /* Timed as the wait on the graphics card, as the game window's present
+       is, not as drawing (client_frontend_cpu.h). */
+    clientFrontCpuWaitBegin();
     SDL_RenderPresent(pw->renderer);
+    clientFrontCpuWaitEnd(false);
     s_popOutRenderer = nullptr;
+}
+
+/* Keeps an open pop-out at its present width: the player can change only
+ * its height. A max height of 0 is no limit. */
+static void popOutFixWidth(PopOutWindow *pw) {
+    int w = 0, h = 0;
+    if (!pw->open || !pw->window) return;
+    SDL_GetWindowSize(pw->window, &w, &h);
+    if (w <= 0) return;
+    SDL_SetWindowMinimumSize(pw->window, w, 200);
+    SDL_SetWindowMaximumSize(pw->window, w, 0);
 }
 
 static void togglePopOut(PopOutWindow *pw, const char *title, int w, int h, Uint32 flags) {
@@ -1425,6 +1666,18 @@ static void togglePopOut(PopOutWindow *pw, const char *title, int w, int h, Uint
 static bool s_noOverview = false;
 
 static bool overviewSuppressed(void) { return s_noOverview; }
+
+/* Whether the 3D view is up in the running game (s_view3dApplied). Where the
+ * server withholds the overview the 3D view is still offered, kept to the
+ * classic view's squares (sdl3DrawIsScene3dWindowed), and while it is up the
+ * full screen key moves it between the classic window and the full screen
+ * layout as it does anywhere else: the full screen map itself stays
+ * withheld. */
+static bool view3dIsApplied(void);
+#if !defined(WINBOLO_SCENE3D)
+/* Without the desktop's 3D view nothing here puts it up. */
+static bool view3dIsApplied(void) { return false; }
+#endif
 
 /* The overview is the one pop-out whose geometry is remembered, so every
  * place that opens it comes through here rather than calling popOutCreate
@@ -1572,8 +1825,12 @@ static bool fullScreenFlagIsMapChoice(SDL_Window *win) {
 
 /* What a full screen request does right now (fullscreen_key.h): the map, the
  * window, or nothing. Shared by Alt+Enter, the macOS Window menu and the
- * in-game Settings tick, so all three follow one rule. */
+ * in-game Settings choice, so all three follow one rule. */
 static FullScreenKeyAction fullScreenActionNow(ClientSim *cs) {
+    /* On the web the 3D view goes with the frame: in the classic view's
+       place while the frame is down and in the map's place while it is up
+       (src/wasm/web3d.c), so the key switches between the two with the 3D
+       view on as it does with it off. */
 #if BOLO_MOBILE
     const bool windowOwnsFlag = false;
 #else
@@ -1581,7 +1838,8 @@ static FullScreenKeyAction fullScreenActionNow(ClientSim *cs) {
                                 !overviewLeavesWindowAlone(s_window);
 #endif
     return fullScreenKeyAction(cs != nullptr && clientSimIsRunning(cs),
-                               overviewSuppressed(), windowOwnsFlag);
+                               overviewSuppressed() && !view3dIsApplied(),
+                               windowOwnsFlag);
 }
 
 /* Turn the in-window overview on or off. The mode takes the main window
@@ -1595,8 +1853,12 @@ static FullScreenKeyAction fullScreenActionNow(ClientSim *cs) {
 static void overviewInWindowSet(bool on) {
     SDL_Window *win = sdl3DrawGetWindow();
     if (on && !win) return;
-    if (on != sdl3DrawIsOverviewInWindow()) {
-        sdl3DrawSetOverviewInWindow(on);  /* hands the OS pointer back on the way out */
+    /* The 3D view in the full screen layout is drawn by the same in-window
+       frame, so while it is up the frame stays on whatever the map is told;
+       in the classic window it needs no frame. */
+    bool frameOn = on || (sdl3DrawIsScene3d() && !sdl3DrawIsScene3dInClassic());
+    if (frameOn != sdl3DrawIsOverviewInWindow()) {
+        sdl3DrawSetOverviewInWindow(frameOn);  /* hands the OS pointer back on the way out */
     }
     if (win && !overviewLeavesWindowAlone(win)) {
         SDL_SetWindowFullscreen(win, on || gameFrontFullScreen);
@@ -1607,23 +1869,10 @@ static void overviewInWindowSet(bool on) {
     }
 }
 
-/* The player asking for the mode, on or off, which is what the next game
- * brings back. The auto-exit at the end of a game and the teardown in
- * sdl3ImguiCleanup call overviewInWindowSet directly instead: an automatic
- * exit must not forget that the player wanted the mode. The flag is assigned
- * first because overviewInWindowSet reads it — turning the mode off in game
- * has to clear it before the call or the window never leaves full screen. */
-static void overviewInWindowChoose(bool on) {
-    /* A server withholding the overview refuses entry only. Leaving still
-       has to work, or a player already in the map view when they joined
-       would be stuck in it.
-       Ahead of the assignment below on purpose: gameFrontFullScreen is the
-       player's own preference and must survive such a server. */
-    if (on && overviewSuppressed()) return;
-    SDL_Window *win = sdl3DrawGetWindow();
-    const bool flagIsChoice = fullScreenFlagIsMapChoice(win);
-    if (flagIsChoice) gameFrontFullScreen = on;
-    overviewInWindowSet(on);
+/* Swaps the pop-out windows and their in-window forms when the in-window
+ * frame comes up or goes away, whichever of the full screen map and the 3D
+ * view brought it. */
+static void overviewInWindowSwapForms(bool on) {
     /* The two views of the map never share the screen, so the pop-out swaps
        with the mode. Going full screen puts it away without forgetting it;
        coming back to classic mode hands it straight back at the size and
@@ -1672,6 +1921,37 @@ static void overviewInWindowChoose(bool on) {
         s_showSendMsg      = false;
         s_showPlayersPanel = false;
     }
+}
+
+#if defined(WINBOLO_SCENE3D)
+static void view3dLayoutAfterFullScreen(bool full);
+#endif
+
+/* The player asking for the mode, on or off, which is what the next game
+ * brings back. The auto-exit at the end of a game and the teardown in
+ * sdl3ImguiCleanup call overviewInWindowSet directly instead: an automatic
+ * exit must not forget that the player wanted the mode. The flag is assigned
+ * first because overviewInWindowSet reads it — turning the mode off in game
+ * has to clear it before the call or the window never leaves full screen. */
+static void overviewInWindowChoose(bool on) {
+    /* A server withholding the overview refuses entry only. Leaving still
+       has to work, or a player already in the map view when they joined
+       would be stuck in it.
+       Ahead of the assignment below on purpose: gameFrontFullScreen is the
+       player's own preference and must survive such a server. */
+    if (on && overviewSuppressed() && !view3dIsApplied()) return;
+    SDL_Window *win = sdl3DrawGetWindow();
+    const bool flagIsChoice = fullScreenFlagIsMapChoice(win);
+    if (flagIsChoice) gameFrontFullScreen = on;
+    overviewInWindowSet(on);
+#if defined(WINBOLO_SCENE3D)
+    /* Under the 3D view the choice moves the view between the full screen
+       layout and the classic window. */
+    view3dLayoutAfterFullScreen(on);
+#endif
+    /* Follows the frame, not the request: the 3D view keeps the frame up
+       when the map is turned off under it. */
+    overviewInWindowSwapForms(sdl3DrawIsOverviewInWindow());
     /* The player's own choice, so it survives the run — the same save
        windowFullScreenChoose makes for the same flag on the screens outside
        a game. The auto-exit and the cleanup path call overviewInWindowSet
@@ -1706,10 +1986,4400 @@ static bool panelsStandInForPopOuts(void) {
 /* True when the panels standing in for pop-outs leave the keyboard with the
  * game. Not with a controller connected: it navigates these panels with the
  * same stick and buttons that drive the tank, so it needs them to hold focus,
- * and the Players panel to suspend the game as it always has. */
+ * and the Players panel to suspend the game. */
 static bool panelsShareKeyboard(void) {
     return panelsStandInForPopOuts() && !inputGamepadIsConnected();
 }
+
+/* The status column of the frame that fills the window (the full screen map
+   and the 3D view), in window pixels, and the ImGui frame it was last laid
+   out in: the place the vote and alliance panels take while that frame is
+   up. A frame count of -10 is never. */
+static struct {
+    int   frame;
+    float xl, xr, y;
+} s_fullFrameAnchor = { -10, 0.0f, 0.0f, 0.0f };
+
+#if defined(__EMSCRIPTEN__)
+/* Whether the last frame had the pointer on the web's 3D picture in the
+   frame's place, off its panels and under no other window: the picture's
+   clicks and square under the pointer are its own there (src/wasm/web3d.c),
+   though the frame's window is under the pointer. */
+static bool s_webFramePointerOnScene = false;
+
+extern "C" bool sdl3ImguiFramePointerOnScene(void) {
+    return s_webFramePointerOnScene;
+}
+#endif
+
+#if defined(WINBOLO_SCENE3D)
+/* -------------------------------------------------------
+ * The 3D main view
+ * ------------------------------------------------------- */
+
+/* A key switches the view in a game (F3 unless rebound); two more (Page Up
+ * and Page Down), or the mouse wheel over the scene, slide the camera
+ * between the chase position and straight down, and one more (F4) takes the
+ * camera straight down over the tank and back. The four are in the key
+ * setup dialog. */
+#define VIEW3D_LOOK_PER_PIXEL 0.005f /* radians a look round turns for each
+                                        pixel the pointer is dragged */
+#define VIEW3D_NOTICE_MS      6000
+#define VIEW3D_INSET_GRIP     12.0f  /* side of the corner map's resize grip */
+#define VIEW3D_INSET_WEDGE    14.0f  /* least length of the camera wedge on it */
+#define VIEW3D_INSET_WEDGE_SHARE 0.24f /* and its length as a share of the
+                                          map's side */
+#define VIEW3D_INSET_WEDGE_ARC 13    /* points along the wedge's far edge */
+
+static bool        s_view3dApplied     = false;
+static bool view3dIsApplied(void) { return s_view3dApplied; }
+/* The 3D view is up where the server withholds the overview, so its picture
+ * is kept to the classic view's squares from straight above
+ * (sdl3DrawIsScene3dWindowed): its camera is the window's, and nothing the
+ * player does turns, tilts, zooms or moves it. The classic scroll places the
+ * window as it does for the classic view. */
+static bool view3dKeptToWindow(void) {
+    return s_view3dApplied && overviewSuppressed();
+}
+/* The view is up in the classic window's play field (view3dLayoutSync). */
+static bool        s_view3dClassic     = false;
+static bool        s_view3dTold        = false;
+static Uint64      s_view3dNoticeUntil = 0;
+/* The notice's line, looked up when drawn; 0 for none. */
+static langid      s_view3dNoticeId    = 0;
+static Uint64      s_view3dSlideSaveAt = 0;
+/* Whether this game has put the camera where the "opens in" setting says. */
+static bool        s_view3dOpened      = false;
+static bool        s_view3dKeyWasDown  = false;
+/* Whether a picture of this game has been drawn. */
+static bool        s_view3dGameDrawn   = false;
+/* Whether the classic scroll was last told to stand still, and whether a
+   game was running at the last frame. */
+static bool        s_view3dScrollHeld  = false;
+static bool        s_view3dWasRunning  = false;
+
+/* The small classic map in the scene's corner. It has an OverviewView of its
+   own, so its zoom and where it looks are its own and the full screen map's
+   and the pop-out's are left as they were. It is drawn before the ImGui frame
+   is built (view3dInsetRenderOffscreen), from the snapshot the 3D scene was
+   drawn from, at the size the last frame placed it at; the frame then puts
+   the picture on the scene and takes its wheel, drag and grip. Made on the
+   first frame that shows it and dropped with the game. */
+static OverviewView *s_view3dInset          = nullptr;
+/* The side the last frame placed it at, in pixels, or 0 when it was not
+   shown; and whether this frame's picture was drawn. */
+static int           s_view3dInsetPx        = 0;
+static bool          s_view3dInsetDrawn     = false;
+/* The player's tank in this frame's picture, in its pixels, and on the map:
+   set only when the map drew the tank. */
+static bool          s_view3dInsetTankShown = false;
+static float         s_view3dInsetTankSX    = 0.0f;
+static float         s_view3dInsetTankSY    = 0.0f;
+static float         s_view3dInsetTankMapX  = 0.0f;
+static float         s_view3dInsetTankMapY  = 0.0f;
+/* The side when a drag of the grip began. */
+static float         s_view3dInsetGripFrom  = 0.0f;
+/* Its top left corner, from the scene's, when a drag of the map began. */
+static float         s_view3dInsetMoveFromX = 0.0f;
+static float         s_view3dInsetMoveFromY = 0.0f;
+
+/* The camera the player has moved off the tank, as the full screen map's
+   camera stops following when it is panned: the scroll keys move it over the
+   map, and it stays where it is put while the tank drives on, until the
+   follow key or Home sends it back. It belongs to this game and to this
+   showing of the view, and nothing of it is saved. */
+static struct {
+    bool   free;          /* off the tank, staying where it was put */
+    float  x, y;          /* where it looks, in map squares */
+    float  heading;       /* the way it faces, held from when it came off */
+    bool   returning;     /* on its way back to the tank */
+    float  fromX, fromY;  /* where the way back started */
+    float  returnT;       /* 0 to 1 along the way back */
+    bool   inItemView;    /* an item view had the camera at the last frame */
+    bool   freeAfterItem; /* what free goes back to when the item view ends */
+    bool   aliveKnown;    /* wasAlive has been read */
+    bool   wasAlive;
+    /* The bindings read on their edge, as they stood last frame. */
+    bool   homeWas, followWas, zoomInWas, zoomOutWas;
+    /* A pan with the middle button is under way (view3dPanInput). */
+    bool   panHeld;
+    /* The following camera's pan: how far it is moved from the tank, in
+       squares to its right and the way it faces (scene3dViewSetPan), so it
+       follows the tank with the spot panned to kept where it is in the
+       picture. Home and the follow key take it back to none, over a moment
+       from where it was (panFrom, panBackT 0 to 1, panBack while under
+       way), and the straight down key's second press takes it back the same
+       way to the pan it had before the first. */
+    float  panAcross, panAhead;
+    bool   panBack;
+    float  panFromAcross, panFromAhead, panBackT;
+    /* How far the camera is raised over its rig, in squares: a Shift and
+       middle-button drag (scene3dViewSetPanUp). Home and the follow key take
+       it back to none with the pan. */
+    float  panUp, panFromUp;
+    /* A look round left standing is on its way back to none, after Home or
+       the follow key: the look does not stay (scene3dViewLookStay) until it
+       is there, or a new look round starts. */
+    bool   lookBack;
+    /* The readout of the camera's state (view3dCameraNotice): when it was
+       started, 0 for none, and what it shows. */
+    Uint64 noticeTick;
+    int    noticeKind;
+} s_view3dCam;
+
+/* The change to the full screen map that zooming out past the furthest the
+   3D camera goes makes, and the change back (scene3d_handover.h). The 3D
+   View setting stays on through it: the frame is still the 3D view's, and
+   past the change it draws the full screen map, with the map's own zoom,
+   look, pointer and keys. It belongs to this game and to this showing of the
+   view. */
+static struct {
+    Scene3dHandover h;
+    int  mapRung;          /* the map zoom the change lands on */
+    /* The map's camera from before the change, put back when the 3D view
+       has the picture again. */
+    bool haveMapCamera;
+    OverviewCamera mapCamera;
+    bool mapHadInput;      /* the map had the pointer at the last frame */
+    /* The slide bindings on their edge, as they stood last frame. */
+    bool slideUpWas, slideDownWas;
+    int  padSlideWas;
+} s_view3dMap;
+
+static void view3dMapForget(void);
+static void view3dMapFrame(bool shown);
+
+/* The straight down key. While it is on the 3D view is the 2D view of the
+   place it is in, drawn in 3D: the picture is the one the classic view or
+   the full screen map would show there, square on square, and every key,
+   button and wheel does what it does for that 2D view. The 3D camera's own
+   controls do nothing, and its slide, zoom, pan and raise stay as the player
+   left them, under the picture. The one exception is a right drag on the
+   picture, which looks round from it and goes back to it when the button
+   comes up. One press takes the camera there over a moment (along 0 to 1)
+   and the next brings it back to the player's camera as it was. The look
+   round left standing when it went on is kept (lookYaw, lookPitch) and
+   given back. It belongs to this game; whether it is on carries to the next
+   game (gameFrontView3dStraightDown): opens says this game's 3D view comes
+   up with it on, read as the game starts. The key is read on its edge every
+   frame (keyWas). */
+#define VIEW3D_OVERHEAD_TURN_S 0.45f /* seconds to the picture and back */
+static struct {
+    bool  on;
+    float along;
+    float lookYaw, lookPitch;
+} s_view3dOverhead;
+static bool            s_view3dOverheadKeyWas = false;
+static bool            s_view3dOverheadOpens  = false;
+
+/* How far the camera is on its way to the straight down picture, eased at
+   both ends. */
+static float view3dOverheadShare(void) {
+    float t = SDL_clamp(s_view3dOverhead.along, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+/* The drawing is told of every change, for the next frame's picture. */
+static void view3dOverheadTell(void) {
+    sdl3DrawSetScene3dStraightDown(s_view3dOverhead.on, view3dOverheadShare());
+}
+
+/* Off, with nothing kept: a new game. */
+static void view3dOverheadForget(void) {
+    SDL_zero(s_view3dOverhead);
+    view3dOverheadTell();
+}
+
+static void view3dOverheadOn(ClientSim *cs, bool eased);
+static void view3dOverheadOff(ClientSim *cs, bool eased);
+static void view3dOverheadPress(ClientSim *cs);
+
+/* The 3D view's photo mode (scene3d_photo.h), below view3dInput. */
+static void photoFrame(ClientSim *cs);
+static bool photoSceneInput(ClientSim *cs, Scene3dView *view, float rx,
+                            float ry, float rw, float rh);
+static void photoForget(void);
+static const char *photoKeyName(void);
+static bool userPauseAllowed(ClientSim *cs);
+static bool userGamePaused(void);
+
+static void view3dCameraForget(void) {
+    SDL_zero(s_view3dCam);
+    /* The scene goes back to following the tank too, so its first picture
+       the next time it comes up is not of where this camera was left. */
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (view != nullptr) {
+        scene3dViewSetFocusFirst(view, false);
+        scene3dViewClearFocus(view);
+        scene3dViewLookKeep(view, false);
+        scene3dViewSetPan(view, 0.0f, 0.0f);
+        scene3dViewSetPanUp(view, 0.0f);
+    }
+}
+
+/* Whether the player's rig is off the rig's own place behind the tank: a
+   pan, a raise or a look round left standing. */
+static bool view3dRigStanding(const Scene3dView *view) {
+    if (s_view3dCam.panAcross != 0.0f || s_view3dCam.panAhead != 0.0f ||
+        s_view3dCam.panUp != 0.0f) {
+        return true;
+    }
+    const Scene3dCamera *cam = view != nullptr ? scene3dViewCamera(view)
+                                               : nullptr;
+    return cam != nullptr && (cam->lookYaw != 0.0f || cam->lookPitch != 0.0f);
+}
+
+/* The look round goes back to none, eased by the camera, and stays none
+   (view3dInput lets it go back while lookBack is set). */
+static void view3dLookToNone(void) {
+    s_view3dCam.lookBack = true;
+}
+
+static void view3dPanNow(float *across, float *ahead, float *up);
+
+/* The rig goes back to none, over a moment from where it is drawn now: the
+   pan and the raise, and the look round. Bubble places the camera again
+   once it is there. */
+static void view3dRigToNone(void) {
+    float across = 0.0f, ahead = 0.0f, up = 0.0f;
+    view3dPanNow(&across, &ahead, &up);
+    if (across != 0.0f || ahead != 0.0f || up != 0.0f) {
+        s_view3dCam.panFromAcross = across;
+        s_view3dCam.panFromAhead  = ahead;
+        s_view3dCam.panFromUp     = up;
+        s_view3dCam.panBackT      = 0.0f;
+        s_view3dCam.panBack       = true;
+    }
+    s_view3dCam.panAcross = 0.0f;
+    s_view3dCam.panAhead  = 0.0f;
+    s_view3dCam.panUp     = 0.0f;
+    view3dLookToNone();
+}
+
+/* The pan drawn this frame: the pan itself, or part way to it from where
+   it was (panFrom). Each part is worked from its own fields alone, so the
+   pan may be given its own fields to hold what is drawn. */
+static void view3dPanNow(float *across, float *ahead, float *up) {
+    if (s_view3dCam.panBack) {
+        float t = s_view3dCam.panBackT;
+        float e = 1.0f - t * t * (3.0f - 2.0f * t);
+        *across = s_view3dCam.panAcross +
+                  (s_view3dCam.panFromAcross - s_view3dCam.panAcross) * e;
+        *ahead  = s_view3dCam.panAhead +
+                  (s_view3dCam.panFromAhead - s_view3dCam.panAhead) * e;
+        *up     = s_view3dCam.panUp +
+                  (s_view3dCam.panFromUp - s_view3dCam.panUp) * e;
+    } else {
+        *across = s_view3dCam.panAcross;
+        *ahead  = s_view3dCam.panAhead;
+        *up     = s_view3dCam.panUp;
+    }
+}
+
+/* Puts the pan drawn this frame into the view: none in an item view. */
+static void view3dPanToView(Scene3dView *view, bool inItem) {
+    float panA = 0.0f, panH = 0.0f, panU = 0.0f;
+    if (!inItem) view3dPanNow(&panA, &panH, &panU);
+    scene3dViewSetPan(view, panA, panH);
+    scene3dViewSetPanUp(view, panU);
+}
+
+/* Whether the key bound to a 3D view action is held. An unbound action (0)
+ * never is. */
+static bool view3dKeyDown(int scancode) {
+    int count = 0;
+    const bool *state = SDL_GetKeyboardState(&count);
+    if (sdl3DrawDebugUiKeyHeld(scancode)) return true;
+    return scancode > 0 && scancode < count && state != nullptr && state[scancode];
+}
+
+/* The name of a bound key, for the menu; nullptr for an unbound one (0). */
+static const char *view3dScancodeName(int scancode) {
+    const char *name = scancode > 0
+                           ? SDL_GetScancodeName((SDL_Scancode)scancode) : "";
+    return (name != nullptr && name[0] != '\0') ? name : nullptr;
+}
+
+/* The name of the key that switches the view, for the menu. */
+static const char *view3dKeyName(void) {
+    keyItems keys;
+    windowGetKeys(&keys);
+    return view3dScancodeName(keys.kiView3d);
+}
+
+/* The name of the straight down key, for the menu. */
+static const char *view3dOverheadKeyName(void) {
+    keyItems keys;
+    windowGetKeys(&keys);
+    return view3dScancodeName(keys.kiView3dStraightDown);
+}
+
+static bool view3dOffered(void) {
+    return !uiModeIsTablet();
+}
+
+static void view3dLatchForget(void);
+
+/* Where the 3D view is drawn: in the classic window's play field, with the
+ * classic window's own panels round it, or in the full screen layout. The 3D
+ * key opens the view in the layout the player is in and never changes the
+ * layout; the full screen key (Alt+Enter) and the View menu's full screen item
+ * move between the two with the 3D view staying on, as they move between the
+ * classic view and the full screen map in 2D (overviewInWindowChoose). So
+ * either layout shows either view. */
+static void view3dLayoutSync(bool on, bool classic) {
+    classic = on && classic && !uiModeIsTablet();
+    if (classic != s_view3dClassic) {
+        /* The square held under a resting pointer and the corner map belong
+           to the place the scene was drawn in. */
+        view3dLatchForget();
+        sdl3DrawSetScene3dHoverSquare(-1, -1);
+        s_view3dInsetPx = 0;
+        /* With the straight down key on the picture becomes the full screen
+           map's, which says what camera it has as it comes up. */
+        if (on && !classic && s_view3dOverhead.on) {
+            overviewViewShowCameraNotice(sdl3DrawOverviewInWindowView());
+        }
+    }
+    s_view3dClassic = classic;
+    sdl3DrawSetScene3dInClassic(classic);
+    /* Up, the frame is the full screen layout's; down, the full screen map
+       stays where the 3D view was in the full screen layout. */
+    bool frameOn = on ? !classic : sdl3DrawIsOverviewInWindow() && !overviewSuppressed();
+    if (frameOn != sdl3DrawIsOverviewInWindow()) {
+        sdl3DrawSetOverviewInWindow(frameOn);
+        overviewInWindowSwapForms(frameOn);
+    } else if (on && !classic) {
+        mapOverviewHide();
+    }
+}
+
+/* The full screen choice made with the 3D view up: the view moves to the
+ * layout chosen. */
+static void view3dLayoutAfterFullScreen(bool full) {
+    if (s_view3dApplied) view3dLayoutSync(true, !full);
+}
+
+/* Puts the 3D view up or takes it down in a running game. */
+static void view3dApply(bool on) {
+    /* While the scene is still up for a view going down. A pan lasts the
+       game, as a look does, through the view going down and up again. */
+    const float panA = s_view3dCam.panAcross, panH = s_view3dCam.panAhead;
+    const float panU = s_view3dCam.panUp;
+    const bool lookBack = s_view3dCam.lookBack;
+    view3dCameraForget();
+    s_view3dCam.panAcross = panA;
+    s_view3dCam.panAhead  = panH;
+    s_view3dCam.panUp     = panU;
+    s_view3dCam.lookBack  = lookBack;
+    view3dMapForget();
+    sdl3DrawSetScene3d(on);
+    /* Up, in the layout the player is in now. */
+    view3dLayoutSync(on, !sdl3DrawIsOverviewInWindow());
+    if (!on) sdl3DrawSetScene3dHoverSquare(-1, -1);
+    view3dLatchForget();
+    /* The view comes up following the tank, and says so, as the full
+       screen map does when it comes up. */
+    if (on) s_view3dCam.noticeTick = SDL_GetTicks();
+}
+
+/* The end of a game, and teardown: the view goes with the game and the
+ * setting stays as the player left it. */
+static void view3dGameOver(void) {
+    imguiAutoQualityGameClosed();
+    photoForget();
+    view3dCameraForget();
+    /* A look left standing is not kept for the next game. */
+    if (Scene3dView *view = sdl3DrawScene3dView()) {
+        scene3dViewLookStay(view, false);
+        scene3dViewSetLookAngles(view, 0.0f, 0.0f);
+    }
+    view3dMapForget();
+    /* The straight down key belongs to the game too: the next starts with
+       it off unless gameFrontView3dStraightDown says otherwise. */
+    view3dOverheadForget();
+    sdl3DrawSetScene3d(false);
+    sdl3DrawSetScene3dInClassic(false);
+    s_view3dClassic = false;
+    s_view3dApplied = false;
+    s_view3dOpened  = false;
+    s_view3dGameDrawn = false;
+    s_view3dWasRunning = false;
+    /* The corner map's camera belongs to this game: the next opens on the
+       tank, following it, at the saved zoom. Its picture is on the main
+       renderer, so it goes before any teardown of that. */
+    overviewViewDestroy(s_view3dInset);
+    s_view3dInset = nullptr;
+    s_view3dInsetPx = 0;
+    s_view3dInsetDrawn = false;
+    s_view3dInsetTankShown = false;
+}
+
+/* The game's picture is drawn before the frame's overlay, and the overlay is
+ * where the 3D view is put up: left alone, the first picture of a game would
+ * be the classic view's. True while a running game is about to open in the
+ * 3D view and has not yet, for the frame loop to leave that picture out. It
+ * is true for a game's first two frames at most, so nothing that keeps the
+ * view from coming up can leave the game undrawn, and never once a picture
+ * of the game has been drawn: the view turned on in the middle of a game
+ * follows the classic picture with no black one between. */
+bool sdl3ImguiView3dAboutToOpen(struct ClientSim *cs) {
+    static int held = 0;
+    if (cs == nullptr || !clientSimIsRunning(cs)) {
+        s_view3dGameDrawn = false;
+        held = 0;
+        return false;
+    }
+    if (s_view3dGameDrawn) return false;
+    bool pending = gameFrontView3d && view3dOffered() &&
+                   sdl3DrawScene3dAvailable() && !s_view3dApplied;
+    if (!pending || held >= 2) {
+        s_view3dGameDrawn = true;
+        held = 0;
+        return false;
+    }
+    held++;
+    return true;
+}
+
+static bool s_view3dToldNever = false;
+
+/* The switch key and the menu item. Where the view is available it changes
+ * the setting and saves it. Where it cannot be drawn, it says why and leaves
+ * the setting alone. Where it is still to be made, it turns the setting on
+ * and the view comes up once made. */
+/* Whether the switch turned the setting on to start the view's first making
+   under the bar, so that a view that turns out not to be drawable here puts
+   the setting back as the switch found it. */
+static bool s_view3dPrepTurnedOn = false;
+
+static void view3dToggle(void) {
+    if (sdl3DrawScene3dPreparing()) {
+        if (!sdl3DrawScene3dPrepareUnderBar()) {
+            /* While the loading screen is up the switch does nothing: its
+               key is held back with the other presses, and this is for the
+               ways in that read the key's state or the controller
+               directly. */
+            SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                         "3D view: the switch pressed while the view is made "
+                         "behind the loading screen; nothing done");
+            return;
+        }
+        /* Under the bar the switch takes the 3D view back, or asks for it
+           again: the bar follows the setting (view3dPrepareScreen), and the
+           preparing goes on either way, so that the next press after it is
+           done is instant. */
+        gameFrontView3d = !gameFrontView3d;
+        gameFrontSaveCurrentPrefs();
+        s_view3dPrepTurnedOn = gameFrontView3d;
+        sdl3DrawScene3dPrepareWant(gameFrontView3d);
+        return;
+    }
+    /* The time of the press, for the log lines of the view's making after
+       it: the first press of a run makes the view and its pipelines. */
+    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                 "3D view: the switch pressed, turning it %s",
+                 gameFrontView3d ? "off" : "on");
+    /* Turning it off needs no view, so none is made to find out. */
+    if (gameFrontView3d && sdl3DrawScene3dMayBeAvailable()) {
+        gameFrontView3d = false;
+        gameFrontSaveCurrentPrefs();
+        return;
+    }
+    if (sdl3DrawScene3dAvailableOnPress()) {
+        gameFrontView3d = !gameFrontView3d;
+        gameFrontSaveCurrentPrefs();
+        return;
+    }
+    if (sdl3DrawScene3dPreparing()) {
+        /* Asking started the view's first making, under the bar: the
+           setting goes on now, and the view comes up once it is made, the
+           2D view staying up and playable meanwhile. */
+        gameFrontView3d = true;
+        gameFrontSaveCurrentPrefs();
+        s_view3dPrepTurnedOn = true;
+        return;
+    }
+    s_view3dNoticeId = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER
+        ? STR_BENCH3D_WHY_NO_3D
+        : STR_VIEW3D_TURN_ON_RESTART;
+    s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
+}
+
+/* The same switch on the screens outside a game (view3d_switch.h). */
+extern "C" void sdl3ImguiView3dSwitch(void) {
+    /* The lobby's replay zoomed out to its 2D picture comes back to its 3D
+       one, as zooming in does: the setting stays on. */
+    if (lv_view3dHandoverBack()) return;
+    view3dToggle();
+}
+
+extern "C" bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
+    if (ev == nullptr || !view3dOffered()) return false;
+    bool key = false;
+    if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
+        keyItems keys;
+        windowGetKeys(&keys);
+        key = keys.kiView3d > 0 && (int)ev->key.scancode == keys.kiView3d;
+    }
+    bool pad = !key && inputGamepadEventIsView3dToggle(ev);
+    if (!key && !pad) return false;
+    if (ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().WantTextInput) {
+        return false;
+    }
+    if (imguiKeySetupIsCapturingInGameKey() || imguiKeySetupIsCapturingInGamePad()) {
+        return false;
+    }
+    /* A key still held when a game opens is not a second press there. */
+    if (key) s_view3dKeyWasDown = true;
+    if (lv_view3dHandoverBack()) return true;
+    view3dToggle();
+    return true;
+}
+
+/* The 3D view's loading screen, over whatever screen is up while the view
+ * is made for the first time in a run (sdl3DrawScene3dPreparing): the main
+ * menu's logo, "Preparing 3D view..." with the step under way under it, and
+ * a bar of how much is done, on a panel over one of the pictures in
+ * data/splash filling the window (or the theme's window colour where there
+ * is no picture). It goes with a short fade once the view is made. */
+#define VIEW3D_PREP_FADE_MS 250
+static Uint64 s_view3dPrepFadeFrom = 0;
+static float  s_view3dPrepProgress = 0.0f;
+static int    s_view3dPrepStep     = 0;
+
+#endif /* WINBOLO_SCENE3D */
+
+/* The preparation's words and colours and its slim bar (view3dPrepBarDraw),
+ * drawn by the desktop and by the web client's 3D view alike. */
+#if defined(WINBOLO_SCENE3D) || defined(__EMSCRIPTEN__)
+static const char *view3dPrepStepText(int step) {
+    switch (step) {
+    case SCENE3D_PREP_PIPELINES: return langGetText(STR_VIEW3D_PREP_PIPELINES);
+    case SCENE3D_PREP_MODELS:    return langGetText(STR_VIEW3D_PREP_MODELS);
+    case SCENE3D_PREP_IMAGES:    return langGetText(STR_VIEW3D_PREP_IMAGES);
+    case SCENE3D_PREP_GROUND:    return langGetText(STR_VIEW3D_PREP_GROUND);
+    default:                     return "";
+    }
+}
+
+/* A colour of the theme at alpha times its own. */
+static ImU32 view3dPrepColour(ImGuiCol which, float alpha) {
+    ImVec4 c = ImGui::GetStyle().Colors[which];
+    c.w *= alpha;
+    return ImGui::ColorConvertFloat4ToU32(c);
+}
+
+/* The slim bar itself, on dl, across the top middle of left to right, below
+ * top (view3dPrepBarDraw). */
+static void view3dPrepBarDrawAt(ImDrawList *dl, float alpha, int step,
+                                float progress, float left, float right,
+                                float top) {
+    ImGuiIO &io = ImGui::GetIO();
+    if (io.DisplaySize.x < 1.0f || io.DisplaySize.y < 1.0f) return;
+    const float s = dialogComputeScale((int)io.DisplaySize.x,
+                                       (int)io.DisplaySize.y);
+    ImFont *face = ImGui::GetFont();
+    const float font = ImGui::GetFontSize();
+    const char *title = langGetText(STR_VIEW3D_PREP_TITLE);
+    const char *what = view3dPrepStepText(step);
+    const ImVec2 titleExt = face->CalcTextSizeA(font, FLT_MAX, 0.0f, title);
+    const ImVec2 whatExt = face->CalcTextSizeA(font, FLT_MAX, 0.0f, what);
+    const float pad = SDL_floorf(8.0f * s);
+    const float gap = SDL_floorf(14.0f * s);
+    const float margin = SDL_floorf(8.0f * s);
+    const float barH = SDL_max(3.0f, SDL_floorf(4.0f * s));
+    const float lineGap = SDL_floorf(5.0f * s);
+    /* As wide as its line needs, at least 280 and at most 520 (at the
+       window's scale), and never wider than the clear part of the top. */
+    float width = titleExt.x + gap + whatExt.x + pad * 2.0f;
+    width = SDL_max(width, 280.0f * s);
+    width = SDL_min(width, 520.0f * s);
+    width = SDL_min(width, right - left - margin * 2.0f);
+    if (width < 40.0f) return;
+    width = SDL_ceilf(width);
+    /* Where the line does not fit (the Deck's larger text over its narrower
+       view), the step goes on a line of its own under the title. */
+    const bool twoLines = titleExt.x + gap + whatExt.x + pad * 2.0f > width;
+    const float textH = twoLines ? titleExt.y + whatExt.y
+                                 : SDL_max(titleExt.y, whatExt.y);
+    const float height = pad + textH + lineGap + barH + pad;
+    const ImVec2 p0(SDL_floorf((left + right - width) * 0.5f),
+                    SDL_floorf(top + margin));
+    const ImVec2 p1(p0.x + width, p0.y + height);
+    const float round = SDL_floorf(5.0f * s);
+    dl->AddRectFilled(p0, p1, view3dPrepColour(ImGuiCol_WindowBg, 0.9f * alpha),
+                      round);
+    dl->AddRect(p0, p1, view3dPrepColour(ImGuiCol_Border, alpha), round);
+    /* The line, clipped to the panel where the window is narrow. */
+    dl->PushClipRect(ImVec2(p0.x + pad, p0.y), ImVec2(p1.x - pad, p1.y), true);
+    const float y = p0.y + pad;
+    dl->AddText(face, font, ImVec2(p0.x + pad, y),
+                view3dPrepColour(ImGuiCol_Text, alpha), title);
+    const ImVec2 whatAt = twoLines
+                              ? ImVec2(p0.x + pad, y + titleExt.y)
+                              : ImVec2(p0.x + pad + titleExt.x + gap, y);
+    dl->AddText(face, font, whatAt,
+                view3dPrepColour(ImGuiCol_Text, 0.62f * alpha), what);
+    dl->PopClipRect();
+    /* The bar: the theme's frame for the track, its check mark's blue for
+       what is done. */
+    const ImVec2 b0(p0.x + pad, y + textH + lineGap);
+    const ImVec2 b1(p1.x - pad, b0.y + barH);
+    const float barRound = barH * 0.5f;
+    dl->AddRectFilled(b0, b1, view3dPrepColour(ImGuiCol_FrameBg, alpha),
+                      barRound);
+    if (progress < 0.0f) progress = 0.0f;
+    if (progress > 1.0f) progress = 1.0f;
+    const float fillW = SDL_floorf((b1.x - b0.x) * progress);
+    if (fillW >= 1.0f) {
+        dl->AddRectFilled(b0, ImVec2(b0.x + SDL_max(fillW, barH), b1.y),
+                          view3dPrepColour(ImGuiCol_CheckMark, alpha),
+                          barRound);
+    }
+}
+
+#if defined(__EMSCRIPTEN__)
+/* The same bar over the web client's classic view while its 3D view is
+ * prepared (src/wasm/web3d.c), across the top middle of left to right. */
+extern "C" void sdl3ImguiView3dPrepBarDraw(void *drawList, float alpha,
+                                           int step, float progress,
+                                           float left, float right,
+                                           float top) {
+    if (drawList == nullptr) return;
+    view3dPrepBarDrawAt((ImDrawList *)drawList, alpha, step, progress, left,
+                        right, top);
+}
+#endif
+#endif /* WINBOLO_SCENE3D || __EMSCRIPTEN__ */
+
+#if defined(WINBOLO_SCENE3D)
+
+static void view3dPrepDraw(float alpha, int step, float progress) {
+    ImGuiIO &io = ImGui::GetIO();
+    const ImVec2 screen = io.DisplaySize;
+    if (screen.x < 1.0f || screen.y < 1.0f) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    /* The main menu's sizes: its scale for the window (dialogComputeScale),
+       its logo at three quarters of the picture's size times that scale, and
+       the screen's own font. */
+    const float s = dialogComputeScale((int)screen.x, (int)screen.y);
+    const float font = ImGui::GetFontSize();
+    const float titleSize = SDL_floorf(font * 1.5f);
+    const float stepSize = font;
+    ImFont *face = ImGui::GetFont();
+
+    /* The screen under it covered, opaque: by the run's picture, scaled to
+       fill the window with what overhangs cut off evenly, or by the theme's
+       window colour where there is no picture. */
+    ImVec4 back = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+    SDL_Texture *splash = sdl3DrawScene3dPrepareSplash();
+    float splashW = 0.0f, splashH = 0.0f;
+    if (splash != nullptr) SDL_GetTextureSize(splash, &splashW, &splashH);
+    const bool pictured = splash != nullptr && splashW >= 1.0f && splashH >= 1.0f;
+    if (pictured) {
+        float u = 0.0f, v = 0.0f;
+        if (splashW * screen.y > splashH * screen.x) {
+            u = 0.5f - 0.5f * (splashH * screen.x) / (splashW * screen.y);
+        } else {
+            v = 0.5f - 0.5f * (splashW * screen.y) / (splashH * screen.x);
+        }
+        dl->AddImage((ImTextureID)splash, ImVec2(0.0f, 0.0f), screen,
+                     ImVec2(u, v), ImVec2(1.0f - u, 1.0f - v),
+                     IM_COL32(255, 255, 255, (int)(255.0f * alpha)));
+    } else {
+        back.w = alpha;
+        dl->AddRectFilled(ImVec2(0.0f, 0.0f), screen,
+                          ImGui::ColorConvertFloat4ToU32(back));
+    }
+
+    SDL_Texture *logo = sdl3DrawScene3dPrepareLogo();
+    float logoW = 0.0f, logoH = 0.0f;
+    if (logo != nullptr) {
+        float nativeW = 0.0f, nativeH = 0.0f;
+        SDL_GetTextureSize(logo, &nativeW, &nativeH);
+        logoW = nativeW * 0.75f;
+        logoH = nativeH * 0.75f;
+        if (s > 1.05f) { logoW *= s; logoH *= s; }
+        /* Never wider than most of the window, nor taller than a third. */
+        float most = screen.x * 0.8f;
+        if (logoW > most) { logoH *= most / logoW; logoW = most; }
+        most = screen.y * 0.34f;
+        if (logoH > most) { logoW *= most / logoH; logoH = most; }
+        logoW = SDL_floorf(logoW);
+        logoH = SDL_floorf(logoH);
+    }
+
+    const char *title = langGetText(STR_VIEW3D_PREP_TITLE);
+    const char *what = view3dPrepStepText(step);
+    const ImVec2 titleExt = face->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, title);
+    const ImVec2 whatExt = face->CalcTextSizeA(stepSize, FLT_MAX, 0.0f, what);
+    const float barW = SDL_floorf(SDL_min(screen.x * 0.8f,
+                                          SDL_max(logoW, 360.0f * s)));
+    const float barH = SDL_max(6.0f, SDL_floorf(8.0f * s));
+    const float logoGap = logo != nullptr ? SDL_floorf(28.0f * s) : 0.0f;
+    const float lineGap = SDL_floorf(6.0f * s);
+    const float barGap = SDL_floorf(18.0f * s);
+    const float height = logoH + logoGap + titleExt.y + lineGap + whatExt.y +
+                         barGap + barH;
+    /* A little above the middle, where the eye goes first. */
+    float y = SDL_floorf((screen.y - height) * 0.45f);
+    if (y < 0.0f) y = 0.0f;
+    const float cx = screen.x * 0.5f;
+
+    if (pictured) {
+        /* A panel in the theme's window colour under the logo, the text and
+           the bar, so they read over any picture. */
+        const float pad = SDL_floorf(24.0f * s);
+        const float wide = SDL_max(SDL_max(barW, logoW),
+                                   SDL_max(titleExt.x, whatExt.x));
+        back.w = 0.82f * alpha;
+        dl->AddRectFilled(ImVec2(SDL_floorf(cx - wide * 0.5f) - pad, y - pad),
+                          ImVec2(SDL_floorf(cx + wide * 0.5f) + pad,
+                                 y + height + pad),
+                          ImGui::ColorConvertFloat4ToU32(back),
+                          SDL_floorf(10.0f * s));
+    }
+
+    if (logo != nullptr) {
+        ImVec2 at(SDL_floorf(cx - logoW * 0.5f), y);
+        dl->AddImage((ImTextureID)logo, at, ImVec2(at.x + logoW, at.y + logoH),
+                     ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                     IM_COL32(255, 255, 255, (int)(255.0f * alpha)));
+        y += logoH + logoGap;
+    }
+    dl->AddText(face, titleSize, ImVec2(SDL_floorf(cx - titleExt.x * 0.5f), y),
+                view3dPrepColour(ImGuiCol_Text, alpha), title);
+    y += titleExt.y + lineGap;
+    dl->AddText(face, stepSize, ImVec2(SDL_floorf(cx - whatExt.x * 0.5f), y),
+                view3dPrepColour(ImGuiCol_Text, 0.62f * alpha), what);
+    y += whatExt.y + barGap;
+
+    /* The bar: the theme's frame for the track, its check mark's blue for
+       what is done. */
+    const ImVec2 b0(SDL_floorf(cx - barW * 0.5f), y);
+    const ImVec2 b1(b0.x + barW, y + barH);
+    const float round = barH * 0.5f;
+    dl->AddRectFilled(b0, b1, view3dPrepColour(ImGuiCol_FrameBg, alpha), round);
+    if (progress < 0.0f) progress = 0.0f;
+    if (progress > 1.0f) progress = 1.0f;
+    const float fillW = SDL_floorf(barW * progress);
+    if (fillW >= 1.0f) {
+        dl->AddRectFilled(b0, ImVec2(b0.x + SDL_max(fillW, barH), b1.y),
+                          view3dPrepColour(ImGuiCol_CheckMark, alpha), round);
+    }
+    dl->AddRect(b0, b1, view3dPrepColour(ImGuiCol_Border, alpha), round);
+}
+
+/* Where the bar goes: across the top middle of the game's picture, clear of
+ * its panels. In the full screen layout that is between the build strip on
+ * the left and the status column on the right, along the top; the newswire
+ * is along the bottom. In the classic layout it is the top of the main view,
+ * beside the status panels. Elsewhere (the menu, the lobby) it is the top of
+ * the window, under the menu bar. Left, right and top, in ImGui's
+ * coordinates; true in a game. */
+static bool view3dPrepBarRegion(float *left, float *right, float *top) {
+    ImGuiIO &io = ImGui::GetIO();
+    *left = 0.0f;
+    *right = io.DisplaySize.x;
+    *top = (float)MENU_BAR_HEIGHT;
+    if (!s_view3dWasRunning) return false;
+    float rx = 0.0f, ry = 0.0f, rw = 0.0f, rh = 0.0f;
+    OverviewHudLayout hud;
+    if (sdl3DrawIsOverviewInWindow() &&
+        sdl3DrawGetOverviewInWindowRect(&rx, &ry, &rw, &rh) && rw > 1.0f) {
+        *left = rx;
+        *right = rx + rw;
+        *top = ry;
+        if (sdl3DrawGetOverviewHudLayout(&hud)) {
+            if (hud.buildW > 0.0f) *left = rx + hud.buildX + hud.buildW;
+            if (hud.columnW > 0.0f && rx + hud.columnX > *left) {
+                *right = rx + hud.columnX;
+            }
+        }
+        return true;
+    }
+    float gx = 0.0f, gy = 0.0f, gw = 0.0f, gh = 0.0f, tw = 0.0f, th = 0.0f;
+    float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+    if (sdl3DrawGetMainViewGameRect(&gx, &gy, &gw, &gh, &tw, &th) &&
+        sdl3DrawGameToRenderCoords(gx, gy, &x0, &y0) &&
+        sdl3DrawGameToRenderCoords(gx + gw, gy + gh, &x1, &y1) &&
+        x1 - x0 > 1.0f) {
+        *left = x0;
+        *right = x1;
+        *top = y0;
+    }
+    return true;
+}
+
+/* The slim bar over the 2D picture while the view is prepared under it: one
+ * line with "Preparing the 3D view" and the step under way, and a thin bar of
+ * how much is done, on a small panel in the theme's window colour across the
+ * top middle (view3dPrepBarRegion). In a game it is drawn under every ImGui
+ * window, so the message window, menus, popups and dialogs stay over it.
+ * Outside a game the screens (the menu, the lobby, the finder) are windows
+ * as large as the window, which would hide it, so it goes over them. It
+ * takes no input. */
+static void view3dPrepBarDraw(float alpha, int step, float progress) {
+    float left = 0.0f, right = 0.0f, top = 0.0f;
+    const bool inGame = view3dPrepBarRegion(&left, &right, &top);
+    ImDrawList *dl = inGame ? ImGui::GetBackgroundDrawList()
+                            : ImGui::GetForegroundDrawList();
+    view3dPrepBarDrawAt(dl, alpha, step, progress, left, right, top);
+}
+
+/* What was drawn for the preparation in the last frame
+   (SCENE3D_PREP_SHOW_*), for the fade after it ends. */
+static int s_view3dPrepShown = SCENE3D_PREP_SHOW_NONE;
+
+/* Once a frame, from every screen of the game, last in its ImGui frame: the
+ * next slice of the view's first making, then the bar or the loading screen
+ * over the frame. Also their fade once the view is made, and the setting put
+ * back where the view cannot be drawn after all. Under the bar it follows
+ * the setting: taken back however it was (the key, the menu, Settings), the
+ * bar goes and the preparing finishes quietly. */
+static void view3dPrepareScreen(void) {
+    /* Whether the preparation under way is under the bar, kept for its
+       failure. */
+    static bool underBar = false;
+    const bool was = sdl3DrawScene3dPreparing();
+    if (was) {
+        underBar = sdl3DrawScene3dPrepareUnderBar();
+        if (underBar) {
+            sdl3DrawScene3dPrepareWant(gameFrontView3d);
+        }
+        /* The slice is shorter under the bar, where the game goes on, than
+           behind the loading screen. The pipelines are made on a thread of
+           their own. */
+        sdl3DrawScene3dPrepareSlice();
+    }
+    const bool now = sdl3DrawScene3dPreparing();
+    if (sdl3DrawScene3dPrepareTakeFailed()) {
+        /* The view cannot be drawn here. Where a press turned the setting
+           on, the switch's notice is shown and the setting goes back off.
+           Under the bar a press always did, whichever way it came (the key,
+           the menu, Settings, the Log Viewer or the map editor in the
+           window). */
+        if ((s_view3dPrepTurnedOn || underBar) && gameFrontView3d) {
+            gameFrontView3d = false;
+            gameFrontSaveCurrentPrefs();
+            s_view3dNoticeId = STR_BENCH3D_WHY_NO_3D;
+            s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
+            s_view3dToldNever = true;
+        }
+        s_view3dPrepTurnedOn = false;
+        underBar = false;
+        s_view3dPrepFadeFrom = 0;
+        s_view3dPrepShown = SCENE3D_PREP_SHOW_NONE;
+        return;
+    }
+    float alpha = 1.0f;
+    int show = sdl3DrawScene3dPrepareShow();
+    if (now) {
+        s_view3dPrepStep = sdl3DrawScene3dPrepareStatus(&s_view3dPrepProgress);
+        s_view3dPrepFadeFrom = 0;
+        s_view3dPrepShown = show;
+        if (show == SCENE3D_PREP_SHOW_NONE) return;
+    } else {
+        if (was) {
+            /* Made: the bar full, then the fade over the first frames of the
+               view. Made quietly, after the switch was taken back, nothing
+               shows. */
+            s_view3dPrepTurnedOn = false;
+            underBar = false;
+            s_view3dPrepProgress = 1.0f;
+            s_view3dPrepFadeFrom =
+                s_view3dPrepShown != SCENE3D_PREP_SHOW_NONE ? SDL_GetTicks() : 0;
+        }
+        if (s_view3dPrepFadeFrom == 0) return;
+        Uint64 gone = SDL_GetTicks() - s_view3dPrepFadeFrom;
+        if (gone >= VIEW3D_PREP_FADE_MS) {
+            s_view3dPrepFadeFrom = 0;
+            s_view3dPrepShown = SCENE3D_PREP_SHOW_NONE;
+            return;
+        }
+        alpha = 1.0f - (float)gone / (float)VIEW3D_PREP_FADE_MS;
+        show = s_view3dPrepShown;
+    }
+    if (show == SCENE3D_PREP_SHOW_BAR) {
+        view3dPrepBarDraw(alpha, s_view3dPrepStep, s_view3dPrepProgress);
+        if (now) sdl3DrawScene3dPrepareShown();
+        return;
+    }
+    if (now) {
+        /* The keys and the controller's buttons belong to the screen for the
+           next frame, so the navigation of what is under it does not move or
+           press anything: the presses are dropped from the event queue, but
+           the ImGui backend reads the controller's buttons directly. Taking
+           the focus instead would close a popup open under the screen. */
+        const ImGuiID owner = ImHashStr("##view3dPrepare");
+        for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_Gamepad_END;
+             key++) {
+            ImGui::SetKeyOwner((ImGuiKey)key, owner);
+        }
+    }
+    view3dPrepDraw(alpha, s_view3dPrepStep, s_view3dPrepProgress);
+    if (now) sdl3DrawScene3dPrepareShown();
+}
+
+extern "C" void sdl3ImguiView3dSwitchNotice(void) {
+    view3dPrepareScreen();
+    if (s_view3dNoticeId == 0 || SDL_GetTicks() >= s_view3dNoticeUntil) {
+        return;
+    }
+    const char *notice = langGetText(s_view3dNoticeId);
+    ImGuiIO    &io   = ImGui::GetIO();
+    ImDrawList *dl   = ImGui::GetForegroundDrawList();
+    ImVec2      size = ImGui::CalcTextSize(notice);
+    const float pad  = ImGui::GetFontSize() * 0.5f;
+    ImVec2      pos(SDL_floorf((io.DisplaySize.x - size.x) * 0.5f),
+                    SDL_floorf(ImGui::GetFontSize() + pad));
+    dl->AddRectFilled(ImVec2(pos.x - pad, pos.y - pad * 0.6f),
+                      ImVec2(pos.x + size.x + pad, pos.y + size.y + pad * 0.6f),
+                      IM_COL32(0, 0, 0, 200), 4.0f);
+    dl->AddText(pos, IM_COL32(255, 255, 255, 255), notice);
+}
+
+/* The game's setting and key for the Log Viewer and the map editor when they
+ * run in the game's window (view3d_setting.h). They draw the view themselves
+ * and have asked whether they can; the setting changes only where the game
+ * can draw it too, as with the key in a game. */
+extern "C" bool view3dSettingOn(void) {
+    return gameFrontView3d;
+}
+
+extern "C" void view3dSettingSet(bool on) {
+    if (gameFrontView3d == on) return;
+    if (on) {
+        /* The first ask may start the view's making under the bar: the
+           setting goes on, and the view comes up once made. */
+        if (!sdl3DrawScene3dAvailableOnPress()) {
+            if (!sdl3DrawScene3dPreparing()) return;
+            s_view3dPrepTurnedOn = true;
+        }
+    } else if (!sdl3DrawScene3dMayBeAvailable()) {
+        return;
+    }
+    gameFrontView3d = on;
+    gameFrontSaveCurrentPrefs();
+    sdl3DrawScene3dPrepareWant(on);
+}
+
+extern "C" bool view3dSettingIsSwitchPress(const SDL_Event *ev) {
+    if (ev == nullptr || !view3dOffered()) return false;
+    if (ev->type == SDL_EVENT_KEY_DOWN) {
+        if (ev->key.repeat) return false;
+        keyItems keys;
+        windowGetKeys(&keys);
+        return keys.kiView3d > 0 && (int)ev->key.scancode == keys.kiView3d;
+    }
+    return inputGamepadEventIsView3dToggle(ev);
+}
+
+extern "C" const char *view3dSettingKeyName(void) {
+    return view3dKeyName();
+}
+
+/* Whether a file is there already, for a picture's name. */
+static bool view3dPathTaken(const char *path, void *ctx) {
+    (void)ctx;
+    return SDL_GetPathInfo(path, nullptr);
+}
+
+/* A new picture's path in <pref folder>/clips, where the GIFs go: named for
+   the moment, with -2, -3 and so on after it for a second picture in the
+   same second, and never a file that is there already. The file's name
+   alone starts at out + *nameAt. false when there is none to be had. */
+static bool view3dPicturePath(char *out, size_t cap, size_t *nameAt) {
+    char dir[900];
+    char *prefDir = SDL_GetPrefPath("WinBolo", "WinBolo");
+    SDL_DateTime dt;
+    SDL_Time now = 0;
+    SDL_snprintf(dir, sizeof(dir), "%sclips", prefDir != nullptr ? prefDir : "");
+    SDL_free(prefDir);
+    SDL_CreateDirectory(dir);
+    SDL_zero(dt);
+    if (SDL_GetCurrentTime(&now)) SDL_TimeToDateTime(now, &dt, true);
+    return scene3dPhotoFileName(out, cap, dir, dt.year, dt.month, dt.day,
+                                dt.hour, dt.minute, dt.second,
+                                view3dPathTaken, nullptr, nameAt);
+}
+
+static const Scene3dFreeCamRules *view3dRules(void);
+
+/* Under an overview window placed from the classic view, a camera moved off
+ * the tank goes no further from it than the classic view's scroll keys take
+ * that view: the window of the classic view's size round the square it looks
+ * at keeps the whole tank inside it and stays on the map. The window is put
+ * there (view3dPlaceWindow), so what the camera looks at is live, as the
+ * classic view shows it; and a tank driven to the window's edge pushes the
+ * camera along. The tank is at (tankX, tankY). Call with the client locked. */
+static void view3dHoldToWindow(ClientSim *cs, float tankX, float tankY) {
+    if (!s_view3dCam.free || !clientSimOverviewWindowFollowsView(cs)) return;
+    Scene3dFreeCam at = {};
+    at.x = s_view3dCam.x;
+    at.y = s_view3dCam.y;
+    scene3dFreeCamHoldToWindow(&at, view3dRules(), tankX, tankY);
+    s_view3dCam.x = at.x;
+    s_view3dCam.y = at.y;
+}
+
+/* How far ahead of the tank, in squares, the middle of the classic view's
+ * window is put while the chase camera is behind the tank. That leaves four
+ * live squares behind the tank, which is as far back as the chase camera
+ * shows the ground, and keeps the tank clear of the two squares from the
+ * window's edge at which the classic scroll takes over. */
+#define VIEW3D_WINDOW_LEAD 3.0f
+
+/* Where the classic view's window sits decides which squares are live when
+ * the server's overview window is the classic one, and in the 3D view nobody
+ * can see that window: left to the classic scroll it trails with the tank two
+ * squares from its leading edge, so the camera looks out over remembered
+ * ground with no tanks drawn on it. While the 3D view is up the window is
+ * put round the tank instead, moved ahead of it by as much as the camera
+ * looks ahead: all the way at the chase position, not at all from straight
+ * above. A window a square off is left alone so it does not move back and
+ * forth as the tank turns. A camera the player has moved off the tank takes
+ * the window with it instead (view3dHoldToWindow). */
+static void view3dPlaceWindow(ClientSim *cs) {
+    float tankX = 0.0f, tankY = 0.0f;
+    clientMutexWaitFor();
+    if (!clientSimIsInItemView(cs) && clientSimIsMyTankAlive(cs) &&
+        clientSimGetMyTankMapPosF(cs, &tankX, &tankY)) {
+        int midX = 0, midY = 0;
+        /* A camera the player has moved off the tank under a window placed
+           from the classic view has the window round the square it looks
+           at, as the scroll keys would have put it in the classic view, and
+           it goes there exactly. */
+        bool onCamera = s_view3dCam.free &&
+                        clientSimOverviewWindowFollowsView(cs);
+        if (onCamera) {
+            view3dHoldToWindow(cs, tankX, tankY);
+            Scene3dFreeCam at = {};
+            at.x = s_view3dCam.x;
+            at.y = s_view3dCam.y;
+            scene3dFreeCamWindowSquare(&at, &midX, &midY);
+        } else {
+            float angle = (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
+            float lead  = VIEW3D_WINDOW_LEAD * (1.0f - gameFrontView3dSlide);
+            midX = (int)SDL_floorf(tankX + SDL_sinf(angle) * lead);
+            midY = (int)SDL_floorf(tankY - SDL_cosf(angle) * lead);
+        }
+        /* The view's offset is the square before its first column and row,
+           and the window is fifteen squares across. */
+        int dx = (midX - 8) - (int)clientSimGetXOffset(cs);
+        int dy = (midY - 8) - (int)clientSimGetYOffset(cs);
+        bool move = onCamera ? (dx != 0 || dy != 0)
+                             : (dx > 1 || dx < -1 || dy > 1 || dy < -1);
+        if (move) {
+            clientSimPanX(cs, dx);
+            clientSimPanY(cs, dy);
+        }
+    }
+    clientMutexRelease();
+}
+
+/* Where the classic view's window stood when the 3D view came up, to put it
+ * back when the 3D view goes. */
+static bool s_view3dHaveScroll = false;
+static int  s_view3dScrollX = 0, s_view3dScrollY = 0;
+
+static void view3dSaveWindow(ClientSim *cs) {
+    clientMutexWaitFor();
+    s_view3dScrollX = (int)clientSimGetXOffset(cs);
+    s_view3dScrollY = (int)clientSimGetYOffset(cs);
+    s_view3dHaveScroll = true;
+    clientMutexRelease();
+}
+
+/* Puts the classic view's window back where it stood before the 3D view
+ * moved it. A tank that has driven on since then is brought two squares
+ * inside the window's edge, which is where the classic scroll would have
+ * carried the window to as the tank drove. */
+static void view3dRestoreWindow(ClientSim *cs) {
+    float tankX = 0.0f, tankY = 0.0f;
+    if (!s_view3dHaveScroll) return;
+    s_view3dHaveScroll = false;
+    clientMutexWaitFor();
+    if (!clientSimIsInItemView(cs)) {
+        int offX = s_view3dScrollX, offY = s_view3dScrollY;
+        if (clientSimIsMyTankAlive(cs) &&
+            clientSimGetMyTankMapPosF(cs, &tankX, &tankY)) {
+            int tx = (int)SDL_floorf(tankX), ty = (int)SDL_floorf(tankY);
+            /* The window is the fifteen squares after its offset. */
+            if (tx < offX + 3)  offX = tx - 3;
+            if (tx > offX + 13) offX = tx - 13;
+            if (ty < offY + 3)  offY = ty - 3;
+            if (ty > offY + 13) offY = ty - 13;
+        }
+        int dx = offX - (int)clientSimGetXOffset(cs);
+        int dy = offY - (int)clientSimGetYOffset(cs);
+        if (dx != 0) clientSimPanX(cs, dx);
+        if (dy != 0) clientSimPanY(cs, dy);
+    }
+    clientMutexRelease();
+}
+
+/* Once a frame in a game: the switch key, bringing the view in line with the
+ * setting, and the message that says why the view did not come up. The key
+ * changes the setting in every state of the game's frame, as it does on the
+ * screens outside a game (view3d_switch.h); the view follows it once the game
+ * is running. */
+static void view3dFrame(ClientSim *cs) {
+    bool running = (cs != nullptr && clientSimIsRunning(cs));
+    ImGuiIO &io = ImGui::GetIO();
+    keyItems keys;
+    windowGetKeys(&keys);
+    bool keyDown = view3dKeyDown(keys.kiView3d);
+    /* The controller's binding is read every frame so a press made outside
+       a game is not kept for the next one. */
+    bool padPressed = inputGamepadIsView3dToggleEdge();
+    if (view3dOffered() && !io.WantTextInput &&
+        !imguiKeySetupIsCapturingInGameKey() &&
+        ((keyDown && !s_view3dKeyWasDown) || padPressed)) {
+        /* Zoomed out to the map, the key brings the 3D view back, as
+           zooming in does: the setting is on, and the key is the way to the
+           3D picture. */
+        if (s_view3dApplied && scene3dHandoverActive(&s_view3dMap.h)) {
+            scene3dHandoverTo3d(&s_view3dMap.h);
+        } else {
+            view3dToggle();
+        }
+    }
+    s_view3dKeyWasDown = keyDown;
+
+    /* The straight down key, read on its edge every frame so a press made
+       where it does nothing is not kept for later. Never with Alt held, so
+       Alt+F4 only ever closes the window, nor with the Command key. It
+       works in a game only, not in photo mode, and not while a text box or
+       Key Setup has the keyboard. */
+    {
+        bool down = view3dKeyDown(keys.kiView3dStraightDown);
+        bool pressed = down && !s_view3dOverheadKeyWas;
+        s_view3dOverheadKeyWas = down;
+        if ((SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_GUI)) != 0) {
+            pressed = false;
+        }
+        if (pressed && running && view3dOffered() && !io.WantTextInput &&
+            !imguiKeySetupIsCapturingInGameKey() && !sdl3ImguiPhotoModeOn()) {
+            view3dOverheadPress(cs);
+        }
+    }
+
+    /* The manual hold kept for when the 3D view is left belongs to the game
+       it was kept in. A game that ends in the 3D view, and one that starts
+       with the scroll still standing from the game before, drops it, so the
+       next leaving of the 3D view does not bring back a hold from an earlier
+       game. */
+    if (running != s_view3dWasRunning) {
+        if (s_view3dScrollHeld && cs != nullptr) {
+            clientMutexWaitFor();
+            clientSimSetScrollSuspended(cs, false);
+            clientSimSetAutoScrollOverride(cs, FALSE);
+            clientMutexRelease();
+            s_view3dScrollHeld = false;
+        }
+        /* A game that starts with the 3D view on comes up with the straight
+           down key's camera on if the last game ended with it on. A game
+           that starts in the 2D view does not, whenever the 3D view is
+           later put on. */
+        s_view3dOverheadOpens =
+            running && gameFrontView3d && gameFrontView3dStraightDown;
+        s_view3dWasRunning = running;
+    }
+
+    bool asked = running && gameFrontView3d && view3dOffered();
+    langid why = 0;
+    bool unavailable = false;
+    if (asked && !sdl3DrawScene3dAvailable() && !sdl3DrawScene3dPreparing()) {
+        unavailable = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
+        why = unavailable ? STR_BENCH3D_WHY_NO_3D : STR_VIEW3D_NEXT_LAUNCH;
+    }
+    if (why != 0) {
+        /* A computer that cannot draw the view is told once, not every game. */
+        if (!s_view3dTold && !(unavailable && s_view3dToldNever)) {
+            s_view3dNoticeId    = why;
+            s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
+            if (unavailable) s_view3dToldNever = true;
+        }
+        s_view3dTold = true;
+    } else {
+        s_view3dTold = false;
+        if (asked) s_view3dNoticeUntil = 0;
+    }
+
+    /* While the view is made behind the loading screen it comes up once it
+       can draw (the screen's last step waits for its ground). */
+    bool want = asked && why == 0 &&
+                (!sdl3DrawScene3dPreparing() || sdl3DrawScene3dAvailable());
+    if (want && !s_view3dOpened) {
+        /* The first 3D frame of a game: the camera goes where the setting
+           says a game opens, and stays the player's to move after that. */
+        s_view3dOpened = true;
+        if (gameFrontView3dOpen == VIEW3D_OPEN_CHASE) {
+            gameFrontView3dSlide = 0.0f;
+        } else if (gameFrontView3dOpen == VIEW3D_OPEN_TOP_DOWN) {
+            gameFrontView3dSlide = 1.0f;
+        }
+        /* And straight down, at once, as the last game ended. Not where the
+           window is kept to the classic view's squares, where the key does
+           nothing, and not for the debug pictures, which set the slide they
+           want. */
+        if (s_view3dOverheadOpens && !overviewSuppressed() &&
+            debugSwitchGet("WINBOLO_DEBUG_SHOTS") == nullptr) {
+            view3dOverheadOn(cs, false);
+        }
+        s_view3dOverheadOpens = false;
+    }
+    /* Kept to the classic view's squares, the window is the classic view's
+       own and stays the classic scroll's: it is not kept to be put back. */
+    const bool kept = want && overviewSuppressed();
+    /* The view going down, or the 3D View setting turned off, ends the
+       straight down key's camera, and the player's own camera is as it was
+       before it for the next time the view is up. */
+    if (s_view3dOverhead.on &&
+        (!gameFrontView3d || (!want && s_view3dApplied))) {
+        view3dOverheadOff(cs, false);
+        /* The player leaving the 3D view turns it off for the next game
+           too. The view going down as the game ends does not: the next
+           game comes up with it on. */
+        if (!gameFrontView3d) gameFrontView3dStraightDown = false;
+    }
+    if (want != s_view3dApplied) {
+        if (want) {
+            if (!kept) view3dSaveWindow(cs);
+        } else if (running) {
+            view3dRestoreWindow(cs);
+        }
+        view3dApply(want);
+        s_view3dApplied = want;
+    }
+    {
+        float step = io.DeltaTime / VIEW3D_OVERHEAD_TURN_S;
+        float &along = s_view3dOverhead.along;
+        along = s_view3dOverhead.on ? SDL_min(along + step, 1.0f)
+                                    : SDL_max(along - step, 0.0f);
+    }
+    view3dOverheadTell();
+    if (!running) s_view3dHaveScroll = false;
+    /* With the straight down key on the window is the classic view's own,
+       where the classic scroll has it, as for the 2D view: nothing is kept
+       to put back. */
+    if (s_view3dOverhead.on) s_view3dHaveScroll = false;
+    /* The classic scroll does not follow the tank while the 3D view places
+       the window. Kept to the classic view's squares, or with the straight
+       down key on, it places it, as it does for the classic view: near the
+       edge it moves the window on, and the scroll keys move it. */
+    const bool placed = want && !kept && !s_view3dOverhead.on;
+    if (cs != nullptr) {
+        clientMutexWaitFor();
+        clientSimSetScrollSuspended(cs, placed);
+        clientMutexRelease();
+        s_view3dScrollHeld = placed;
+    }
+    if (placed) view3dPlaceWindow(cs);
+    view3dMapFrame(want);
+    photoFrame(cs);
+
+    if (s_view3dNoticeId != 0 && SDL_GetTicks() < s_view3dNoticeUntil) {
+        const char *notice = langGetText(s_view3dNoticeId);
+        ImDrawList *dl   = ImGui::GetForegroundDrawList();
+        ImVec2      size = ImGui::CalcTextSize(notice);
+        ImVec2      pos((io.DisplaySize.x - size.x) * 0.5f,
+                        (float)MENU_BAR_HEIGHT + 12.0f);
+        dl->AddRectFilled(ImVec2(pos.x - 8.0f, pos.y - 5.0f),
+                          ImVec2(pos.x + size.x + 8.0f, pos.y + size.y + 5.0f),
+                          IM_COL32(0, 0, 0, 200), 4.0f);
+        dl->AddText(pos, IM_COL32(255, 255, 255, 255), notice);
+    }
+}
+
+#if defined(WINBOLO_VOICE)
+/* The voice glyphs beside the 3D view's names, made on the main renderer. */
+static TankLabelCache s_view3dVoiceCache;
+
+/* The voice glyph a tank's name carries in the classic view and the full
+ * screen map, after the name the 3D view centred on (cx, cy), when the same
+ * facts give it one there (tankLabelVoiceShown): the same glyph and alpha,
+ * at three quarters of the text's height, over the same black shadow a glyph
+ * pixel down and right, a little gap after the name. The flag or bot chip
+ * the 2D label has between the two rides on the tank's aerial here. */
+static void view3dNameVoice(ImDrawList *dl, float cx, float cy,
+                            const char *text, uint8_t playerNum) {
+    TankLabelFacts facts;
+    if (playerNum >= MAX_TANKS) return;
+    tankLabelFactsLive(playerNum, &facts);
+    if (!tankLabelVoiceShown(&facts)) return;
+    SDL_Renderer *r = s_renderer ? s_renderer : sdl3DrawGetRenderer();
+    if (r != s_view3dVoiceCache.renderer) {
+        tankLabelCacheFlush(&s_view3dVoiceCache);
+        s_view3dVoiceCache.renderer = r;
+    }
+    ImVec2 size = ImGui::CalcTextSize(text);
+    float h = size.y;
+    SDL_Texture *tex = tankLabelVoiceTexture(&s_view3dVoiceCache, r,
+                                             facts.voice,
+                                             (int)(h * 0.75f + 0.5f));
+    if (tex == nullptr) return;
+    float vw = 0.0f, vh = 0.0f;
+    SDL_GetTextureSize(tex, &vw, &vh);
+    float shOff = h * (1.0f / 13.0f);
+    if (shOff < 1.0f) shOff = 1.0f;
+    float x = SDL_floorf(cx - size.x * 0.5f) + size.x + h * (2.0f / 13.0f);
+    float y = SDL_floorf(cy - size.y * 0.5f) + (h - vh) * 0.5f;
+    ImU32 alpha = tankLabelVoiceAlpha(facts.voice);
+    dl->AddImage((ImTextureID)tex, ImVec2(x + shOff, y + shOff),
+                 ImVec2(x + shOff + vw, y + shOff + vh), ImVec2(0, 0),
+                 ImVec2(1, 1), IM_COL32(0, 0, 0, alpha));
+    dl->AddImage((ImTextureID)tex, ImVec2(x, y), ImVec2(x + vw, y + vh),
+                 ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, alpha));
+}
+#endif
+
+/* Draws the corner map's picture for this frame, before the ImGui frame is
+ * built: the target switch belongs between whole draws and not in the middle
+ * of a draw list. Drawn on the main renderer from the snapshot the 3D scene
+ * was just drawn from, so the sim is not read a second time, at the side the
+ * last frame placed the map at. Every frame takes the snapshot, shown or not,
+ * so a later frame never draws from a stale one. */
+static void view3dInsetRenderOffscreen(void) {
+    const OverviewSnapshot *snap = sdl3DrawScene3dTakeSnapshot();
+    int px = s_view3dInsetPx;
+    s_view3dInsetPx = 0;
+    s_view3dInsetDrawn = false;
+    s_view3dInsetTankShown = false;
+    if (snap == nullptr || px <= 0 || s_renderer == nullptr ||
+        !sdl3DrawIsScene3d()) {
+        return;
+    }
+    if (s_view3dInset == nullptr) {
+        s_view3dInset = overviewViewCreate();
+        if (s_view3dInset == nullptr) return;
+        OverviewCamera *cam = overviewViewCamera(s_view3dInset);
+        overviewCameraSetZoomScale(cam, gameFrontView3dInsetZoom);
+        cam->follow = true;
+        overviewViewSetFollowTank(s_view3dInset, true);
+    }
+    /* With the gunsight, as the full screen map has it. The view's render
+       always leaves the window's target, so the one found on entry is put
+       back. */
+    SDL_Texture *prevTarget = SDL_GetRenderTarget(s_renderer);
+    /* The main renderer's padded sprite copy goes with its sheet, as it
+       does for the full screen map. */
+    const SpriteAtlas *insetAtlas = nullptr;
+    SDL_Texture *insetSprites = sdl3DrawGetSpritesTexture(&insetAtlas);
+    overviewViewRenderOffscreen(s_view3dInset, s_renderer,
+                                sdl3DrawGetTilesTexture(),
+                                sdl3DrawGetSheetScale(), insetSprites,
+                                insetAtlas, sdl3DrawGetCrosshairTexture(), px, px,
+                                snap, false);
+    SDL_SetRenderTarget(s_renderer, prevTarget);
+    s_view3dInsetDrawn = overviewViewGetTexture(s_view3dInset) != nullptr;
+
+    /* The tank, for the camera wedge, only where the map drew it: not while
+       dead, not through the death's black, and not when the filter that
+       decides which tanks the map shows left it out. */
+    float tx = 0.0f, ty = 0.0f;
+    /* A camera moved off the tank has the wedge where it looks, and none
+       once that is off this map's picture. */
+    const Scene3dView *scene = sdl3DrawScene3dView();
+    const Scene3dCamera *sceneCam =
+        scene != nullptr ? scene3dViewCamera(scene) : nullptr;
+    bool camOff = (s_view3dCam.free || s_view3dCam.returning) &&
+                  sceneCam != nullptr;
+    if (camOff && s_view3dInsetDrawn && !overviewSnapshotBlackout(snap)) {
+        float sx = 0.0f, sy = 0.0f;
+        overviewCameraWorldToScreen(overviewViewCamera(s_view3dInset), px, px,
+                                    sceneCam->focus[0], sceneCam->focus[2],
+                                    &sx, &sy);
+        if (sx >= 0.0f && sy >= 0.0f && sx < (float)px && sy < (float)px) {
+            s_view3dInsetTankSX    = sx;
+            s_view3dInsetTankSY    = sy;
+            s_view3dInsetTankMapX  = sceneCam->focus[0];
+            s_view3dInsetTankMapY  = sceneCam->focus[2];
+            s_view3dInsetTankShown = true;
+        }
+    } else if (!camOff && s_view3dInsetDrawn && !overviewSnapshotBlackout(snap) &&
+        overviewSnapshotSelfDrawn(snap) &&
+        overviewSnapshotTankPos(snap, &tx, &ty)) {
+        overviewCameraWorldToScreen(overviewViewCamera(s_view3dInset), px, px,
+                                    tx, ty, &s_view3dInsetTankSX,
+                                    &s_view3dInsetTankSY);
+        s_view3dInsetTankMapX  = tx;
+        s_view3dInsetTankMapY  = ty;
+        s_view3dInsetTankShown = true;
+    }
+}
+
+/* The corner map's wheel, drag and grip, as two items over its
+ * square at (left, top), size pixels a side, in the in-window frame's
+ * window. The wheel steps the zoom, the player's tank staying in the middle;
+ * a left drag moves the square about the scene, whose corner is (rx, ry);
+ * the grip on the top right corner resizes it. Nothing here builds, moves
+ * the build cursor or the gunsight, or changes the pointer: the camera is
+ * driven directly. True while the pointer is over the map or one of its
+ * items is held, for the scene to leave the pointer alone. */
+static bool view3dInsetInput(float rx, float ry, float left, float top,
+                             float size, float rw, float rh) {
+    ImGuiIO &io = ImGui::GetIO();
+    OverviewCamera *cam = overviewViewCamera(s_view3dInset);
+    int px = (int)size;
+
+    /* Overlap allowed, so the grip submitted after it takes the corner, and
+       no nav, so the keyboard never makes either the active item. */
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::SetCursorScreenPos(ImVec2(left, top));
+    ImGui::SetNextItemAllowOverlap();
+    ImGui::InvisibleButton("##View3dInset", ImVec2(size, size));
+    /* By the pointer alone, as the frame's own item is
+       (renderOverviewInWindow). */
+    bool mapHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+    bool mapHeld    = ImGui::IsItemActive();
+    if (ImGui::IsItemActivated()) {
+        s_view3dInsetMoveFromX = left - rx;
+        s_view3dInsetMoveFromY = top - ry;
+    }
+    bool mapLetGo   = ImGui::IsItemDeactivated();
+
+    ImGui::SetCursorScreenPos(ImVec2(left + size - VIEW3D_INSET_GRIP, top));
+    ImGui::InvisibleButton("##View3dInsetGrip",
+                           ImVec2(VIEW3D_INSET_GRIP, VIEW3D_INSET_GRIP));
+    bool gripHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+    bool gripHeld    = ImGui::IsItemActive();
+    if (ImGui::IsItemActivated()) s_view3dInsetGripFrom = size;
+    bool gripLetGo   = ImGui::IsItemDeactivated();
+    ImGui::PopItemFlag();
+
+    if (gripHeld) {
+        ImVec2 from = io.MouseClickedPos[ImGuiMouseButton_Left];
+        ImVec2 at   = ImGui::GetMousePos();
+        float want = scene3dInsetClampSize(
+            scene3dInsetDragSize(s_view3dInsetGripFrom, at.x - from.x,
+                                 at.y - from.y),
+            rw, rh);
+        if (want != gameFrontView3dInsetSize) gameFrontView3dInsetSize = want;
+    }
+    if (mapHeld && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+        /* The square goes with the pointer and stays inside the scene. */
+        ImVec2 from = io.MouseClickedPos[ImGuiMouseButton_Left];
+        ImVec2 at   = ImGui::GetMousePos();
+        float x = s_view3dInsetMoveFromX + at.x - from.x;
+        float y = s_view3dInsetMoveFromY + at.y - from.y;
+        if (x > rw - size) x = rw - size;
+        if (y > rh - size) y = rh - size;
+        if (x < 0.0f) x = 0.0f;
+        if (y < 0.0f) y = 0.0f;
+        gameFrontView3dInsetX = SDL_floorf(x);
+        gameFrontView3dInsetY = SDL_floorf(y);
+    }
+    if (gripLetGo || mapLetGo) gameFrontSaveWindowSettings();
+
+    if (cam != nullptr) {
+        if ((mapHovered || gripHovered) && io.MouseWheel != 0.0f) {
+            /* The camera follows the tank, so the zoom keeps it in the
+               middle. */
+            ImVec2 at = ImGui::GetMousePos();
+            overviewCameraZoomAt(cam, px, px, at.x - left, at.y - top,
+                                 io.MouseWheel > 0.0f ? 1 : -1);
+            float zoom = overviewCameraZoomScale(cam);
+            if (zoom != gameFrontView3dInsetZoom) {
+                gameFrontView3dInsetZoom = zoom;
+                gameFrontSaveWindowSettings();
+            }
+        }
+    }
+
+    ImVec2 at = ImGui::GetMousePos();
+    bool over = at.x >= left && at.x < left + size && at.y >= top &&
+                at.y < top + size;
+    return over || mapHeld || gripHeld;
+}
+
+/* The corner map's picture at (left, top), size pixels a side: the classic
+ * map round the player, north up, with a wedge on the player's tank opening
+ * the way the 3D camera looks, as wide as it sees, and the grip in the top
+ * right corner. No wedge without a camera. */
+static void view3dInsetDraw(ImDrawList *dl, float left, float top, float size,
+                            const Scene3dCamera *camera) {
+    ImVec2 lo(left, top), hi(left + size, top + size);
+    dl->AddRectFilled(lo, hi, IM_COL32(0, 0, 0, 200), 3.0f);
+    SDL_Texture *tex = overviewViewGetTexture(s_view3dInset);
+    int texW = 0, texH = 0;
+    overviewViewGetSize(s_view3dInset, &texW, &texH);
+    if (s_view3dInsetDrawn && tex != nullptr && texW > 0 && texH > 0) {
+        /* While the grip is dragged the picture is a frame behind the size,
+           and is stretched to it for that frame. */
+        imguiPushNearestSamplingOn(dl);
+        dl->AddImage((ImTextureID)tex, lo, hi);
+        imguiPopNearestSamplingOn(dl);
+        if (s_view3dInsetTankShown && camera != nullptr) {
+            float sx = left + s_view3dInsetTankSX * size / (float)texW;
+            float sy = top + s_view3dInsetTankSY * size / (float)texH;
+            /* As wide as the camera sees across, and longer on a larger map:
+               a fan from the tank, solid there and fading to nothing at its
+               far edge, with its two sides drawn in the same way. */
+            float half = scene3dInsetWedgeHalfAngle(camera->fovY, camera->viewW,
+                                                    camera->viewH);
+            float length = size * VIEW3D_INSET_WEDGE_SHARE;
+            if (length < VIEW3D_INSET_WEDGE) length = VIEW3D_INSET_WEDGE;
+            float arc[VIEW3D_INSET_WEDGE_ARC * 2];
+            scene3dInsetWedgeArc(sx, sy, camera->yaw, length, half,
+                                 VIEW3D_INSET_WEDGE_ARC, arc);
+            const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+            const ImU32 inner = IM_COL32(255, 255, 255, 120);
+            const ImU32 outer = IM_COL32(255, 255, 255, 0);
+            dl->PushClipRect(lo, hi, true);
+            dl->PrimReserve((VIEW3D_INSET_WEDGE_ARC - 1) * 3,
+                            VIEW3D_INSET_WEDGE_ARC + 1);
+            ImDrawIdx first = (ImDrawIdx)dl->_VtxCurrentIdx;
+            dl->PrimWriteVtx(ImVec2(sx, sy), uv, inner);
+            for (int i = 0; i < VIEW3D_INSET_WEDGE_ARC; i++) {
+                dl->PrimWriteVtx(ImVec2(arc[i * 2], arc[i * 2 + 1]), uv, outer);
+            }
+            for (int i = 0; i < VIEW3D_INSET_WEDGE_ARC - 1; i++) {
+                dl->PrimWriteIdx(first);
+                dl->PrimWriteIdx((ImDrawIdx)(first + 1 + i));
+                dl->PrimWriteIdx((ImDrawIdx)(first + 2 + i));
+            }
+            /* The sides: a strip a pixel and a half wide along each, from
+               nearly solid at the tank to clear at the far end. */
+            for (int s = 0; s < 2; s++) {
+                float ex = arc[s == 0 ? 0 : (VIEW3D_INSET_WEDGE_ARC - 1) * 2];
+                float ey = arc[s == 0 ? 1 : (VIEW3D_INSET_WEDGE_ARC - 1) * 2 + 1];
+                float dx = ex - sx, dy = ey - sy;
+                float len = SDL_sqrtf(dx * dx + dy * dy);
+                if (len <= 0.0f) continue;
+                float px = -dy / len * 0.75f, py = dx / len * 0.75f;
+                dl->PrimReserve(6, 4);
+                ImDrawIdx q = (ImDrawIdx)dl->_VtxCurrentIdx;
+                dl->PrimWriteVtx(ImVec2(sx + px, sy + py), uv, IM_COL32(255, 255, 255, 220));
+                dl->PrimWriteVtx(ImVec2(ex + px, ey + py), uv, outer);
+                dl->PrimWriteVtx(ImVec2(ex - px, ey - py), uv, outer);
+                dl->PrimWriteVtx(ImVec2(sx - px, sy - py), uv, IM_COL32(255, 255, 255, 220));
+                dl->PrimWriteIdx(q);
+                dl->PrimWriteIdx((ImDrawIdx)(q + 1));
+                dl->PrimWriteIdx((ImDrawIdx)(q + 2));
+                dl->PrimWriteIdx(q);
+                dl->PrimWriteIdx((ImDrawIdx)(q + 2));
+                dl->PrimWriteIdx((ImDrawIdx)(q + 3));
+            }
+            dl->PopClipRect();
+        }
+    }
+    dl->AddRect(lo, hi, IM_COL32(200, 210, 220, 170), 3.0f);
+    /* The grip: three short diagonal strokes in the top right corner. */
+    for (int i = 1; i <= 3; i++) {
+        float d = (float)i * 3.0f;
+        dl->AddLine(ImVec2(hi.x - d - 1.0f, lo.y + 2.0f),
+                    ImVec2(hi.x - 2.0f, lo.y + d + 1.0f),
+                    IM_COL32(220, 225, 230, 200), 1.0f,
+                    ImDrawFlags_StrokeLegacy);
+    }
+}
+
+#endif /* WINBOLO_SCENE3D */
+
+/* The marks over the 3D scene, drawn with ImGui over the picture: by the
+ * desktop over its own view, and by the web client (src/wasm/web3d.c) over
+ * the one it draws on its WebGPU canvas, through sdl3ImguiView3dMarksDraw. */
+#if defined(WINBOLO_SCENE3D) || defined(__EMSCRIPTEN__)
+#if defined(WINBOLO_SCENE3D)
+/* Text centred on a point with a dark edge, so it reads over any ground. */
+static void view3dText(ImDrawList *dl, float cx, float cy, ImU32 colour,
+                       const char *text) {
+    ImVec2 size = ImGui::CalcTextSize(text);
+    ImVec2 pos(SDL_floorf(cx - size.x * 0.5f), SDL_floorf(cy - size.y * 0.5f));
+    dl->AddText(ImVec2(pos.x + 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, 220), text);
+    dl->AddText(pos, colour, text);
+}
+#endif
+
+/* The window's pixels to one of the picture's: 1 on the desktop, where the
+ * picture is drawn at the window's size; less on the web, where it is drawn
+ * at the screen's own pixels (sdl3ImguiView3dMarksDraw). What the view says
+ * of where things are in its picture is multiplied by it. */
+static float s_view3dPicScale = 1.0f;
+
+/* scene3dViewProject and scene3dViewNumberPoint in the window's pixels. */
+static bool view3dProject(const Scene3dView *view, float mapX, float mapY,
+                          float lift, float *sx, float *sy) {
+    bool in = scene3dViewProject(view, mapX, mapY, lift, sx, sy);
+    *sx *= s_view3dPicScale;
+    *sy *= s_view3dPicScale;
+    return in;
+}
+
+static bool view3dNumberPoint(const Scene3dView *view, float mapX, float mapY,
+                              float *sx, float *sy) {
+    bool in = scene3dViewNumberPoint(view, mapX, mapY, sx, sy);
+    *sx *= s_view3dPicScale;
+    *sy *= s_view3dPicScale;
+    return in;
+}
+
+/* The tanks the last render drew, with their places in the window's
+ * pixels: the view's own list where the two are the same. */
+static const Scene3dViewTank *view3dTanks(const Scene3dView *view, int *count) {
+    *count = scene3dViewTankCount(view);
+    const Scene3dViewTank *tanks = scene3dViewTanks(view);
+    if (s_view3dPicScale == 1.0f || tanks == nullptr) return tanks;
+    static Scene3dViewTank scaled[MAX_TANKS];
+    if (*count > MAX_TANKS) *count = MAX_TANKS;
+    for (int i = 0; i < *count; i++) {
+        scaled[i] = tanks[i];
+        scaled[i].x *= s_view3dPicScale;
+        scaled[i].y *= s_view3dPicScale;
+    }
+    return scaled;
+}
+
+/* The HUD panels over the scene, each as left, top, right and bottom from
+ * the scene's corner: the build strip, the status column and the newswire.
+ * A thing drawn under one of them is not in sight, whatever the camera says. */
+enum { VIEW3D_PANEL_BUILD, VIEW3D_PANEL_STATUS, VIEW3D_PANEL_NEWSWIRE, VIEW3D_PANELS };
+static float s_view3dPanel[VIEW3D_PANELS][4];
+
+static bool view3dUnderPanel(float sx, float sy, int first, int last) {
+    for (int i = first; i <= last; i++) {
+        const float *r = s_view3dPanel[i];
+        if (r[2] > r[0] && sx >= r[0] && sx <= r[2] && sy >= r[1] && sy <= r[3]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Where the last frame's base stock marks were, as left, top, right and
+ * bottom from the scene's corner, for the next frame's labels to keep off. */
+static float s_view3dStockBox[4];
+static bool  s_view3dStockShown = false;
+
+/* Whether a rectangle of the scene, as left, top, right and bottom from its
+ * corner, meets any of the HUD panels over it. */
+static bool view3dMeetsPanel(const float r[4]) {
+    for (int i = 0; i < VIEW3D_PANELS; i++) {
+        const float *p = s_view3dPanel[i];
+        if (p[2] > p[0] && r[0] < p[2] && p[0] < r[2] && r[1] < p[3] && p[1] < r[3]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The colour of a mark's bar for how full it is: the armour bar over the
+ * player's own tank and the base stock bars share it. */
+static ImU32 view3dBarColour(float frac) {
+    return frac > 0.5f  ? IM_COL32(90, 220, 100, 255)
+         : frac > 0.25f ? IM_COL32(240, 200, 70, 255)
+                        : IM_COL32(235, 80, 70, 255);
+}
+
+/* A bar of a mark, w by h from (x, y) on the screen, frac of it filled, on a
+ * dark frame a pixel wider all round. */
+static void view3dBar(ImDrawList *dl, float x, float y, float w, float h,
+                      float frac) {
+    if (frac < 0.0f) frac = 0.0f;
+    if (frac > 1.0f) frac = 1.0f;
+    dl->AddRectFilled(ImVec2(x - 1.0f, y - 1.0f), ImVec2(x + w + 1.0f, y + h + 1.0f),
+                      IM_COL32(0, 0, 0, 200), 2.0f);
+    if (frac > 0.0f) {
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w * frac, y + h),
+                          view3dBarColour(frac), 1.0f);
+    }
+}
+
+/* The length and height of a mark's bar: the armour bar over the player's
+ * own tank and each of the base stock bars. The tank's is the longer. */
+#define VIEW3D_BAR_W      46.0f
+#define VIEW3D_BAR_H      6.0f
+#define VIEW3D_TANK_BAR_W 60.0f
+#define VIEW3D_PILL_BAR_W 34.0f
+#define VIEW3D_PILL_BAR_H 5.0f
+
+/* The base stock marks: a bar each for shells, mines and armour, shells at
+ * the top as in the status panel, each with the icon the status panel draws
+ * beside it at twice the classic frame's size, on a dark plate. */
+#define VIEW3D_STOCK_ICON_SCALE 2.0f
+#define VIEW3D_STOCK_PAD        3.0f
+#define VIEW3D_STOCK_ROW_GAP    1.0f
+#define VIEW3D_STOCK_ICON_GAP   4.0f
+
+/* The line of fire the stock marks keep off, in map squares: a band this far
+ * either side of the line from the player's tank to where its shell lands,
+ * running on this far past that point, and from the ground up to this
+ * height, so that whatever the player is shooting at stays in sight. */
+#define VIEW3D_FIRE_HALF_WIDTH  0.5f
+#define VIEW3D_FIRE_PAST_END    0.5f
+#define VIEW3D_FIRE_HEIGHT      1.0f
+#define VIEW3D_FIRE_CORNERS     8
+
+/* The 2D cross product of (b - a) and (c - a). */
+static float view3dCross(const ImVec2 &a, const ImVec2 &b, const ImVec2 &c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+/* The convex hull of the n points in p, written back over p in order round
+ * it; returns how many points it has. n is at most VIEW3D_FIRE_CORNERS. */
+static int view3dHull(ImVec2 *p, int n) {
+    ImVec2 hull[2 * VIEW3D_FIRE_CORNERS];
+    int k = 0;
+    if (n < 3) return n;
+    std::sort(p, p + n, [](const ImVec2 &a, const ImVec2 &b) {
+        return a.x < b.x || (a.x == b.x && a.y < b.y);
+    });
+    for (int i = 0; i < n; i++) {
+        while (k >= 2 && view3dCross(hull[k - 2], hull[k - 1], p[i]) <= 0.0f) k--;
+        hull[k++] = p[i];
+    }
+    for (int i = n - 2, lower = k + 1; i >= 0; i--) {
+        while (k >= lower && view3dCross(hull[k - 2], hull[k - 1], p[i]) <= 0.0f) k--;
+        hull[k++] = p[i];
+    }
+    k--; /* the last point is the first again */
+    for (int i = 0; i < k; i++) p[i] = hull[i];
+    return k;
+}
+
+/* Whether the box (left, top, right, bottom) and the convex polygon of n
+ * points in hull overlap: no line that one of their edges lies along parts
+ * them. */
+static bool view3dBoxMeetsHull(const float box[4], const ImVec2 *hull, int n) {
+    if (n < 3) return false;
+    float minX = hull[0].x, maxX = hull[0].x, minY = hull[0].y, maxY = hull[0].y;
+    for (int i = 1; i < n; i++) {
+        minX = SDL_min(minX, hull[i].x);
+        maxX = SDL_max(maxX, hull[i].x);
+        minY = SDL_min(minY, hull[i].y);
+        maxY = SDL_max(maxY, hull[i].y);
+    }
+    if (maxX <= box[0] || minX >= box[2] || maxY <= box[1] || minY >= box[3]) {
+        return false;
+    }
+    const ImVec2 corner[4] = { ImVec2(box[0], box[1]), ImVec2(box[2], box[1]),
+                               ImVec2(box[2], box[3]), ImVec2(box[0], box[3]) };
+    for (int i = 0; i < n; i++) {
+        const ImVec2 &a = hull[i];
+        const ImVec2 &b = hull[(i + 1) % n];
+        /* The hull's points come round it the same way, so the box lies wholly
+           outside this edge when every corner of it is on the other side from
+           the rest of the hull. */
+        const ImVec2 &inside = hull[(i + 2) % n];
+        float side = view3dCross(a, b, inside);
+        bool apart = true;
+        for (int c = 0; c < 4 && apart; c++) {
+            if (view3dCross(a, b, corner[c]) * side > 0.0f) apart = false;
+        }
+        if (apart) return false;
+    }
+    return true;
+}
+
+/* The line of fire in the picture: the band from the player's tank at
+ * (tankX, tankY) towards (tankX + dx, tankY + dy) where its shell lands,
+ * VIEW3D_FIRE_HALF_WIDTH either side, VIEW3D_FIRE_PAST_END past the end and
+ * VIEW3D_FIRE_HEIGHT high, as the hull of its corners on the screen. False
+ * when the shell lands on the tank's own spot or a corner is behind the
+ * camera. */
+static bool view3dFireBand(const Scene3dView *view, float tankX, float tankY,
+                           float dx, float dy, ImVec2 hull[VIEW3D_FIRE_CORNERS],
+                           int *count) {
+    float len = SDL_sqrtf(dx * dx + dy * dy);
+    if (len < 0.01f) return false;
+    float ux = dx / len, uy = dy / len;
+    float ex = tankX + ux * (len + VIEW3D_FIRE_PAST_END);
+    float ey = tankY + uy * (len + VIEW3D_FIRE_PAST_END);
+    float px = -uy * VIEW3D_FIRE_HALF_WIDTH, py = ux * VIEW3D_FIRE_HALF_WIDTH;
+    const float at[4][2] = { { tankX + px, tankY + py }, { tankX - px, tankY - py },
+                             { ex + px, ey + py },       { ex - px, ey - py } };
+    int n = 0;
+    for (int i = 0; i < 4; i++) {
+        for (int h = 0; h < 2; h++) {
+            float sx = 0.0f, sy = 0.0f;
+            if (!view3dProject(view, at[i][0], at[i][1],
+                               h == 0 ? 0.0f : VIEW3D_FIRE_HEIGHT, &sx, &sy)) {
+                return false;
+            }
+            hull[n++] = ImVec2(sx, sy);
+        }
+    }
+    *count = view3dHull(hull, n);
+    return *count >= 3;
+}
+
+/* Whether the playfield is showing the game, as clientRender decides it:
+ * otherwise it is the download screen or the black "Returning to lobby"
+ * screen, which the marks over the scene must leave alone. */
+static bool view3dPlayfieldIsGame(ClientSim *cs) {
+    if (cs == nullptr) return true;
+    netStatus ns = clientSimGetNetStatus(cs);
+    return ns == netRunning || ns == netFailed;
+}
+
+/* The marks over the 3D scene: the armour bar over the player's own tank,
+ * a bar over each pillbox in sight, the marker over the builder and the
+ * stock bars over a base. Each has a setting. A client is told the armour of
+ * its own tank only, so no other tank gets a bar. The one base that gets
+ * stock bars is the one whose stock the status panel shows, read as the
+ * panel reads it, so the bars show nothing the panel does not. */
+static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
+                      float rx, float ry, float rw, float rh) {
+    BYTE  armour = 0, armourFull = 0;
+    bool  alive = false, builderOut = false;
+    float builderX = 0.0f, builderY = 0.0f;
+    bool  stockShown = false;
+    float stockX = 0.0f, stockY = 0.0f;
+    BYTE  stock[3] = { 0, 0, 0 }, stockFull[3] = { 0, 0, 0 };
+    bool  haveShot = false;
+    float shotDX = 0.0f, shotDY = 0.0f;
+    s_view3dStockShown = false;
+    if (cs == nullptr || view == nullptr) return;
+    if (!gameFrontView3dHudArmour && !gameFrontView3dHudPillArmour &&
+        !gameFrontView3dHudBuilder && !gameFrontView3dHudBaseStock) {
+        return;
+    }
+
+    clientMutexWaitFor();
+    alive = clientSimIsMyTankAlive(cs);
+    if (alive) {
+        BYTE shells = 0, mines = 0, trees = 0;
+        clientSimGetTankStats(cs, &shells, &mines, &armour, &trees);
+        clientSimGetTankFullStats(cs, &shells, &mines, &armourFull, &trees);
+        builderOut = clientSimGetMyLgmMapPosF(cs, &builderX, &builderY);
+    }
+    if (alive && gameFrontView3dHudBaseStock) {
+        BYTE b = clientSimGetStatusBase(cs);
+        BYTE x = 0, y = 0, owner = NEUTRAL;
+        if (b != 0 && clientSimGetBase(cs, b, &x, &y, &owner) &&
+            clientSimGetBaseStats(cs, b, &stock[0], &stock[1], &stock[2])) {
+            clientSimGetBaseFullStats(cs, &stockFull[0], &stockFull[1], &stockFull[2]);
+            stockX = (float)x + 0.5f;
+            stockY = (float)y + 0.5f;
+            stockShown = true;
+        }
+        /* Where the tank's shell would land from where it is, as the
+           gunsight marks it, whether or not the sight is shown: the stock
+           marks are kept off the line to there. */
+        float tankX = 0.0f, tankY = 0.0f;
+        BYTE  sightX = 0, sightY = 0, sightPx = 0, sightPy = 0;
+        if (stockShown && clientSimGetMyTankMapPosF(cs, &tankX, &tankY) &&
+            clientSimGetShotEnd(cs, &sightX, &sightY, &sightPx, &sightPy)) {
+            shotDX = (float)sightX + ((float)sightPx + 8.5f) / 16.0f - tankX;
+            shotDY = (float)sightY + ((float)sightPy + 8.5f) / 16.0f - tankY;
+            haveShot = true;
+        }
+    }
+    clientMutexRelease();
+
+    int tankCount = 0;
+    const Scene3dViewTank *tanks = view3dTanks(view, &tankCount);
+
+    if (gameFrontView3dHudPillArmour) {
+        /* A bar over each pillbox in sight for the armour it has left, a
+           little shorter than a tank's and just under where its number
+           goes. One under a panel is left out, as its number is. */
+        int pillCount = scene3dViewPillCount(view);
+        const Scene3dViewPill *pills = scene3dViewPills(view);
+        for (int i = 0; i < pillCount; i++) {
+            float px = 0.0f, py = 0.0f;
+            if (!view3dNumberPoint(view, pills[i].mapX, pills[i].mapY, &px, &py)) continue;
+            if (px < 0.0f || py < 0.0f || px > rw || py > rh) continue;
+            if (view3dUnderPanel(px, py, 0, VIEW3D_PANELS - 1)) continue;
+            view3dBar(dl, SDL_floorf(rx + px - VIEW3D_PILL_BAR_W * 0.5f),
+                      SDL_floorf(ry + py + 10.0f), VIEW3D_PILL_BAR_W,
+                      VIEW3D_PILL_BAR_H,
+                      (float)pills[i].armour / (float)SCENE3D_VIEW_PILL_ARMOUR_FULL);
+        }
+    }
+
+    if (gameFrontView3dHudArmour && alive && armourFull > 0) {
+        for (int i = 0; i < tankCount; i++) {
+            const Scene3dViewTank *t = &tanks[i];
+            if (t->relation != SCENE3D_VIEW_TANK_SELF || !t->inView) continue;
+            float frac = (float)armour / (float)armourFull;
+            const float w = VIEW3D_TANK_BAR_W, h = VIEW3D_BAR_H;
+            view3dBar(dl, SDL_floorf(rx + t->x - w * 0.5f),
+                      SDL_floorf(ry + t->y + 9.0f), w, h, frac);
+            break;
+        }
+    }
+
+    float nx = 0.0f, ny = 0.0f;
+    /* Kept to the classic view's squares, a base outside them has no marks
+       and the builder outside them no pointer. */
+    if (!sdl3DrawScene3dWindowHas(stockX, stockY)) stockShown = false;
+    if (!sdl3DrawScene3dWindowHas(builderX, builderY)) builderOut = false;
+    if (stockShown && view3dNumberPoint(view, stockX, stockY, &nx, &ny)) {
+        float uv[3][4];
+        SDL_Texture *icon[3];
+        int iconW = 0, iconH = 0;
+        for (int k = 0; k < 3; k++) {
+            icon[k] = sdl3DrawGetBaseStockIcon(k, uv[k], &iconW, &iconH);
+        }
+        float iw = (float)iconW * VIEW3D_STOCK_ICON_SCALE;
+        float ih = (float)iconH * VIEW3D_STOCK_ICON_SCALE;
+        float rowH = ih > VIEW3D_BAR_H + 2.0f ? ih : VIEW3D_BAR_H + 2.0f;
+        float bw = 2.0f * VIEW3D_STOCK_PAD + (iw > 0.0f ? iw + VIEW3D_STOCK_ICON_GAP : 0.0f) +
+                   VIEW3D_BAR_W;
+        float bh = 2.0f * VIEW3D_STOCK_PAD + 3.0f * rowH + 2.0f * VIEW3D_STOCK_ROW_GAP;
+        float halfLine = ImGui::GetTextLineHeight() * 0.5f;
+        /* The base in the picture: its middle on the ground, and about how
+           far it reaches from there, taken as the height of its number over
+           the ground, never less than 16 pixels. */
+        float gx = nx, gy = ny;
+        view3dProject(view, stockX, stockY, 0.0f, &gx, &gy);
+        float reach = gy - ny > 16.0f ? gy - ny : 16.0f;
+        /* The player's own tank, when it is in the picture: from a little
+           over its name point down to its foot, and 1.2 times as wide as it
+           is tall there, never narrower than its armour bar. */
+        bool  haveKeep = false;
+        float keep[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        bool   haveFire = false;
+        ImVec2 fire[VIEW3D_FIRE_CORNERS];
+        int    fireCount = 0;
+        for (int i = 0; i < tankCount; i++) {
+            const Scene3dViewTank *t = &tanks[i];
+            if (t->relation != SCENE3D_VIEW_TANK_SELF || !t->inView) continue;
+            float tx = 0.0f, ty = 0.0f;
+            float tall = 16.0f;
+            if (view3dProject(view, t->mapX, t->mapY, 0.0f, &tx, &ty) &&
+                ty - t->y > tall) {
+                tall = ty - t->y;
+            }
+            float half = tall * 0.6f > VIEW3D_TANK_BAR_W * 0.5f + 4.0f
+                             ? tall * 0.6f : VIEW3D_TANK_BAR_W * 0.5f + 4.0f;
+            keep[0] = t->x - half;
+            keep[1] = t->y - halfLine - 8.0f;
+            keep[2] = t->x + half;
+            keep[3] = t->y + 1.6f * tall;
+            haveKeep = true;
+            if (haveShot) {
+                haveFire = view3dFireBand(view, t->mapX, t->mapY, shotDX,
+                                          shotDY, fire, &fireCount);
+            }
+            break;
+        }
+        /* The places tried, first to last, as left and top: over the base's
+           number; to the right of the base, then to its left, then under it;
+           and last over the player's own tank, then under it. With the tank
+           on the base, the place over the base's number is left out. The
+           first that lies in the picture, clear of the HUD panels, clear of
+           the line of fire and, but for the last two, clear of the tank is
+           taken, the two beside the base moved outwards until they are clear,
+           which with the tank on the base puts them beside the tank; with none
+           clear there are no marks, and the status panel still has the
+           stock. The labels are kept off the marks, and a label moved aside
+           goes back to its own place only with 8 pixels clear round it, so
+           the marks stand 10 pixels off the number's text. */
+        enum { STOCK_PLACES = 6, STOCK_TANK_PLACES = 2 };
+        float places[STOCK_PLACES][2] = {
+            { nx - bw * 0.5f, ny - halfLine - 10.0f - bh },
+            { gx + reach * 0.6f + 6.0f, gy - bh * 0.5f },
+            { gx - reach * 0.6f - 6.0f - bw, gy - bh * 0.5f },
+            { gx - bw * 0.5f, gy + reach * 0.6f + 6.0f },
+            { (keep[0] + keep[2]) * 0.5f - bw * 0.5f, keep[1] - 2.0f - bh },
+            { (keep[0] + keep[2]) * 0.5f - bw * 0.5f, keep[3] + 2.0f },
+        };
+        int placeCount = haveKeep ? STOCK_PLACES : 1;
+        int firstTankPlace = STOCK_PLACES - STOCK_TANK_PLACES;
+        bool onBase = haveKeep && gx >= keep[0] && gx <= keep[2] &&
+                      gy >= keep[1] && gy <= keep[3];
+        bool placed = false;
+        float box[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        for (int n = onBase ? 1 : 0; n < placeCount && !placed; n++) {
+            /* The places beside the base move on outwards, a few pixels at a
+               time, while the tank or the line of fire is in the way, so that
+               driving at a base keeps the marks by it. */
+            float slide = n == 1 ? 4.0f : n == 2 ? -4.0f : 0.0f;
+            box[0] = SDL_floorf(places[n][0]);
+            box[1] = SDL_floorf(places[n][1]);
+            for (;;) {
+                box[2] = box[0] + bw;
+                box[3] = box[1] + bh;
+                bool onTank = haveKeep && n < firstTankPlace && box[0] < keep[2] &&
+                              keep[0] < box[2] && box[1] < keep[3] && keep[1] < box[3];
+                bool inFire = haveFire && view3dBoxMeetsHull(box, fire, fireCount);
+                bool inPicture = box[0] >= 0.0f && box[1] >= 0.0f &&
+                                 box[2] <= rw && box[3] <= rh;
+                placed = !onTank && !inFire && inPicture && !view3dMeetsPanel(box);
+                if (placed || slide == 0.0f || !inPicture || !(onTank || inFire)) break;
+                box[0] += slide;
+            }
+        }
+        if (placed) {
+            SDL_memcpy(s_view3dStockBox, box, sizeof(s_view3dStockBox));
+            s_view3dStockShown = true;
+            float x0 = rx + box[0], y0 = ry + box[1];
+            dl->AddRectFilled(ImVec2(x0, y0), ImVec2(rx + box[2], ry + box[3]),
+                              IM_COL32(0, 0, 0, 190), 3.0f);
+            for (int k = 0; k < 3; k++) {
+                float rowTop = y0 + VIEW3D_STOCK_PAD + (float)k * (rowH + VIEW3D_STOCK_ROW_GAP);
+                float barX = x0 + VIEW3D_STOCK_PAD;
+                if (iw > 0.0f) {
+                    if (icon[k] != nullptr) {
+                        dl->AddImage((ImTextureID)icon[k], ImVec2(barX, rowTop),
+                                     ImVec2(barX + iw, rowTop + ih),
+                                     ImVec2(uv[k][0], uv[k][1]),
+                                     ImVec2(uv[k][2], uv[k][3]));
+                    }
+                    barX += iw + VIEW3D_STOCK_ICON_GAP;
+                }
+                float frac = stockFull[k] > 0 ? (float)stock[k] / (float)stockFull[k] : 0.0f;
+                view3dBar(dl, barX, SDL_floorf(rowTop + (rowH - VIEW3D_BAR_H) * 0.5f),
+                          VIEW3D_BAR_W, VIEW3D_BAR_H, frac);
+            }
+        }
+    }
+
+    if (gameFrontView3dHudBuilder && builderOut) {
+        float sx = 0.0f, sy = 0.0f;
+        /* Over his head, a man's height above where he stands, which is on
+           the ground everywhere, inside a wall or a pillbox he builds as
+           well. */
+        float lift = 0.75f + scene3dViewBuilderLift(view, builderX, builderY);
+        if (view3dProject(view, builderX, builderY, lift, &sx, &sy) &&
+            sx >= 0.0f && sy >= 0.0f && sx <= rw && sy <= rh &&
+            !view3dUnderPanel(sx, sy, 0, VIEW3D_PANELS - 1)) {
+            /* A pointer that bobs over the builder's head. */
+            float bob = 3.0f * SDL_sinf((float)SDL_GetTicks() * 0.006f);
+            ImVec2 tip(rx + sx, ry + sy - 4.0f + bob);
+            ImVec2 a(tip.x - 7.0f, tip.y - 12.0f), b(tip.x + 7.0f, tip.y - 12.0f);
+            dl->AddTriangleFilled(tip, a, b, IM_COL32(255, 236, 120, 255));
+            dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f,
+                            ImDrawFlags_StrokeLegacy);
+        }
+    }
+}
+
+/* A key's name for the keys note: SDL's name, except that a Ctrl, Shift, Alt
+ * or GUI key on either side is named without its side ("Ctrl" for "Left
+ * Ctrl"), since the zoom key answers to either side (view3dWheelZooms). An
+ * unbound or nameless key is "(no key)". */
+static const char *view3dHintKeyName(int scancode) {
+    const char *name = scancode > 0 && scancode < SDL_SCANCODE_COUNT
+                           ? SDL_GetScancodeName((SDL_Scancode)scancode) : "";
+    if (name == nullptr || name[0] == '\0') return langGetText(STR_VIEW3D_HINT_NO_KEY);
+    switch (scancode) {
+    case SDL_SCANCODE_LCTRL:  case SDL_SCANCODE_RCTRL:
+    case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT:
+    case SDL_SCANCODE_LALT:   case SDL_SCANCODE_RALT:
+    case SDL_SCANCODE_LGUI:   case SDL_SCANCODE_RGUI:
+        if (SDL_strncmp(name, "Left ", 5) == 0) return name + 5;
+        if (SDL_strncmp(name, "Right ", 6) == 0) return name + 6;
+        break;
+    default: break;
+    }
+    return name;
+}
+
+/* A note on the 3D view's keys, over the top of the scene for twenty seconds
+ * the first time the view comes up in a game, and never again: the prefs
+ * remember it was shown. It says, in this order, which key goes back to the
+ * classic view (larger, as its headline), that the camera is turned with a
+ * right drag and zoomed with the zoom key and the wheel (or the wheel alone
+ * with no zoom key bound), which key switches to top-down and back, and which
+ * keys tilt the camera, move it off the tank and bring it back. The items
+ * after the headline wrap to the width of the note. Where the scene clear of
+ * the panels is too narrow or too short for those without their covering
+ * much of it, the note is in short lines and stays for seven seconds. It
+ * fades out over its last second. */
+#define VIEW3D_HINT_MS 20000
+#define VIEW3D_HINT_SHORT_MS 7000
+#define VIEW3D_HINT_SHORT_BELOW_H 420.0f
+static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
+                       const float clear[4]) {
+    static Uint64 until = 0;
+    static bool shortNote = false;
+    Uint64 now = SDL_GetTicks();
+    if (until != 0 && now >= until) return;
+    if (until == 0 && gameFrontView3dHintShown) return;
+
+    keyItems keys;
+    windowGetKeys(&keys);
+    const char *view3dKey = view3dHintKeyName(keys.kiView3d);
+    const char *tiltUpKey = view3dHintKeyName(keys.kiView3dSlideUp);
+    const char *tiltDownKey = view3dHintKeyName(keys.kiView3dSlideDown);
+    const char *zoomKey = view3dHintKeyName(keys.kiOverviewZoom);
+    const char *backKey = view3dHintKeyName(keys.kiOverviewFollow);
+    const char *topDownKey = view3dHintKeyName(keys.kiView3dStraightDown);
+    /* The scroll keys are the arrows unless the player has moved them. */
+    bool arrows = keys.kiScrollUp == SDL_SCANCODE_UP &&
+                  keys.kiScrollDown == SDL_SCANCODE_DOWN &&
+                  keys.kiScrollLeft == SDL_SCANCODE_LEFT &&
+                  keys.kiScrollRight == SDL_SCANCODE_RIGHT;
+    /* With the zoom key unbound the wheel zooms by itself. */
+    bool wheelAlone = keys.kiOverviewZoom <= 0;
+    enum { HINT_ITEMS = 4 };
+    char items[HINT_ITEMS][512];
+    /* An item with the key names a, b and c as its {string1}, {string2} and
+       {string3}. */
+    auto hint = [](char *out, size_t cap, langid id, const char *a,
+                   const char *b, const char *c) {
+        MessageArgs args;
+        SDL_zero(args);
+        SDL_utf8strlcpy(args.string1, a != nullptr ? a : "", sizeof(args.string1));
+        SDL_utf8strlcpy(args.string2, b != nullptr ? b : "", sizeof(args.string2));
+        SDL_utf8strlcpy(args.string3, c != nullptr ? c : "", sizeof(args.string3));
+        SDL_utf8strlcpy(out, langGetTextFmt(id, &args), cap);
+    };
+    /* Fills items with the full note, or the short one when brief. */
+    auto fill = [&](bool brief) {
+        hint(items[0], sizeof(items[0]),
+             brief ? STR_VIEW3D_HINT_SHORT_LEAVE : STR_VIEW3D_HINT_LEAVE,
+             view3dKey, nullptr, nullptr);
+        langid mouse = wheelAlone
+                           ? (brief ? STR_VIEW3D_HINT_SHORT_MOUSE_WHEEL
+                                    : STR_VIEW3D_HINT_MOUSE_WHEEL)
+                           : (brief ? STR_VIEW3D_HINT_SHORT_MOUSE
+                                    : STR_VIEW3D_HINT_MOUSE);
+        hint(items[1], sizeof(items[1]), mouse, zoomKey, nullptr, nullptr);
+        hint(items[2], sizeof(items[2]),
+             brief ? STR_VIEW3D_HINT_SHORT_STRAIGHT : STR_VIEW3D_HINT_STRAIGHT,
+             topDownKey, nullptr, nullptr);
+        langid keyLine = arrows ? (brief ? STR_VIEW3D_HINT_SHORT_KEYS_ARROWS
+                                         : STR_VIEW3D_HINT_KEYS_ARROWS)
+                                : (brief ? STR_VIEW3D_HINT_SHORT_KEYS_SCROLL
+                                         : STR_VIEW3D_HINT_KEYS_SCROLL);
+        hint(items[3], sizeof(items[3]), keyLine, tiltUpKey, tiltDownKey, backKey);
+    };
+
+    ImFont *font = ImGui::GetFont();
+    float fontSize = ImGui::GetFontSize();
+    float headSize = SDL_floorf(fontSize * 1.3f);
+    float headGap = SDL_floorf(fontSize * 0.5f);
+    float itemGap = SDL_floorf(fontSize * 0.25f);
+    float clearW = clear[2] - clear[0];
+    /* The width the items wrap to: three quarters of the clear scene less the
+       box's margins, and no wider than a comfortable line. */
+    float wrapW = SDL_min(clearW * 0.75f - 24.0f, fontSize * 38.0f);
+    ImVec2 sizes[HINT_ITEMS];
+    float boxW = 0.0f, totalH = 0.0f;
+    /* Measures items at the wrap width (0 for none) into sizes, boxW and
+       totalH. */
+    auto measure = [&](float wrap) {
+        boxW = 0.0f;
+        totalH = 0.0f;
+        for (int i = 0; i < HINT_ITEMS; i++) {
+            float size = i == 0 ? headSize : fontSize;
+            sizes[i] = font->CalcTextSizeA(size, FLT_MAX, wrap, items[i]);
+            boxW = SDL_max(boxW, sizes[i].x);
+            totalH += sizes[i].y;
+            if (i == 0) totalH += headGap;
+            else if (i + 1 < HINT_ITEMS) totalH += itemGap;
+        }
+    };
+
+    /* Which note it is is settled once, when it first comes up, so it does
+       not change under the reader as the window is resized. */
+    if (until == 0) {
+        shortNote = wrapW < fontSize * 20.0f || rh < VIEW3D_HINT_SHORT_BELOW_H;
+        if (!shortNote) {
+            fill(false);
+            measure(wrapW);
+            shortNote = totalH > rh * 0.55f;
+        }
+    }
+    fill(shortNote);
+    float wrap = shortNote ? 0.0f : SDL_max(wrapW, 1.0f);
+    measure(wrap);
+
+    if (until == 0) {
+        gameFrontView3dHintShown = true;
+        gameFrontSaveCurrentPrefs();
+        until = now + (shortNote ? VIEW3D_HINT_SHORT_MS : VIEW3D_HINT_MS);
+    }
+
+    /* Fades out over its last second. */
+    float left = (float)(until - now) / 1000.0f;
+    int alpha = (int)(255.0f * SDL_min(left, 1.0f));
+    float cx = SDL_floorf(rx + (clear[0] + clear[2]) * 0.5f);
+    if (boxW + 24.0f > rw) return;
+    float top = ry + 14.0f;
+    float boxLeft = SDL_floorf(cx - boxW * 0.5f);
+    dl->AddRectFilled(ImVec2(boxLeft - 12.0f, top - 6.0f),
+                      ImVec2(boxLeft + boxW + 12.0f, top + totalH + 6.0f),
+                      IM_COL32(12, 16, 22, (alpha * 190) / 255), 5.0f);
+    /* The headline larger, white and centred; the rest left-aligned in the
+       box in a slightly dimmer white. */
+    float y = top;
+    for (int i = 0; i < HINT_ITEMS; i++) {
+        bool head = i == 0;
+        float x = head ? SDL_floorf(cx - sizes[i].x * 0.5f) : boxLeft;
+        ImU32 col = head ? IM_COL32(255, 255, 255, alpha)
+                         : IM_COL32(220, 220, 220, alpha);
+        dl->AddText(font, head ? headSize : fontSize, ImVec2(x, y), col,
+                    items[i], nullptr, wrap);
+        y += sizes[i].y + (head ? headGap : itemGap);
+    }
+}
+
+#if defined(__EMSCRIPTEN__)
+/* The web client's marks over its 3D picture, at (rx, ry) by (rw, rh) in the
+ * window, which the picture fills at picScale of the window's pixels to one
+ * of its own. panels holds the panels over the picture, each as left, top,
+ * right and bottom from (rx, ry): the build strip, the status column and the
+ * newswire in that order, panelCount of them, or 0 with NULL in the classic
+ * view, where the panels lie outside the picture. A mark under one is not
+ * drawn. The keys note (view3dHint) is the
+ * desktop's alone: it names the camera's moves off the tank and the look
+ * round, which the web's view does not have. */
+extern "C" void sdl3ImguiView3dMarksDraw(void *drawList, ClientSim *cs,
+                                         const Scene3dView *view, float rx,
+                                         float ry, float rw, float rh,
+                                         float picScale,
+                                         const float (*panels)[4],
+                                         int panelCount) {
+    ImDrawList *dl = (ImDrawList *)drawList;
+    if (dl == nullptr || view == nullptr) return;
+    if (!view3dPlayfieldIsGame(cs)) return;
+    SDL_zeroa(s_view3dPanel);
+    for (int i = 0; panels != nullptr && i < panelCount && i < VIEW3D_PANELS; i++) {
+        SDL_memcpy(s_view3dPanel[i], panels[i], sizeof(s_view3dPanel[i]));
+    }
+    s_view3dPicScale = picScale > 0.0f ? picScale : 1.0f;
+    dl->PushClipRect(ImVec2(rx, ry), ImVec2(rx + rw, ry + rh), true);
+    view3dHud(cs, dl, view, rx, ry, rw, rh);
+    dl->PopClipRect();
+    s_view3dPicScale = 1.0f;
+    SDL_zeroa(s_view3dPanel);
+}
+#endif
+
+#endif /* WINBOLO_SCENE3D || __EMSCRIPTEN__ */
+
+#if defined(WINBOLO_SCENE3D)
+/* The build strip over the 3D scene, in the view's own style where the
+ * classic view has its slice of the classic frame: each build item on a dark
+ * see-through plate of its own, at the rect the layout gives the item, with a
+ * picture of it the 3D view drew from its own models. The selected item's
+ * plate is lighter and edged in the builder marker's yellow, with a bar of
+ * the same yellow beside it where the classic strip has its dot, and the item
+ * under the pointer is lighter and edged in white. Everything is drawn at the
+ * strip's opacity, which follows its transparency setting and the fade under
+ * the pointer as the classic strip's does. Nothing is drawn when the last
+ * frame drew the classic slice. overStrip is the pointer over the scene and
+ * not over another window. */
+static bool overviewHudRectHit(ImVec2 mouse, float originX, float originY,
+                               float x, float y, float w, float h);
+static void view3dBuildStrip(const OverviewHudLayout *hud, float rx, float ry,
+                             bool overStrip) {
+    SDL_Texture *pic[SDL3DRAW_BUILD_ITEMS];
+    float alpha = 1.0f;
+    int selected = -1;
+    if (hud == nullptr || !sdl3DrawGetScene3dBuildStrip(pic, &alpha, &selected)) {
+        return;
+    }
+    auto faded = [alpha](int r, int g, int b, int a) {
+        return IM_COL32(r, g, b, (int)((float)a * alpha + 0.5f));
+    };
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 mouse = ImGui::GetMousePos();
+    /* The gap between two plates, and their corners, grow with the strip. */
+    float inset = SDL_floorf(hud->scale + 0.5f);
+    if (inset < 1.0f) inset = 1.0f;
+    float rounding = 4.0f * hud->scale;
+    float edge = hud->scale > 1.0f ? 1.5f * hud->scale : 1.5f;
+    int picAlpha = (int)(255.0f * alpha + 0.5f);
+    for (int i = 0; i < SDL3DRAW_BUILD_ITEMS; i++) {
+        float ix = 0.0f, iy = 0.0f, iw = 0.0f, ih = 0.0f;
+        if (!overviewHudBuildItemRect(hud, i, &ix, &iy, &iw, &ih)) break;
+        ImVec2 lo(rx + ix + inset, ry + iy + inset);
+        ImVec2 hi(rx + ix + iw - inset, ry + iy + ih - inset);
+        bool on = i == selected;
+        bool over = overStrip && overviewHudRectHit(mouse, rx, ry, ix, iy, iw, ih);
+        ImU32 fill = on   ? faded(40, 52, 68, 220)
+                   : over ? faded(28, 36, 48, 200)
+                          : faded(12, 16, 22, 170);
+        dl->AddRectFilled(lo, hi, fill, rounding);
+        if (pic[i] != nullptr) {
+            float pw = 0.0f, ph = 0.0f;
+            SDL_GetTextureSize(pic[i], &pw, &ph);
+            ImVec2 at(SDL_floorf((lo.x + hi.x - pw) * 0.5f),
+                      SDL_floorf((lo.y + hi.y - ph) * 0.5f));
+            /* Premultiplied, so the opacity goes on all four channels. */
+            dl->AddImage((ImTextureID)pic[i], at, ImVec2(at.x + pw, at.y + ph),
+                         ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                         IM_COL32(picAlpha, picAlpha, picAlpha, picAlpha));
+        }
+        ImU32 line = on   ? faded(255, 236, 120, 240)
+                   : over ? faded(235, 240, 245, 220)
+                          : faded(200, 210, 220, 110);
+        /* Thickness then flags, the order since ImGui 1.92.8; the old
+         * stroke position, since 1.93 would draw a thick outline wholly
+         * inside the rectangle. */
+        dl->AddRect(lo, hi, line, rounding, on || over ? edge : 1.0f,
+                    ImDrawFlags_StrokeLegacy);
+        if (on) {
+            /* In the strip's margin left of the item, where the classic
+               strip lights its dot. */
+            float left = rx + hud->buildX + inset;
+            float right = rx + ix - inset;
+            float barW = SDL_floorf(3.0f * hud->scale + 0.5f);
+            if (barW < 2.0f) barW = 2.0f;
+            if (right - left >= barW) {
+                float bx = SDL_floorf((left + right - barW) * 0.5f);
+                float bh = (hi.y - lo.y) * 0.5f;
+                float by = SDL_floorf((lo.y + hi.y - bh) * 0.5f);
+                dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + barW, by + bh),
+                                  faded(255, 236, 120, 240), barW * 0.5f);
+            }
+        }
+    }
+}
+
+/* The 3D view's share of the in-window frame's input and overlay, in the
+ * place the full screen map's pan, zoom and readout have. onMap is the
+ * pointer over the scene and not over a HUD panel or another window. The
+ * scene was drawn at (rx, ry), rw x rh. The corner map's top left corner goes
+ * at (insetLeft, insetTop), insetSize pixels a side; a size of 0 leaves it
+ * out. */
+/* The square the pointer chose in the 3D view, kept as the classic view
+   keeps its own (cursorFollowView in cursor.c): moving the mouse picks the
+   square under it, and that square stays the choice, with the pointer carried
+   along to stay on it, while the tank drives or turns and the picture moves
+   under a resting hand. A click then builds where the player pointed and not
+   on whatever has slid under the pointer since.
+
+   Only the hand moving the mouse changes the choice. A turn of the camera
+   may take the square out of the picture, behind the camera, or under a
+   panel or the corner map: the pointer is then left where it is and is not
+   carried there, the square stays the choice, and a click still builds on
+   it, so a pillbox put down as cover can be mended while driving or turning
+   away from it. The pointer goes back onto the square when it can be
+   reached again. */
+#define VIEW3D_LATCH_WARPS 4
+static struct {
+    bool   on;             /* a square is chosen */
+    int    x, y;           /* the chosen square */
+    float  offX, offY;     /* where on the picture the pointer sat, from the
+                              middle of the square as the picture had it */
+    /* Where the pointer was last carried to, newest first: its report comes
+       back a frame or two later and is not the player moving the mouse. */
+    ImVec2 warp[VIEW3D_LATCH_WARPS];
+    int    warps;
+    /* The corner map as it is drawn this frame, as left, top, right and
+       bottom from the scene's corner, all 0 for none: the pointer is not
+       carried onto it. */
+    float  inset[4];
+} s_view3dLatch;
+
+static void view3dLatchForget(void) {
+    s_view3dLatch.on = false;
+    s_view3dLatch.warps = 0;
+}
+
+/* The square a click in the 3D view builds at this frame, and which the
+   view marks: see s_view3dLatch. usable is false when the pointer is not
+   on the scene or there is nothing to point at. False for none. */
+static bool view3dPointerSquare(Scene3dView *view, bool usable, float rx,
+                                float ry, float rw, float rh, int *mapX,
+                                int *mapY) {
+    ImGuiIO &io = ImGui::GetIO();
+    ImVec2 mouse = io.MousePos;
+    SDL_Window *win = sdl3DrawGetWindow();
+    bool moved = io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f;
+    if (moved) {
+        for (int i = 0; i < s_view3dLatch.warps; i++) {
+            if (SDL_fabsf(mouse.x - s_view3dLatch.warp[i].x) <= 1.0f &&
+                SDL_fabsf(mouse.y - s_view3dLatch.warp[i].y) <= 1.0f) {
+                moved = false;
+                break;
+            }
+        }
+    }
+    if (!usable) {
+        if (moved) view3dLatchForget();
+        return false;
+    }
+    /* Where the pointer cannot be carried the square under it is read
+       afresh every frame: a choice that stayed put while
+       the pointer did not would build where the pointer is not. */
+    bool carries = win != nullptr && cursorWarpWorks() && !uiModeIsTablet();
+    if (!carries) {
+        view3dLatchForget();
+        return scene3dViewPickSquare(view, mouse.x - rx, mouse.y - ry, mapX,
+                                     mapY);
+    }
+    /* A look round moves the mouse to turn the camera, which is not
+       pointing at anything: the choice stays as it was. */
+    if (scene3dViewLookHeld(view)) {
+        if (!s_view3dLatch.on) return false;
+        *mapX = s_view3dLatch.x;
+        *mapY = s_view3dLatch.y;
+        return true;
+    }
+    if (moved || !s_view3dLatch.on) {
+        int x = 0, y = 0;
+        float sx = 0.0f, sy = 0.0f;
+        s_view3dLatch.warps = 0;
+        s_view3dLatch.on = scene3dViewPickSquare(view, mouse.x - rx,
+                                                 mouse.y - ry, &x, &y);
+        if (!s_view3dLatch.on) return false;
+        s_view3dLatch.x = x;
+        s_view3dLatch.y = y;
+        s_view3dLatch.offX = s_view3dLatch.offY = 0.0f;
+        if (scene3dViewProject(view, (float)x + 0.5f, (float)y + 0.5f, 0.0f,
+                               &sx, &sy)) {
+            s_view3dLatch.offX = mouse.x - rx - sx;
+            s_view3dLatch.offY = mouse.y - ry - sy;
+        }
+        *mapX = x;
+        *mapY = y;
+        return true;
+    }
+    if (!s_view3dLatch.on) return false;
+
+    /* A resting hand: the pointer goes where the square now is. */
+    float sx = 0.0f, sy = 0.0f;
+    bool inFront = scene3dViewProject(view, (float)s_view3dLatch.x + 0.5f,
+                                      (float)s_view3dLatch.y + 0.5f, 0.0f, &sx,
+                                      &sy);
+    float px = sx + s_view3dLatch.offX, py = sy + s_view3dLatch.offY;
+    if (inFront) {
+        /* The same place on the square while that still shows the square;
+           as the picture turns it may not, and the middle of it does. */
+        int x = 0, y = 0;
+        if (!scene3dViewPickSquare(view, px, py, &x, &y) ||
+            x != s_view3dLatch.x || y != s_view3dLatch.y) {
+            px = sx;
+            py = sy;
+            s_view3dLatch.offX = s_view3dLatch.offY = 0.0f;
+        }
+    }
+    /* Out of the picture, behind the camera, or under a panel or the corner
+       map: the pointer cannot go there, and stays where it is. The square
+       is still the choice. */
+    const float *in = s_view3dLatch.inset;
+    if (!inFront || px < 0.0f || py < 0.0f || px >= rw || py >= rh ||
+        view3dUnderPanel(px, py, VIEW3D_PANEL_BUILD, VIEW3D_PANEL_NEWSWIRE) ||
+        (in[2] > in[0] && px >= in[0] && px <= in[2] && py >= in[1] &&
+         py <= in[3])) {
+        *mapX = s_view3dLatch.x;
+        *mapY = s_view3dLatch.y;
+        return true;
+    }
+    /* Not while the smart-ping pie is open, which picks its wedge from
+       where the pointer is, nor in a window the player is not using. */
+    bool allow = !pingOverlayIsMenuOpen() && SDL_GetMouseFocus() == win &&
+                 (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    ImVec2 to(rx + px, ry + py);
+    if (allow && (SDL_fabsf(to.x - mouse.x) >= 1.0f ||
+                  SDL_fabsf(to.y - mouse.y) >= 1.0f)) {
+        float wx = to.x, wy = to.y;
+        SDL_RenderCoordinatesToWindow(s_renderer ? s_renderer
+                                                 : sdl3DrawGetRenderer(),
+                                      to.x, to.y, &wx, &wy);
+        for (int i = VIEW3D_LATCH_WARPS - 1; i > 0; i--) {
+            s_view3dLatch.warp[i] = s_view3dLatch.warp[i - 1];
+        }
+        s_view3dLatch.warp[0] = to;
+        if (s_view3dLatch.warps < VIEW3D_LATCH_WARPS) s_view3dLatch.warps++;
+        SDL_WarpMouseInWindow(win, wx, wy);
+        inputSourceNoteCursorWarp();
+    }
+    *mapX = s_view3dLatch.x;
+    *mapY = s_view3dLatch.y;
+    return true;
+}
+
+/* A binding read on its edge: true on the frame it goes down, so one press
+   is one step however long it is held. was keeps the last frame's state, so
+   every binding asked about is asked every frame. */
+static bool view3dKeyPressed(int scancode, bool *was) {
+    bool down = view3dKeyDown(scancode);
+    bool pressed = down && !*was;
+    *was = down;
+    return pressed;
+}
+
+/* The camera readout, kept as the full screen map keeps its own: up for a
+   moment after the zoom or the following changes, and when the view comes
+   up, then faded out. A change of one kind while the other is showing
+   shows both. */
+#define VIEW3D_NOTICE_HOLD_MS 2000
+#define VIEW3D_NOTICE_FADE_MS 400
+enum { VIEW3D_NOTICE_ALL = 0, VIEW3D_NOTICE_ZOOM, VIEW3D_NOTICE_FOLLOW };
+
+static float view3dCameraNoticeAlpha(Uint64 now) {
+    if (s_view3dCam.noticeTick == 0) return -1.0f;
+    Uint64 elapsed = now - s_view3dCam.noticeTick;
+    if (elapsed < VIEW3D_NOTICE_HOLD_MS) return 1.0f;
+    elapsed -= VIEW3D_NOTICE_HOLD_MS;
+    if (elapsed >= VIEW3D_NOTICE_FADE_MS) return -1.0f;
+    return 1.0f - (float)elapsed / (float)VIEW3D_NOTICE_FADE_MS;
+}
+
+static void view3dCameraNoticeStart(int kind) {
+    Uint64 now = SDL_GetTicks();
+    if (now == 0) now = 1;
+    if (view3dCameraNoticeAlpha(now) > 0.0f && s_view3dCam.noticeKind != kind) {
+        kind = VIEW3D_NOTICE_ALL;
+    }
+    s_view3dCam.noticeTick = now;
+    s_view3dCam.noticeKind = kind;
+}
+
+/* The readout at (x, y), in the full screen map's words and style: the zoom,
+   and following or free with the follow key to press. */
+static void view3dCameraNotice(ImDrawList *dl, const keyItems *keys, float x,
+                               float y) {
+    float alpha = view3dCameraNoticeAlpha(SDL_GetTicks());
+    /* Kept to the classic view's squares the camera has no zoom and no
+       following of its own to tell of, and nor has it while the straight
+       down key has the picture, where the 2D view's own readout is shown. */
+    if (alpha <= 0.0f || view3dKeptToWindow() || s_view3dOverhead.on) {
+        s_view3dCam.noticeTick = 0;
+        return;
+    }
+    bool following = !(s_view3dCam.inItemView ? s_view3dCam.freeAfterItem
+                                              : s_view3dCam.free);
+    char follow[96];
+    if (following) {
+        SDL_strlcpy(follow, langGetText(STR_OVERVIEW_FOLLOWING), sizeof(follow));
+    } else {
+        int sc = keys->kiOverviewFollow;
+        const char *name = nullptr;
+        if (sc > 0 && sc < SDL_SCANCODE_COUNT && !uiShouldUseControllerMode()) {
+            name = SDL_GetScancodeName((SDL_Scancode)sc);
+        }
+        if (name == nullptr || name[0] == '\0') {
+            SDL_strlcpy(follow, langGetText(STR_OVERVIEW_FREE), sizeof(follow));
+        } else {
+            MessageArgs args = {};
+            SDL_strlcpy(args.string1, name, sizeof(args.string1));
+            SDL_strlcpy(follow, langGetTextFmt(STR_OVERVIEW_FREE_HINT, &args),
+                        sizeof(follow));
+        }
+    }
+    /* The zoom as how much nearer than the rig the camera is drawn, as the
+       player chose it. */
+    double zoom = 1.0 / (double)scene3dCameraZoomAllowed(gameFrontView3dZoom,
+                                                         gameFrontView3dSlide);
+    char text[128];
+    switch (s_view3dCam.noticeKind) {
+    case VIEW3D_NOTICE_ZOOM:
+        SDL_snprintf(text, sizeof(text), "%gx", zoom);
+        break;
+    case VIEW3D_NOTICE_FOLLOW:
+        SDL_strlcpy(text, follow, sizeof(text));
+        break;
+    default:
+        SDL_snprintf(text, sizeof(text), "%gx - %s", zoom, follow);
+        break;
+    }
+    const float pad = 4.0f;
+    ImVec2 size = ImGui::CalcTextSize(text);
+    ImVec2 lo(x, y), hi(x + size.x + pad * 2.0f, y + size.y + pad * 2.0f);
+    dl->AddRectFilled(lo, hi, IM_COL32(0, 0, 0, (int)(160.0f * alpha)));
+    dl->AddText(ImVec2(lo.x + pad, lo.y + pad),
+                IM_COL32(230, 230, 230, (int)(255.0f * alpha)), text);
+}
+
+/* How long the way back to the tank takes, in seconds. */
+#define VIEW3D_RETURN_S   0.45f
+
+/* What the player's hands do to the 3D camera, through the 3D view's free
+   camera (scene3d_freecam.h): a right drag looks round rather than turning
+   the camera, the tilt keys tilt it at the rate the other views share, and
+   the arrows and the scroll keys move it along the ground as many squares a
+   second as the scroll keys move the classic view, at any height or zoom.
+   Under an overview window placed from the classic view it goes no further
+   from the tank than that view scrolls (view3dHoldToWindow). The wheel and
+   the zoom keys step the zoom rungs as in every other 3D view. */
+static const Scene3dFreeCamRules *view3dRules(void) {
+    static Scene3dFreeCamRules r;
+    static bool made = false;
+    if (!made) {
+        scene3dFreeCamRulesInit(&r);
+        r.turnPerPx  = 0.0f;
+        r.lookPerPx  = VIEW3D_LOOK_PER_PIXEL;
+        r.keyPanPx   = 0.0f;
+        r.mapSize    = (float)MAP_ARRAY_SIZE;
+        r.windowSquares = (float)MAIN_SCREEN_SIZE_X;
+        made = true;
+    }
+    /* Smooth Scrolling can be changed in a game. */
+    r.keyPanSquares = inputScrollKeySquaresPerSecond();
+    return &r;
+}
+
+/* The camera comes off the tank where it is looking now, facing the way it
+   faces now: its place off the tank is the point it looks at
+   (scene3dCameraSetOffTank). */
+static void view3dCameraLetGo(const Scene3dView *view) {
+    const Scene3dCamera *cam = scene3dViewCamera(view);
+    float at[3];
+    scene3dCameraLookedAt(cam, at);
+    s_view3dCam.free      = true;
+    s_view3dCam.returning = false;
+    s_view3dCam.x         = at[0];
+    s_view3dCam.y         = at[2];
+    s_view3dCam.heading   = cam->followYaw;
+    /* Off the tank, the camera holds the spot it looks at itself, pan and
+       all, and goes back to the tank with none. Its height stays. */
+    s_view3dCam.panAcross = 0.0f;
+    s_view3dCam.panAhead  = 0.0f;
+    s_view3dCam.panBack   = false;
+}
+
+/* The camera goes back to following the tank: over a moment from where it
+   is, for a tank that is there to go back to, and at once for one that is
+   not, which leaves it where it is until the tank comes back. */
+static void view3dCameraBack(bool alive) {
+    if (alive && s_view3dCam.free) {
+        s_view3dCam.returning = true;
+        s_view3dCam.fromX     = s_view3dCam.x;
+        s_view3dCam.fromY     = s_view3dCam.y;
+        s_view3dCam.returnT   = 0.0f;
+    }
+    s_view3dCam.free = false;
+}
+
+/* The straight down key goes on: the picture becomes the 2D view's of the
+   place the 3D view is in (view3dOverheadShare), and the classic view's
+   window goes back where the classic scroll had it, as when the 3D view goes
+   down, so the squares that are live are the 2D view's. The player's own
+   camera stays as it is under the picture, all but a look round left
+   standing, which is kept to give back and goes back to none, over a
+   moment with eased and at once without. A look round held now is let go.
+   With eased the picture comes over a moment; without, for a view only now
+   coming up or coming back from the full screen map, at once. */
+static void view3dOverheadOn(ClientSim *cs, bool eased) {
+    if (s_view3dOverhead.on) return;
+    Scene3dView *view = sdl3DrawScene3dView();
+    const Scene3dCamera *cam = view != nullptr ? scene3dViewCamera(view)
+                                               : nullptr;
+    s_view3dOverhead.lookYaw = 0.0f;
+    s_view3dOverhead.lookPitch = 0.0f;
+    /* A look on its way back to none is none. */
+    if (cam != nullptr && !s_view3dCam.lookBack && !scene3dViewLookHeld(view)) {
+        s_view3dOverhead.lookYaw   = cam->lookYaw;
+        s_view3dOverhead.lookPitch = cam->lookPitch;
+    }
+    s_view3dOverhead.on = true;
+    if (!eased) s_view3dOverhead.along = 1.0f;
+    if (view != nullptr) {
+        if (scene3dViewLookHeld(view)) scene3dViewLookHold(view, false);
+        scene3dViewLookStay(view, false);
+        if (!eased) scene3dViewSetLookAngles(view, 0.0f, 0.0f);
+    }
+    s_view3dCam.lookBack = false;
+    s_view3dCam.panHeld = false;
+    if (cs != nullptr && s_view3dApplied && !view3dKeptToWindow()) {
+        view3dRestoreWindow(cs);
+    }
+    /* In the full screen layout the picture is the full screen map's, which
+       says what camera it has as it comes up. */
+    if (!s_view3dClassic) {
+        overviewViewShowCameraNotice(sdl3DrawOverviewInWindowView());
+    }
+    view3dOverheadTell();
+}
+
+/* And off: the picture goes back to the player's camera as it was, with the
+   look round kept when it went on, over a moment from the picture with eased
+   and at once without. The classic view's window is kept again, to put back
+   when the 3D view goes, and the 3D view places it from here on. */
+static void view3dOverheadOff(ClientSim *cs, bool eased) {
+    if (!s_view3dOverhead.on) return;
+    s_view3dOverhead.on = false;
+    if (!eased) s_view3dOverhead.along = 0.0f;
+    if (cs != nullptr && s_view3dApplied && !view3dKeptToWindow()) {
+        view3dSaveWindow(cs);
+    }
+    /* The look round stays as it was left (scene3dViewLookStay), told at
+       once so the next picture does not let it go. The camera underneath
+       still looks straight down then, and hides a look that stays while it
+       does, so the look comes in as the picture goes. */
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (view != nullptr) {
+        if (scene3dViewLookHeld(view)) scene3dViewLookHold(view, false);
+        scene3dViewLookStay(view, !view3dKeptToWindow());
+        scene3dViewSetLookAngles(view, s_view3dOverhead.lookYaw,
+                                 s_view3dOverhead.lookPitch);
+    }
+    s_view3dCam.lookBack = false;
+    s_view3dCam.noticeTick = 0;
+    view3dOverheadTell();
+}
+
+/* A press of the straight down key in a game. In the 2D view it puts the 3D
+   view on as its own key does (view3dToggle) and the view comes up with the
+   key on; while the view is on its way up it changes which way it comes up.
+   In the 3D view it goes on or off. From the full screen map the camera
+   handed over to by zooming out it goes on at once, over the map's own
+   camera as the player left it. Nothing while the picture is kept to the
+   classic view's squares: such a press is lost. */
+static void view3dOverheadPress(ClientSim *cs) {
+    if (!s_view3dApplied) {
+        if (!gameFrontView3d) view3dToggle();
+        if (!gameFrontView3d) return;
+        if (s_view3dOverhead.on) {
+            view3dOverheadOff(cs, false);
+        } else {
+            view3dOverheadOn(cs, false);
+        }
+        gameFrontView3dStraightDown = s_view3dOverhead.on;
+        return;
+    }
+    if (view3dKeptToWindow()) return;
+    if (scene3dHandoverActive(&s_view3dMap.h)) {
+        /* The map's camera is the picture's from here, as the player has
+           it: it is not put back as it was before the change. */
+        scene3dHandoverInit(&s_view3dMap.h);
+        s_view3dMap.haveMapCamera = false;
+        view3dOverheadOn(cs, false);
+    } else if (s_view3dOverhead.on) {
+        view3dOverheadOff(cs, true);
+    } else {
+        view3dOverheadOn(cs, true);
+    }
+    /* Whether it is on is kept for the next game; see view3dFrame. */
+    gameFrontView3dStraightDown = s_view3dOverhead.on;
+}
+
+/* Whether the straight down press does anything now, for the menu's item:
+   where the key is read (view3dFrame), and not where the press above is
+   lost. */
+static bool view3dOverheadOffered(ClientSim *cs) {
+    if (cs == nullptr || !clientSimIsRunning(cs) || !view3dOffered() ||
+        sdl3ImguiPhotoModeOn()) {
+        return false;
+    }
+    return !s_view3dApplied || !view3dKeptToWindow();
+}
+
+/* The 3D camera's keys, in the full screen map's terms: the arrows and the
+   scroll keys move it over the map and leave the tank behind, and Home and
+   the map's follow key bring it back. Then tells the view where to look.
+
+   The arrows count only where no in-game binding has them, and neither
+   moves the camera in an item view, where the scroll keys step between
+   pillboxes, bases or allies. Unlike the full screen map, the scroll keys
+   move it under an overview window placed from the classic view too: the 3D
+   view places that window itself, so the classic scroll they would
+   otherwise go to can do nothing with them (overviewOwnsScrollKeys in
+   input.c). There the camera goes as far from the tank as that scroll would
+   take the classic view and no further, and the window goes with it
+   (view3dHoldToWindow).
+   Up moves the camera away from itself along the ground and left and right
+   across the picture, whichever way it faces, as many squares a second as
+   the scroll keys move the classic view, at any height or zoom.
+
+   An item view has the camera while it lasts; a camera moved off
+   the tank before it goes back there after. A death leaves a moved camera
+   where it is; the tank coming back brings it back to the tank.
+
+   The player's rig on the tank, a pan or a raise with the middle button and
+   a look round with the right, stays where it is left as the tank drives
+   and turns. Following, Home and the follow key take the rig back to none
+   first, over a moment; the follow key lets the camera off the tank only
+   once there is no rig. Off the tank, Home and the follow key bring the
+   camera back and the look round goes back with it. */
+static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
+                             const keyItems *keys, bool keysFree) {
+    ImGuiIO &io = ImGui::GetIO();
+    bool alive = false, inItem = false;
+    bool haveTank = false;
+    float tankX = 0.0f, tankY = 0.0f;
+    if (cs != nullptr) {
+        clientMutexWaitFor();
+        alive = clientSimIsMyTankAlive(cs);
+        inItem = clientSimIsInItemView(cs);
+        haveTank = alive && clientSimGetMyTankMapPosF(cs, &tankX, &tankY);
+        clientMutexRelease();
+    }
+    bool followingBefore = !(s_view3dCam.inItemView ? s_view3dCam.freeAfterItem
+                                                    : s_view3dCam.free);
+
+    /* Home is the map's own key, given up to any in-game binding that has
+       it; the follow key is a binding of its own. Both read every frame. */
+    bool homeDown = !keyIsClaimedByGame(keys, SDL_SCANCODE_HOME) &&
+                    view3dKeyDown(SDL_SCANCODE_HOME);
+    bool home = homeDown && !s_view3dCam.homeWas;
+    s_view3dCam.homeWas = homeDown;
+    bool follow = view3dKeyPressed(keys->kiOverviewFollow, &s_view3dCam.followWas);
+
+    if (inItem && !s_view3dCam.inItemView) {
+        s_view3dCam.freeAfterItem = s_view3dCam.free;
+        s_view3dCam.free = false;
+        s_view3dCam.returning = false;
+    } else if (!inItem && s_view3dCam.inItemView) {
+        s_view3dCam.free = s_view3dCam.freeAfterItem;
+    }
+    s_view3dCam.inItemView = inItem;
+
+    if (s_view3dCam.aliveKnown && alive && !s_view3dCam.wasAlive &&
+        s_view3dCam.free) {
+        view3dCameraBack(true);
+    }
+    s_view3dCam.aliveKnown = true;
+    s_view3dCam.wasAlive = alive;
+
+    if (keysFree && (home || follow)) {
+        if (inItem) {
+            s_view3dCam.freeAfterItem = home ? false : !s_view3dCam.freeAfterItem;
+        } else if (s_view3dCam.free) {
+            /* Home does nothing for a dead tank, as on the map. */
+            if (follow || alive) {
+                view3dCameraBack(alive);
+                view3dLookToNone();
+            }
+        } else if (home || view3dRigStanding(view)) {
+            /* Following, both take the rig back to the tank first: the pan,
+               the raise and the look round. */
+            view3dRigToNone();
+        } else {
+            view3dCameraLetGo(view);
+        }
+    }
+
+    float across = 0.0f, ahead = 0.0f;
+    if (keysFree && !inItem) {
+        auto arrow = [keys](int sc) {
+            return !keyIsClaimedByGame(keys, sc) && view3dKeyDown(sc);
+        };
+        if (arrow(SDL_SCANCODE_LEFT)  || view3dKeyDown(keys->kiScrollLeft))  across -= 1.0f;
+        if (arrow(SDL_SCANCODE_RIGHT) || view3dKeyDown(keys->kiScrollRight)) across += 1.0f;
+        if (arrow(SDL_SCANCODE_UP)    || view3dKeyDown(keys->kiScrollUp))    ahead  += 1.0f;
+        if (arrow(SDL_SCANCODE_DOWN)  || view3dKeyDown(keys->kiScrollDown))  ahead  -= 1.0f;
+    }
+    if (across != 0.0f || ahead != 0.0f) {
+        if (!s_view3dCam.free) view3dCameraLetGo(view);
+        const Scene3dCamera *cam = scene3dViewCamera(view);
+        Scene3dFreeCamInput in = {};
+        in.dt = io.DeltaTime;
+        in.panAcross = across;
+        in.panAhead = ahead;
+        Scene3dFreeCam moved = {};
+        moved.x = s_view3dCam.x;
+        moved.y = s_view3dCam.y;
+        /* Kept on the map, as the full screen map's centre is. */
+        scene3dFreeCamKeyMove(&moved, view3dRules(), &in, cam->yaw,
+                              scene3dCameraGroundSpan(cam));
+        s_view3dCam.x = moved.x;
+        s_view3dCam.y = moved.y;
+    }
+    if (cs != nullptr && haveTank && !inItem) {
+        clientMutexWaitFor();
+        view3dHoldToWindow(cs, tankX, tankY);
+        clientMutexRelease();
+    }
+
+    if (s_view3dCam.returning && !inItem && haveTank) {
+        s_view3dCam.returnT += io.DeltaTime / VIEW3D_RETURN_S;
+        if (s_view3dCam.returnT >= 1.0f) s_view3dCam.returning = false;
+    } else {
+        s_view3dCam.returning = false;
+    }
+    if (s_view3dCam.panBack) {
+        s_view3dCam.panBackT += io.DeltaTime / VIEW3D_RETURN_S;
+        if (s_view3dCam.panBackT >= 1.0f || inItem) s_view3dCam.panBack = false;
+    }
+    view3dPanToView(view, inItem);
+
+    if (inItem) {
+        scene3dViewSetFocusFirst(view, false);
+        scene3dViewClearFocus(view);
+        scene3dViewLookKeep(view, false);
+        scene3dViewSetOffTank(view, false);
+    } else if (s_view3dCam.free) {
+        /* Tilt and zoom turn the camera about the point it looks at, and it
+           keeps its facing at every slide. */
+        scene3dViewSetOffTank(view, true);
+        scene3dViewSetFocus(view, s_view3dCam.x, s_view3dCam.y,
+                            s_view3dCam.heading);
+        scene3dViewSetFocusFirst(view, true);
+        scene3dViewLookKeep(view, true);
+    } else if (s_view3dCam.returning) {
+        /* Eased in and out along the way, to the tank where it is now. */
+        float t = s_view3dCam.returnT;
+        float e = t * t * (3.0f - 2.0f * t);
+        scene3dViewSetFocus(view,
+                            s_view3dCam.fromX + (tankX - s_view3dCam.fromX) * e,
+                            s_view3dCam.fromY + (tankY - s_view3dCam.fromY) * e,
+                            s_view3dCam.heading);
+        scene3dViewSetFocusFirst(view, true);
+        scene3dViewLookKeep(view, false);
+        scene3dViewSetOffTank(view, false);
+    } else {
+        scene3dViewSetFocusFirst(view, false);
+        scene3dViewClearFocus(view);
+        scene3dViewLookKeep(view, false);
+        scene3dViewSetOffTank(view, false);
+    }
+
+    bool followingAfter = !(s_view3dCam.inItemView ? s_view3dCam.freeAfterItem
+                                                   : s_view3dCam.free);
+    if (followingAfter != followingBefore) {
+        view3dCameraNoticeStart(VIEW3D_NOTICE_FOLLOW);
+    }
+}
+
+/* Kept to the classic view's squares: the camera follows the tank, as far as
+   anything follows it, and is not off it, turned or looked round with; the
+   arrows and scroll keys are the classic scroll's (overviewOwnsScrollKeys in
+   input.c). A camera moved off the tank before is brought back, and a look
+   round held is let go. The view itself puts the camera over the window. */
+static void view3dKeptCamera(Scene3dView *view) {
+    scene3dViewSetPan(view, 0.0f, 0.0f);
+    scene3dViewSetPanUp(view, 0.0f);
+    s_view3dCam.free = false;
+    s_view3dCam.returning = false;
+    s_view3dCam.freeAfterItem = false;
+    scene3dViewSetFocusFirst(view, false);
+    scene3dViewClearFocus(view);
+    scene3dViewLookKeep(view, false);
+    scene3dViewSetOffTank(view, false);
+    if (scene3dViewLookHeld(view)) scene3dViewLookHold(view, false);
+}
+
+/* Whether the wheel zooms this instant: while the map's zoom key is held, or
+   always when it is unbound, as over the full screen map
+   (overviewWheelZooms). A modifier is read through the mod state, for the
+   reason given there. */
+static bool view3dWheelZooms(const keyItems *keys) {
+    int sc = keys->kiOverviewZoom;
+    if (sc <= 0) return true;
+    if (sc >= SDL_SCANCODE_COUNT) return false;
+    SDL_Keymod mask = SDL_KMOD_NONE;
+    switch (sc) {
+    case SDL_SCANCODE_LCTRL:  case SDL_SCANCODE_RCTRL:  mask = SDL_KMOD_CTRL;  break;
+    case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: mask = SDL_KMOD_SHIFT; break;
+    case SDL_SCANCODE_LALT:   case SDL_SCANCODE_RALT:   mask = SDL_KMOD_ALT;   break;
+    case SDL_SCANCODE_LGUI:   case SDL_SCANCODE_RGUI:   mask = SDL_KMOD_GUI;   break;
+    default: break;
+    }
+    if (mask != SDL_KMOD_NONE) return (SDL_GetModState() & mask) != 0;
+    return view3dKeyDown(sc);
+}
+
+/* The wheel and the map's zoom keys over the 3D scene, as over the full
+   screen map: the wheel zooms while the map's zoom key is held, or always
+   with that key unbound, and moves the gunsight otherwise; the zoom in and
+   zoom out keys step it a rung a press. Not while the ping pie is open, as
+   the map's zoom is not: the camera must not move under the ground the pie
+   is pointing at. The keys are read every frame, so a press made while a
+   text box had the keyboard is not kept. With gunsightOnly the wheel always
+   moves the gunsight and nothing zooms, as over the classic view. How many
+   rungs nearer the camera is asked to go, further for a negative count. */
+static int view3dZoomInput(ClientSim *cs, const keyItems *keys, bool wheelOn,
+                           bool keysFree, bool gunsightOnly) {
+    ImGuiIO &io = ImGui::GetIO();
+    int zoomSteps = 0;
+    /* Some mouse software turns the wheel into the sideways wheel while
+       Shift is held, and Shift is the mine key by default: the notch is in
+       whichever of the two moved then, as the Log Viewer's seek bar takes
+       it. */
+    float wheel = io.MouseWheel;
+    if (wheel == 0.0f && (SDL_GetModState() & SDL_KMOD_SHIFT) != 0) {
+        wheel = io.MouseWheelH;
+    }
+    if (wheelOn && wheel != 0.0f && !pingOverlayIsMenuOpen()) {
+        int steps = (wheel > 0.0f) ? 1 : -1;
+        if (!gunsightOnly && view3dWheelZooms(keys)) {
+            zoomSteps += steps;
+        } else if (cs != nullptr && clientSimGetNetStatus(cs) == netRunning) {
+            inputBumpGunsight(steps);
+        }
+    }
+    bool zoomIn  = view3dKeyPressed(keys->kiOverviewZoomIn,  &s_view3dCam.zoomInWas);
+    bool zoomOut = view3dKeyPressed(keys->kiOverviewZoomOut, &s_view3dCam.zoomOutWas);
+    if (keysFree && !gunsightOnly) {
+        if (zoomIn)  zoomSteps++;
+        if (zoomOut) zoomSteps--;
+    }
+    return zoomSteps;
+}
+
+/* ---- The change to the full screen map and back (s_view3dMap) ---- */
+
+static void view3dMapForget(void) {
+    scene3dHandoverInit(&s_view3dMap.h);
+    s_view3dMap.haveMapCamera = false;
+    s_view3dMap.mapHadInput = false;
+    sdl3DrawSetScene3dHandover(nullptr);
+    overviewViewSetZoomStop(sdl3DrawOverviewInWindowView(), -1);
+}
+
+/* Once a frame while the 3D view is up (shown) or not: moves the change on
+   and tells the drawing where it is. Back at the 3D view, the map's camera
+   goes back to where the player had it before. */
+static void view3dMapFrame(bool shown) {
+    Scene3dHandover *h = &s_view3dMap.h;
+    if (!shown) {
+        if (scene3dHandoverActive(h) || s_view3dMap.haveMapCamera) {
+            view3dMapForget();
+        }
+        return;
+    }
+    scene3dHandoverStep(h, ImGui::GetIO().DeltaTime);
+    OverviewView *map = sdl3DrawOverviewInWindowView();
+    bool active = scene3dHandoverActive(h);
+    if (!active && s_view3dMap.haveMapCamera) {
+        if (map != nullptr) *overviewViewCamera(map) = s_view3dMap.mapCamera;
+        s_view3dMap.haveMapCamera = false;
+    }
+    sdl3DrawSetScene3dHandover(h);
+    overviewViewSetZoomStop(map, active ? s_view3dMap.mapRung : -1);
+}
+
+/* Sets off for the map. From the 3D view the map's camera is made ready
+   first: at the zoom the change lands on, looking where the 3D camera looks,
+   and following the tank if the 3D camera follows it. The scene is rw x rh
+   pixels. */
+static void view3dMapOut(float rw, float rh) {
+    Scene3dHandover *h = &s_view3dMap.h;
+    OverviewView *map = sdl3DrawOverviewInWindowView();
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (map == nullptr || view == nullptr || rw < 1.0f || rh < 1.0f) return;
+    if (!scene3dHandoverActive(h)) {
+        OverviewCamera *oc = overviewViewCamera(map);
+        s_view3dMap.mapCamera = *oc;
+        s_view3dMap.haveMapCamera = true;
+        float ladder[16];
+        int count = overviewCameraZoomCount();
+        if (count > 16) count = 16;
+        OverviewCamera rung = *oc;
+        for (int i = 0; i < count; i++) {
+            rung.zoomIndex = i;
+            ladder[i] = overviewCameraZoomScale(&rung);
+        }
+        /* The furthest the 3D camera goes is its furthest zoom rung, which
+           is a view's zoom of one over it. */
+        s_view3dMap.mapRung = scene3dHandoverLanding(
+            ladder, count, (float)OVERVIEW_TILE_PX, rw, rh,
+            1.0f / scene3dCameraZoomRung(0));
+        float at[3];
+        scene3dCameraLookedAt(scene3dViewCamera(view), at);
+        oc->zoomIndex = s_view3dMap.mapRung;
+        oc->scrolling = false;
+        oc->cx = at[0];
+        oc->cy = at[2];
+        oc->follow = !(s_view3dCam.inItemView ? s_view3dCam.freeAfterItem
+                                              : s_view3dCam.free);
+    }
+    scene3dHandoverToMap(h);
+}
+
+/* The pointer carried to a place in the window, as the 3D view's chosen
+   square carries it (view3dPointerSquare), where that can be done. */
+static void view3dMapWarp(ImVec2 to) {
+    SDL_Window *win = sdl3DrawGetWindow();
+    if (win == nullptr || !cursorWarpWorks() || uiModeIsTablet() ||
+        pingOverlayIsMenuOpen() || SDL_GetMouseFocus() != win ||
+        (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) == 0) {
+        return;
+    }
+    float wx = to.x, wy = to.y;
+    SDL_RenderCoordinatesToWindow(s_renderer ? s_renderer : sdl3DrawGetRenderer(),
+                                  to.x, to.y, &wx, &wy);
+    SDL_WarpMouseInWindow(win, wx, wy);
+    inputSourceNoteCursorWarp();
+}
+
+/* The pointer and the keys go from one view to the other, at the start of
+   the fade one way and at its end the other, with the two pictures lying
+   square on square. The square a click builds on stays the one the player
+   chose: going to the map the pointer is put on the 3D view's chosen square
+   where the map has it, if it is not on it already, and coming back the
+   square under the pointer on the map becomes the 3D view's choice, which it
+   then carries the pointer along with as the camera turns back. Coming back
+   the 3D camera also follows the tank, or stays over the ground the map was
+   left on, as the map's camera did. The scene is at (rx, ry), rw x rh. */
+static void view3dMapPassInput(bool toMap, float rx, float ry, float rw,
+                               float rh) {
+    OverviewView *map = sdl3DrawOverviewInWindowView();
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (map == nullptr) return;
+    OverviewCamera *oc = overviewViewCamera(map);
+    ImVec2 mouse = ImGui::GetIO().MousePos;
+    int w = (int)rw, h = (int)rh;
+    float squarePx = (float)OVERVIEW_TILE_PX * overviewCameraZoomScale(oc);
+    int mx = 0, my = 0;
+    bool onMap = mouse.x >= rx && mouse.y >= ry && mouse.x < rx + rw &&
+                 mouse.y < ry + rh &&
+                 overviewCameraScreenToWorld(oc, w, h, mouse.x - rx,
+                                             mouse.y - ry, &mx, &my);
+    if (toMap) {
+        sdl3DrawSetScene3dHoverSquare(-1, -1);
+        overviewViewShowCameraNotice(map);
+        if (s_view3dLatch.on &&
+            !(onMap && mx == s_view3dLatch.x && my == s_view3dLatch.y)) {
+            /* The same place on the square, kept inside it. */
+            float offX = SDL_clamp(s_view3dLatch.offX / squarePx, -0.4f, 0.4f);
+            float offY = SDL_clamp(s_view3dLatch.offY / squarePx, -0.4f, 0.4f);
+            float sx = 0.0f, sy = 0.0f;
+            overviewCameraWorldToScreen(oc, w, h,
+                                        (float)s_view3dLatch.x + 0.5f + offX,
+                                        (float)s_view3dLatch.y + 0.5f + offY,
+                                        &sx, &sy);
+            if (sx >= 0.0f && sy >= 0.0f && sx < rw && sy < rh) {
+                view3dMapWarp(ImVec2(rx + sx, ry + sy));
+            }
+        }
+        view3dLatchForget();
+        return;
+    }
+    view3dLatchForget();
+    if (onMap) {
+        float sx = 0.0f, sy = 0.0f;
+        overviewCameraWorldToScreen(oc, w, h, (float)mx + 0.5f,
+                                    (float)my + 0.5f, &sx, &sy);
+        s_view3dLatch.on = true;
+        s_view3dLatch.x = mx;
+        s_view3dLatch.y = my;
+        s_view3dLatch.offX = mouse.x - rx - sx;
+        s_view3dLatch.offY = mouse.y - ry - sy;
+    }
+    if (view == nullptr || s_view3dCam.inItemView) return;
+    if (oc->follow) {
+        s_view3dCam.free = false;
+        s_view3dCam.returning = false;
+        scene3dViewSetFocusFirst(view, false);
+        scene3dViewClearFocus(view);
+        scene3dViewLookKeep(view, false);
+        scene3dViewSetOffTank(view, false);
+    } else {
+        if (!s_view3dCam.free) {
+            s_view3dCam.heading = scene3dViewCamera(view)->followYaw;
+        }
+        s_view3dCam.free = true;
+        s_view3dCam.returning = false;
+        s_view3dCam.x = oc->cx;
+        s_view3dCam.y = oc->cy;
+        scene3dViewSetOffTank(view, true);
+        scene3dViewSetFocus(view, s_view3dCam.x, s_view3dCam.y,
+                            s_view3dCam.heading);
+        scene3dViewSetFocusFirst(view, true);
+        scene3dViewLookKeep(view, true);
+    }
+}
+
+/* The two slide bindings, the keys and the controller's, on their edge this
+   frame: away from the ground (up) and towards it (down). Read every frame
+   by whichever view has the keys, so a press is one step. */
+static void view3dSlidePresses(const keyItems *keys, bool keysFree, bool *up,
+                               bool *down) {
+    bool keyUp   = view3dKeyPressed(keys->kiView3dSlideUp,   &s_view3dMap.slideUpWas);
+    bool keyDown = view3dKeyPressed(keys->kiView3dSlideDown, &s_view3dMap.slideDownWas);
+    int pad = inputGamepadGetView3dSlide();
+    bool padUp   = pad > 0 && s_view3dMap.padSlideWas <= 0;
+    bool padDown = pad < 0 && s_view3dMap.padSlideWas >= 0;
+    s_view3dMap.padSlideWas = pad;
+    *up   = (keysFree && keyUp) || padUp;
+    *down = (keysFree && keyDown) || padDown;
+}
+
+/* The map's half of the change, before the map takes this frame's input:
+   the slide bindings step its zoom, away from the ground out and towards it
+   in, as the wheel and the zoom keys do, and one in from the zoom the change
+   landed on goes back to the 3D view. */
+static void view3dMapInputBefore(OverviewView *map, int w, int h,
+                                 const keyItems *keys) {
+    ImGuiIO &io = ImGui::GetIO();
+    bool keysFree = !io.WantTextInput && !imguiKeySetupIsCapturingInGameKey();
+    bool up = false, down = false;
+    view3dSlidePresses(keys, keysFree, &up, &down);
+    OverviewCamera *oc = overviewViewCamera(map);
+    float midX = (float)w * 0.5f, midY = (float)h * 0.5f;
+    if (up) {
+        overviewCameraZoomAt(oc, w, h, midX, midY, -1);
+        if (!scene3dHandoverTowardsMap(&s_view3dMap.h)) {
+            scene3dHandoverToMap(&s_view3dMap.h);
+        }
+    }
+    if (down) {
+        if (oc->zoomIndex >= s_view3dMap.mapRung) {
+            scene3dHandoverTo3d(&s_view3dMap.h);
+        } else {
+            overviewCameraZoomAt(oc, w, h, midX, midY, 1);
+        }
+    }
+}
+
+/* And after it: a zoom in from the zoom the change landed on, which the map
+   left undone (overviewViewSetZoomStop), goes back to the 3D view, and a
+   zoom out on the way back goes to the map again. */
+static void view3dMapInputAfter(OverviewView *map, int zoomBefore) {
+    if (overviewViewTakeZoomPast(map)) {
+        scene3dHandoverTo3d(&s_view3dMap.h);
+    } else if (overviewViewCamera(map)->zoomIndex < zoomBefore &&
+               !scene3dHandoverTowardsMap(&s_view3dMap.h)) {
+        scene3dHandoverToMap(&s_view3dMap.h);
+    }
+}
+
+/* Whether a press of the mouse button (SDL_BUTTON_*) with the modifiers
+   held now is one of the player's ping chords, which the pie has and not
+   the camera. */
+static bool view3dPressIsPing(const keyItems *keys, int button) {
+    SDL_Keymod km = SDL_GetModState();
+    int mods = 0;
+    if (km & SDL_KMOD_CTRL)  mods |= PING_BIND_MOD_CTRL;
+    if (km & SDL_KMOD_ALT)   mods |= PING_BIND_MOD_ALT;
+    if (km & SDL_KMOD_SHIFT) mods |= PING_BIND_MOD_SHIFT;
+    int code = pingBindingMouseCode(button);
+    return pingBindingMatchAny(keys->kiPing, PING_BIND_SLOTS, code, mods) >= 0 ||
+           pingBindingDirectKind(keys->kiPingDirect, PING_BIND_DIRECT_SLOTS,
+                                 code, mods) >= 0;
+}
+
+/* Ends a middle-button pan, wherever it was going. */
+static void view3dPanRelease(void) {
+    s_view3dCam.panHeld = false;
+}
+
+/* A pan: the middle button pressed on the 3D picture and dragged moves the
+   camera so the ground under the pointer stays under it, along the ground
+   and whichever way the camera faces. With Shift held the drag raises or
+   lowers the camera instead. It starts only on the picture (not over a
+   window or panel on it, and not as a ping chord), and lasts until the
+   button comes up wherever the pointer is by then.
+   - Following the tank, the pan and the raise are kept from the tank in the
+     camera's own frame (scene3dViewSetPan, scene3dViewSetPanUp), so the
+     camera keeps them as the tank drives and turns; Home and the follow key
+     take them back to none.
+   - Off the tank (the scroll keys), the camera moves where it stays, as the
+     scroll keys move it (scene3dFreeCamMoveBy).
+   It moves nothing kept to the classic view's squares, where the camera is
+   the window's, nor in an item view, where the scroll keys step between
+   items, nor on the way to the full screen map. (rx, ry, rw, rh) is the
+   picture on the screen. */
+static void view3dPanInput(ClientSim *cs, Scene3dView *view,
+                           const keyItems *keys, bool onMap, bool kept,
+                           float rx, float ry, float rw, float rh) {
+    ImGuiIO &io = ImGui::GetIO();
+    (void)rw;
+    if (!s_view3dCam.panHeld) {
+        if (onMap && !kept && ImGui::IsMouseClicked(ImGuiMouseButton_Middle) &&
+            !pingOverlayIsMenuOpen() &&
+            !view3dPressIsPing(keys, SDL_BUTTON_MIDDLE)) {
+            s_view3dCam.panHeld = true;
+        }
+    } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+        /* Let go: the pan stays where it is. */
+        s_view3dCam.panHeld = false;
+    }
+    if (!s_view3dCam.panHeld || kept || view == nullptr ||
+        scene3dHandoverActive(&s_view3dMap.h)) {
+        view3dPanRelease();
+        return;
+    }
+    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    bool inItem = false;
+    if (cs != nullptr) {
+        clientMutexWaitFor();
+        inItem = clientSimIsInItemView(cs);
+        clientMutexRelease();
+    }
+    float dx = io.MouseDelta.x, dy = io.MouseDelta.y;
+    if (inItem || (dx == 0.0f && dy == 0.0f)) return;
+    /* The ground points under the pointer a frame ago and now, in the last
+       picture. */
+    float toX = io.MousePos.x - rx, toY = io.MousePos.y - ry;
+    float ax = 0.0f, ay = 0.0f, bx = 0.0f, by = 0.0f;
+    /* With Shift held the drag raises the camera (pointer up) or lowers it
+       (pointer down), eye and target together, on the tank or off it:
+       about the picture's height of ground for the picture's height of
+       drag. The view keeps the eye above the ground. */
+    if ((SDL_GetModState() & SDL_KMOD_SHIFT) != 0) {
+        const Scene3dCamera *cam = scene3dViewCamera(view);
+        if (s_view3dCam.panBack) {
+            view3dPanNow(&s_view3dCam.panAcross, &s_view3dCam.panAhead,
+                         &s_view3dCam.panUp);
+            s_view3dCam.panBack = false;
+        }
+        const float per = rh > 0.0f ? scene3dCameraGroundSpan(cam) / rh : 0.0f;
+        s_view3dCam.panUp = SDL_clamp(s_view3dCam.panUp - dy * per,
+                                      SCENE3D_CAM_RIG_UP_MIN,
+                                      SCENE3D_CAM_RIG_UP_MAX);
+        return;
+    }
+    if (!scene3dViewPickPoint(view, toX - dx, toY - dy, &ax, &ay) ||
+        !scene3dViewPickPoint(view, toX, toY, &bx, &by)) {
+        return;
+    }
+    if (s_view3dCam.free || s_view3dCam.returning) {
+        /* Off the tank (by the scroll keys), it moves where it stays. */
+        if (!s_view3dCam.free) view3dCameraLetGo(view);
+        Scene3dFreeCam moved = {};
+        moved.x = s_view3dCam.x;
+        moved.y = s_view3dCam.y;
+        moved.slide = gameFrontView3dSlide;
+        moved.zoom = gameFrontView3dZoom;
+        scene3dFreeCamMoveBy(&moved, view3dRules(), ax, ay, bx, by);
+        s_view3dCam.x = moved.x;
+        s_view3dCam.y = moved.y;
+        return;
+    }
+    /* Following, the pan is kept from the tank in the camera's own frame:
+       the step along the ground (held as the free camera's is, from the
+       spot looked at now), turned to across and ahead. A pan on its way
+       back stops where it is. */
+    const Scene3dCamera *cam = scene3dViewCamera(view);
+    if (s_view3dCam.panBack) {
+        view3dPanNow(&s_view3dCam.panAcross, &s_view3dCam.panAhead,
+                     &s_view3dCam.panUp);
+        s_view3dCam.panBack = false;
+    }
+    float at[3];
+    scene3dCameraLookedAt(cam, at);
+    Scene3dFreeCam moved = {};
+    moved.x = at[0];
+    moved.y = at[2];
+    moved.slide = gameFrontView3dSlide;
+    moved.zoom = gameFrontView3dZoom;
+    scene3dFreeCamMoveBy(&moved, view3dRules(), ax, ay, bx, by);
+    float wx = moved.x - at[0], wz = moved.y - at[2];
+    const float cy = SDL_cosf(cam->yaw), sy = SDL_sinf(cam->yaw);
+    s_view3dCam.panAcross += wx * cy + wz * sy;
+    s_view3dCam.panAhead  += wx * sy - wz * cy;
+}
+
+static void view3dInput(ClientSim *cs, bool onMap, bool wheelOn, float rx,
+                        float ry, float rw, float rh, float insetLeft,
+                        float insetTop, float insetSize, const float clear[4],
+                        float noteX, float noteY) {
+    ImGuiIO &io = ImGui::GetIO();
+    Scene3dView *view = sdl3DrawScene3dView();
+    Uint64 now = SDL_GetTicks();
+
+    /* Photo mode has the scene and every hand on it: no corner map, no
+       label, no panel, no square picked and nothing sent to the game. */
+    if (photoSceneInput(cs, view, rx, ry, rw, rh)) {
+        s_view3dInsetPx = 0;
+        /* Photo mode sets the look itself; a look left standing goes. */
+        scene3dViewLookStay(view, false);
+        view3dPanRelease();
+        pingOverlaySetScene3dSurface(rx, ry, rw, rh, false, view, clear);
+        view3dLatchForget();
+        sdl3DrawSetScene3dHoverSquare(-1, -1);
+        (void)onMap; (void)wheelOn; (void)insetLeft; (void)insetTop;
+        (void)insetSize;
+        (void)noteX; (void)noteY; (void)now;
+        return;
+    }
+
+    /* The corner map takes the pointer over it, ahead of everything below:
+       its wheel zooms the map and not the camera, and its clicks and drags
+       neither build nor look round. The next frame's picture is drawn at
+       this size. */
+    if (insetSize > 0.0f) {
+        if (view3dInsetInput(rx, ry, insetLeft, insetTop, insetSize, rw,
+                             rh)) {
+            onMap = false;
+            wheelOn = false;
+        }
+        s_view3dInsetPx = (int)insetSize;
+    }
+
+    keyItems keys;
+    windowGetKeys(&keys);
+    /* A text box or Key Setup learning a key has the keyboard. */
+    bool keysFree = !io.WantTextInput && !imguiKeySetupIsCapturingInGameKey();
+
+    /* The player's own slide and zoom. */
+    float slide = gameFrontView3dSlide, zoom = gameFrontView3dZoom;
+    const float slideWas = slide, zoomWas = zoom;
+    /* With the straight down key on the 3D view is the 2D view of its place
+       drawn in 3D. In the full screen layout the full screen map's own input
+       has had the wheel and the map's keys (the caller); in the classic
+       window the wheel moves the gunsight, as over the classic view. */
+    const bool straight = s_view3dOverhead.on;
+    int zoomSteps = view3dZoomInput(cs, &keys, wheelOn, keysFree, straight);
+    bool slideUp = false, slideDown = false;
+    view3dSlidePresses(&keys, keysFree, &slideUp, &slideDown);
+    /* Kept to the classic view's squares the camera is the window's, and
+       with the straight down key on it is the 2D view's: the tilt and zoom
+       bindings, the wheel's zoom and the controller's tilt are read, so a
+       press is not kept for later, and change nothing, and the player's own
+       slide and zoom stay as they were for later. */
+    const bool kept = view3dKeptToWindow();
+    if (kept || straight) {
+        zoomSteps = 0;
+        slideUp = slideDown = false;
+    }
+    Scene3dHandover *handover = &s_view3dMap.h;
+    if (scene3dHandoverActive(handover)) {
+        /* On the way to the map or back from it the camera is the change's,
+           and the slide and the zoom stay as the player left them, for the
+           way back: a step out goes on to the map and a step in comes back
+           to the 3D view. */
+        if (zoomSteps < 0 || slideUp) {
+            view3dMapOut(rw, rh);
+        } else if (zoomSteps > 0 || slideDown) {
+            scene3dHandoverTo3d(handover);
+        }
+        zoomSteps = 0;
+    }
+    if (!kept && !straight && !scene3dHandoverActive(handover)) {
+        /* The held tilt keys and the controller's two slide bindings, and
+           the zoom along the rungs, raising the camera past the furthest
+           and handing over to the full screen map one step past that
+           (scene3dFreeCamApply). */
+        Scene3dFreeCamInput in = {};
+        in.dt = io.DeltaTime;
+        if (keysFree) {
+            if (view3dKeyDown(keys.kiView3dSlideUp))   in.tiltKeys += 1.0f;
+            if (view3dKeyDown(keys.kiView3dSlideDown)) in.tiltKeys -= 1.0f;
+        }
+        in.tiltKeys += (float)inputGamepadGetView3dSlide();
+        in.zoomSteps = zoomSteps;
+        in.tiltUpPress = slideUp;
+        Scene3dFreeCam cam = {};
+        cam.slide = slide;
+        cam.zoom = zoom;
+        /* In the classic window there is no full screen map to hand over
+           to: the camera stops at its furthest, and the full screen key is
+           the way to the map. */
+        if ((scene3dFreeCamApply(&cam, view3dRules(), &in) &
+             SCENE3D_FREECAM_ZOOM_PAST) &&
+            !s_view3dClassic) {
+            view3dMapOut(rw, rh);
+        }
+        slide = cam.slide;
+        zoom = cam.zoom;
+        /* A step that changes the picture puts up the readout. */
+        if (scene3dCameraZoomAllowed(zoom, slide) !=
+            scene3dCameraZoomAllowed(zoomWas, slide)) {
+            view3dCameraNoticeStart(VIEW3D_NOTICE_ZOOM);
+        }
+    }
+    if (slide != slideWas || zoom != zoomWas) {
+        /* Saved a second after they stop changing. */
+        gameFrontView3dSlide = slide;
+        gameFrontView3dZoom  = zoom;
+        s_view3dSlideSaveAt  = now + 1000;
+    } else if (s_view3dSlideSaveAt != 0 && now >= s_view3dSlideSaveAt) {
+        s_view3dSlideSaveAt = 0;
+        gameFrontSaveCurrentPrefs();
+    }
+
+    if (view == nullptr) {
+        view3dPanRelease();
+        return;
+    }
+
+    /* A middle-button drag pans, ahead of the keys' move this frame. */
+    view3dPanInput(cs, view, &keys, onMap, kept || straight, rx, ry, rw, rh);
+
+    if (kept) {
+        view3dKeptCamera(view);
+    } else {
+        /* With the straight down key on the keys are the 2D view's: the
+           player's camera under the picture only keeps up with the tank, an
+           item view and a death, for when the key goes off. A look round on
+           the picture goes back to it when let go, a camera off the tank
+           too. */
+        view3dMoveCamera(cs, view, &keys, keysFree && !straight);
+        if (straight) scene3dViewLookKeep(view, false);
+    }
+
+    /* A look let go stays where it was left, as a turn from behind the tank
+       (or from north), on the tank or off it: the player's rig. It goes back
+       instead while Home or the follow key is taking the rig back to none,
+       until it is there, and while the straight down key is on, which keeps
+       the player's own look for when it goes off: a look round on its
+       picture goes back to it when let go. */
+    if (s_view3dCam.lookBack) {
+        const Scene3dCamera *cam = scene3dViewCamera(view);
+        if (scene3dViewLookHeld(view) ||
+            (cam != nullptr && cam->lookYaw == 0.0f && cam->lookPitch == 0.0f)) {
+            s_view3dCam.lookBack = false;
+        }
+    }
+    scene3dViewLookStay(view, !kept && !s_view3dCam.lookBack && !straight);
+
+    /* A look round: the right button held on the scene and dragged turns
+       the camera, as a right drag pans the full screen map. It starts only
+       on the scene, and then lasts until the button comes up wherever the
+       pointer has gone by then. Let go, it stays turned (above). A press
+       that is a ping chord is the pie's: the pie takes it before ImGui does
+       when it can open, and where it cannot it is not a look either. */
+    if (onMap && !kept && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
+        !pingOverlayIsMenuOpen() &&
+        !view3dPressIsPing(&keys, SDL_BUTTON_RIGHT)) {
+        scene3dViewLookHold(view, true);
+    }
+    if (scene3dViewLookHeld(view)) {
+        /* Only once the press has become a drag, as ImGui counts one: a
+           click, and the hand's tremble in it, turn nothing. */
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) &&
+                !ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                float yaw = 0.0f, pitch = 0.0f;
+                scene3dFreeCamLook(view3dRules(), io.MouseDelta.x,
+                                   io.MouseDelta.y, &yaw, &pitch);
+                scene3dViewLookBy(view, yaw, pitch);
+            }
+        } else {
+            scene3dViewLookHold(view, false);
+        }
+    }
+
+    int mx = -1, my = -1;
+    /* No square is picked while the player waits to come back: there is no
+       builder to send, and the picture is black with nothing to point at.
+       The same holds before the first snapshot has made the player's tank,
+       which clientSimIsMyTankAlive reads as not alive. */
+    bool waiting = cs != nullptr && !clientSimIsMyTankAlive(cs);
+    /* The start delay's countdown blacks the picture out, as the classic
+       view's: nothing marks the scene under it. So does the "Returning to
+       lobby" screen at a game's end, and the download screen before one. */
+    const bool blackedOut = sdl3DrawScene3dBlackedOut() || !view3dPlayfieldIsGame(cs);
+    /* The 3D picture as the ping pie's map, recorded for the event hook that
+       runs before ImGui, as the full screen map records its own. A chord
+       opens a pie where a click would pick a square: on the scene, off the
+       HUD panels and the corner map, and not while the picture is waiting
+       for the player to come back. */
+    pingOverlaySetScene3dSurface(rx, ry, rw, rh, onMap && !waiting, view,
+                                 clear);
+    if (waiting) view3dLatchForget();
+    /* Where the corner map is, for the pointer not to be carried onto it. */
+    SDL_zeroa(s_view3dLatch.inset);
+    if (insetSize > 0.0f) {
+        s_view3dLatch.inset[0] = insetLeft - rx;
+        s_view3dLatch.inset[1] = insetTop - ry;
+        s_view3dLatch.inset[2] = insetLeft - rx + insetSize;
+        s_view3dLatch.inset[3] = insetTop - ry + insetSize;
+    }
+    bool picked = view3dPointerSquare(view, onMap && !waiting, rx, ry, rw, rh,
+                                      &mx, &my);
+    /* The square marked is the one a build goes to, read as the full screen
+       map reads it (scene3dMarksBuildSquare): the controller's build cursor
+       while cursor mode is on, the pointer's square, or with the pointer off
+       the picture the target locked in, faint. Only marked here; how each
+       square is chosen is the pointer's and the build cursor's own. */
+    Scene3dBuildSquare buildSquare = {};
+    bool buildShown = false;
+    if (!waiting) {
+        BYTE cursorX = 0, cursorY = 0, targetX = 0, targetY = 0;
+        bool cursorMode = buildCursorGetTile(&cursorX, &cursorY);
+        bool target = buildCursorGetTargetTile(&targetX, &targetY);
+        buildShown = scene3dMarksBuildSquare(picked, mx, my, cursorMode,
+                                             cursorX, cursorY, target,
+                                             targetX, targetY, &buildSquare);
+    }
+    sdl3DrawSetScene3dHoverSquare(buildShown ? buildSquare.x : -1,
+                                  buildShown ? buildSquare.y : -1);
+    sdl3DrawSetScene3dHoverFaint(buildShown && buildSquare.faint);
+    /* Moving the pointer over the scene drives the one shared build cursor,
+       as moving it over the full screen map does, so build mode taken up from
+       the keyboard starts where the pointer is. */
+    if (picked && onMap && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+        buildCursorSetTile((BYTE)mx, (BYTE)my);
+    }
+    /* The same request the full screen map's click makes: the build action
+       selected in the panel, at the square under the pointer. */
+    if (picked && cs && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        clientMutexWaitFor();
+        clientSimManMoveToMap(cs, (BYTE)mx, (BYTE)my,
+                              clientSimGetCurrentBuildSelect(cs));
+        clientMutexRelease();
+        buildCursorSetTile((BYTE)mx, (BYTE)my);
+        /* With a WINBOLO_DEBUG_UI script running, the square its click sent
+           the builder to is printed, to be checked against the map. */
+        if (debugSwitchGet("WINBOLO_DEBUG_UI") != nullptr) {
+            fprintf(stderr, "debug click: builder sent to %d,%d\n", mx, my);
+        }
+    }
+
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(ImVec2(rx, ry), ImVec2(rx + rw, ry + rh), true);
+    if (!blackedOut) {
+        /* The build square has a marker on the ground in the scene,
+           which a wall or a forest in front of it hides, as does a wall
+           on the square itself. A faint outline over the picture keeps
+           the square in sight there. */
+        float corners[8];
+        if (buildShown && scene3dViewHoverOutline(view, corners)) {
+            ImVec2 pts[4];
+            for (int i = 0; i < 4; i++) {
+                pts[i] = ImVec2(rx + corners[i * 2], ry + corners[i * 2 + 1]);
+            }
+            /* Half as strong for a faint square, as the marker is. */
+            dl->AddPolyline(pts, 4,
+                            IM_COL32(255, 255, 255, buildSquare.faint ? 55 : 110),
+                            ImDrawFlags_Closed, 1.5f);
+        }
+        /* The gunsight the same way: it lies on the ground, among trees,
+           behind a wall or at the foot of one as often as not. */
+        float arms[16];
+        if (scene3dViewGunsightOutline(view, arms)) {
+            for (int i = 0; i < 4; i++) {
+                dl->AddLine(ImVec2(rx + arms[i * 4], ry + arms[i * 4 + 1]),
+                            ImVec2(rx + arms[i * 4 + 2], ry + arms[i * 4 + 3]),
+                            IM_COL32(255, 255, 255, 120), 1.5f,
+                            ImDrawFlags_StrokeLegacy);
+            }
+        }
+    }
+    {
+        /* What the view lays the next frame's labels out with: the size of
+           this font's text, and the panels and the corner map to keep
+           clear of. */
+        ImVec2 sample = ImGui::CalcTextSize("Mn0e");
+        scene3dViewSetLabelMetrics(view, sample.x * 0.25f, sample.y);
+        float avoid[VIEW3D_PANELS + 2][4];
+        int avoidCount = 0;
+        for (int i = 0; i < VIEW3D_PANELS; i++) {
+            SDL_memcpy(avoid[avoidCount++], s_view3dPanel[i], sizeof(avoid[i]));
+        }
+        if (insetSize > 0.0f) {
+            float *r = avoid[avoidCount++];
+            r[0] = insetLeft - rx;
+            r[1] = insetTop - ry;
+            r[2] = insetLeft - rx + insetSize;
+            r[3] = insetTop - ry + insetSize;
+        }
+        /* The base stock marks as the last frame drew them. */
+        if (s_view3dStockShown) {
+            SDL_memcpy(avoid[avoidCount++], s_view3dStockBox, sizeof(avoid[0]));
+        }
+        scene3dViewSetLabelAvoid(view, avoid, avoidCount);
+    }
+    int count = blackedOut ? 0 : scene3dViewLabelCount(view);
+    const Scene3dViewLabel *labels = scene3dViewLabels(view);
+    /* A label moved aside to make room has a thin line back to what it
+       names. The lines go down first, so that none crosses a word. */
+    for (int i = 0; i < count; i++) {
+        const Scene3dViewLabel *l = &labels[i];
+        if (!l->moved || view3dUnderPanel(l->ownerX, l->ownerY, VIEW3D_PANEL_BUILD,
+                                          VIEW3D_PANEL_STATUS)) {
+            continue;
+        }
+        ImVec2 a(rx + l->lineX0, ry + l->lineY0), b(rx + l->lineX1, ry + l->lineY1);
+        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f,
+                    ImDrawFlags_StrokeLegacy);
+        dl->AddLine(a, b, (l->kind == SCENE3D_LABEL_TANK)
+                              ? IM_COL32(255, 255, 255, 200)
+                              : IM_COL32(255, 240, 150, 200), 1.0f,
+                    ImDrawFlags_StrokeLegacy);
+    }
+    for (int i = 0; i < count; i++) {
+        const Scene3dViewLabel *l = &labels[i];
+        /* The build strip and the status column are drawn over the scene and
+           these words over them: a name or a number whose owner is under one
+           would be left lying on the panel. */
+        if (view3dUnderPanel(l->ownerX, l->ownerY, VIEW3D_PANEL_BUILD,
+                             VIEW3D_PANEL_STATUS)) {
+            continue;
+        }
+        ImU32 colour = (l->kind == SCENE3D_LABEL_TANK)
+                           ? IM_COL32(255, 255, 255, 255)
+                           : IM_COL32(255, 240, 150, 255);
+        if (l->kind != SCENE3D_LABEL_TANK) {
+            /* A pill's or a base's number sits on its own model, whose top
+               is pale from above: a dark plate under it keeps it readable. */
+            ImVec2 size = ImGui::CalcTextSize(l->text);
+            float halfW = SDL_floorf(size.x * 0.5f) + 3.0f;
+            float halfH = SDL_floorf(size.y * 0.5f);
+            dl->AddRectFilled(ImVec2(rx + l->x - halfW, ry + l->y - halfH),
+                              ImVec2(rx + l->x + halfW, ry + l->y + halfH),
+                              IM_COL32(12, 16, 22, 170), 3.0f);
+        }
+        view3dText(dl, rx + l->x, ry + l->y, colour, l->text);
+#if defined(WINBOLO_VOICE)
+        if (l->kind == SCENE3D_LABEL_TANK) {
+            view3dNameVoice(dl, rx + l->x, ry + l->y, l->text, l->playerNum);
+        }
+#endif
+    }
+    if (!blackedOut) {
+        view3dHud(cs, dl, view, rx, ry, rw, rh);
+    } else {
+        s_view3dStockShown = false;
+    }
+    /* The keys note tells of the 3D camera's own controls, which do nothing
+       while the straight down key is on: it waits for the camera. */
+    if (!straight) view3dHint(dl, rx, ry, rw, rh, clear);
+    view3dCameraNotice(dl, &keys, noteX, noteY);
+    if (insetSize > 0.0f) {
+        view3dInsetDraw(dl, insetLeft, insetTop, insetSize,
+                        scene3dViewCamera(view));
+    }
+    dl->PopClipRect();
+}
+
+/* ---- photo mode ----
+
+   The 3D view's photo mode (scene3d_photo.h). The photo key (F8 unless Key
+   Setup changes it), the View menu's Photo Mode and the pause menu's button
+   put it up; the same key, Esc, or the controller's B or Start take it down.
+   While it is up it has every key, button and stick, the game's interface is
+   left out of the frame (the scene takes the whole window and only its own
+   help line and notes are drawn over it), and F9 or the controller's A save
+   the picture.
+
+   In a game the player alone is in it pauses the game with the player's own
+   pause, as the pause key does, and takes the camera off the tank to be
+   flown round the still world; leaving puts the camera and the pause back
+   as they were. In a game other players share it neither pauses the game
+   nor moves the camera (SCENE3D_PHOTO_IN_NETWORK_GAME). */
+
+/* How long a note (a picture saved, or why photo mode cannot be had) stays
+   up. */
+#define PHOTO_NOTE_MS 4000
+
+enum {
+    PHOTO_PAD_SAVE, PHOTO_PAD_HOME, PHOTO_PAD_LEAVE, PHOTO_PAD_HELP,
+    PHOTO_PAD_BUTTONS
+};
+
+static struct {
+    bool on;
+    Scene3dPhotoKind kind;
+    /* The player's pause was turned on by photo mode, to be turned off when
+       it goes. */
+    bool pausedIt;
+    /* The camera as it was when photo mode came up, put back when it goes. */
+    bool haveCamera;
+    Scene3dCamera camera;
+    Scene3dPhotoState cam;
+    Scene3dPhotoLimits limits;
+    bool helpHidden;
+    bool markersHidden;
+    /* Asked for from a menu, for the next frame. */
+    bool enterAsked;
+    /* The keys photo mode reads on their edge, as they stood last frame:
+       the photo key (also read while photo mode is down), Esc, F9, Home, M
+       and H; and the controller's buttons. */
+    bool photoKeyWas, escWas, saveWas, homeWas, markersWas, helpWas;
+    bool padWas[PHOTO_PAD_BUTTONS];
+    /* The pointer, from the window's events, which photo mode keeps from
+       ImGui and the game: the buttons held, where it last was, and what it
+       did since the last frame. */
+    bool leftDown, rightDown, havePointer;
+    float pointerX, pointerY;
+    float panX, panY, dragX, dragY, wheel;
+    /* A picture on its way, and its file name for the note. */
+    bool shotOnItsWay;
+    /* Photo mode went this frame, after the scene had been drawn with its
+       camera: the interface stays out of the frame that picture is in. */
+    bool leftThisFrame;
+    char shotPath[FILENAME_MAX];
+    size_t shotNameAt;
+    char note[FILENAME_MAX + 128];
+    Uint64 noteUntil;
+} s_photo;
+
+static const char *photoKeyName(void) {
+    keyItems keys;
+    windowGetKeys(&keys);
+    const char *name = keys.kiPhotoMode > 0
+                           ? SDL_GetScancodeName((SDL_Scancode)keys.kiPhotoMode)
+                           : "";
+    return (name != nullptr && name[0] != '\0') ? name : nullptr;
+}
+
+static void photoNote(const char *text) {
+    SDL_strlcpy(s_photo.note, text != nullptr ? text : "", sizeof(s_photo.note));
+    s_photo.noteUntil = SDL_GetTicks() + PHOTO_NOTE_MS;
+}
+
+/* Where the game stands for photo mode. Takes the client lock. */
+static Scene3dPhotoKind photoKindNow(ClientSim *cs, Scene3dPhotoWhy *why) {
+    Scene3dPhotoPlace place = {};
+    if (cs != nullptr) {
+        place.gameRunning = clientSimIsRunning(cs) && !clientSimIsInLobby(cs);
+        clientMutexWaitFor();
+        place.haveTank = clientSimIsMyTankAlive(cs) && !clientSimIsSpectator(cs);
+        clientMutexRelease();
+        place.network = !clientSimIsSinglePlayer(cs);
+        place.soloPauseAllowed = userPauseAllowed(cs);
+    }
+    place.view3dShown = view3dOffered() && s_view3dApplied &&
+                        sdl3DrawIsScene3d() &&
+                        sdl3DrawScene3dView() != nullptr &&
+                        !scene3dHandoverActive(&s_view3dMap.h);
+    return scene3dPhotoKindFor(&place, why);
+}
+
+static ClientSim *s_photoClient = nullptr;
+
+extern "C" bool sdl3ImguiPhotoModeOn(void) {
+    return s_photo.on;
+}
+
+/* Not while the 3D view is kept to the classic view's squares, where its
+   camera is the window's and is not flown or turned. */
+extern "C" bool sdl3ImguiPhotoModeOffered(void) {
+    return !s_photo.on && !view3dKeptToWindow() &&
+           photoKindNow(s_photoClient, nullptr) != SCENE3D_PHOTO_NONE;
+}
+
+extern "C" void sdl3ImguiPhotoModeEnter(void) {
+    s_photo.enterAsked = true;
+}
+
+/* The controller's buttons photo mode uses, as they are now. */
+static void photoPadButtons(const GamepadPhoto *pad, bool now[PHOTO_PAD_BUTTONS]) {
+    now[PHOTO_PAD_SAVE]  = pad->save;
+    now[PHOTO_PAD_HOME]  = pad->home;
+    now[PHOTO_PAD_LEAVE] = pad->leave;
+    now[PHOTO_PAD_HELP]  = pad->help;
+}
+
+/* The edges of the controller's own actions are the game's, and none of
+   them is wanted while photo mode has the controller, nor the press that
+   left it: each is read here and dropped. */
+static void photoDrainPad(void) {
+    (void)inputGamepadGetBuildSelectChange();
+    (void)inputGamepadIsViewToggleEdge();
+    (void)inputGamepadIsBuilderConfirmEdge();
+    (void)inputGamepadIsPauseEdge();
+    (void)inputGamepadIsQuickChatEdge();
+    (void)inputGamepadIsBuildCursorToggleEdge();
+    (void)inputGamepadIsBuildCancelEdge();
+    (void)inputGamepadIsTankViewEdge();
+    (void)inputGamepadIsViewPlayersEdge();
+    (void)inputGamepadIsView3dToggleEdge();
+    int kind = 0;
+    while (inputGamepadConsumePingDirect(&kind)) {
+    }
+}
+
+/* Every key and button as it stands now counts as already down, so the press
+   that brought photo mode up or took it down is not read again as anything
+   else. */
+static void photoKeysAsTheyAre(void) {
+    keyItems keys;
+    windowGetKeys(&keys);
+    s_photo.photoKeyWas = view3dKeyDown(keys.kiPhotoMode);
+    s_photo.escWas      = view3dKeyDown(SDL_SCANCODE_ESCAPE);
+    s_photo.saveWas     = view3dKeyDown(SDL_SCANCODE_F9);
+    s_photo.homeWas     = view3dKeyDown(SDL_SCANCODE_HOME);
+    s_photo.markersWas  = view3dKeyDown(SDL_SCANCODE_M);
+    s_photo.helpWas     = view3dKeyDown(SDL_SCANCODE_H);
+    GamepadPhoto pad;
+    inputGamepadReadPhoto(&pad);
+    photoPadButtons(&pad, s_photo.padWas);
+}
+
+static void photoPointerForget(void) {
+    s_photo.leftDown = s_photo.rightDown = false;
+    s_photo.havePointer = false;
+    s_photo.panX = s_photo.panY = 0.0f;
+    s_photo.dragX = s_photo.dragY = 0.0f;
+    s_photo.wheel = 0.0f;
+}
+
+/* The window's event, which photo mode has kept from ImGui and the game
+   (scene3dPhotoEventRoute). */
+static void photoTakeEvent(const SDL_Event *ev) {
+    switch (ev->type) {
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            bool down = ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            if (ev->button.button == SDL_BUTTON_LEFT)  s_photo.leftDown = down;
+            if (ev->button.button == SDL_BUTTON_RIGHT) s_photo.rightDown = down;
+            s_photo.pointerX = ev->button.x;
+            s_photo.pointerY = ev->button.y;
+            s_photo.havePointer = true;
+            break;
+        }
+        case SDL_EVENT_MOUSE_MOTION: {
+            /* From where the pointer was, which an event pushed by a script
+               with no movement of its own counts too. */
+            float dx = s_photo.havePointer ? ev->motion.x - s_photo.pointerX
+                                           : 0.0f;
+            float dy = s_photo.havePointer ? ev->motion.y - s_photo.pointerY
+                                           : 0.0f;
+            s_photo.pointerX = ev->motion.x;
+            s_photo.pointerY = ev->motion.y;
+            s_photo.havePointer = true;
+            if (s_photo.rightDown) {
+                s_photo.dragX += dx;
+                s_photo.dragY += dy;
+            } else if (s_photo.leftDown) {
+                s_photo.panX += dx;
+                s_photo.panY += dy;
+            }
+            break;
+        }
+        case SDL_EVENT_MOUSE_WHEEL:
+            s_photo.wheel += ev->wheel.y;
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            /* The controller's module keeps its own record of what is held;
+               the edges it makes from these are dropped (photoDrainPad). */
+            inputGamepadProcessEvent(ev);
+            break;
+        default:
+            break;
+    }
+}
+
+/* Photo mode comes up, where the game allows it now, or says why not. */
+static void photoEnter(ClientSim *cs) {
+    Scene3dPhotoWhy why = SCENE3D_PHOTO_WHY_NONE;
+    Scene3dPhotoKind kind = photoKindNow(cs, &why);
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (kind == SCENE3D_PHOTO_NONE || view == nullptr) {
+        langid id = STR_PHOTO_WHY_NO_GAME;
+        if (why == SCENE3D_PHOTO_WHY_NO_3D)   id = STR_PHOTO_WHY_NO_3D;
+        if (why == SCENE3D_PHOTO_WHY_NO_TANK) id = STR_PHOTO_WHY_NO_TANK;
+        if (why == SCENE3D_PHOTO_WHY_NETWORK) id = STR_PHOTO_WHY_NETWORK;
+        photoNote(langGetText(id));
+        return;
+    }
+    s_photo.on = true;
+    s_photo.kind = kind;
+    s_photo.pausedIt = false;
+    s_photo.helpHidden = false;
+    s_photo.markersHidden = false;
+    s_photo.noteUntil = 0;
+    photoPointerForget();
+    photoKeysAsTheyAre();
+    s_photo.camera = *scene3dViewCamera(view);
+    s_photo.haveCamera = true;
+
+    if (kind == SCENE3D_PHOTO_FULL) {
+        /* The pause key's own pause, left as it is when it is on already. */
+        if (scene3dPhotoPausesOnEnter(kind, userGamePaused())) {
+            windowUserPause(cs, true);
+            s_photo.pausedIt = true;
+        }
+        /* The flown camera starts where the camera is: looking at the same
+           point, the same way, at the same slide and distance. */
+        const Scene3dCamera *was = &s_photo.camera;
+        float at[3];
+        scene3dCameraLookedAt(was, at);
+        Scene3dPhotoCam start = {};
+        start.x = at[0];
+        start.y = at[2];
+        start.heading = was->yaw;
+        start.tilt = was->slide;
+        start.zoom = scene3dCameraZoomAllowed(gameFrontView3dZoom,
+                                              gameFrontView3dSlide);
+        /* From the straight down key's picture: straight down, from the
+           height the picture is drawn from. */
+        if (s_view3dOverhead.on) {
+            float top = scene3dCameraTopDistance(was->viewW, was->viewH);
+            start.tilt = 1.0f;
+            if (top > 0.0f && was->distance > 0.0f) {
+                start.zoom = was->distance / top;
+            }
+        }
+        start.lens = 1.0f;
+        scene3dPhotoBegin(&s_photo.cam, &start);
+        Scene3dPhotoLimits *lim = &s_photo.limits;
+        SDL_zerop(lim);
+        lim->homeX = start.x;
+        lim->homeY = start.y;
+        lim->travel = SCENE3D_PHOTO_TRAVEL;
+        lim->mapSize = (float)MAP_ARRAY_SIZE;
+        float tankX = start.x, tankY = start.y;
+        clientMutexWaitFor();
+        bool follows = clientSimOverviewWindowFollowsView(cs);
+        if (!clientSimGetMyTankMapPosF(cs, &tankX, &tankY)) {
+            tankX = start.x;
+            tankY = start.y;
+        }
+        clientMutexRelease();
+        if (follows) {
+            lim->windowSquares = (float)MAIN_SCREEN_SIZE_X;
+            lim->tankX = tankX;
+            lim->tankY = tankY;
+        }
+    }
+    /* Nothing the player was holding goes on being held by the tank. */
+    inputResetHeldKeys();
+    photoDrainPad();
+    view3dLatchForget();
+    sdl3DrawSetScene3dHoverSquare(-1, -1);
+    s_closeMenuPopups = true;
+    Sdl3DrawScene3dPhoto on = {};
+    on.on = true;
+    on.camera = false;
+    on.zoom = 1.0f;
+    on.markers = true;
+    sdl3DrawSetScene3dPhoto(&on);
+    SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "photo mode: on (%s)",
+                 kind == SCENE3D_PHOTO_FULL ? "paused, free camera"
+                                            : "camera unchanged");
+}
+
+/* Photo mode goes, and the camera, the interface and the pause are as they
+   were when it came up. */
+static void photoLeave(ClientSim *cs) {
+    if (!s_photo.on) return;
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (s_photo.kind == SCENE3D_PHOTO_FULL && s_photo.haveCamera &&
+        view != nullptr) {
+        scene3dViewCameraPutBack(view, &s_photo.camera);
+    }
+    sdl3DrawSetScene3dPhoto(nullptr);
+    if (cs != nullptr &&
+        scene3dPhotoUnpausesOnLeave(s_photo.pausedIt, userGamePaused())) {
+        windowUserPause(cs, false);
+    }
+    s_photo.on = false;
+    s_photo.leftThisFrame = true;
+    s_photo.pausedIt = false;
+    s_photo.haveCamera = false;
+    photoPointerForget();
+    inputResetHeldKeys();
+    photoDrainPad();
+    photoKeysAsTheyAre();
+    SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "photo mode: off");
+}
+
+/* The end of a game: photo mode goes with it. The player's pause it turned
+   on goes as pauses do once the game no longer allows them. */
+static void photoForget(void) {
+    if (s_photo.on) {
+        Scene3dView *view = sdl3DrawScene3dView();
+        if (s_photo.kind == SCENE3D_PHOTO_FULL && s_photo.haveCamera &&
+            view != nullptr) {
+            scene3dViewCameraPutBack(view, &s_photo.camera);
+        }
+        sdl3DrawSetScene3dPhoto(nullptr);
+    }
+    s_photo.on = false;
+    s_photo.pausedIt = false;
+    s_photo.haveCamera = false;
+    s_photo.enterAsked = false;
+    photoPointerForget();
+}
+
+/* F9 or the controller's A: the picture as the next frame draws it. */
+static void photoShoot(void) {
+    if (s_photo.shotOnItsWay) {
+        photoNote(langGetText(STR_PHOTO_SAVE_BUSY));
+        return;
+    }
+    size_t nameAt = 0;
+    if (!view3dPicturePath(s_photo.shotPath, sizeof(s_photo.shotPath),
+                           &nameAt)) {
+        MessageArgs args = {};
+        SDL_strlcpy(args.string1, "clips", sizeof(args.string1));
+        photoNote(langGetTextFmt(STR_PHOTO_SAVE_FAILED, &args));
+        return;
+    }
+    if (!sdl3DrawScene3dPhotoShot(s_photo.shotPath)) {
+        photoNote(langGetText(STR_PHOTO_SAVE_BUSY));
+        return;
+    }
+    s_photo.shotNameAt = nameAt;
+    s_photo.shotOnItsWay = true;
+}
+
+/* Once a frame in a game, after the 3D view has been brought in line with
+   its setting: the photo key, the menus' asking, whether photo mode can
+   stay up, the picture's answer, and the help line and notes. */
+static void photoFrame(ClientSim *cs) {
+    s_photoClient = cs;
+    ImGuiIO &io = ImGui::GetIO();
+    ImGuiContext *g = ImGui::GetCurrentContext();
+    keyItems keys;
+    windowGetKeys(&keys);
+
+    bool photoKey = view3dKeyDown(keys.kiPhotoMode);
+    bool photoPress = photoKey && !s_photo.photoKeyWas;
+    s_photo.photoKeyWas = photoKey;
+
+    if (!s_photo.on) {
+        /* The key, where nothing else has the keyboard. */
+        bool keysFree = !io.WantTextInput &&
+                        !imguiKeySetupIsCapturingInGameKey() &&
+                        !(g != nullptr && g->OpenPopupStack.Size > 0) &&
+                        !s_showSettings;
+        bool ask = s_photo.enterAsked || (photoPress && keysFree);
+        s_photo.enterAsked = false;
+        /* Kept to the classic view's squares the key does nothing: the
+           camera is the window's. */
+        if (ask && cs != nullptr && !view3dKeptToWindow()) photoEnter(cs);
+    } else {
+        /* It goes when the game no longer has it to give, or when something
+           comes up that wants the player: a dialog, a menu, an alliance
+           request. */
+        bool interrupted = (g != nullptr && g->OpenPopupStack.Size > 0) ||
+                           s_allianceVisible || s_showSettings ||
+                           io.WantTextInput;
+        Scene3dPhotoKind kind = photoKindNow(cs, nullptr);
+        bool escKey = view3dKeyDown(SDL_SCANCODE_ESCAPE);
+        bool escPress = escKey && !s_photo.escWas;
+        s_photo.escWas = escKey;
+        GamepadPhoto pad;
+        inputGamepadReadPhoto(&pad);
+        bool padNow[PHOTO_PAD_BUTTONS];
+        photoPadButtons(&pad, padNow);
+        bool padLeave = padNow[PHOTO_PAD_LEAVE] && !s_photo.padWas[PHOTO_PAD_LEAVE];
+        if (kind == SCENE3D_PHOTO_NONE || interrupted || photoPress ||
+            escPress || padLeave || view3dKeptToWindow()) {
+            photoLeave(cs);
+        }
+        s_photo.enterAsked = false;
+    }
+
+    /* The picture's answer, once the thread writing it has one. */
+    int saved = sdl3DrawScene3dTakePhotoShotResult();
+    if (saved != 0 && s_photo.shotOnItsWay) {
+        s_photo.shotOnItsWay = false;
+        MessageArgs args = {};
+        size_t at = s_photo.shotNameAt < SDL_strlen(s_photo.shotPath)
+                        ? s_photo.shotNameAt : 0;
+        SDL_strlcpy(args.string1, s_photo.shotPath + at, sizeof(args.string1));
+        photoNote(langGetTextFmt(saved > 0 ? STR_PHOTO_SAVED
+                                           : STR_PHOTO_SAVE_FAILED, &args));
+        /* The whole path in the log, for a machine with nobody at it. */
+        SDL_Log("photo mode: %s %s", saved > 0 ? "saved" : "could not save",
+                s_photo.shotPath);
+    }
+
+    if (!s_photo.on) {
+        /* Why photo mode could not be had, over the game. */
+        if (SDL_GetTicks() < s_photo.noteUntil) {
+            ImDrawList *dl   = ImGui::GetForegroundDrawList();
+            ImVec2      size = ImGui::CalcTextSize(s_photo.note);
+            ImVec2      pos((io.DisplaySize.x - size.x) * 0.5f,
+                            (float)MENU_BAR_HEIGHT + 12.0f);
+            dl->AddRectFilled(ImVec2(pos.x - 8.0f, pos.y - 5.0f),
+                              ImVec2(pos.x + size.x + 8.0f, pos.y + size.y + 5.0f),
+                              ImGui::GetColorU32(ImGuiCol_PopupBg, 0.85f), 4.0f);
+            dl->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), s_photo.note);
+        }
+        return;
+    }
+
+    /* The pointer goes while the picture is up. */
+    ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+
+    /* The help line and the notes: the only things drawn over the picture,
+       in a window of their own that the frame keeps when it leaves the rest
+       out (photoKeepOwnDrawing). */
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
+                             ImGuiWindowFlags_NoInputs |
+                             ImGuiWindowFlags_NoBackground |
+                             ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoFocusOnAppearing |
+                             ImGuiWindowFlags_NoBringToFrontOnFocus |
+                             ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("###photomode", nullptr, flags)) {
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        const float pad = ImGui::GetFontSize() * 0.5f;
+        const float wrap = io.DisplaySize.x - pad * 6.0f;
+        float bottom = io.DisplaySize.y - pad * 2.0f;
+        if (!s_photo.helpHidden) {
+            /* For the controller where one is in use. */
+            bool usePad = inputGamepadIsConnected() &&
+                          inputGamepadGetActiveHandle() != nullptr;
+            const char *text;
+            MessageArgs args = {};
+            const char *leaveKey = photoKeyName();
+            if (s_photo.kind == SCENE3D_PHOTO_FULL) {
+                if (usePad) {
+                    text = langGetText(STR_PHOTO_HELP_PAD);
+                } else {
+                    const char *up = keys.kiView3dSlideUp > 0
+                        ? SDL_GetScancodeName((SDL_Scancode)keys.kiView3dSlideUp) : "";
+                    const char *down = keys.kiView3dSlideDown > 0
+                        ? SDL_GetScancodeName((SDL_Scancode)keys.kiView3dSlideDown) : "";
+                    SDL_strlcpy(args.string1, up, sizeof(args.string1));
+                    SDL_strlcpy(args.string2, down, sizeof(args.string2));
+                    SDL_strlcpy(args.string3, leaveKey ? leaveKey : "",
+                                sizeof(args.string3));
+                    text = langGetTextFmt(STR_PHOTO_HELP_KEYS, &args);
+                }
+            } else if (usePad) {
+                text = langGetText(STR_PHOTO_HELP_STILL_PAD);
+            } else {
+                SDL_strlcpy(args.string1, leaveKey ? leaveKey : "",
+                            sizeof(args.string1));
+                text = langGetTextFmt(STR_PHOTO_HELP_STILL, &args);
+            }
+            ImVec2 size = ImGui::CalcTextSize(text, nullptr, false, wrap);
+            ImVec2 pos(SDL_floorf((io.DisplaySize.x - size.x) * 0.5f),
+                       SDL_floorf(bottom - size.y));
+            dl->AddRectFilled(ImVec2(pos.x - pad, pos.y - pad * 0.6f),
+                              ImVec2(pos.x + size.x + pad, pos.y + size.y + pad * 0.6f),
+                              ImGui::GetColorU32(ImGuiCol_PopupBg, 0.75f), 4.0f);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), pos,
+                        ImGui::GetColorU32(ImGuiCol_Text), text, nullptr, wrap);
+            bottom = pos.y - pad * 2.0f;
+        }
+        if (SDL_GetTicks() < s_photo.noteUntil) {
+            ImVec2 size = ImGui::CalcTextSize(s_photo.note, nullptr, false, wrap);
+            ImVec2 pos(SDL_floorf((io.DisplaySize.x - size.x) * 0.5f),
+                       SDL_floorf(bottom - size.y));
+            dl->AddRectFilled(ImVec2(pos.x - pad, pos.y - pad * 0.6f),
+                              ImVec2(pos.x + size.x + pad, pos.y + size.y + pad * 0.6f),
+                              ImGui::GetColorU32(ImGuiCol_PopupBg, 0.85f), 4.0f);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), pos,
+                        ImGui::GetColorU32(ImGuiCol_Text), s_photo.note,
+                        nullptr, wrap);
+        }
+    }
+    ImGui::End();
+}
+
+/* The frame's drawing is photo mode's own window alone while it is up, and
+   in the frame it goes in, whose scene was drawn with its camera: the
+   menu bar, the panels, the overlays and every note of the game's are left
+   out, and only the help line and photo mode's notes go over the picture.
+   The textures ImGui asked for this frame are kept, so its font and images
+   stay as the renderer has them. */
+static void photoKeepOwnDrawing(ImDrawData *data) {
+    bool leaving = s_photo.leftThisFrame;
+    s_photo.leftThisFrame = false;
+    if ((!s_photo.on && !leaving) || data == nullptr) return;
+    ImGuiWindow *own = ImGui::FindWindowByName("###photomode");
+    ImDrawList *keep = (own != nullptr && own->WasActive) ? own->DrawList
+                                                          : nullptr;
+    bool found = false;
+    for (int i = 0; keep != nullptr && i < data->CmdLists.Size; i++) {
+        if (data->CmdLists[i] == keep) found = true;
+    }
+    data->CmdLists.resize(0);
+    data->TotalVtxCount = 0;
+    data->TotalIdxCount = 0;
+    data->CmdListsCount = 0;
+    if (found) {
+        data->CmdLists.push_back(keep);
+        data->CmdListsCount = 1;
+        data->TotalVtxCount = keep->VtxBuffer.Size;
+        data->TotalIdxCount = keep->IdxBuffer.Size;
+    }
+}
+
+/* The camera's hands this frame, from the keys, the pointer and the
+   controller, and what the scene is told. True while photo mode is up,
+   for the view to leave the rest of its input and drawing alone. */
+static bool photoSceneInput(ClientSim *cs, Scene3dView *view, float rx,
+                            float ry, float rw, float rh) {
+    (void)rx; (void)ry; (void)rw;
+    if (!s_photo.on) return false;
+    if (view == nullptr) return true;
+    ImGuiIO &io = ImGui::GetIO();
+    keyItems keys;
+    windowGetKeys(&keys);
+
+    /* The edges first, read every frame. */
+    bool saveKey    = view3dKeyDown(SDL_SCANCODE_F9);
+    bool homeKey    = view3dKeyDown(SDL_SCANCODE_HOME);
+    bool markersKey = view3dKeyDown(SDL_SCANCODE_M);
+    bool helpKey    = view3dKeyDown(SDL_SCANCODE_H);
+    GamepadPhoto pad;
+    bool havePad = inputGamepadReadPhoto(&pad);
+    bool padNow[PHOTO_PAD_BUTTONS];
+    photoPadButtons(&pad, padNow);
+    bool padEdge[PHOTO_PAD_BUTTONS];
+    for (int i = 0; i < PHOTO_PAD_BUTTONS; i++) {
+        padEdge[i] = padNow[i] && !s_photo.padWas[i];
+        s_photo.padWas[i] = padNow[i];
+    }
+    bool save    = (saveKey && !s_photo.saveWas) || padEdge[PHOTO_PAD_SAVE];
+    bool home    = (homeKey && !s_photo.homeWas) || padEdge[PHOTO_PAD_HOME];
+    bool markers = markersKey && !s_photo.markersWas;
+    bool help    = (helpKey && !s_photo.helpWas) || padEdge[PHOTO_PAD_HELP];
+    s_photo.saveWas = saveKey;
+    s_photo.homeWas = homeKey;
+    s_photo.markersWas = markersKey;
+    s_photo.helpWas = helpKey;
+    photoDrainPad();
+
+    if (markers) s_photo.markersHidden = !s_photo.markersHidden;
+    if (help) s_photo.helpHidden = !s_photo.helpHidden;
+    if (save) photoShoot();
+
+    Sdl3DrawScene3dPhoto say = {};
+    say.on = true;
+    say.markers = !s_photo.markersHidden;
+    say.zoom = 1.0f;
+
+    if (s_photo.kind != SCENE3D_PHOTO_FULL) {
+        /* The camera stays the game's, following the tank with no key of
+           the player's moving it. */
+        view3dMoveCamera(cs, view, &keys, false);
+        photoPointerForget();
+        sdl3DrawSetScene3dPhoto(&say);
+        return true;
+    }
+
+    Scene3dPhotoInput in = {};
+    in.dt = io.DeltaTime;
+    auto held = [](int sc) { return sc > 0 && view3dKeyDown(sc); };
+    if (held(SDL_SCANCODE_A) || held(SDL_SCANCODE_LEFT)  || held(keys.kiScrollLeft))  in.across -= 1.0f;
+    if (held(SDL_SCANCODE_D) || held(SDL_SCANCODE_RIGHT) || held(keys.kiScrollRight)) in.across += 1.0f;
+    if (held(SDL_SCANCODE_W) || held(SDL_SCANCODE_UP)    || held(keys.kiScrollUp))    in.ahead  += 1.0f;
+    if (held(SDL_SCANCODE_S) || held(SDL_SCANCODE_DOWN)  || held(keys.kiScrollDown))  in.ahead  -= 1.0f;
+    if (held(SDL_SCANCODE_Q)) in.turn -= 1.0f;
+    if (held(SDL_SCANCODE_E)) in.turn += 1.0f;
+    if (held(SDL_SCANCODE_R) || held(keys.kiOverviewZoomOut)) in.zoom += 1.0f;
+    if (held(SDL_SCANCODE_F) || held(keys.kiOverviewZoomIn))  in.zoom -= 1.0f;
+    if (held(keys.kiView3dSlideUp))   in.tilt += 1.0f;
+    if (held(keys.kiView3dSlideDown)) in.tilt -= 1.0f;
+    if (held(SDL_SCANCODE_Z)) in.lens -= 1.0f;
+    if (held(SDL_SCANCODE_X)) in.lens += 1.0f;
+    in.fast = held(SDL_SCANCODE_LSHIFT) || held(SDL_SCANCODE_RSHIFT);
+    in.home = home;
+    if (havePad) {
+        in.across += pad.lx;
+        in.ahead  -= pad.ly;
+        in.turn   += pad.rx;
+        in.tilt   += pad.ry;
+        if (pad.raise) in.zoom += 1.0f;
+        if (pad.lower) in.zoom -= 1.0f;
+        in.lens += pad.rt - pad.lt;
+        in.fast = in.fast || pad.fast;
+    }
+    in.dragX = s_photo.dragX;
+    in.dragY = s_photo.dragY;
+    in.panX = s_photo.panX;
+    in.panY = s_photo.panY;
+    {
+        /* A drag moves the ground under the pointer: the squares the
+           picture's height spans at the point looked at. */
+        float span = scene3dCameraGroundSpan(scene3dViewCamera(view));
+        in.pxPerSquare = span > 0.0f ? rh / span : 0.0f;
+    }
+    in.wheel = (int)SDL_roundf(s_photo.wheel);
+    s_photo.wheel -= (float)in.wheel;
+    s_photo.dragX = s_photo.dragY = 0.0f;
+    s_photo.panX = s_photo.panY = 0.0f;
+    scene3dPhotoStep(&s_photo.cam, &s_photo.limits, &in);
+
+    const Scene3dPhotoCam *shown = &s_photo.cam.shown;
+    float slide = 0.0f, lookPitch = 0.0f;
+    scene3dPhotoTiltPose(shown->tilt, &slide, &lookPitch);
+    say.camera = true;
+    say.slide = slide;
+    say.zoom = shown->zoom;
+    sdl3DrawSetScene3dPhoto(&say);
+    scene3dViewSetOffTank(view, true);
+    scene3dViewSetFocus(view, shown->x, shown->y, shown->heading);
+    scene3dViewSetFocusFirst(view, true);
+    scene3dViewLookKeep(view, true);
+    scene3dViewSetLookAngles(view, 0.0f, lookPitch);
+    scene3dViewSetLens(view, shown->lens);
+    return true;
+}
+#else
+/* No 3D view in this build, so nothing to switch (view3d_switch.h). */
+extern "C" void sdl3ImguiView3dSwitch(void) {}
+/* Nor any photo mode. */
+extern "C" bool sdl3ImguiPhotoModeOn(void) { return false; }
+extern "C" bool sdl3ImguiPhotoModeOffered(void) { return false; }
+extern "C" void sdl3ImguiPhotoModeEnter(void) {}
+extern "C" bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
+    (void)ev;
+    return false;
+}
+extern "C" void sdl3ImguiView3dSwitchNotice(void) {}
+/* Nor a Log Viewer or map editor view to open it in (view3d_setting.h). */
+extern "C" bool view3dSettingOn(void) { return false; }
+extern "C" void view3dSettingSet(bool on) { (void)on; }
+extern "C" bool view3dSettingIsSwitchPress(const SDL_Event *ev) {
+    (void)ev;
+    return false;
+}
+extern "C" const char *view3dSettingKeyName(void) { return nullptr; }
+#endif /* WINBOLO_SCENE3D */
 
 /* -------------------------------------------------------
  * System Info panel
@@ -1748,6 +6418,28 @@ static bool     s_sysMemValid    = false;  /* s_sysMem holds a read */
 static bool     s_sysMemHosting  = false;  /* the read came from a hosted sim */
 static uint32_t s_sysMemLastTick = 0;
 
+/* System Info's bot rows: every bot in the game, grouped under one header
+ * for each host its brain runs on (the server's process, then each Bot
+ * Host). A copy is taken once a second and drawn between copies: from the
+ * local server sim when this process hosts the game, else from the
+ * server's CTRL_BOT_TIMING, which also comes once a second. */
+struct SysBotRow {
+    int      slot;
+    uint8_t  host;        /* the record's host byte */
+    char     brain[64];
+    char     player[PACKET_MAX_PLAYER_NAME];
+    double   lastMs;
+    double   peakMs;
+    uint32_t overruns;
+    uint32_t thinks;
+};
+
+static OverrunRecord s_sysBotRec;          /* the hosts and the sections */
+static SysBotRow     s_sysBotRows[OVERRUN_RECORD_MAX_BOTS];
+static int           s_sysBotRowCount = 0;
+static bool          s_sysBotHave = false;
+static uint32_t      s_sysBotAtMs = 0;
+
 static void sysInfoGraphReset(void) {
     memset(s_tickHistory, 0, sizeof(s_tickHistory));
     memset(s_brainHistory, 0, sizeof(s_brainHistory));
@@ -1759,27 +6451,8 @@ static void sysInfoGraphReset(void) {
     s_sysMemValid    = false;
     s_sysMemHosting  = false;
     s_sysMemLastTick = 0;
-}
-
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-/* Re-read the figures when the last read is older than the period, or when
- * the game changed between hosted and joined since it. The accessor takes
- * the server mutex itself, so the hosted server's tick on the timer thread
- * is not running while it reads. */
-static void sysInfoMemorySample(ServerSim *spSim) {
-    uint32_t now = (uint32_t)SDL_GetTicks();
-    bool hosting = (spSim != NULL);
-    if (s_sysMemValid && hosting == s_sysMemHosting &&
-        now - s_sysMemLastTick < SYS_MEM_PERIOD_MS) return;
-    s_sysMemLastTick = now;
-    s_sysMemHosting  = hosting;
-    if (hosting) {
-        serverSimGetMemoryInfo(spSim, &s_sysMem);
-    } else {
-        memset(&s_sysMem, 0, sizeof(s_sysMem));
-        (void)serverSimReadProcessMemory(&s_sysMem.process);
-    }
-    s_sysMemValid = true;
+    s_sysBotHave     = false;
+    s_sysBotRowCount = 0;
 }
 
 /* One memory figure in the largest unit that keeps it at 1 or more, to
@@ -1801,6 +6474,27 @@ static const char *sysInfoMemSize(char *buf, size_t bufSize, bool have,
     else if (v >= 10.0)       snprintf(buf, bufSize, "%.1f %s", v, units[u]);
     else                      snprintf(buf, bufSize, "%.2f %s", v, units[u]);
     return buf;
+}
+
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+/* Re-read the figures when the last read is older than the period, or when
+ * the game changed between hosted and joined since it. The accessor takes
+ * the server mutex itself, so the hosted server's tick on the timer thread
+ * is not running while it reads. */
+static void sysInfoMemorySample(ServerSim *spSim) {
+    uint32_t now = (uint32_t)SDL_GetTicks();
+    bool hosting = (spSim != NULL);
+    if (s_sysMemValid && hosting == s_sysMemHosting &&
+        now - s_sysMemLastTick < SYS_MEM_PERIOD_MS) return;
+    s_sysMemLastTick = now;
+    s_sysMemHosting  = hosting;
+    if (hosting) {
+        serverSimGetMemoryInfo(spSim, &s_sysMem);
+    } else {
+        memset(&s_sysMem, 0, sizeof(s_sysMem));
+        (void)serverSimReadProcessMemory(&s_sysMem.process);
+    }
+    s_sysMemValid = true;
 }
 
 static void sysInfoMemLists(const ServerSimListCounts *c) {
@@ -1854,6 +6548,132 @@ static void renderSysInfoMemory(ServerSim *spSim) {
 }
 #endif
 
+/* A row's explanation, wrapped to a readable width, on hover or focus. */
+static void sysInfoTip(int id) {
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
+    if (ImGui::BeginTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+        ImGui::TextUnformatted(langGetText(id));
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
+#if defined(WINBOLO_SCENE3D)
+/* The 3D view's own count of the video memory it asked for
+ * (scene3d_vram.h), with the peak since it was last started again, and
+ * opened, the kinds it is made of. The figures are kept as each resource is
+ * made and released, so reading them costs a copy under a spin lock. */
+static void sysInfoVram3d(const Scene3dVramFigures *f) {
+    static const struct { Scene3dVramKind kind; int name; } kinds[] = {
+        { SCENE3D_VRAM_GROUND,  STR_DLGSYSINFO_VRAM_GROUND },
+        { SCENE3D_VRAM_MODELS,  STR_DLGSYSINFO_VRAM_MODELS },
+        { SCENE3D_VRAM_SKIN,    STR_DLGSYSINFO_VRAM_SKIN },
+        { SCENE3D_VRAM_SHADOW,  STR_DLGSYSINFO_VRAM_SHADOW },
+        { SCENE3D_VRAM_TARGETS, STR_DLGSYSINFO_VRAM_TARGETS },
+        { SCENE3D_VRAM_EFFECTS, STR_DLGSYSINFO_VRAM_EFFECTS },
+        { SCENE3D_VRAM_UPLOADS, STR_DLGSYSINFO_VRAM_UPLOADS },
+        { SCENE3D_VRAM_OTHER,   STR_DLGSYSINFO_VRAM_OTHER },
+    };
+    char a[32], b[32], label[192];
+    snprintf(label, sizeof(label), "%s: %s (%s: %s)###sysVram3d",
+             langGetText(STR_DLGSYSINFO_VRAM3D),
+             sysInfoMemSize(a, sizeof(a), true, f->total),
+             langGetText(STR_DLGSYSINFO_MEM_PEAK),
+             sysInfoMemSize(b, sizeof(b), true, f->peak));
+    bool open = ImGui::TreeNode(label);
+    sysInfoTip(STR_DLGSYSINFO_VRAM3D_TIP);
+    if (!open) return;
+    for (const auto &k : kinds) {
+        ImGui::Text("%s: %s (%u)", langGetText(k.name),
+                    sysInfoMemSize(a, sizeof(a), true, f->bytes[k.kind]),
+                    (unsigned)f->count[k.kind]);
+    }
+    ImGui::TreePop();
+}
+#endif
+
+/* The Graphics card block: each row only where its figure can be had. The
+ * wait is from the CPU rows' sample (client_frontend_cpu.h). */
+static void renderSysInfoGraphics(const ClientFrontCpuFigures *cpu) {
+    const bool haveWait = cpu->valid && cpu->haveWait;
+    GpuUsageFigures sys;
+    bool rows[GPU_USAGE_ROWS];
+    {
+        SDL_GPUDevice *device = sdl3DrawGetGpuDevice();
+        const char *name = NULL;
+        if (device != NULL) {
+            name = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(device),
+                                         SDL_PROP_GPU_DEVICE_NAME_STRING, NULL);
+        }
+        gpuUsageWanted(name);
+    }
+    gpuUsageGet(&sys);
+    const int sysRows = gpuUsageRows(&sys, rows);
+#if defined(WINBOLO_SCENE3D)
+    Scene3dVramFigures vram;
+    scene3dVramGet(&vram);
+    const bool haveVram3d = scene3dVramShown(&vram);
+#else
+    const bool haveVram3d = false;
+#endif
+    if (!haveWait && !haveVram3d && sysRows == 0) return;
+    ImGui::Separator();
+    ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_GPU));
+    if (sysRows > 0 && sys.card[0] != '\0') {
+        ImGui::Text("  %s %s%s", langGetText(STR_DLGSYSINFO_GPU_CARD), sys.card,
+                    sys.cardIsGames ? "" : langGetText(STR_DLGSYSINFO_GPU_CARD_GUESS));
+        sysInfoTip(STR_DLGSYSINFO_GPU_CARD_TIP);
+    }
+    char a[32], b[32];
+    if (rows[GPU_USAGE_ROW_USAGE]) {
+        ImGui::Text("  %s %.1f %%", langGetText(STR_DLGSYSINFO_GPU_USE), sys.usagePct);
+        sysInfoTip(STR_DLGSYSINFO_GPU_USE_TIP);
+    }
+    if (rows[GPU_USAGE_ROW_USAGE_CARD]) {
+        ImGui::Text("  %s %.1f %%", langGetText(STR_DLGSYSINFO_GPU_BUSY), sys.usagePct);
+        sysInfoTip(STR_DLGSYSINFO_GPU_BUSY_TIP);
+    }
+    if (haveWait) {
+        ImGui::Text("  %s %.2f ms (%.1f %%)", langGetText(STR_DLGSYSINFO_GPU_WAIT),
+                    cpu->waitMsPerFrame, cpu->waitPct);
+        sysInfoTip(STR_DLGSYSINFO_GPU_WAIT_TIP);
+    }
+    if (rows[GPU_USAGE_ROW_LOCAL]) {
+        if (sys.haveLocalBudget) {
+            ImGui::Text("  %s %s (%s %s)", langGetText(STR_DLGSYSINFO_GPU_LOCAL),
+                        sysInfoMemSize(a, sizeof(a), true, sys.localBytes),
+                        langGetText(STR_DLGSYSINFO_GPU_BUDGET),
+                        sysInfoMemSize(b, sizeof(b), true, sys.localBudget));
+        } else {
+            ImGui::Text("  %s %s", langGetText(STR_DLGSYSINFO_GPU_LOCAL),
+                        sysInfoMemSize(a, sizeof(a), true, sys.localBytes));
+        }
+        sysInfoTip(STR_DLGSYSINFO_GPU_LOCAL_TIP);
+    }
+    if (rows[GPU_USAGE_ROW_SHARED]) {
+        if (sys.haveSharedBudget) {
+            ImGui::Text("  %s %s (%s %s)", langGetText(STR_DLGSYSINFO_GPU_SHARED),
+                        sysInfoMemSize(a, sizeof(a), true, sys.sharedBytes),
+                        langGetText(STR_DLGSYSINFO_GPU_BUDGET),
+                        sysInfoMemSize(b, sizeof(b), true, sys.sharedBudget));
+        } else {
+            ImGui::Text("  %s %s", langGetText(STR_DLGSYSINFO_GPU_SHARED),
+                        sysInfoMemSize(a, sizeof(a), true, sys.sharedBytes));
+        }
+        sysInfoTip(STR_DLGSYSINFO_GPU_SHARED_TIP);
+    }
+    if (rows[GPU_USAGE_ROW_CARD_MEM]) {
+        ImGui::Text("  %s %s / %s", langGetText(STR_DLGSYSINFO_GPU_CARDMEM),
+                    sysInfoMemSize(a, sizeof(a), true, sys.cardUsed),
+                    sysInfoMemSize(b, sizeof(b), true, sys.cardTotal));
+        sysInfoTip(STR_DLGSYSINFO_GPU_CARDMEM_TIP);
+    }
+#if defined(WINBOLO_SCENE3D)
+    if (haveVram3d) sysInfoVram3d(&vram);
+#endif
+}
+
 /* Sample once per second, for the graphs and the text together. The
  * figures are the values from server_lifecycle / bot_manager — already
  * updated each tick by the server timer thread. */
@@ -1884,26 +6704,221 @@ static void sysInfoServerSample(ServerSim *spSim) {
     if (s_sysHistoryCount < SYS_GRAPH_SIZE) s_sysHistoryCount++;
 }
 
-static void renderSysInfoContent(void) {
-    float drawPct  = (windowGetDrawTime() / 1000.0f) * 100.0f;
-    float simPct   = (windowGetSimTime()  / 1000.0f) * 100.0f;
-    float netPct   = (windowGetNetTime()  / 1000.0f) * 100.0f;
-    float aiPct    = (windowGetAiTime()   / 1000.0f) * 100.0f;
-    float totalPct = drawPct + simPct + netPct + aiPct;
+static void sysInfoBotsRefresh(ServerSim *spSim, ClientSim *cs) {
+    uint32_t now = (uint32_t)SDL_GetTicks();
+    OverrunRecord rec = {};
+    BotInfo infos[OVERRUN_RECORD_MAX_BOTS] = {};
+    bool have;
 
-    ImGui::Text("%s %d fps", langGetText(STR_DLGSYSINFO_FRAMERATE), drawGetFrameRate());
-    ImGui::Separator();
-    ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_CPUUSAGE));
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_GRAPHICS), drawPct);
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_SIMMODELING), simPct);
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_COMPROCESSING), netPct);
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_AITANKS), aiPct);
-    ImGui::Separator();
-    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_TOTAL), totalPct);
+    if (s_sysBotHave && now - s_sysBotAtMs < 1000u) return;
+    s_sysBotAtMs = now;
+    if (spSim != NULL) {
+        threadsWaitForMutex();
+        serverSimFillOverrunRecord(spSim, 0, false, &rec);
+        for (int i = 0; i < rec.botCount && i < OVERRUN_RECORD_MAX_BOTS; i++) {
+            (void)serverSimGetBotInfo(spSim, rec.bots[i].player, &infos[i]);
+        }
+        threadsReleaseMutex();
+        have = true;
+    } else {
+        have = cs != NULL && clientSimGetBotTiming(cs, &rec);
+    }
+    s_sysBotHave = have;
+    s_sysBotRowCount = 0;
+    if (!have) return;
+    s_sysBotRec = rec;
+    for (int i = 0; i < rec.botCount && i < OVERRUN_RECORD_MAX_BOTS; i++) {
+        const OverrunRecordBot *b = &rec.bots[i];
+        SysBotRow *r = &s_sysBotRows[s_sysBotRowCount++];
+        memset(r, 0, sizeof(*r));
+        r->slot = b->player;
+        r->host = b->host;
+        if (spSim != NULL) {
+            /* The server's own numbers, as main's rows show them. */
+            SDL_strlcpy(r->brain, infos[i].brainName, sizeof(r->brain));
+            r->lastMs = infos[i].lastThinkMs;
+            r->peakMs = infos[i].maxThinkMs;
+            r->overruns = infos[i].overrunCount;
+            r->thinks = infos[i].thinkCount;
+        } else {
+            /* The record's tenths of a ms; the brain from the lobby's
+             * brain list (none for the server's default brain). */
+            uint8_t idx = cs != NULL ? clientSimGetLobbyBotBrain(cs, b->player) : 0xFF;
+            const BrainList *bl = cs != NULL ? clientSimGetLobbyBrainList(cs) : NULL;
+            if (bl != NULL && idx != 0xFF && idx < bl->count) {
+                SDL_strlcpy(r->brain, bl->entries[idx].name, sizeof(r->brain));
+            }
+            r->lastMs = b->last / 10.0;
+            r->peakMs = b->peak / 10.0;
+            r->overruns = b->overruns;
+            r->thinks = b->thinks;
+        }
+        if (cs != NULL && b->player < MAX_TANKS) {
+            const ClientLobbySlot *ls = clientSimGetLobbySlot(cs, b->player);
+            if (ls != NULL) SDL_strlcpy(r->player, ls->playerName, sizeof(r->player));
+        }
+    }
+}
+
+/* One bot row: main's text with the bot's player name after its brain. */
+static void sysInfoBotRow(const SysBotRow *r) {
+    char who[160];
+    double rate = r->thinks > 0 ? (double)r->overruns * 100.0 / (double)r->thinks : 0.0;
+    snprintf(who, sizeof(who), "bot[%d]%s%s%s%s%s", r->slot,
+             r->brain[0] ? " " : "", r->brain,
+             r->player[0] ? " (" : "", r->player, r->player[0] ? ")" : "");
+    ImGui::Text("  %s: last=%.2fms peak=%.2fms, %u/%u (%.2f%%)",
+                who, r->lastMs, r->peakMs, r->overruns, r->thinks, rate);
+}
+
+/* The rows of the last copy, under a header for each host. A record with
+ * no host known for any bot (an older server's) shows one list. */
+static void renderSysInfoBots(void) {
+    uint8_t keys[OVERRUN_RECORD_MAX_SECTIONS];
+    int sections;
+
+    if (!s_sysBotHave || s_sysBotRowCount == 0) return;
+    sections = overrunRecordSections(&s_sysBotRec, keys, OVERRUN_RECORD_MAX_SECTIONS);
+    if (sections == 0) {
+        for (int i = 0; i < s_sysBotRowCount; i++) sysInfoBotRow(&s_sysBotRows[i]);
+        return;
+    }
+    for (int s = 0; s < sections; s++) {
+        if (keys[s] == OVERRUN_RECORD_HOST_SERVER) {
+            ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_HOST_SERVER));
+        } else {
+            MessageArgs args = {};
+            const char *name = keys[s] != OVERRUN_RECORD_HOST_NONE &&
+                                       keys[s] <= s_sysBotRec.hostCount
+                                   ? s_sysBotRec.hostNames[keys[s] - 1] : "?";
+            SDL_strlcpy(args.string1, name[0] ? name : "?", sizeof(args.string1));
+            ImGui::TextUnformatted(langGetTextFmt(STR_DLGSYSINFO_HOST_BOTHOST_FMT, &args));
+        }
+        for (int i = 0; i < s_sysBotRowCount; i++) {
+            OverrunRecordBot b = {};
+            b.host = s_sysBotRows[i].host;
+            if (overrunRecordBotInSection(&s_sysBotRec, &b, keys[s])) {
+                sysInfoBotRow(&s_sysBotRows[i]);
+            }
+        }
+    }
+}
+
+/* The connected Bot Hosts that run no bot now, below the bot rows: the
+ * rows above come from the bots, so a host that joined a game in progress
+ * (or lost its bots) would not be listed at all. Each gets its header and
+ * its lobby line ("andrew-lenovo: ready, 0 of 16 slots"). True when it
+ * drew any. */
+static bool renderSysInfoEmptyHosts(const ClientSim *cs) {
+    uint8_t idx[CLIENT_BOT_HOST_ROWS];
+    int n = clientSimBotHostRowsNoBots(cs, idx, CLIENT_BOT_HOST_ROWS);
+    for (int k = 0; k < n; k++) {
+        const ClientBotHostRow *r = clientSimGetBotHostRow(cs, idx[k]);
+        if (r == NULL) continue;
+        const char *name = r->name[0] ? r->name : "?";
+        MessageArgs head = {};
+        SDL_strlcpy(head.string1, name, sizeof(head.string1));
+        ImGui::TextUnformatted(langGetTextFmt(STR_DLGSYSINFO_HOST_BOTHOST_FMT, &head));
+        MessageArgs row = {};
+        SDL_strlcpy(row.string1, name, sizeof(row.string1));
+        switch (r->state) {
+            case BOT_HOST_SYNC_SYNCING: {
+                MessageArgs pa = {};
+                pa.number = r->percent;
+                SDL_strlcpy(row.string2,
+                            langGetTextFmt(STR_DLGLOBBY_BOTHOST_SYNCING_FMT, &pa),
+                            sizeof(row.string2));
+                break;
+            }
+            case BOT_HOST_SYNC_READY:
+                SDL_strlcpy(row.string2, langGetText(STR_DLGLOBBY_BOTHOST_READY),
+                            sizeof(row.string2));
+                break;
+            case BOT_HOST_SYNC_LATE:
+                SDL_strlcpy(row.string2, langGetText(STR_DLGLOBBY_BOTHOST_LATE),
+                            sizeof(row.string2));
+                break;
+            default:
+                SDL_strlcpy(row.string2, langGetText(STR_DLGLOBBY_BOTHOST_CONNECTED),
+                            sizeof(row.string2));
+                break;
+        }
+        row.number = r->used;
+        row.number2 = r->slots;
+        ImGui::Text("  %s", langGetTextFmt(STR_DLGLOBBY_BOTHOST_ROW_FMT, &row));
+    }
+    return n > 0;
+}
+
+static void renderSysInfoContent(ClientSim *cs) {
+    /* Each row is the share of the last second of real time spent on that
+     * work (client_frontend_cpu.h). Total is the sum of the four rows above
+     * it, all timed on the main thread. */
+    ClientFrontCpuFigures cpu;
+    clientFrontCpuGet(&cpu);
 
     /* The local server sim, when this process hosts one (single-player or
      * local listen-server); NULL for a game joined on a remote server. */
     ServerSim *spSim = gameFrontGetServerSim();
+
+    ImGui::Text("%s %d fps", langGetText(STR_DLGSYSINFO_FRAMERATE), drawGetFrameRate());
+    ImGui::Separator();
+    ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_CPUUSAGE));
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_DRAWING),
+                cpu.pct[CLIENT_FRONT_CPU_GRAPHICS]);
+    sysInfoTip(STR_DLGSYSINFO_DRAWING_TIP);
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_SIMMODELING),
+                cpu.pct[CLIENT_FRONT_CPU_SIM]);
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_NETWORK),
+                cpu.pct[CLIENT_FRONT_CPU_NET]);
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_AITANKS),
+                cpu.pct[CLIENT_FRONT_CPU_AI]);
+    ImGui::Separator();
+    ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_TOTAL),
+                cpu.mainThreadPct);
+    /* The hosted server's tick, below the Total and not part of it: on the
+     * desktop and Android it runs on a thread of its own. */
+    if (spSim != NULL) {
+        ImGui::Text("  %s %.2f %%", langGetText(STR_DLGSYSINFO_HOSTSERVER),
+                    cpu.pct[CLIENT_FRONT_CPU_SERVER]);
+        ImGui::SetItemTooltip("%s", langGetText(STR_DLGSYSINFO_HOSTSERVER_TIP));
+    }
+#if defined(WINBOLO_SCENE3D)
+    /* What the automatic 3D quality check last came to on this machine. */
+    {
+        char last[256];
+        if (!imguiAutoQualityLastText(last, sizeof(last))) {
+            SDL_strlcpy(last, langGetText(STR_AUTOQ_SYSINFO_NONE), sizeof(last));
+        }
+        ImGui::Separator();
+        ImGui::Text("%s: %s", langGetText(STR_AUTOQ_SYSINFO), last);
+    }
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+    /* The frame-time graph over the game: its tick box is here with the
+       other figures of how the game is running, and works in the classic
+       view as in the 3D one. */
+    {
+        bool shown = frameGraphShown();
+        if (ImGui::Checkbox(langGetText(STR_FRAMEGRAPH_SHOW), &shown)) {
+            frameGraphSetShown(shown);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            keyItems keys;
+            windowGetKeys(&keys);
+            const char *name = keys.kiFrameGraph > 0
+                ? SDL_GetScancodeName((SDL_Scancode)keys.kiFrameGraph) : "";
+            MessageArgs args;
+            SDL_zero(args);
+            SDL_strlcpy(args.string1,
+                        (name != nullptr && name[0] != '\0') ? name : "-",
+                        sizeof(args.string1));
+            ImGui::SetTooltip("%s", langGetTextFmt(STR_FRAMEGRAPH_SHOW_TIP, &args));
+        }
+    }
+#endif
+
+    renderSysInfoGraphics(&cpu);
 
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
     /* Memory sits above the server telemetry because it is the smaller
@@ -1913,15 +6928,10 @@ static void renderSysInfoContent(void) {
 
     /* Server-side bot/sim telemetry. Only present when a local
      * server sim is ticking (single-player or local listen-server). */
-    if (spSim == NULL) {
-        /* Hosting again starts from a fresh read, not the last game's. */
-        s_sysServer.valid = false;
-    } else {
+    if (spSim != NULL) {
         sysInfoServerSample(spSim);
 
         const BotPoolStats &ps = s_sysServer.pool;
-        const BotInfo *botInfos = s_sysServer.bots;
-        const bool *botInfoValid = s_sysServer.botValid;
         const double simLast = s_sysServer.simLast;
         const double simEwma = s_sysServer.simEwma;
         const bool hasBots = s_sysServer.hasBots;
@@ -1991,24 +7001,15 @@ static void renderSysInfoContent(void) {
             ImGui::Text("%s: %u (%.2f%%), peak think=%.2fms",
                         langGetText(STR_DLGSYSINFO_BRAIN_OVERRUNS),
                         ps.totalOverruns, poolRate, ps.maxThinkMs);
-            /* One row per thinking bot: the last think's wall-clock, the
-             * peak this game, and its overruns against its thinks. The
-             * budget hook stops a think at the target, so a bot that
-             * overruns every tick reads as "last" at the target rather
-             * than above it. */
-            for (int i = 0; i < MAX_TANKS; i++) {
-                if (!botInfoValid[i] || !botInfos[i].hasBrain) continue;
-                double rate = botInfos[i].thinkCount > 0
-                    ? (double)botInfos[i].overrunCount * 100.0
-                          / (double)botInfos[i].thinkCount
-                    : 0.0;
-                ImGui::Text("  bot[%d] %s: last=%.2fms peak=%.2fms, %u/%u (%.2f%%)",
-                            i, botInfos[i].brainName,
-                            botInfos[i].lastThinkMs, botInfos[i].maxThinkMs,
-                            botInfos[i].overrunCount, botInfos[i].thinkCount,
-                            rate);
-            }
+            /* One row per bot, under the host its brain runs on: the
+             * last think's wall-clock, the peak this game, and its
+             * overruns against its thinks. The budget hook stops a think
+             * at the target, so a bot that overruns every tick reads as
+             * "last" at the target rather than above it. */
+            sysInfoBotsRefresh(spSim, cs);
+            renderSysInfoBots();
         }
+        if (cs != NULL) (void)renderSysInfoEmptyHosts(cs);
 
         /* Text-only stats for the remaining metrics. simLast > 0
          * means at least one running-state tick has happened —
@@ -2023,14 +7024,36 @@ static void renderSysInfoContent(void) {
                         langGetText(STR_DLGSYSINFO_BOTPREP),
                         ps.lastSerialMs, ps.ewmaSerialMs);
         }
+    } else {
+        /* Hosting again starts from a fresh read, not the last game's. */
+        s_sysServer.valid = false;
+
+        /* A game joined on another server: the bot rows the server sends
+         * (CTRL_BOT_TIMING), none from an older server. */
+        sysInfoBotsRefresh(NULL, cs);
+        const bool botRows = s_sysBotHave && s_sysBotRowCount > 0;
+        if (botRows) {
+            ImGui::Separator();
+            renderSysInfoBots();
+        }
+        uint8_t anyEmpty[1];
+        if (cs != NULL && clientSimBotHostRowsNoBots(cs, anyEmpty, 1) > 0) {
+            if (!botRows) ImGui::Separator();
+            (void)renderSysInfoEmptyHosts(cs);
+        }
     }
 }
+
+/* System Info's width, in and out of the main window. Only its height can
+ * be changed. */
+#define SYSINFO_PANEL_W 600
 
 /* Size and place one of the in-window Session Info panels. On iOS the panel
  * opens centred and no bigger than nine tenths of the screen each way, so it
  * fits a phone held in landscape and scrolls inside; elsewhere it opens at
- * the given size on first use and is left where the player puts it. */
-static void infoPanelSizeNext(float w, float h) {
+ * the given size on first use and is left where the player puts it.
+ * fixedWidth keeps the width at w: the player can change only the height. */
+static void infoPanelSizeNext(float w, float h, bool fixedWidth) {
 #if BOLO_MOBILE
     if (uiModeIsTablet()) {
         ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -2042,6 +7065,7 @@ static void infoPanelSizeNext(float w, float h) {
         if (h > maxH) h = maxH;
         if (minW > maxW) minW = maxW;
         if (minH > maxH) minH = maxH;
+        if (fixedWidth) minW = maxW = w;
         ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f,
                                        vp->Pos.y + vp->Size.y * 0.5f),
                                 ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -2051,21 +7075,22 @@ static void infoPanelSizeNext(float w, float h) {
     }
 #endif
     ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(280 * s_uiScale, 200 * s_uiScale),
-                                        ImVec2(FLT_MAX, FLT_MAX));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(fixedWidth ? w : 280 * s_uiScale,
+                                               200 * s_uiScale),
+                                        ImVec2(fixedWidth ? w : FLT_MAX, FLT_MAX));
 }
 
-static void renderSysInfoPanel(void) {
+static void renderSysInfoPanel(ClientSim *cs) {
     if (!s_showSysInfo || s_popSysInfo.open) return;
 
-    infoPanelSizeNext(440 * s_uiScale, 600 * s_uiScale);
+    infoPanelSizeNext(SYSINFO_PANEL_W * s_uiScale, 600 * s_uiScale, true);
     char title[128];
     snprintf(title, sizeof(title), "%s###sysinfo", langGetText(STR_DLGSYSINFO_TITLE));
     if (!ImGui::Begin(title, &s_showSysInfo)) {
         ImGui::End();
         return;
     }
-    renderSysInfoContent();
+    renderSysInfoContent(cs);
     ImGui::End();
 }
 
@@ -2298,7 +7323,7 @@ static void renderNetInfoContent(ClientSim *cs) {
 static void renderNetInfoPanel(ClientSim *cs) {
     if (!s_showNetInfo || s_popNetInfo.open) return;
 
-    infoPanelSizeNext(360 * s_uiScale, 420 * s_uiScale);
+    infoPanelSizeNext(360 * s_uiScale, 420 * s_uiScale, false);
     char title[128];
     snprintf(title, sizeof(title), "%s###netinfo", langGetText(STR_DLGNETINFO_TITLE));
     if (!ImGui::Begin(title, &s_showNetInfo)) {
@@ -2415,7 +7440,7 @@ static void renderGameInfoContent(ClientSim *cs) {
 static void renderGameInfoPanel(ClientSim *cs) {
     if (!s_showGameInfo || s_popGameInfo.open) return;
 
-    infoPanelSizeNext(320 * s_uiScale, 200 * s_uiScale);
+    infoPanelSizeNext(320 * s_uiScale, 200 * s_uiScale, false);
     char title[128];
     snprintf(title, sizeof(title), "%s###gameinfo", langGetText(STR_DLGGAMEINFO_TITLE));
     if (!ImGui::Begin(title, &s_showGameInfo)) {
@@ -2978,17 +8003,28 @@ static bool overviewHudRectHit(ImVec2 mouse, float originX, float originY,
  * the start of the frame so it sits at the back of the z-order and never takes
  * a click from a panel or dialog on top of it. */
 static void renderOverviewInWindow(ClientSim *cs) {
-    if (!sdl3DrawIsOverviewInWindow()) return;
+#if defined(__EMSCRIPTEN__)
+    s_webFramePointerOnScene = false;
+#endif
+    /* The 3D view in the classic window's play field takes its input here
+       too, over the play field alone. */
+    const bool inClassic = sdl3DrawIsScene3dInClassic();
 
-    /* Cleared before anything can bail out below, and set again once the map
-       really is up: a frame that never gets as far as the hit-test must not
-       leave the ping pie pointing at a surface that is no longer there. */
+    /* Cleared before anything can bail out, whichever view is up, and set
+       again once that view really is: a frame that never gets as far as the
+       hit-test must not leave the ping pie pointing at a surface that is no
+       longer there. The classic view records its own later in the frame. */
     pingOverlayClearSurface();
+
+    if (!sdl3DrawIsOverviewInWindow() && !inClassic) return;
 
     OverviewView *view = sdl3DrawOverviewInWindowView();
     if (!view) return;
     float rx = 0.0f, ry = 0.0f, rw = 0.0f, rh = 0.0f;
-    if (!sdl3DrawGetOverviewInWindowRect(&rx, &ry, &rw, &rh)) return;
+    if (inClassic ? !sdl3DrawGetScene3dClassicRect(&rx, &ry, &rw, &rh)
+                  : !sdl3DrawGetOverviewInWindowRect(&rx, &ry, &rw, &rh)) {
+        return;
+    }
 
     /* Cleared here rather than only set below, so a frame that never reaches
        the hit-test cannot leave a panel stuck faded up under a pointer that
@@ -3038,7 +8074,14 @@ static void renderOverviewInWindow(ClientSim *cs) {
         ImGui::InvisibleButton("##OverviewInWindowPan", ImVec2(rw, rh),
                                ImGuiButtonFlags_MouseButtonRight);
         ImGui::PopItemFlag();
-        bool hovered = ImGui::IsItemHovered();
+        /* The pointer alone says whether it is over the map. A key that
+           moves or presses ImGui's keyboard focus (Space, Tab, the arrows,
+           Enter, Alt) while a panel or dialog holds that focus makes
+           IsItemHovered answer for the focused item instead, until the
+           mouse next moves or clicks; this item never takes the focus, so
+           without NoNavOverride the map would read as not under the pointer
+           and the wheel would move neither the gunsight nor the zoom. */
+        bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
 
         /* A left click on the map is a click on the game, so it takes the
            focus away from any panel, as a click over no window does. ImGui
@@ -3060,6 +8103,19 @@ static void renderOverviewInWindow(ClientSim *cs) {
            path keys off the item being active, not hovered. */
         OverviewHudLayout hud;
         bool haveHud    = sdl3DrawGetOverviewHudLayout(&hud);
+        /* Where the vote and alliance panels go while this frame is up
+           (autoPanelComputeAnchors): over the status column, or against the
+           frame's right side where there is no column. */
+        if (!inClassic) s_fullFrameAnchor.frame = ImGui::GetFrameCount();
+        s_fullFrameAnchor.y     = ry + (haveHud ? hud.columnY : 0.0f);
+        if (haveHud && hud.columnW > 0.0f) {
+            s_fullFrameAnchor.xl = rx + hud.columnX;
+            s_fullFrameAnchor.xr = rx + hud.columnX + hud.columnW;
+        } else {
+            s_fullFrameAnchor.xr = rx + rw;
+            s_fullFrameAnchor.xl = s_fullFrameAnchor.xr - 200.0f;
+            if (s_fullFrameAnchor.xl < rx) s_fullFrameAnchor.xl = rx;
+        }
         bool overBuild  = false;
         bool overStatus = false;
         bool overNews   = false;
@@ -3083,8 +8139,9 @@ static void renderOverviewInWindow(ClientSim *cs) {
         sdl3DrawSetHudPanelHover(hovered && overStatus, hovered && overBuild,
                                  hovered && overNews);
 
-        /* The build items are the only interactive part of the HUD; a click
-           anywhere else on it is simply swallowed. Only the sim is told, as
+        /* The build items and the microphone are the only interactive parts
+           of the HUD; a click anywhere else on it is simply swallowed. For
+           the build items only the sim is told, as
            the classic hit-test in sdl3DrawHandleEvent does; sdl3DrawMainScreen
            reads the selection back from it on the next frame, so the indent
            drawn into the HUD slice follows the new selection. */
@@ -3103,13 +8160,178 @@ static void renderOverviewInWindow(ClientSim *cs) {
             }
         }
 
+#if defined(WINBOLO_VOICE)
+        /* A click on the microphone indicator mutes or unmutes the player's
+           own microphone, the same toggle the mute key makes. The element has
+           no width on a frame that drew no indicator (voice off, or a
+           connection that carries none), so nothing answers there. Qualified
+           by `hovered` so a click on a dialog lying over the indicator stays
+           with the dialog. */
+        if (hovered && overStatus &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            const OverviewHudElement *micEl = &hud.el[OVERVIEW_HUD_VOICE];
+            if (micEl->dstW > 0.0f &&
+                overviewHudRectHit(mouse, rx, ry, micEl->dstX, micEl->dstY,
+                                   micEl->dstW, micEl->dstH)) {
+                voiceSetSelfMuted(!voiceIsSelfMuted());
+            }
+        }
+#endif
+
+#if defined(__EMSCRIPTEN__)
+        /* The web's 3D picture in the map's place takes its own pointer and
+           keys (src/wasm/web3d.c): the map's pan, zoom, readout and ping
+           surface mean nothing under it. The pointer is the picture's where
+           it is on the frame and off the panels. */
+        if (web3dPictureUp()) {
+            s_webFramePointerOnScene = hovered && !overHud;
+            overviewViewReleaseCursor(view);
+            ImGui::End();
+            return;
+        }
+#endif
+
+#if defined(WINBOLO_SCENE3D)
+        /* Zoomed out past the 3D view's furthest, the full screen map has
+           the pointer and the keys from the start of the fade, and the 3D
+           view has them back from the end of the fade the other way
+           (s_view3dMap). */
+        bool scene3d = sdl3DrawIsScene3d();
+        bool mapHasInput = scene3d &&
+                           scene3dHandoverMapHasInput(&s_view3dMap.h);
+        if (scene3d && mapHasInput != s_view3dMap.mapHadInput) {
+            view3dMapPassInput(mapHasInput, rx, ry, rw, rh);
+            s_view3dMap.mapHadInput = mapHasInput;
+        }
+        /* The 3D view is on the frame in the map's place, and takes its own
+           input: the map's pan, zoom and readout mean nothing to it, and it
+           records its own surface for the ping pie (view3dInput). */
+        if (scene3d && !mapHasInput) {
+            /* With the straight down key on in this layout the picture is
+               the full screen map's, and the map's own input moves its
+               camera as it does in 2D: the wheel and the map's keys, follow,
+               Home and the keyboard's pan, on the HUD's terms. A right drag
+               is the 3D view's look round, and the square under the pointer
+               and the build click are the 3D picture's
+               (overviewViewSetCameraOnly). First, while the pan item is the
+               last one submitted. */
+            const bool straightMap = s_view3dOverhead.on && !inClassic;
+            keyItems mapKeys;
+            windowGetKeys(&mapKeys);
+            if (straightMap) {
+                overviewViewSetCameraOnly(view, true);
+                overviewViewHandleInput(view, hovered && !overHud,
+                                        (int)rw, (int)rh, cs, &mapKeys, true);
+                overviewViewSetCameraOnly(view, false);
+            } else {
+                overviewViewReleaseCursor(view);
+            }
+            /* The corner map's side: the player's choice, held to what this
+               scene allows. It is left out near straight above, where the
+               scene is itself a map round the tank. */
+            float insetSize = scene3dInsetClampSize(gameFrontView3dInsetSize,
+                                                    rw, rh);
+            /* Under the build strip where there is one, and in the bottom
+               left corner where there is not. */
+            float insetTop = haveHud
+                ? ry + hud.buildY + hud.buildH + 10.0f
+                : ry + rh - insetSize - 10.0f;
+            /* The part of the scene no panel covers, as left, top, right
+               and bottom from the scene's corner: the build strip is on the
+               left, the status column on the right and the newswire along
+               the bottom. */
+            float clear[4] = { 0.0f, 0.0f, rw, rh };
+            SDL_zeroa(s_view3dPanel);
+            if (haveHud) {
+                float *b = s_view3dPanel[VIEW3D_PANEL_BUILD];
+                float *c = s_view3dPanel[VIEW3D_PANEL_STATUS];
+                float *n = s_view3dPanel[VIEW3D_PANEL_NEWSWIRE];
+                b[0] = hud.buildX;    b[1] = hud.buildY;
+                b[2] = hud.buildX + hud.buildW;       b[3] = hud.buildY + hud.buildH;
+                c[0] = hud.columnX;   c[1] = hud.columnY;
+                c[2] = hud.columnX + hud.columnW;     c[3] = hud.columnY + hud.columnH;
+                n[0] = hud.newswireX; n[1] = hud.newswireY;
+                n[2] = hud.newswireX + hud.newswireW; n[3] = hud.newswireY + hud.newswireH;
+                if (hud.buildW > 0.0f) clear[0] = hud.buildX + hud.buildW;
+                if (hud.columnW > 0.0f && hud.columnX > clear[0]) clear[2] = hud.columnX;
+                if (hud.newswireH > 0.0f && hud.newswireY > 0.0f) clear[3] = hud.newswireY;
+            }
+            /* In a short window, or with a large corner map, the strip
+               leaves no room under it above the newswire, and the map stands
+               beside it, their bottoms level, though never above the top of
+               the scene. The newswire is taken where the layout has it and
+               not where its slide has it, so the map does not move as it
+               comes and goes. */
+            float insetLeft = rx + 10.0f;
+            if (haveHud) {
+                float newsTop = rh - hud.newswireH;
+                if (insetTop + insetSize > ry + newsTop - 4.0f) {
+                    insetLeft = rx + hud.buildX + hud.buildW + 10.0f;
+                    insetTop  = ry + hud.buildY + hud.buildH - insetSize;
+                    if (insetTop < ry + 4.0f) insetTop = ry + 4.0f;
+                }
+            }
+            /* Once the player has dragged it, it stands where it was put,
+               kept inside the scene. */
+            if (gameFrontView3dInsetX >= 0.0f && gameFrontView3dInsetY >= 0.0f) {
+                float x = gameFrontView3dInsetX, y = gameFrontView3dInsetY;
+                if (x > rw - insetSize) x = rw - insetSize;
+                if (y > rh - insetSize) y = rh - insetSize;
+                insetLeft = rx + (x > 0.0f ? x : 0.0f);
+                insetTop  = ry + (y > 0.0f ? y : 0.0f);
+            }
+            /* Nor in the classic window, whose play field is small and
+               which has the overview window for the map. */
+            /* Nor where the 3D picture is kept to the classic view's
+               squares: the map is withheld there. */
+            if (gameFrontView3dSlide >= 0.9f || s_view3dOverhead.on || inClassic ||
+                sdl3DrawIsScene3dWindowed() ||
+                scene3dHandoverActive(&s_view3dMap.h)) {
+                insetSize = 0.0f;
+            }
+            /* First, so it lies under everything else over the scene, as
+               the classic strip drawn before the overlay does. */
+            view3dBuildStrip(haveHud ? &hud : nullptr, rx, ry, hovered);
+            /* The camera readout where the full screen map has its own:
+               just past the build strip, level with its top. */
+            float noteX = haveHud ? rx + hud.buildX + hud.buildW + 8.0f : rx;
+            float noteY = haveHud ? ry + hud.buildY : ry;
+            /* The HUD panels keep the pointer's clicks from the scene but
+               not the wheel: nothing on them scrolls or zooms, so over them
+               the wheel still moves the gunsight or the camera. Only the
+               corner map takes it for itself. */
+            view3dInput(cs, hovered && !overHud, hovered && !straightMap, rx,
+                        ry, rw, rh, insetLeft, insetTop, insetSize, clear,
+                        noteX, noteY);
+            /* The map's zoom and follow readout, where the 2D view has it. */
+            if (straightMap) {
+                overviewDrawCameraNotice(view, &mapKeys, noteX, noteY, false);
+            }
+            ImGui::End();
+            return;
+        }
+#endif
+
         /* The live bindings, fetched each frame — Key Setup can change them
            while the mode is up, and a key bound to an in-game action has to
            drive the tank rather than the map. */
         keyItems keys;
         windowGetKeys(&keys);
+#if defined(WINBOLO_SCENE3D)
+        int zoomBefore = overviewViewCamera(view)->zoomIndex;
+        if (mapHasInput) {
+            /* A frame drawn before the map had the pointer still has the
+               3D view's strip, which only this draws. */
+            view3dBuildStrip(haveHud ? &hud : nullptr, rx, ry, hovered);
+            view3dMapInputBefore(view, (int)rw, (int)rh, &keys);
+            zoomBefore = overviewViewCamera(view)->zoomIndex;
+        }
+#endif
         overviewViewHandleInput(view, hovered && !overHud,
                                 (int)rw, (int)rh, cs, &keys, true);
+#if defined(WINBOLO_SCENE3D)
+        if (mapHasInput) view3dMapInputAfter(view, zoomBefore);
+#endif
 
         /* The map the ping pie opens on this frame, recorded for the event
            hook — which runs before ImGui and so has no hover test of its own.
@@ -3150,1296 +8372,16 @@ static bool localCanAnswerGameVote(ClientSim *cs,
 }
 
 /* -------------------------------------------------------
- * Players panel (standalone window for tablet mode)
+ * Players panel: drawn by players_panel.cpp. What it needs from the player
+ * mirror and the icon sets here comes through the sdl3ImguiPanel* functions
+ * below.
  * ------------------------------------------------------- */
 
-static void renderPlayersContent(ClientSim *cs) {
-    /* Selection helpers. The label says what the four buttons act on, which
-     * their own words do not: "All" and "None" alone read as a filter over
-     * the list rather than as what they are, a change to who is ticked.
-     *
-     * AlignTextToFramePadding because a button is a frame and a label is
-     * not: without it the text sits on the line's top and the buttons hang
-     * below it. The colon lives in the string, not here, so a language that
-     * punctuates a label differently can say so. */
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(langGetText(STR_DLGPLAYERS_SELECT));
-    ImGui::SameLine();
-    if (ImGui::Button(langGetText(STR_DLGPLAYERS_ALL)))    clientSimCheckAllNonePlayers(cs, true);
-    imguiHandOnHover();
-    ImGui::SameLine();
-    if (ImGui::Button(langGetText(STR_DLGPLAYERS_NONE)))   clientSimCheckAllNonePlayers(cs, false);
-    imguiHandOnHover();
-    ImGui::SameLine();
-    if (ImGui::Button(langGetText(STR_DLGPLAYERS_ALLIES))) clientSimCheckAlliedPlayers(cs);
-    imguiHandOnHover();
-    ImGui::SameLine();
-    if (ImGui::Button(langGetText(STR_DLGPLAYERS_NEARBY))) clientSimCheckNearbyPlayers(cs);
-    imguiHandOnHover();
-
-    ImGui::Separator();
-
-    /* Who we are allied with, for the per-row indicator. Whether the two
-     * alliance buttons are live is allianceActionState's answer, not this
-     * loop's — see the block further down that asks it. */
-    BYTE self = clientSimGetMyPlayerNum(cs);
-    bool isAlly[MAX_PLAYERS] = {};
-    for (int i = 0; i < MAX_PLAYERS; i++) {
-        if (s_playerEnabled[i] && i != self) {
-            isAlly[i] = clientSimIsPlayerAlly(cs, self, (BYTE)i);
-        }
-    }
-
-    /* Outside the voice guard below: the counter columns' skull comes from
-     * here too, and it is drawn in every build. Idempotent. */
-    ensureWbnIconsLoaded();
-
-#if defined(WINBOLO_VOICE)
-    /* Who is producing voice right now. Derived locally from frames
-     * arriving, so it only ever names players this client can actually
-     * hear; read once for the whole panel rather than per row. */
-    PlayerBitMap talkingMap = voiceGetTalkingMap();
-#endif
-
-    /* Collect enabled player indices */
-    int enabledPlayers[MAX_PLAYERS];
-    int enabledCount = 0;
-    for (int i = 0; i < MAX_PLAYERS; i++) {
-        if (s_playerEnabled[i]) {
-            enabledPlayers[enabledCount++] = i;
-        }
-    }
-
-    /* ── Live counter columns ────────────────────────────────────────
-     * The end-of-round recap's counters, counted live and drawn on each
-     * player's own row between the name and the ping: same columns, same
-     * header art, minus damage dealt and builds, which no client-side
-     * event carries. Single column only — two half-width columns cannot
-     * hold a name and six numbers, so the tablet branch below keeps
-     * drawing bare rows and the touch layout is a later slice's problem. */
-    const bool showStats = !(uiModeIsTablet() && enabledCount > 1);
-
-    /* One read of the counters per slot. A slot the sim has no stats for
-     * reads as zeroes, so an enabled row still prints a full set of
-     * numbers instead of dropping out of columns the row above has. */
-    ClientPlayerStats slotStats[MAX_PLAYERS] = {};
-    for (int i = 0; i < MAX_PLAYERS; i++) {
-        const ClientPlayerStats *ps =
-            cs ? clientSimGetPlayerStats(cs, (BYTE)i) : NULL;
-        if (ps) slotStats[i] = *ps;
-    }
-
-    /* Column order is the recap's: kills, deaths, base captures, pill
-     * captures, LGM kills, LGM deaths. */
-    auto slotStatValue = [&](int slot, int c) -> unsigned {
-        const ClientPlayerStats *p = &slotStats[slot];
-        switch (c) {
-            case 0:  return p->kills;
-            case 1:  return p->deaths;
-            case 2:  return p->baseCaptures;
-            case 3:  return p->pillCaptures;
-            case 4:  return p->lgmKills;
-            default: return p->lgmDeaths;
-        }
-    };
-    const langid statColStr[6] = {
-        STR_DLGLOBBY_LASTROUND_COL_KILLS,
-        STR_DLGLOBBY_LASTROUND_COL_DEATHS,
-        STR_DLGLOBBY_LASTROUND_COL_BASE,
-        STR_DLGLOBBY_LASTROUND_COL_PILL,
-        STR_DLGLOBBY_LASTROUND_COL_LGMK,
-        STR_DLGLOBBY_LASTROUND_COL_LGMD,
-    };
-
-    /* Rows the single-column list draws: every enabled slot, plus any slot
-     * that is no longer enabled but still carries counters from this game.
-     * A player who leaves keeps their line, blank, so nothing below them
-     * moves up mid-round. The sim goes on counting a slot after its player
-     * goes and zeroes every slot at the start of a game, so the counters
-     * are the whole test — no extra state to keep and none to clear.
-     *
-     * Two consequences, neither of them fixed here:
-     *  - a player who leaves having scored nothing leaves no gap, because
-     *    nothing distinguishes their slot from one nobody ever used;
-     *  - a new player taking that slot over inherits the previous
-     *    occupant's numbers until the mid-game re-seed lands. */
-    int panelRows[MAX_PLAYERS];
-    bool panelRowBlank[MAX_PLAYERS];
-    int panelRowCount = 0;
-    for (int i = 0; i < MAX_PLAYERS; i++) {
-        bool blank = false;
-        if (!s_playerEnabled[i]) {
-            bool scored = false;
-            for (int c = 0; c < 6 && !scored; c++)
-                if (slotStatValue(i, c) != 0) scored = true;
-            if (!scored) continue;
-            blank = true;
-        }
-        panelRowBlank[panelRowCount] = blank;
-        panelRows[panelRowCount++] = i;
-    }
-
-    /* Column widths, computed once for the whole panel rather than per row,
-     * which is what makes the numbers line up down it: each column is as
-     * wide as the widest number it will actually print this round or its
-     * header sprite, whichever is more.
-     *
-     * Every sprite size below comes from atlasIconSizeFor, the same helper
-     * the draw uses, rather than from the aspect arithmetic this used to
-     * repeat. The sprites are snapped to whole multiples of their source, so
-     * reserving a stretched-to-the-line width here would no longer match what
-     * is drawn in the column. */
-    const ImGuiStyle &sty = ImGui::GetStyle();
-    const float iconH = ImGui::GetTextLineHeight();
-    const ImVec2 tileSz = atlasIconSizeFor(TILE_SIZE_X, TILE_SIZE_Y);
-    const float lgmW  = atlasIconSizeFor(LGM_WIDTH, LGM_HEIGHT).x;
-    /* The header line's height. Text, not sprite: atlasIconSizeFor floors its
-     * multiple against the line, so no sprite on this sheet is ever taller
-     * than the line and the text always sets it. Kept as a name rather than
-     * spelled iconH at the use site so the header reads as "one line tall"
-     * and not as an unexplained reuse of the icon height. */
-    const float headerH = iconH;
-    /* The builder-deaths header sets the whole block's column width, so the
-     * gap inside its pair is held here rather than taken from ItemInnerSpacing
-     * — a full inner spacing between the man and his skull would widen all six
-     * columns to buy nothing. Quarter of a text line keeps the two touching
-     * without merging them. */
-    const float kSkullBadgeGap = ImTrunc(iconH * 0.25f);
-    /* The builder-deaths pair sits this far right of where centring alone
-     * puts it. Centring measures the pair as one block, man plus gap plus
-     * skull, so its midpoint falls in the gap between them rather than on
-     * either sprite — which reads as the pair leaning left of the column.
-     * Nudging the block right puts the man nearer the middle and lets the
-     * small skull overhang, which is what a badge should do.
-     *
-     * A fraction of the line, not a flat pixel count. It was 4 px flat, which
-     * is a correction sized for one UI scale only: everything it corrects —
-     * the man, the badge, the gap between them — grows with the scale, so at
-     * 1.5 and 2.0 a flat 4 left the mark drifting further and further left of
-     * the number under it. Two ninths of a line is that same 4 px at scale
-     * 1.0 and stays right at every other. */
-    const float kBuilderDeathsNudgeX = ImTrunc(iconH * (2.0f / 9.0f));
-    const float statIconW[6] = {
-        /* tank, then the skull — a map tile and an SVG, so two widths. */
-        tileSz.x, iconH, tileSz.x, tileSz.x, lgmW,
-        /* LGM deaths heads with the man and a small skull after him. */
-        lgmW + kSkullBadgeGap + iconH * PLAYERS_SKULL_BADGE_SCALE,
-    };
-    /* One width for all six, not a width each. The columns used to be sized
-     * one by one, which left the builder-deaths column — the only one with two
-     * sprites over it — half again as wide as its neighbours and reading as
-     * two columns. Every column now takes the widest column's width, so the
-     * block is a grid and the numbers in it line up down and across.
-     *
-     * The widest is normally builder deaths, which is what sets the common
-     * width; the max below is still over everything, because a counter that
-     * reaches three figures has to have room whichever column it lands in. */
-    float statColW = 0.0f;
-    for (int c = 0; c < 6; c++) {
-        unsigned widest = 0;
-        for (int r = 0; r < panelRowCount; r++) {
-            if (panelRowBlank[r]) continue;
-            unsigned v = slotStatValue(panelRows[r], c);
-            if (v > widest) widest = v;
-        }
-        char buf[16];
-        SDL_snprintf(buf, sizeof(buf), "%u", widest);
-        float w = ImGui::CalcTextSize(buf).x;
-        if (statIconW[c] > w) w = statIconW[c];
-        if (w > statColW) statColW = w;
-    }
-    /* One pixel of slop on top of the padding: a sprite sized to exactly
-     * fill the column would otherwise be at the mercy of rounding at the
-     * edge. */
-    statColW += sty.CellPadding.x * 2.0f + 1.0f;
-    float statW[6], statOffX[6];
-    float statTotal = 0.0f;
-    for (int c = 0; c < 6; c++) {
-        statW[c] = statColW;
-        statOffX[c] = statTotal;
-        statTotal += statColW;
-    }
-
-    /* Widest ping the panel will print. The ping itself stays right-aligned
-     * on its own width, but the columns to its left have to start at the
-     * same x on every row, so they are laid out against this instead. */
-    float pingColW = 0.0f;
-    for (int r = 0; r < panelRowCount; r++) {
-        if (panelRowBlank[r]) continue;
-        int slot = panelRows[r];
-        char buf[16];
-        if (s_playerPing[slot] > 0)
-            SDL_snprintf(buf, sizeof(buf), "%dms", (int)s_playerPing[slot]);
-        else
-            SDL_snprintf(buf, sizeof(buf), "---");
-        float w = ImGui::CalcTextSize(buf).x;
-        if (w > pingColW) pingColW = w;
-    }
-
-    /* ── The list's colours ───────────────────────────────────────────
-     * Taken from the same tokens the lobby's player table uses, so the two
-     * player lists in the game are one table drawn twice rather than two
-     * tables that happen to both have rows. Previously this panel had its
-     * own recipe — a black well with a white overlay stripe — reached by a
-     * different route to a similar look, which is two things to keep in
-     * step and two places to change.
-     *
-     * Zebra: ImGuiCol_TableRowBg and TableRowBgAlt, exactly as
-     * lobby_players.cpp reads them. The theme sets neither, so they are
-     * ImGui's own: the first fully transparent, the second white at six
-     * percent. One row painted, one bare.
-     *
-     * Your own row: ImGuiCol_TableRowBg1's part in the lobby is played by
-     * black at 64, painted OVER the stripe rather than in place of it, the
-     * way the lobby's TableSetBgColor(RowBg1, ...) layers on RowBg0.
-     *
-     * Header: ImGuiCol_Header behind the counter marks — the theme's blue
-     * accent at 70 percent, standing in for the lobby's team-coloured header
-     * strip. A lobby panel heads its table with the team's own colour at low
-     * alpha; this panel has no team, so it takes the palette's accent and
-     * heads the table the same way. Not ImGuiCol_TableHeaderBg: the theme
-     * leaves that at ImGui's grey, which reads as another row rather than as
-     * the top of the table.
-     *
-     * Border: ImGuiCol_Border, which the theme DOES set, drawn round the
-     * list the way ImGuiChildFlags_Borders draws round each lobby team
-     * panel. */
-    const ImU32 kRowStripe = ImGui::GetColorU32(ImGuiCol_TableRowBgAlt);
-    const ImU32 kSelfRowBg = IM_COL32(0, 0, 0, 64);
-    const ImU32 kHeaderBg  = ImGui::GetColorU32(ImGuiCol_Header);
-    const ImU32 kListBorder = ImGui::GetColorU32(ImGuiCol_Border);
-    /* The line between one row and the next, which is what gives a lobby row
-     * its outline: ImGuiTableFlags_BordersInnerH draws one under every row,
-     * so a painted row ends up with a line above it and below it and reads
-     * as enclosed. This list is not a table and gets none for free, so the
-     * same line is drawn by hand in the same colour ImGui would use. */
-    const ImU32 kRowDivider = ImGui::GetColorU32(ImGuiCol_TableBorderLight);
-
-    /* How far the rows are held off the list background's edges, and how
-     * far that background bleeds out past the window's content box. Taken
-     * from the window padding so it follows the UI scale: ScaleAllSizes
-     * scales WindowPadding, and nothing here is a raw pixel count. */
-    const float listPad = sty.WindowPadding.x * 0.5f;
-
-    /* SameLine() offsets are measured from the window's left edge, while
-     * GetContentRegionAvail() inside the row is measured from the cursor —
-     * which by then has moved past the alliance mark and the flag, by a
-     * different amount on every row. Read one window-relative right edge
-     * here, at the start of a line, so the columns and the ping land on the
-     * same x in every row. Less the list's right inset: the rows are pushed
-     * in from the left with an Indent below, and this is the other half of
-     * that, so the block of rows sits centred in its background. */
-    const float rowRightX =
-        ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - listPad;
-    const float statRightX = rowRightX - pingColW - sty.ItemSpacing.x;
-
-    /* x at which content of width w sits centred in column c. Both the header
-     * marks and the counters under them use this, so a column is one centred
-     * stack from its mark down.
-     *
-     * The counters were right-aligned, on the reasoning that digits line up
-     * under each other as a count reaches two and three figures. Centred is
-     * the call here: every column is now one width, so the marks and the
-     * numbers share a midline, and a block of six centred columns reads as a
-     * grid where a mix of centred marks over right-aligned numbers did not.
-     *
-     * Trunc so a sprite still starts on a whole pixel — the halving here is
-     * exactly what would otherwise leave the pixel art half a pixel off the
-     * grid that atlasIconSizeFor just put it on. */
-    auto statCentreX = [&](int c, float w) -> float {
-        return IM_TRUNC(statRightX - statTotal + statOffX[c] +
-                        (statW[c] - w) * 0.5f);
-    };
-
-    /* An absolute SameLine offset behind the cursor moves the cursor
-     * backwards, and the cell is drawn over the one before it. Every column
-     * here is placed that way, so a long name, a large font or a narrow
-     * panel puts the counters and the ping on top of the name. Push right
-     * instead and let the window clip: a column that will not fit is better
-     * cut off than printed over its neighbour. */
-    auto sameLineNoBack = [&](float x) {
-        /* Corrected in screen coordinates after the fact rather than by
-         * converting x first: a SameLine offset is measured from the window's
-         * left edge plus the current group and column offsets, and neither of
-         * those is readable through the public API. Placing the cursor with
-         * SameLine and then pushing it forward is right inside the table the
-         * tablet list draws into as well as in the plain window the desktop
-         * list uses. */
-        float after = ImGui::GetItemRectMax().x + sty.ItemSpacing.x;
-        ImGui::SameLine(x);
-        ImVec2 at = ImGui::GetCursorScreenPos();
-        if (at.x < after) ImGui::SetCursorScreenPos(ImVec2(after, at.y));
-    };
-
-    /* Widest row drawn this frame, for the panel's minimum width: the x the
-     * name starts at, and the width of the name itself. Everything in front
-     * of the name is a fixed width, so those two are the whole measurement.
-     * Declared out here so renderPlayerRow can add to them. */
-    float widestNameX = 0.0f;
-    float widestNameW = 0.0f;
-
-    /* ── The rect a row's background is painted in ────────────────────
-     * Not the cursor rect. ImGui grows a Selectable past it so a column of
-     * them tiles with no click-gap (imgui_widgets.cpp, Selectable): up and
-     * left by IM_TRUNC(half the item spacing), down and right by whatever
-     * is left of it. That grown rect is what the hover highlight is drawn
-     * in, so it is the only rect a stripe can be painted in and still land
-     * on the highlight exactly — which is why this is read back off the
-     * item rather than worked out from the cursor and a hand-written
-     * offset. The offset is not even a constant: it is the truncated half
-     * of ItemSpacing, which imgui_theme.h sets to (8, 6) and ScaleAllSizes
-     * then scales.
-     *
-     * Published out of renderPlayerRow the way widestNameX is. */
-    ImVec2 rowBandMin(0.0f, 0.0f);
-    ImVec2 rowBandMax(0.0f, 0.0f);
-    /* Whether the pointer is over that band, worked out here rather than
-     * asked of the row Selectable — ImGui will not report an AllowOverlap
-     * item hovered while a widget drawn over it holds the hovered id, which
-     * is every cell in the row. Tested against the band rect so the highlight
-     * covers exactly what the stripe covers. */
-    bool rowHovered = false;
-    /* Gate on the window so a popup or a drag over the panel cannot light a
-     * row underneath it: IsMouseHoveringRect alone does no window-order test,
-     * it only compares coordinates. */
-    const bool panelHovered =
-        ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
-
-    /* The same growth, for the blank rows a departed player leaves behind:
-     * they draw a Dummy and have no Selectable to read it off. Kept as one
-     * lambda beside the reading above so the two cannot drift apart. */
-    auto expandToBandRect = [&](ImVec2 mn, ImVec2 mx) {
-        const float spacingL = IM_TRUNC(sty.ItemSpacing.x * 0.5f);
-        const float spacingU = IM_TRUNC(sty.ItemSpacing.y * 0.5f);
-        rowBandMin = ImVec2(mn.x - spacingL, mn.y - spacingU);
-        rowBandMax = ImVec2(mx.x + (sty.ItemSpacing.x - spacingL),
-                            mx.y + (sty.ItemSpacing.y - spacingU));
-    };
-
-    /* ── One height for every row ─────────────────────────────────────
-     * A row is a run of widgets of four different heights, and ImGui lays a
-     * run out with their tops on the line rather than their middles. So the
-     * row is given one height here — the tallest thing that can appear in
-     * one — and every cell is then placed at its own y inside that box.
-     *
-     * The candidates, each read from the code that draws it:
-     *   checkbox                ImGui draws it GetFrameHeight() square
-     *   platform / WBN / Steam / brain icons, the mic cell, and the
-     *   smart-ping mute cell    sdl3ImguiWbnIconPx() — the ping cell draws an
-     *                           ImageButton of exactly the size this panel
-     *                           hands renderPlayerPingMuteCell
-     *   country flag            sdl3ImguiFlagSize, shorter than a badge
-     *   volume slider           GetTextLineHeight() — it is pushed with
-     *                           zero FramePadding, so it is a frame with
-     *                           its padding taken out, and an empty label
-     *                           measures one font size tall
-     *   alliance mark, name, counters, ping
-     *                           GetTextLineHeight()
-     * The flag is never the tallest — it keeps its 11-against-14 proportion
-     * against a badge — and a frame with no padding is never taller than one
-     * with it, so the max is over the other three. Computed once for the
-     * panel rather than per row: nothing in it depends on which player the
-     * row is for, and the blank rows the desktop list draws for departed
-     * players have to come out the same height. */
-    const float panelRowH = ImMax(ImGui::GetFrameHeight(),
-                                  ImMax(sdl3ImguiWbnIconPx(),
-                                        ImGui::GetTextLineHeight()));
-
-    /* Render a single player row */
-    auto renderPlayerRow = [&](int i) {
-        const float rowTopY       = ImGui::GetCursorPosY();
-        const float rowTopScreenY = ImGui::GetCursorScreenPos().y;
-        const float rowStartX     = ImGui::GetCursorPosX();
-        /* Less the list's right inset — the Indent around the list holds
-         * the left one, and this is the matching one on the right. */
-        const float rowWidth      = ImGui::GetContentRegionAvail().x - listPad;
-        const float rowH          = panelRowH;
-        const float checkW        = ImGui::GetFrameHeight();  /* square */
-
-        /* ImGui nudges text down the line by DC.CurrLineTextBaseOffset, and
-         * that stops being zero the moment a framed widget — the checkbox,
-         * either icon button, the slider — has been on the line. Every cell
-         * in this row places itself, so the offset has nothing left to do
-         * and would only drag the later labels off the midline: clear it
-         * before each cell. Read through imgui_internal.h, which this file
-         * already includes. */
-        auto clearTextBase = []() {
-            ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset = 0.0f;
-        };
-        /* Put the next widget's top where a widget h tall comes out centred
-         * on the row's midline. The same pair of helpers the lobby's player
-         * list uses — dialogs/lobby/lobby_players.cpp, cyAbs / cyTextAbs. */
-        auto cyAbs = [&](float h) {
-            clearTextBase();
-            float y = rowTopY + (rowH - h) * 0.5f;
-            if (y < rowTopY) y = rowTopY;
-            ImGui::SetCursorPosY(y);
-        };
-        /* Text needs a bias on top of that: ImGui's line box carries empty
-         * space above the cap line and an almost-empty descender below it,
-         * so centring the box leaves the visible glyphs sitting low. Lift by
-         * 12% of the font size, the value the lobby list settled on. */
-        auto cyTextAbs = [&]() {
-            clearTextBase();
-            float h    = ImGui::GetTextLineHeight();
-            float bias = ImGui::GetFontSize() * 0.12f;
-            float y    = rowTopY + (rowH - h) * 0.5f - bias;
-            if (y < rowTopY) y = rowTopY;
-            ImGui::SetCursorPosY(y);
-        };
-
-        /* ── Full-row hit box ─────────────────────────────────────────
-         * One Selectable the size of the whole row, drawn FIRST so every
-         * cell below lands on top of it: the row highlights along its full
-         * width and height on hover, and a click anywhere in it toggles that
-         * player's check state. AllowOverlap is what leaves the widgets
-         * drawn over it — the checkbox, the two icon buttons, the volume
-         * slider — hoverable and clickable in their own right; coming after
-         * it in draw order is the other half of that, so nothing that takes
-         * a click may be moved in front of it. DontClosePopups because this
-         * panel is also rendered inside a popup, which would close on every
-         * click without it.
-         *
-         * The label is id-only. The name is drawn as text further along the
-         * row, where a Selectable spanning the row cannot put it.
-         *
-         * YOUR OWN ROW gets a plain Dummy instead. There is nothing to select
-         * on it — you cannot ally with yourself, and the click was already
-         * guarded to do nothing — so a row that lit up under the pointer and
-         * then ignored the click was offering something it would not give.
-         * The Dummy is the same size, so the row still occupies the same
-         * space and still reports a rect for its background. */
-        if (i == self) {
-            ImGui::Dummy(ImVec2(rowWidth, rowH));
-        } else {
-            char selectLabel[64];
-            snprintf(selectLabel, sizeof(selectLabel), "##psel%d", i);
-            /* The Selectable's OWN highlight is pushed transparent and the
-             * band is painted by the caller instead — see rowHovered below.
-             * ImGui will not light an AllowOverlap item unless it held the
-             * hovered id on the previous frame (ItemHoverable), and the cells
-             * drawn over this one take that id as the pointer crosses them.
-             * Left to ImGui the row therefore lights over the name and the
-             * gaps, goes dark over the checkbox, the ping pin and the volume
-             * slider, and lights again after — a row that flickers as you
-             * track along it. The Selectable stays for the click, the focus
-             * stop and the selected state. Only its HOVER painting is taken
-             * over: a CHECKED row is still filled by ImGui with
-             * ImGuiCol_Header, on the content channel above the band, so a
-             * ticked row shows that fill rather than the hover tint. */
-            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
-            ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ImVec4(0, 0, 0, 0));
-            if (ImGui::Selectable(selectLabel, s_playerChecked[i],
-                                  ImGuiSelectableFlags_AllowOverlap |
-                                  ImGuiSelectableFlags_DontClosePopups,
-                                  ImVec2(rowWidth, rowH))) {
-                clientSimTogglePlayerCheckState(cs, (BYTE)i);
-            }
-            ImGui::PopStyleColor(2);
-            imguiHandOnHover();
-        }
-        /* The rect ImGui just drew the highlight in, for the caller to paint
-         * the row's background in. Read here, before anything else is
-         * submitted, because it is the last item's rect.
-         *
-         * A Selectable's rect is already the band: ImGui grows its bb past
-         * the cursor rect by half the item spacing before it draws. A Dummy
-         * gets no such growth, so the own row — and the blank rows, which
-         * also draw a Dummy — has to be grown by hand with the same numbers,
-         * or its black background comes out smaller than the stripes around
-         * it and sits a couple of pixels low. */
-        if (i == self) {
-            expandToBandRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-        } else {
-            rowBandMin = ImGui::GetItemRectMin();
-            rowBandMax = ImGui::GetItemRectMax();
-        }
-        /* Your own row never lights: there is nothing on it to select. */
-        rowHovered = (i != self) && panelHovered &&
-                     ImGui::IsMouseHoveringRect(rowBandMin, rowBandMax, false);
-
-        /* Back to the row's left edge, still on the row's own line. SameLine
-         * rather than a bare SetCursorPos: it leaves ImGui measuring the
-         * line from the Selectable's top, which is what keeps the row
-         * exactly rowH tall — and so the zebra bands below exactly one row
-         * apart — however the cells inside it are placed. */
-        ImGui::SameLine(0.0f, 0.0f);
-        ImGui::SetCursorPosX(rowStartX);
-
-        /* ── Checkbox, first column ───────────────────────────────────
-         * Only another player's row has one — there is nothing to select on
-         * your own — so the own row holds the same width with a blank, the
-         * way the ping-mute, mic and volume cells already do. Without it
-         * every cell on that one row would sit at a different x. */
-        cyAbs(checkW);
-        if (i != self) {
-            char checkLabel[64];
-            snprintf(checkLabel, sizeof(checkLabel), "##chk%d", i);
-            bool checked = s_playerChecked[i];
-            if (ImGui::Checkbox(checkLabel, &checked)) {
-                clientSimTogglePlayerCheckState(cs, (BYTE)i);
-            }
-        } else {
-            ImGui::Dummy(ImVec2(checkW, checkW));
-        }
-        ImGui::SameLine();
-
-        /* Alliance indicator */
-        if (i != self) {
-            if (isAlly[i]) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0f, 0.9f, 0.0f, 1.0f));
-            } else {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.0f, 0.0f, 1.0f));
-            }
-            cyTextAbs();
-            ImGui::TextUnformatted("*");
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-        }
-
-        /* Flag icon — skipped for bots (no real country; renderPlayerName
-         * below shows a brain icon in the platform-icon slot instead). */
-        if (!(s_playerFlags[i] & PLAYER_FLAG_BOT) && s_playerCountry[i][0] != '\0') {
-            float flagH = 0.0f;
-            sdl3ImguiFlagSize(NULL, &flagH);
-            cyAbs(flagH);
-            if (drawCountryFlagWithTip(s_playerCountry[i])) {
-                ImGui::SameLine();
-            }
-        }
-
-        /* Platform / WBN / Steam icons (brain icon for bots). Every icon in
-         * that run is sdl3ImguiWbnIconPx() tall, so one placement covers it:
-         * keepIconY holds the y this call starts at across the run's own
-         * SameLine calls, which would otherwise drop icons two and three
-         * back onto the line's top.
-         *
-         * A bot's chip is the green one or the red one to match the alliance
-         * mark in front of the name, so the row says whose side it is on
-         * twice over rather than showing a neutral glyph beside a coloured
-         * star. Your own row can hold no bot, so the self case never arises. */
-        cyAbs(sdl3ImguiWbnIconPx());
-        RenderPlayerNameOpts nameOpts = { isAlly[i], true };
-        renderPlayerNameEx(NULL, s_playerFlags[i], s_playerClientType[i], "",
-                           false, &nameOpts);
-
-        const char *label = s_playerName[i][0] ? s_playerName[i] : nullptr;
-        char defLabel[16];
-        if (!label) {
-            snprintf(defLabel, sizeof(defLabel), "%d", i + 1);
-            label = defLabel;
-        }
-
-        /* Build ping string */
-        char pingStr[16];
-        if (s_playerPing[i] > 0)
-            snprintf(pingStr, sizeof(pingStr), "%dms", (int)s_playerPing[i]);
-        else
-            snprintf(pingStr, sizeof(pingStr), "---");
-
-        float pingWidth = ImGui::CalcTextSize(pingStr).x;
-        float spacing = ImGui::GetStyle().ItemSpacing.x;
-        /* Width of the smart-ping mute cell. Independent of voice, so sized
-         * outside the voice block below; a blank of the same size is drawn
-         * on the local row so the name still starts at the same x there. */
-        /* One icon square, the size the mic cell beside it takes and the size
-         * the lobby already passes this helper. It was GetFrameHeight() while
-         * the cell was a lettered button, which is larger; a frame height is
-         * the padding plus the font, and this run sits at the font itself. */
-        float pingMuteWidth  = sdl3ImguiWbnIconPx();
-#if defined(WINBOLO_VOICE)
-        /* The mic cell is one icon square. */
-        float micWidth = sdl3ImguiWbnIconPx();
-        /* Room the per-player volume slider takes. Held on the local
-         * player's row too, which draws a blank there, or the name would
-         * start at a different x on that one row. Read before the zero
-         * FramePadding is pushed below: the width is three full frames
-         * whatever the slider's own frame ends up being. */
-        float volWidth  = ImGui::GetFrameHeight() * 3.0f;
-#endif
-        /* Room the counter columns take out of the row, block plus the gap
-         * that separates it from the name — reserved the same way the ping
-         * is. The ping is reserved at the width of the widest one in the
-         * panel, not this row's, so the block starts at a fixed x while the
-         * ping stays hard right on its own width. */
-        float statBlock   = showStats ? statTotal + spacing : 0.0f;
-        float pingReserve = showStats ? pingColW : pingWidth;
-
-        /* Smart-ping mute toggle, beside the voice cell. Independent of voice,
-         * so drawn for every build; a blank on the local player's own row. */
-        cyAbs(pingMuteWidth);
-        renderPlayerPingMuteCell(cs, i, i == self, pingMuteWidth);
-        ImGui::SameLine();
-
-#if defined(WINBOLO_VOICE)
-        /* Voice state, between the platform icons and the name. */
-        cyAbs(micWidth);
-        renderPlayerMicCell(cs, i, s_playerFlags[i], talkingMap,
-                            i == self, micWidth, false);
-        ImGui::SameLine();
-
-        /* How loud that player is played here, beside their speaker. Local
-         * playback only: nothing is sent, and it lasts until they leave. */
-        /* Both branches are one text line tall: the slider's label is empty
-         * and its FramePadding is zeroed below, which leaves its frame at
-         * exactly one font size, and the blank matches it. */
-        cyAbs(ImGui::GetTextLineHeight());
-        /* Who has a volume worth setting. Nothing arrives from a bot, from a
-         * player with no microphone, or from one who has muted their own, so
-         * a slider on those rows is a control that can change nothing. They
-         * hold the width with a blank instead — the cell still has to be
-         * there, or the name and every column after it shift on those rows.
-         *
-         * Note what this hides in a RUNNING game and not in the lobby: the
-         * server strips the microphone bits for players this client is not
-         * allied with (server_sim_snapshot.c), mirroring where voice is
-         * actually routed, so an enemy reads as having no microphone and
-         * their slider goes with it. That matches the mic cell beside it,
-         * which already draws nothing for those players for that reason. */
-        const bool volHasMic  = (s_playerFlags[i] & PLAYER_FLAG_HAS_MIC) != 0;
-        const bool volSelfMut = (s_playerFlags[i] & PLAYER_FLAG_VOICE_MUTED) != 0;
-        const bool volIsBot   = (s_playerFlags[i] & PLAYER_FLAG_BOT) != 0;
-        if (i == self || volIsBot || !volHasMic || volSelfMut) {
-            /* Nothing to set here, but the width is held all the same so
-             * every name starts at the same x. */
-            ImGui::Dummy(ImVec2(volWidth, ImGui::GetTextLineHeight()));
-        } else {
-            char volLabel[64];
-            snprintf(volLabel, sizeof(volLabel), "##vol%d", i);
-            float gain = voiceGetPlayerVolume(i);
-            /* A bot sends no audio, so there is no volume to set on it. The
-             * slider is still drawn, at the width every other row's takes,
-             * but greyed and not draggable.
-             *
-             * DisabledAlpha is pinned to 1.0 for it, and the grab is greyed
-             * by hand instead. BeginDisabled otherwise multiplies the global
-             * alpha by DisabledAlpha, which is 0.60, and that dims the
-             * slider's FRAME as well as its grab. The theme's FrameBg is
-             * opaque, so a dimmed frame turns translucent and takes the
-             * colour of the row behind it — which means the same disabled
-             * slider is one grey on a striped row and another on a bare one.
-             * With every row a bot, as an all-bot game is, that reads as the
-             * zebra leaking into the controls. The frame is a control's
-             * outline and should not move with the row it sits on; the grab
-             * is what has to say the control is dead. */
-            bool botRow = (s_playerFlags[i] & PLAYER_FLAG_BOT) != 0;
-            if (botRow) {
-                ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.0f);
-                ImGui::BeginDisabled();
-                ImGui::PushStyleColor(ImGuiCol_SliderGrab,
-                                      ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,
-                                      ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            }
-            ImGui::SetNextItemWidth(volWidth);
-            /* Zero FramePadding for the reason the mic button has it: the
-             * default padding would make this taller than the Selectable
-             * beside it and leave a dead strip down the row. No value
-             * printed in it either — at this width it would be unreadable,
-             * and the grab says where the volume is. */
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-            if (ImGui::SliderFloat(volLabel, &gain, 0.0f,
-                                   VOICE_PLAYER_VOLUME_MAX, "")) {
-                voiceSetPlayerVolume(i, gain);
-            }
-            ImGui::PopStyleVar();
-            imguiHelpTooltip(langGetText(STR_PLAYER_TIP_VOICE_VOLUME));
-            if (botRow) {
-                ImGui::PopStyleColor(2);
-                ImGui::EndDisabled();
-                ImGui::PopStyleVar();
-            }
-        }
-        ImGui::SameLine();
-#endif
-
-        /* Back to the row's top for the name column — cyAbs of the row's own
-         * height lands there — so the box the name is drawn in and the blank
-         * that holds the column both start from the same y the rest of the
-         * row is measured against.
-         *
-         * What is left for the name is then read from the cursor rather than
-         * added up from the widths of the cells in front of it, which is what
-         * this used to do: the cursor is at the name, so the checkbox, the
-         * alliance mark, the flag, the icons, the voice cells and the volume
-         * slider are already out of the reading, each at the width it really
-         * drew at. */
-        cyAbs(rowH);
-        float nameW = ImGui::GetContentRegionAvail().x - listPad - pingReserve -
-                      spacing - statBlock;
-        /* A name column of zero or less loses the name altogether. Four
-         * characters is enough to tell two players apart; the columns after
-         * it are pushed right by the clamp rather than drawn over it. */
-        float nameMin = ImGui::CalcTextSize("MMMM").x;
-        if (nameW < nameMin) nameW = nameMin;
-
-        /* What this row wants, for the panel's minimum width. */
-        float nameStartX = ImGui::GetCursorPosX();
-        float nameTextW  = ImGui::CalcTextSize(label).x;
-        if (nameStartX > widestNameX) widestNameX = nameStartX;
-        if (nameTextW  > widestNameW) widestNameW = nameTextW;
-
-        /* Name, drawn as text over the full-row Selectable rather than as
-         * its label: that Selectable spans the row, so a label on it would
-         * sit at the row's left edge instead of in the name column.
-         * RenderTextClipped is what the Selectable used to do with it — cut
-         * at the column's right edge rather than printed over the counters.
-         * It draws without adding an item, so the Dummy after it is what
-         * holds the column: sameLineNoBack places the counters off
-         * GetItemRectMax(), which has to be the column and not the name. */
-        const ImVec2 nameCell = ImGui::GetCursorScreenPos();
-        const float  nameTextY = rowTopScreenY +
-                                 (rowH - ImGui::GetTextLineHeight()) * 0.5f -
-                                 ImGui::GetFontSize() * 0.12f;
-        /* A seat that is in the roster with nobody on the field — a seat held
-         * between waves — is drawn at the lobby's own 45%, for the reason the
-         * lobby gives: so a player can tell the seats being held from the bots
-         * playing this round. The name only, as there. The counters beside it
-         * are this seat's score for the round and stay true while it is off
-         * the field, and the cells after them — the ping pin, the mic, the
-         * volume — are already dead on a bot row, which every held seat is.
-         *
-         * RenderTextClipped takes its colour through GetColorU32, so the
-         * pushed alpha reaches it. */
-        const bool rowUnfielded = clientSimSlotIsUnfielded(cs, (BYTE)i);
-        if (rowUnfielded) {
-            ImGui::PushStyleVar(ImGuiStyleVar_Alpha,
-                                ImGui::GetStyle().Alpha * 0.45f);
-        }
-        ImGui::RenderTextClipped(ImVec2(nameCell.x, nameTextY),
-                                 ImVec2(nameCell.x + nameW,
-                                        rowTopScreenY + rowH),
-                                 label, NULL, NULL, ImVec2(0.0f, 0.0f));
-        if (rowUnfielded) {
-            ImGui::PopStyleVar();
-        }
-        ImGui::Dummy(ImVec2(nameW, 1.0f));
-
-        /* Live counters, centred in their columns under the marks that name
-         * them, so each column reads as one stack. */
-        if (showStats) {
-            for (int c = 0; c < 6; c++) {
-                char numBuf[16];
-                SDL_snprintf(numBuf, sizeof(numBuf), "%u", slotStatValue(i, c));
-                sameLineNoBack(statCentreX(c, ImGui::CalcTextSize(numBuf).x));
-                cyTextAbs();
-                ImGui::TextUnformatted(numBuf);
-            }
-        }
-
-        /* Right-aligned ping. The single-column path measures from the
-         * window-relative right edge so the ping does not shift row to row
-         * with the width of the icons in front of the name — the counter
-         * columns beside it would shift with it. The two-column tablet path
-         * draws inside a table cell, where a SameLine offset is measured
-         * from the cell and not from the window, so it uses the row's own
-         * width: the same distance, counted from the cell's left edge. */
-        sameLineNoBack((showStats ? rowRightX : rowWidth) - pingWidth);
-        cyTextAbs();
-        ImVec4 pingColor = imguiPingBandColor(
-            cs ? clientSimGetPlayerPingBand(cs, (BYTE)i)
-               : pingBandClassify(s_playerPing[i]));
-        ImGui::PushStyleColor(ImGuiCol_Text, pingColor);
-        ImGui::TextUnformatted(pingStr);
-        ImGui::PopStyleColor();
-    };
-
-    /* ── Open the list ────────────────────────────────────────────────
-     * Everything from here to the matching close is one block on one
-     * background: the counter-column header as well as the rows, so the
-     * two read as a single table rather than a header floating over a
-     * shaded list.
-     *
-     * Three draw channels, merged in order, because the background's
-     * height is only known once the rows have been drawn and it still has
-     * to come out underneath them: 0 the list background, 1 the per-row
-     * bands, 2 everything the rows themselves submit. The Selectable's own
-     * hover and selected highlight goes to channel 2 with the rest of the
-     * row, so it lands over a band and over the black own-row background
-     * rather than under them.
-     *
-     * The x span is read here, at the start of a line and before the
-     * Indent, so it is the window's whole content width plus the bleed. */
-    const float listX0   = ImGui::GetCursorScreenPos().x - listPad;
-    const float listX1   = listX0 + ImGui::GetContentRegionAvail().x +
-                           listPad * 2.0f;
-    const float listTopY = ImGui::GetCursorScreenPos().y;
-    ImDrawList        *listDL = ImGui::GetWindowDrawList();
-    ImDrawListSplitter listSplit;
-    listSplit.Split(listDL, 3);
-    listSplit.SetCurrentChannel(listDL, 2);
-
-    /* The rows' left inset; rowRightX above already carries the right one.
-     * A Dummy for the top inset — measured, not bled, so the first band can
-     * never reach the background's rounded corner. */
-    ImGui::Indent(listPad);
-    ImGui::Dummy(ImVec2(1.0f, listPad));
-
-    /* Header line for the counter columns: the map's own art for what each
-     * one counts, drawn at the same x offsets the rows use so every sprite
-     * sits over its column, with the written column name on the tooltip.
-     * The name region is left empty. */
-    if (showStats && panelRowCount > 0) {
-        /* The sheet this window can draw from: the game's own, or the
-         * pop-out's copy of it. With neither there is no map art to mark the
-         * columns with, and the draw below would silently do nothing — it
-         * cannot report a texture it never had — so the whole line prints its
-         * written names instead, all six of them, rather than mixing sprites
-         * and words. */
-        SDL_Texture *headerTiles = activeTilesTexture();
-        const bool headerAsText = (headerTiles == nullptr);
-        /* Opens the header line. Its height is the text's: atlasIconSizeFor
-         * floors each sprite's multiple against the line, so no mark on this
-         * sheet is ever taller than the line it sits on. */
-        const float headerTopY = ImGui::GetCursorScreenPos().y;
-        ImGui::Dummy(ImVec2(1.0f, headerH));
-        /* The header's own background, standing in for the team-coloured
-         * strip a lobby team panel puts behind its header row — this panel
-         * has no team to colour it with, so it takes the table header colour
-         * instead. Painted on the background channel, the full width of the
-         * list, so the marks sit on it rather than beside it. */
-        listSplit.SetCurrentChannel(listDL, 0);
-        listDL->AddRectFilled(
-            ImVec2(listX0, headerTopY - sty.ItemSpacing.y * 0.5f),
-            ImVec2(listX1, ImGui::GetCursorScreenPos().y - sty.ItemSpacing.y * 0.5f),
-            kHeaderBg);
-        listSplit.SetCurrentChannel(listDL, 2);
-        for (int c = 0; c < 6; c++) {
-            const char *label = langGetText(statColStr[c]);
-            float headX = statCentreX(c, statIconW[c]);
-            /* Builder deaths only — the one header that is two sprites, and
-             * the one whose centre lands between them. Shifting the start
-             * moves the man and his skull together. */
-            if (c == 5) headX += kBuilderDeathsNudgeX;
-            sameLineNoBack(headX);
-            if (headerAsText) {
-                ImGui::TextUnformatted(label);
-                imguiHelpTooltip(label);
-                continue;
-            }
-            bool drewIcon = true;
-            switch (c) {
-                case 0:
-                    drawAtlasIconFrom(headerTiles, TANK_SELF_0_X, TANK_SELF_0_Y,
-                                      TILE_SIZE_X, TILE_SIZE_Y);
-                    break;
-                case 1:
-                    drewIcon = playersPanelDrawSkull();
-                    break;
-                case 2:
-                    drawAtlasIconFrom(headerTiles, BASE_GOOD_X, BASE_GOOD_Y,
-                                      TILE_SIZE_X, TILE_SIZE_Y);
-                    break;
-                case 3:
-                    drawAtlasIconFrom(headerTiles, PILL_EVIL15_X, PILL_EVIL15_Y,
-                                      TILE_SIZE_X, TILE_SIZE_Y);
-                    break;
-                case 4:
-                    drawAtlasIconFrom(headerTiles, LGM0_X, LGM0_Y,
-                                      LGM_WIDTH, LGM_HEIGHT);
-                    break;
-                default:
-                    /* Man then skull — the pair reads as "little men lost",
-                     * against the previous column's bare man for the ones
-                     * you killed. Without the skull the pair is ambiguous,
-                     * so that case falls back to the written label.
-                     *
-                     * The skull is drawn small and tight against the man,
-                     * not at his height with a full gap. Two full-height
-                     * sprites made this column half again as wide as any
-                     * other, and a wide column with two marks over it and
-                     * one number under it reads as two columns, the left one
-                     * empty. Small, it marks the man instead. */
-                    drawAtlasIconFrom(headerTiles, LGM0_X, LGM0_Y,
-                                      LGM_WIDTH, LGM_HEIGHT);
-                    imguiHelpTooltip(label);
-                    ImGui::SameLine(0.0f, kSkullBadgeGap);
-                    drewIcon = playersPanelDrawSkull(PLAYERS_SKULL_BADGE_SCALE);
-                    break;
-            }
-            /* No sprite means no column marker at all, so the written name
-             * stands in for it even though it is wider than the column. */
-            if (drewIcon) imguiHelpTooltip(label);
-            else          ImGui::TextUnformatted(label);
-        }
-    }
-
-    /* Player list — 2 columns on tablet, single column on desktop */
-    if (uiModeIsTablet() && enabledCount > 1) {
-        int half = (enabledCount + 1) / 2;
-        if (ImGui::BeginTable("##playerCols", 2, ImGuiTableFlags_None)) {
-            ImGui::TableNextColumn();
-            for (int idx = 0; idx < half; idx++)
-                renderPlayerRow(enabledPlayers[idx]);
-            ImGui::TableNextColumn();
-            for (int idx = half; idx < enabledCount; idx++)
-                renderPlayerRow(enabledPlayers[idx]);
-            ImGui::EndTable();
-        }
-    } else {
-        /* Zebra rows, and the local player's own row in flat black. This
-         * list is not a table — a row is a run of widgets on one line — so
-         * there is no RowBg to set and a row's background is painted by
-         * hand, on the splitter's band channel so it comes out under the
-         * row's widgets and under the Selectable's own highlight.
-         *
-         * Painted in the rect renderPlayerRow read back off that
-         * Selectable, never one worked out from the cursor: that rect IS
-         * the hover highlight, so a band drawn in it agrees with the
-         * highlight on all four edges by construction. The two differ —
-         * ImGui grows a Selectable by half the item spacing on every side —
-         * and a cursor-derived band sat a couple of pixels low and a couple
-         * of pixels wide against it.
-         *
-         * Consecutive rows tile with no gap: a row's rect ends at
-         *   rowTop + rowH + (ItemSpacing.y - trunc(ItemSpacing.y/2))
-         * and the next row's begins at
-         *   trunc(rowTop + rowH + ItemSpacing.y) - trunc(ItemSpacing.y/2),
-         * the same number whenever the row pitch is whole, whatever the
-         * spacing and whether it is odd or even. Where the pitch is not
-         * whole — a fractional row height at some UI scales — ImGui's own
-         * truncation of the cursor leaves the next rect starting up to a
-         * pixel EARLY, so rows overlap rather than part. That is ImGui's
-         * behaviour for a column of Selectables and not something to correct
-         * here: correcting it would move the band off the highlight, which
-         * is the one thing it has to sit on. Two stripes are never adjacent
-         * anyway — they alternate — so it can only show where the black own
-         * row meets a stripe, and there the opaque black wins the pixel. */
-        for (int r = 0; r < panelRowCount; r++) {
-            if (panelRowBlank[r]) {
-                /* Slot whose player left mid-round: an empty line the height
-                 * of a row, so the lines below it stay where they were — the
-                 * row's own height, or its band would come out shorter than
-                 * the bands around it. Given the row's full width as well,
-                 * so growing its item rect below lands on the same four
-                 * edges a real row's Selectable does. */
-                ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x - listPad,
-                                    panelRowH));
-                expandToBandRect(ImGui::GetItemRectMin(),
-                                 ImGui::GetItemRectMax());
-                rowHovered = false;   /* nobody there to point at */
-            } else {
-                renderPlayerRow(panelRows[r]);
-            }
-            /* Blank rows are striped with the rest, and so is the own row:
-             * passing over either would shift the pattern for every row
-             * below it.
-             *
-             * The own row's black goes ON TOP of whatever stripe that row
-             * already has, not instead of it, which is how the lobby layers
-             * its own — TableSetBgColor(RowBg1) over RowBg0. So your row is
-             * darker than a bare row and darker again than a striped one,
-             * and the zebra still runs through it. */
-            const ImU32 rowBg   = (r & 1) ? kRowStripe : 0;
-            const bool  rowSelf = !panelRowBlank[r] && panelRows[r] == (int)self;
-            if (rowBg != 0 || rowSelf || rowHovered) {
-                listSplit.SetCurrentChannel(listDL, 1);
-                if (rowBg != 0) {
-                    listDL->AddRectFilled(rowBandMin, rowBandMax, rowBg);
-                }
-                if (rowSelf) {
-                    listDL->AddRectFilled(rowBandMin, rowBandMax, kSelfRowBg);
-                }
-                /* The hover highlight, over the row's own background rather
-                 * than instead of it, and drawn here rather than left to the
-                 * Selectable — see the row's own note. Same rect as the
-                 * stripe, so the two coincide on all four edges, and the
-                 * theme's own colour so it matches every other hover in the
-                 * game. */
-                if (rowHovered) {
-                    listDL->AddRectFilled(rowBandMin, rowBandMax,
-                                          ImGui::GetColorU32(ImGuiCol_HeaderHovered));
-                }
-                listSplit.SetCurrentChannel(listDL, 2);
-            }
-            /* The divider under the row, drawn for every row and not only a
-             * painted one: a line under the painted rows alone would draw a
-             * box round each of those and leave the bare ones open, where
-             * BordersInnerH gives a lobby row a line above AND below by
-             * putting one under all of them. The last row's line is the one
-             * the list's own border already draws, so it is skipped. */
-            if (r + 1 < panelRowCount) {
-                listSplit.SetCurrentChannel(listDL, 1);
-                listDL->AddLine(ImVec2(rowBandMin.x, rowBandMax.y - 1.0f),
-                                ImVec2(rowBandMax.x, rowBandMax.y - 1.0f),
-                                kRowDivider, 1.0f);
-                listSplit.SetCurrentChannel(listDL, 2);
-            }
-        }
-    }
-
-    /* ── Close the list ───────────────────────────────────────────────
-     * The bottom inset, then the background under everything since the
-     * Indent. Measured from the cursor, which is in screen space and has
-     * scrolled with the rows, so a scrolled list keeps its background. */
-    ImGui::Dummy(ImVec2(1.0f, listPad));
-    const float listBotY = ImGui::GetCursorScreenPos().y - sty.ItemSpacing.y;
-    ImGui::Unindent(listPad);
-
-    listSplit.SetCurrentChannel(listDL, 0);
-    /* A border round the list and no fill behind it, which is what a lobby
-     * team panel is: BeginChild with ImGuiChildFlags_Borders over a ChildBg
-     * the theme leaves at alpha zero. Drawn here rather than by an actual
-     * child window because a child re-bases every coordinate inside it, and
-     * the column arithmetic in this function — rowRightX, statRightX,
-     * sameLineNoBack, widestNameX — is all measured against the window.
-     *
-     * Nothing in the list, nothing to draw round: a panel with no rows would
-     * otherwise show an empty box. */
-    if (panelRowCount > 0) {
-        listDL->AddRect(ImVec2(listX0, listTopY),
-                        ImVec2(listX1, listBotY),
-                        kListBorder, sty.FrameRounding, 0,
-                        sty.ChildBorderSize > 0.0f ? sty.ChildBorderSize : 1.0f);
-    }
-    listSplit.Merge(listDL);
-
-    /* What one row actually needs, measured rather than guessed: everything
-     * in front of the name is a fixed width, so the widest name start plus
-     * the widest name, the counter block, the ping and the window's own
-     * padding is the width below which the row starts colliding.
-     * renderPlayersPanel reads it on the next frame. Not published while
-     * drawing into a pop-out, whose width has nothing to say about the
-     * docked panel's. */
-    if (!s_popOutRenderer) {
-        /* The left padding is already inside the recorded cursor x, and so is
-         * the list's left inset — GetCursorPosX carries the Indent — so only
-         * the right ones are added here, the list's inset and the window's
-         * padding, plus the scrollbar so a list long enough to scroll does
-         * not lose a column to the bar. */
-        s_playersPanelNeedW = widestNameX + widestNameW + sty.ItemSpacing.x +
-                              (showStats ? statTotal + sty.ItemSpacing.x : 0.0f) +
-                              pingColW + listPad + sty.WindowPadding.x +
-                              sty.ScrollbarSize;
-    }
-
-    /* Alliance actions. BOTH buttons are always drawn, and the one that does
-     * not apply right now is disabled rather than taken away — the same way
-     * the WinBolo menu lists the pair. This used to show one or the other,
-     * which left the panel with a single button whose meaning changed under
-     * you, and nothing to tell you the other action existed at all. A control
-     * that greys out is easier to find than one that is not there. */
-    /* No rule between the list and these: the list draws its own border now,
-     * so a separator right under it would be a second line a few pixels
-     * below the first. The rules further down, between the alliance buttons
-     * and the votes and again before the server toggle, still earn their
-     * place — those groups are bare stacks of full-width buttons with
-     * nothing else to part them. */
-    {
-        /* The same rule the Players menu and the WinBolo menu use. */
-        AllianceActionState al = allianceActionState(cs);
-        bool rankedGame = al.rankedGame;
-
-        if (!al.canRequest) ImGui::BeginDisabled();
-        if (ImGui::Button(langGetText(STR_REQUEST_ALLIANCE), ImVec2(-1, 0))) {
-            clientSimRequestAllianceSelected(cs);
-            sdl3ImguiNoteAllianceRequested();
-        }
-        imguiHandOnHover();
-        if (!al.canRequest) ImGui::EndDisabled();
-        if (rankedGame && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("%s", langGetText(STR_ALLIANCE_RANKED_DISABLED));
-        }
-
-        /* Leave only means anything while you are in an alliance. */
-        if (!al.canLeave) ImGui::BeginDisabled();
-        if (ImGui::Button(langGetText(STR_LEAVE_ALLIANCE), ImVec2(-1, 0))) {
-            clientSimLeaveAllianceSelf(cs);
-        }
-        imguiHandOnHover();
-        if (!al.canLeave) ImGui::EndDisabled();
-
-        /* Controller users can't hover for the tooltip — show the reason
-           as a greyed caption under the disabled button. */
-        if (rankedGame && uiShouldUseControllerMode()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("%s", langGetText(STR_ALLIANCE_RANKED_DISABLED));
-            ImGui::PopStyleColor();
-        }
-    }
-
-    /* Inbound alliance request — accept/decline here so it's reachable
-       with a controller (the overlay is NoNavInputs). */
-    {
-        const char *reqName = NULL;
-        BYTE reqNum = 0;
-        if (alliancePendingGet(&reqName, &reqNum)) {
-            ImGui::Separator();
-            MessageArgs args = {};
-            strncpy(args.playerName, reqName, sizeof(args.playerName) - 1);
-            args.playerFlags = clientSimGetPlayerAccountFlags(cs, reqNum);
-            clientSimGetPlayerCountryCode(cs, reqNum, args.playerCountry);
-            ImGui::TextWrapped("%s", langGetTextFmt(STR_DLGALLIANCE_BLURB, &args));
-            if (ImGui::Button(langGetText(STR_DLGALLIANCE_ACCEPT))) {
-                clientSimAllianceAccept(cs, reqNum);
-                allianceClearPending();
-            }
-            imguiHandOnHover();
-            ImGui::SameLine();
-            if (ImGui::Button(langGetText(STR_DLGALLIANCE_DECLINE))) {
-                allianceClearPending();
-            }
-            imguiHandOnHover();
-        }
-    }
-
-    /* In-game vote actions — siblings of Request Alliance, only during
-     * the running game phase and only on lobby-enabled servers (votes
-     * return to the lobby; the server rejects them when there is none).
-     *
-     * Ruled off from the alliance buttons above. They are all full-width
-     * buttons in one stack, so without a line the two groups read as one
-     * list and "Surrender" sits directly under "Leave Alliance" as though it
-     * belonged with it. The rule goes inside this test, not before it, so a
-     * game with no votes to offer does not show a line with nothing under
-     * it. */
-    if (clientSimGetNetStatus(cs) == netRunning && clientSimIsLobbyAvailable(cs)) {
-        ImGui::Separator();
-        /* Count active teams (distinct teamNumber across connected
-         * humans) for the surrender precondition. */
-        bool teamSeen[17] = {0};
-        int activeTeams = 0;
-        for (int i = 0; i < MAX_PLAYERS; i++) {
-            const ClientLobbySlot *ls = clientSimGetLobbySlot(cs, (BYTE)i);
-            if (!ls || !ls->connected || ls->isBot) continue;
-            uint8_t t = ls->teamNumber;
-            if (t == 0 || t > 16) continue;
-            if (!teamSeen[t]) { teamSeen[t] = true; activeTeams++; }
-        }
-
-        if (ImGui::Button(langGetText(STR_VOTE_BACK_TO_LOBBY), ImVec2(-1, 0))) {
-            clientSimNetSendGameVoteToggle(cs, GAME_VOTE_KIND_BACK_TO_LOBBY,
-                                           GAME_VOTE_TOGGLE_OPEN_ONLY);
-            clientSimSetGameVoteWidgetVisible(cs, GAME_VOTE_KIND_BACK_TO_LOBBY, true);
-        }
-
-        const ClientLobbySlot *meSlot =
-            clientSimGetLobbySlot(cs, clientSimGetMyPlayerNum(cs));
-        bool meUnassigned = (meSlot && meSlot->teamNumber == 0);
-        bool surrDisabled = (activeTeams != 2) || meUnassigned;
-        if (surrDisabled) ImGui::BeginDisabled();
-        if (ImGui::Button(langGetText(STR_VOTE_SURRENDER), ImVec2(-1, 0))) {
-            clientSimNetSendGameVoteToggle(cs, GAME_VOTE_KIND_SURRENDER,
-                                           GAME_VOTE_TOGGLE_OPEN_ONLY);
-            clientSimSetGameVoteWidgetVisible(cs, GAME_VOTE_KIND_SURRENDER, true);
-        }
-        if (surrDisabled) ImGui::EndDisabled();
-        if (surrDisabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            if (meUnassigned) {
-                ImGui::SetTooltip("%s", langGetText(STR_VOTE_SURRENDER_PICK_TEAM_TIP));
-            } else {
-                ImGui::SetTooltip("%s", langGetText(STR_VOTE_SURRENDER_TWO_TEAMS_TIP));
-            }
-        }
-        /* Controller users can't hover for the tooltip — show the reason
-           as a greyed caption under the disabled button. */
-        if (surrDisabled && uiShouldUseControllerMode()) {
-            const char *reason = meUnassigned
-                ? langGetText(STR_VOTE_SURRENDER_PICK_TEAM_TIP)
-                : langGetText(STR_VOTE_SURRENDER_TWO_TEAMS_TIP);
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("%s", reason);
-            ImGui::PopStyleColor();
-        }
-
-        /* Answer rows for any in-flight vote — reachable with a
-           controller (the overlay is NoNavInputs). */
-        static const uint8_t voteAnswerKinds[] = {
-            GAME_VOTE_KIND_BACK_TO_LOBBY, GAME_VOTE_KIND_SURRENDER
-        };
-        for (size_t vk = 0; vk < sizeof(voteAnswerKinds)/sizeof(voteAnswerKinds[0]); vk++) {
-            uint8_t vkind = voteAnswerKinds[vk];
-            ClientGameVoteSnapshot vs = {};
-            if (!clientSimGetGameVote(cs, vkind, &vs)) continue;
-            if (vs.active != GAME_VOTE_ACTIVE_RUNNING) continue;
-            /* Surrender votes are private to the surrendering team — non-members
-             * don't see the row at all (back-to-lobby stays visible to all). */
-            if (!localCanAnswerGameVote(cs, &vs)) continue;
-            ImGui::Separator();
-            const char *vnm = (vkind == GAME_VOTE_KIND_BACK_TO_LOBBY)
-                              ? langGetText(STR_VOTE_BACK_TO_LOBBY)
-                              : langGetText(STR_VOTE_SURRENDER);
-            ImGui::Text("%s: %u / %u", vnm,
-                        (unsigned)vs.yesCount, (unsigned)vs.threshold);
-            BYTE vme = clientSimGetMyPlayerNum(cs);
-            bool vMyYes = (vme < 16) && ((vs.votes >> vme) & 1u);
-            char yLbl[40]; snprintf(yLbl, sizeof(yLbl), "%s##vy%u", langGetText(STR_YES), (unsigned)vkind);
-            char nLbl[40]; snprintf(nLbl, sizeof(nLbl), "%s##vn%u", langGetText(STR_NO),  (unsigned)vkind);
-            if (vMyYes) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.6f, 0.0f, 1.0f));
-            if (ImGui::Button(yLbl, ImVec2(dialogFontW(80.0f), 0)))
-                clientSimNetSendGameVoteToggle(cs, vkind, GAME_VOTE_TOGGLE_YES);
-            if (vMyYes) ImGui::PopStyleColor();
-            imguiHandOnHover();
-            ImGui::SameLine();
-            if (ImGui::Button(nLbl, ImVec2(dialogFontW(80.0f), 0)))
-                clientSimNetSendGameVoteToggle(cs, vkind, GAME_VOTE_TOGGLE_NO);
-            imguiHandOnHover();
-        }
-    }
-
-    /* Allow new players toggle. Ruled off from the votes above: it is a
-     * server setting that stands on its own, not another action in that
-     * stack, and it is the last thing in the panel. Unconditional, unlike
-     * the rule before the votes — this toggle always draws, so the line
-     * always has something under it. */
-    ImGui::Separator();
-    {
-        bool anp = (bool)allowNewPlayers;
-        if (ImGui::Checkbox(langGetText(STR_ALLOW_NEW_PLAYERS), &anp))
-            windowMenuAllowNewPlayers_toggle(cs);
-    }
-}
-
 static void renderPlayersPanel(ClientSim *cs) {
+    /* Report's window, left open by a list that is no longer drawn. */
+    reportPlayerCloseIfNotDrawn();
     if (!s_showPlayersPanel || s_popPlayers.open) return;
-
-    if (uiModeIsTablet()) {
-        ImGuiIO &io = ImGui::GetIO();
-        float w = io.DisplaySize.x * 0.8f;
-        float h = io.DisplaySize.y * 0.8f;
-        ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    } else {
-        /* Cap the panel to the viewport work area so a large font (or a
-         * small game window) can't push it taller than the screen and clip
-         * the bottom off-screen; ImGui then shows a scrollbar for overflow.
-         * The default size is also clamped so it never opens oversized. */
-        const ImGuiViewport *vp = ImGui::GetMainViewport();
-        float maxW = vp->WorkSize.x, maxH = vp->WorkSize.y;
-        /* Every cell in a row except the name is reserved at a fixed width -
-         * alliance mark, flags, icons, checkbox, voice cell, volume slider,
-         * six counter columns and the ping - so 760 is what leaves the name
-         * room rather than a few squeezed characters. Opening at 90% of the
-         * work area instead of all of it keeps some of the map in view when
-         * the game window is small. */
-        ImGui::SetNextWindowSize(ImVec2(SDL_min(760 * s_uiScale, maxW * 0.9f),
-                                        SDL_min(560 * s_uiScale, maxH * 0.9f)),
-                                 ImGuiCond_FirstUseEver);
-        /* Floor the width at what a row measured last frame, so the panel
-         * cannot be dragged down to where the columns start running into the
-         * name. The measurement is applied here rather than to the size
-         * above because ImGuiCond_FirstUseEver applies on the frame the
-         * window is created, before any row has been drawn, so a floor under
-         * the opening size would never see it; constraints are applied every
-         * frame. Capped at the work area so it can never pin the panel wider
-         * than the screen. */
-        float minW = 420 * s_uiScale;
-        if (s_playersPanelNeedW > minW) minW = s_playersPanelNeedW;
-        if (minW > maxW) minW = maxW;
-        ImGui::SetNextWindowSizeConstraints(ImVec2(minW, 200 * s_uiScale),
-                                            ImVec2(maxW, maxH));
-    }
-    bool *pOpen = uiModeIsTablet() ? nullptr : &s_showPlayersPanel;
-    ImGuiWindowFlags flags = uiModeIsTablet() ? (ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse) : 0;
-    char title[128];
-    snprintf(title, sizeof(title), "%s###playerspanel", langGetText(STR_DLGPLAYERS_TITLE));
-    if (!ImGui::Begin(title, pOpen, flags)) {
-        ImGui::End();
-        return;
-    }
-    renderPlayersContent(cs);
-    ImGui::End();
+    playersPanelRenderWindow(cs, &s_showPlayersPanel);
 }
 
 /* -------------------------------------------------------
@@ -4534,6 +8476,39 @@ static const char *scnPanelPlayerName(void *ctx, uint8_t slot) {
     return name;
 }
 
+/* The way the view on screen faces, radians clockwise from north, for the
+   panel's rose and needles: 0 for the classic view, which is north-up. */
+static float scnPanelViewYaw(void) {
+#if defined(WINBOLO_SCENE3D)
+    const Scene3dView *scene = sdl3DrawScene3dView();
+    if (scene != nullptr) {
+        const Scene3dCamera *cam = scene3dViewCamera(scene);
+        if (cam != nullptr) return cam->yaw;
+    }
+#endif
+    return 0.0f;
+}
+
+/* Fill in what every panel drawn now shares: the names, the clock, the
+   view's yaw and where the player's tank is for a needle_to to point from.
+   The caller sets scale, alpha and tiles, which depend on where it draws. */
+static void scnPanelEnvFill(ClientSim *cs, ScnPanelDrawEnv *env) {
+    float mx = 0.0f, my = 0.0f;
+
+    memset(env, 0, sizeof(*env));
+    env->playerName = scnPanelPlayerName;
+    env->ctx        = nullptr;
+    /* The tick a ClientSim last heard from the server — the clock the
+       scenario counted its timer's tick on. */
+    env->tick       = clientSimGetLastServerTick(cs);
+    env->yaw        = scnPanelViewYaw();
+    /* The map squares come back with the place inside the square as the
+       fraction, so a world unit is a 256th of one. */
+    env->haveSelf   = clientSimGetMyTankMapPosF(cs, &mx, &my);
+    env->selfX      = mx * (float)SCN_PANEL_WORLD_PER_SQUARE;
+    env->selfY      = my * (float)SCN_PANEL_WORLD_PER_SQUARE;
+}
+
 /* The list the scenario panel shows, or NULL when there is nothing to show:
    no ClientSim, no list, or a list the scenario cleared. */
 static const ScnPanelList *scnPanelShownList(ClientSim *cs) {
@@ -4561,11 +8536,7 @@ void sdl3ImguiScnPanelDraw(struct ClientSim *cs, float originX, float originY,
     }
 
     ScnPanelDrawEnv env;
-    env.playerName = scnPanelPlayerName;
-    env.ctx        = nullptr;
-    /* The tick a ClientSim last heard from the server — the clock the
-       scenario counted its timer's tick on. */
-    env.tick       = clientSimGetLastServerTick(cs);
+    scnPanelEnvFill(cs, &env);
     /* The scale the square is really being drawn at, which is the side it
        is on screen over the 128 units a list is written in. The game's zoom
        on its own would leave a resized window's drawing at the size it was. */
@@ -4574,6 +8545,19 @@ void sdl3ImguiScnPanelDraw(struct ClientSim *cs, float originX, float originY,
     env.tiles      = (void *)sdl3DrawGetTilesTexture();
     scnPanelDraw(list, originX, originY, &env);
 }
+
+#if defined(WINBOLO_SCENE3D)
+int sdl3ImguiScnNeedleTargets(struct ClientSim *cs,
+                              struct ScnPanelNeedleTarget *out, int max) {
+    int n = 0;
+    if (cs == nullptr || out == nullptr) return 0;
+    for (int owner = 0; owner < SCN_PANEL_OWNERS && n < max; owner++) {
+        n += scnPanelNeedleTargets(
+            clientSimGetScnPanelOf(cs, 0, (uint8_t)owner), out + n, max - n);
+    }
+    return n;
+}
+#endif
 
 /* -------------------------------------------------------
  * One scenario panel per script
@@ -5316,9 +9300,9 @@ static void scnPanelDrawButtons(ImDrawList *dl, ImVec2 pos, float side,
         const float in = btn * 0.3f;
         const float th = ImMax(1.5f, btn * 0.08f);
         dl->AddLine(ImVec2(closeX0 + in, pos.y + in),
-                    ImVec2(x1 - in, pos.y + btn - in), xCol, th);
+                    ImVec2(x1 - in, pos.y + btn - in), xCol, th, ImDrawFlags_StrokeLegacy);
         dl->AddLine(ImVec2(x1 - in, pos.y + in),
-                    ImVec2(closeX0 + in, pos.y + btn - in), xCol, th);
+                    ImVec2(closeX0 + in, pos.y + btn - in), xCol, th, ImDrawFlags_StrokeLegacy);
     }
 }
 
@@ -5839,7 +9823,7 @@ static void scnFloatEnd(const ScnFloatWin &s, const ScnFloatFrame &f) {
                               barCol);
             dl->AddLine(ImVec2(pos.x, pos.y + btn - 1.0f),
                         ImVec2(pos.x + f.w - 1.0f, pos.y + btn - 1.0f),
-                        IM_COL32(0, 0, 0, 90));
+                        IM_COL32(0, 0, 0, 90), 1.0f, ImDrawFlags_StrokeLegacy);
 
             scnPanelDrawButtons(dl, pos, f.w, btn, f.withClose,
                                 s_iconScnPanelGear[activeIconSlot()], f.b,
@@ -5857,7 +9841,7 @@ static void scnFloatEnd(const ScnFloatWin &s, const ScnFloatFrame &f) {
                 for (int i = 1; i <= 3; i++) {
                     const float off = f.handle * (float)i / 3.5f;
                     dl->AddLine(ImVec2(brX - off, brY),
-                                ImVec2(brX, brY - off), resizeCol);
+                                ImVec2(brX, brY - off), resizeCol, 1.0f, ImDrawFlags_StrokeLegacy);
                 }
             }
         }
@@ -6078,9 +10062,7 @@ static void renderScenarioPanelView(ClientSim *cs, int owner, int stack) {
         const ScnPanelList *list = scnPanelListOf(cs, owner);
         if (list != nullptr && list->count > 0) {
             ScnPanelDrawEnv env;
-            env.playerName = scnPanelPlayerName;
-            env.ctx        = nullptr;
-            env.tick       = clientSimGetLastServerTick(cs);
+            scnPanelEnvFill(cs, &env);
             env.scale      = side / (float)SCN_PANEL_UNITS;
             env.alpha      = (float)v.textPct / 100.0f;
             env.tiles      = (void *)sdl3DrawGetTilesTexture();
@@ -6230,9 +10212,7 @@ static void renderScenarioPanelPopOut(ClientSim *cs, int owner) {
     const ScnPanelList *list = scnPanelListOf(cs, owner);
     if (list != nullptr && list->count > 0 && side > 0.0f) {
         ScnPanelDrawEnv env;
-        env.playerName = scnPanelPlayerName;
-        env.ctx        = nullptr;
-        env.tick       = clientSimGetLastServerTick(cs);
+        scnPanelEnvFill(cs, &env);
         env.scale      = side / (float)SCN_PANEL_UNITS;
         env.alpha      = 1.0f;
         env.tiles      = (void *)tiles;
@@ -7346,6 +11326,16 @@ static void autoPanelComputeAnchors(float *anchorXL, float *anchorXR,
             return;
         }
     }
+    /* The full screen map and the 3D view fill the window and have the
+     * status column where their own layout puts it, not where the classic
+     * screen has it: the classic anchors below put the panel mostly off the
+     * window's right side there. */
+    if (ImGui::GetFrameCount() - s_fullFrameAnchor.frame <= 1) {
+        if (anchorXL) *anchorXL = s_fullFrameAnchor.xl;
+        if (anchorXR) *anchorXR = s_fullFrameAnchor.xr;
+        if (anchorY)  *anchorY  = s_fullFrameAnchor.y;
+        return;
+    }
     int rawZoom = sdl3DrawGetZoomFactor();
     if (rawZoom < 1) rawZoom = 1;
     float destX = 0.0f, destY = 0.0f, gameScale = 1.0f;
@@ -7749,13 +11739,8 @@ static void renderAllianceRequest(ClientSim *cs) {
 }
 
 /* -------------------------------------------------------
- * Gamepad binding helpers — orphaned from their original host
- * popup (renderKeySetupModal, removed when main moved the in-game
- * Key Setup popup to imgui_keysetup.cpp:imguiKeySetupRenderInGamePopup).
- * Kept here so a follow-up commit can hook them into the new popup
- * to restore controller rebinding UI.  The keyboard-side scaffolding
- * (keySetupRow, keySetupFieldPtr, keySetupScancodeLabel) is gone with
- * the popup; its replacement lives in imgui_keysetup.cpp.
+ * Gamepad binding helpers.  gamepadSetupRow has no caller: the
+ * controller tab in imgui_keysetup.cpp does this job.
  * ------------------------------------------------------- */
 
 /* Returns a stable short label for the binding's button/axis using
@@ -7893,6 +11878,246 @@ static void gamepadSetupRow(const char *label, GamepadAction action) {
 }
 
 /* -------------------------------------------------------
+ * The player's own pause of a single player game.
+ * ------------------------------------------------------- */
+
+/* Whether the player may pause this game themselves: a single player game
+   that is under way, in which they have a tank. Not in the lobby or its
+   countdown, not while the game's start delay is counting down, and not
+   once the game is over. */
+static bool userPauseAllowed(ClientSim *cs) {
+    return cs != nullptr && clientSimIsSinglePlayer(cs) &&
+           clientSimIsRunning(cs) && !clientSimIsSpectator(cs) &&
+           clientSimGetNetStatus(cs) == netRunning &&
+           clientSimGetGmeStartDelay(cs) == 0;
+}
+
+extern "C" bool sdl3ImguiUserPauseAllowed(struct ClientSim *cs) {
+    return userPauseAllowed(cs);
+}
+
+/* Whether the player's own pause is on. */
+static bool userGamePaused(void) {
+    return clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_USER);
+}
+
+/* Pause the game, or resume it if the player's pause is on. Does nothing
+   where the player may not pause. */
+static void toggleUserPause(ClientSim *cs) {
+    if (!userPauseAllowed(cs)) return;
+    windowUserPause(cs, !userGamePaused());
+}
+
+/* The pause control for this frame: the single player pause, or in a network
+   game the server's player pause where the server allows it. The pause key,
+   the Pause Game shortcut, both menu bars' Pause Game item and the note's
+   Resume button all read this and act through pauseControlAct, so they show
+   and do the same thing. */
+static ClientPauseControl pauseControlNow(ClientSim *cs) {
+    return clientFrontPauseControl(cs, SDL_GetTicks(), userPauseAllowed(cs),
+                                   userGamePaused());
+}
+
+/* Do what the control says, where it is enabled. The action is chosen from
+   the pause state this client holds, which changes only when the server's
+   CTRL_PAUSE_STATE arrives: a second press before then sends the same
+   request again, which the server refuses, never the opposite one. */
+static void pauseControlAct(ClientSim *cs, const ClientPauseControl &c) {
+    if (c.state != CLIENT_PAUSE_CONTROL_ENABLED) return;
+    if (!c.network) {
+        toggleUserPause(cs);
+        return;
+    }
+    clientSimNetSendPlayerPause(cs, !c.resume);
+}
+
+/* The Pause Game item's text, without an ImGui id, for the in-window menu and
+   the macOS menu bar alike. In a network game it carries this player's pauses
+   left while it can pause, or the seconds until it can be used during the
+   cooldown and before another player's pause may be resumed. */
+static void pauseControlLabel(const ClientPauseControl &c, char *buf, size_t cap) {
+    MessageArgs args = {};
+    if (c.network && c.state == CLIENT_PAUSE_CONTROL_ENABLED && !c.resume) {
+        args.number = (int)c.pausesLeft;
+        SDL_strlcpy(buf, langGetTextFmt(STR_MENU_PAUSE_GAME_LEFT, &args), cap);
+    } else if (c.network && c.state == CLIENT_PAUSE_CONTROL_DISABLED && c.waitSec > 0) {
+        args.number = (int)c.waitSec;
+        SDL_strlcpy(buf, langGetTextFmt(c.resume ? STR_MENU_RESUME_GAME_IN
+                                                 : STR_MENU_PAUSE_GAME_IN, &args), cap);
+    } else {
+        SDL_strlcpy(buf, langGetText(c.resume ? STR_MENU_RESUME_GAME : STR_MENU_PAUSE_GAME), cap);
+    }
+}
+
+/* Where the Paused note goes: the point its top middle is placed on, centred
+   at the top of the main viewport's work area, which starts below the
+   in-window menu bar where there is one. The same in every layout. The one
+   place the note's position is decided. */
+static ImVec2 pauseNotePos(void) {
+    const ImGuiViewport *vp = ImGui::GetMainViewport();
+    return ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f,
+                  vp->WorkPos.y + ImGui::GetStyle().ItemSpacing.y);
+}
+
+/* The lines of the note for a player's pause of a network game, drawn into
+   the note's window: "Game paused by NAME", the time left (or, once the
+   pause has ended, the countdown before play starts again), "NAME has N
+   pauses left", the AI players' line when the bots are paused too, then the
+   Resume button. The button is left out in the countdown and where the
+   player has no pause control (a spectator); it is greyed, with the seconds
+   to wait, until this player may resume. When the server console's pause is
+   on as well, the event names the console and not the pauser, so the first
+   line is the plain "Game paused", there is no pauses left line, and the
+   countdown is not shown: the console's pause holds the game after it.
+   Returns false, having drawn nothing, when no player's pause is on, and the
+   caller draws the server's pause lines as before. */
+static bool renderPlayerPauseNote(ClientSim *cs, uint8_t flags,
+                                  const ImVec4 &colour) {
+    if ((flags & SIM_PAUSE_FLAG_GAME) == 0) return false;
+    const uint64_t now      = SDL_GetTicks();
+    const bool playerReason = clientSimGetServerPauseReason(cs) == SIM_PAUSE_REASON_PLAYER;
+    const uint32_t secLeft  = clientSimGetServerPauseSecondsLeft(cs, now);
+    const uint32_t countdown = clientSimGetServerPauseCountdown(cs, now);
+    if (!playerReason && secLeft == 0) return false;
+
+    const uint8_t who = clientSimGetServerPauseWho(cs);
+    const char *name  = (playerReason && who < MAX_TANKS)
+                            ? sdl3ImguiGetPlayerName((unsigned char)who) : "";
+    const bool named  = name != nullptr && name[0] != '\0';
+    MessageArgs args = {};
+    if (named) SDL_strlcpy(args.playerName, name, sizeof(args.playerName));
+
+    if (named) {
+        ImGui::TextColored(colour, "%s", langGetTextFmt(STR_PAUSE_NOTE_BY, &args));
+    } else {
+        ImGui::TextColored(colour, "%s", langGetText(STR_PAUSE_NOTE_GAME));
+    }
+    const bool counting = playerReason && countdown > 0;
+    if (counting) {
+        args.number = (int)countdown;
+        ImGui::TextColored(colour, "%s", langGetTextFmt(STR_PAUSE_NOTE_COUNTDOWN, &args));
+    } else {
+        SDL_snprintf(args.string1, sizeof(args.string1), "%u:%02u",
+                     (unsigned)(secLeft / 60u), (unsigned)(secLeft % 60u));
+        ImGui::TextColored(colour, "%s", langGetTextFmt(STR_PAUSE_NOTE_TIME_LEFT, &args));
+    }
+    if (named) {
+        const uint8_t left = clientSimGetPausesLeftOf(cs, who);
+        args.number = (int)left;
+        ImGui::TextColored(colour, "%s",
+                           langGetTextFmt(left == 1 ? STR_PAUSE_NOTE_PAUSES_LEFT_ONE
+                                                    : STR_PAUSE_NOTE_PAUSES_LEFT, &args));
+    }
+    if ((flags & SIM_PAUSE_FLAG_BOTS) != 0) {
+        ImGui::TextColored(colour, "%s", langGetText(STR_PAUSE_NOTE_AI));
+    }
+
+    if (counting) return true;
+    const ClientPauseControl pc = pauseControlNow(cs);
+    if (pc.state == CLIENT_PAUSE_CONTROL_HIDDEN) return true;
+    const bool canPress = pc.state == CLIENT_PAUSE_CONTROL_ENABLED && pc.resume;
+    char label[96];
+    if (pc.state == CLIENT_PAUSE_CONTROL_DISABLED && pc.waitSec > 0) {
+        MessageArgs waitArgs = {};
+        waitArgs.number = (int)pc.waitSec;
+        SDL_strlcpy(label, langGetTextFmt(STR_PAUSE_RESUME_IN, &waitArgs), sizeof(label));
+    } else {
+        SDL_strlcpy(label, langGetText(STR_PAUSE_RESUME), sizeof(label));
+    }
+    /* At least the single player button's width, and wider when the label
+       carries the seconds to wait; the id stays the same while the text
+       changes. */
+    const float textW = ImGui::CalcTextSize(label).x +
+                        ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float minW  = dialogFontW(80.0f);
+    SDL_strlcat(label, "###pauseresume", sizeof(label));
+    ImGui::BeginDisabled(!canPress);
+    if (ImGui::Button(label, ImVec2(textW > minW ? textW : minW, 0))) {
+        pauseControlAct(cs, pc);
+    }
+    ImGui::EndDisabled();
+    if (canPress) imguiHandOnHover();
+    return true;
+}
+
+/* The note shown while the player's own pause is on, or while the Settings
+   panel holds a single player game, with a button that resumes the game:
+   it ends the player's own pause and closes Settings. Not shown for the
+   other reasons a single player game is paused: each of those has its own
+   window already.
+
+   While the player's own pause is off and a game is running, the same note
+   shows the server's pause instead (CTRL_PAUSE_STATE), with no button: one
+   line for the game pause, then one for the AI pause, for each that is on
+   (langPauseNoteLines in lang.h chooses them; the game line reads "Waiting
+   for a player" while the server waits for a human player to join). The
+   player cannot end a server's pause from here. A player's pause of a
+   network game has its own lines and a Resume button instead
+   (renderPlayerPauseNote).
+
+   NoFocusOnAppearing and NoNav keep it from taking the keyboard: it is not
+   focused when it appears, and clicking it cannot make it the nav window, so
+   io.WantCaptureKeyboard stays false and the pause key and the Pause Game
+   shortcut still reach the game. It is put in front of every other window
+   each frame, the scenario windows among them, so it is not hidden under one
+   placed at the top of the view; not while a popup is open, which has to
+   stay in front of it. While the Settings panel is open the note goes just
+   behind it instead, so the panel is never covered by it. */
+static void renderPauseNote(ClientSim *cs) {
+    const bool paused = userGamePaused() ||
+                        clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_SETTINGS);
+    uint8_t serverFlags = 0;
+    if (!paused && cs != nullptr && clientSimIsRunning(cs)) {
+        serverFlags = clientSimGetServerPauseFlags(cs);
+    }
+    if (!paused && serverFlags == 0) return;
+
+    ImGui::SetNextWindowPos(pauseNotePos(), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.75f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
+                                   ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoCollapse |
+                                   ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoScrollbar |
+                                   ImGuiWindowFlags_NoScrollWithMouse |
+                                   ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##pausenote", nullptr, flags)) {
+        ImGuiWindow *settings =
+            s_showSettings ? ImGui::FindWindowByName("###settings") : nullptr;
+        if (settings != nullptr && settings->Active) {
+            ImGui::BringWindowToDisplayBehind(ImGui::GetCurrentWindow(), settings);
+        } else if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
+            ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        }
+        const ImVec4 noteColour(1.0f, 0.9f, 0.47f, 1.0f);
+        if (paused) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(noteColour, "%s", langGetText(STR_PAUSE_NOTE));
+            ImGui::SameLine();
+            if (ImGui::Button(langGetText(STR_PAUSE_RESUME),
+                              ImVec2(dialogFontW(80.0f), 0))) {
+                if (userGamePaused()) toggleUserPause(cs);
+                s_showSettings = false;
+            }
+            imguiHandOnHover();
+        } else if (!renderPlayerPauseNote(cs, serverFlags, noteColour)) {
+            langid lines[2];
+            const int n = langPauseNoteLines(
+                serverFlags, clientSimGetServerPauseReason(cs), lines);
+            for (int i = 0; i < n; i++) {
+                ImGui::TextColored(noteColour, "%s", langGetText(lines[i]));
+            }
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+}
+
+/* -------------------------------------------------------
  * Settings panel — collects Edit + WinBolo menu options
  * into a single window for in-game use and mobile.
  * ------------------------------------------------------- */
@@ -7922,6 +12147,12 @@ static void renderSettingsPanel(ClientSim *cs) {
     }
     bool *pOpen = uiModeIsTablet() ? nullptr : &s_showSettings;
     ImGuiWindowFlags flags = uiModeIsTablet() ? (ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse) : 0;
+    if (s_settingsRaise) {
+        /* The Settings key with the panel already up: bring it forward. */
+        s_settingsRaise = false;
+        ImGui::SetNextWindowCollapsed(false);
+        ImGui::SetNextWindowFocus();
+    }
     char title[128];
     snprintf(title, sizeof(title), "%s###settings", langGetText(STR_DLGSETTINGS_TITLE));
     if (!ImGui::Begin(title, pOpen, flags)) {
@@ -7938,14 +12169,30 @@ static void renderSettingsPanel(ClientSim *cs) {
     /* Controller tab cycling: shoulder buttons (or the Steam menu-tab actions
        where the pad is hidden from SDL) step through the tabs, wrapping at the
        ends.  Every in-game tab is present except Hosting in the web build,
-       where a browser tab can't listen for connections, and Steam Workshop
-       anywhere Steam's Workshop is not running. */
-    enum { STAB_GENERAL, STAB_DISPLAY, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_COUNT };
+       where a browser tab can't listen for connections, Steam Workshop
+       anywhere Steam's Workshop is not running, and 3D where there is no 3D
+       view. */
+    enum { STAB_GENERAL, STAB_DISPLAY, STAB_SKIN, STAB_3D, STAB_SOUND, STAB_CONTROLS, STAB_GAMEHUD, STAB_HOSTING, STAB_WORKSHOP, STAB_LAST, STAB_BLOCKED, STAB_COUNT };
     static int s_igActiveTab = STAB_GENERAL;
     static int s_igForceTab  = -1;
+#if defined(WINBOLO_SCENE3D)
+    /* Asked for on its 3D tab (sdl3ImguiOpenSettings3dTab). */
+    if (s_settingsWant3dTab) {
+        s_settingsWant3dTab = false;
+        s_igForceTab = STAB_3D;
+    }
+#endif
     bool present[STAB_COUNT];
     present[STAB_GENERAL]  = true;
     present[STAB_DISPLAY]  = true;
+    present[STAB_SKIN]     = true;
+    /* The 3D view's settings, wherever the 3D view is built; the touch layout
+       has no 3D view to set. */
+#if IMGUI_SETTINGS_3D_TAB
+    present[STAB_3D]       = !uiModeIsTablet();
+#else
+    present[STAB_3D]       = false;
+#endif
     present[STAB_SOUND]    = true;
     present[STAB_CONTROLS] = true;
     present[STAB_GAMEHUD]  = true;
@@ -7961,6 +12208,7 @@ static void renderSettingsPanel(ClientSim *cs) {
     present[STAB_WORKSHOP] = false;
 #endif
     present[STAB_LAST]     = true;
+    present[STAB_BLOCKED]  = true;
     {
         int shift = (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : 0)
                   - (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? 1 : 0);
@@ -7972,11 +12220,16 @@ static void renderSettingsPanel(ClientSim *cs) {
         }
     }
 
-    if (ImGui::BeginTabBar("##settingsTabs")) {
+    /* With ten or eleven tabs the bar is wider than a 1280-wide window: it
+       scrolls, so every name is shown whole, and the chosen tab is brought
+       into view. */
+    if (ImGui::BeginTabBar("##settingsTabs",
+                           ImGuiTabBarFlags_FittingPolicyScroll)) {
         if (ImGui::BeginTabItem(langGetText(STR_DLGLOBBY_CHAT_GENERAL), nullptr,
                 s_igForceTab == STAB_GENERAL ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_GENERAL;
             ImGui::BeginChild("##generalPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderGeneralTab(&ctx);
             /* Scan the installed languages once and cache for the process
                lifetime — they don't change at runtime, so the entries are
@@ -7989,6 +12242,7 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_langScanned = true;
             }
             imguiSettingsRenderLanguagePicker(s_langEntries, s_langCount, &ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -7996,15 +12250,42 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_DISPLAY ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_DISPLAY;
             ImGui::BeginChild("##displayPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderDisplayTab(&ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_SKIN), nullptr,
+                s_igForceTab == STAB_SKIN ? ImGuiTabItemFlags_SetSelected : 0)) {
+            s_igActiveTab = STAB_SKIN;
+            ImGui::BeginChild("##skinPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
+            imguiSettingsRenderSkinTab(&ctx);
+            settingsRowsEnd();
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+#if IMGUI_SETTINGS_3D_TAB
+        if (present[STAB_3D] &&
+            ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_3D), nullptr,
+                s_igForceTab == STAB_3D ? ImGuiTabItemFlags_SetSelected : 0)) {
+            s_igActiveTab = STAB_3D;
+            ImGui::BeginChild("##view3dPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
+            imguiSettingsRender3dTab(&ctx);
+            settingsRowsEnd();
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+#endif
         if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_SOUND), nullptr,
                 s_igForceTab == STAB_SOUND ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_SOUND;
             ImGui::BeginChild("##soundPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderSoundTab(&ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -8012,26 +12293,28 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_CONTROLS ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_CONTROLS;
             ImGui::BeginChild("##controlsPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderControlsTab(&ctx);
             if (uiModeIsTablet() || inputGamepadIsConnected()) {
                 bool relSteering = !inputTouchGetAbsoluteSteering();
-                if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_RELSTEER), &relSteering)) {
+                if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_RELSTEER), &relSteering,
+                                        langGetText(STR_DLGSETTINGS_RELSTEER_TIP))) {
                     inputTouchSetAbsoluteSteering(!relSteering);
                 }
-                imguiHelpTooltip(langGetText(STR_DLGSETTINGS_RELSTEER_TIP));
             }
 
             if (inputGamepadIsConnected()) {
-                ImGui::Separator();
-                ImGui::Text("Gamepad: connected");
+                settingsRowNote("Gamepad: connected");
 
                 float s = g_gamepadScrollSensitivity;
-                if (ImGui::SliderFloat("Scroll sensitivity", &s, 0.25f, 4.0f, "%.2fx")) {
+                settingsRowLabel("Scroll sensitivity");
+                if (ImGui::SliderFloat("##scrollsensitivity", &s, 0.25f, 4.0f, "%.2fx")) {
                     if (s < 0.25f) s = 0.25f;
                     if (s > 4.0f)  s = 4.0f;
                     g_gamepadScrollSensitivity = s;
                 }
             }
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -8039,7 +12322,9 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_GAMEHUD ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_GAMEHUD;
             ImGui::BeginChild("##gamehudPanel", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderGameHudTab(&ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -8048,7 +12333,9 @@ static void renderSettingsPanel(ClientSim *cs) {
                 s_igForceTab == STAB_HOSTING ? ImGuiTabItemFlags_SetSelected : 0)) {
             s_igActiveTab = STAB_HOSTING;
             ImGui::BeginChild("##hostingPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            settingsRowsBegin("##rows");
             imguiSettingsRenderHostingTab(&ctx);
+            settingsRowsEnd();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -8090,13 +12377,16 @@ static void renderSettingsPanel(ClientSim *cs) {
                 ImGui::Spacing();
             }
 
-            /* ---- Game ---- */
+            /* ---- Game ---- The one setting on this tab is a row like the
+               other tabs' settings; the actions around it stay full width. */
             ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_GAME));
             {
+                settingsRowsBegin("##rows");
                 bool anp = (bool)allowNewPlayers;
-                if (ImGui::Checkbox(langGetText(STR_ALLOW_NEW_PLAYERS), &anp)) {
+                if (settingsRowCheckbox(langGetText(STR_ALLOW_NEW_PLAYERS), &anp)) {
                     windowMenuAllowNewPlayers_toggle(cs);
                 }
+                settingsRowsEnd();
             }
 
             /* ---- Info ---- */
@@ -8174,6 +12464,14 @@ static void renderSettingsPanel(ClientSim *cs) {
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem(langGetText(STR_DLGSETTINGS_TAB_BLOCKED), nullptr,
+                s_igForceTab == STAB_BLOCKED ? ImGuiTabItemFlags_SetSelected : 0)) {
+            s_igActiveTab = STAB_BLOCKED;
+            ImGui::BeginChild("##blockedPanelIG", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+            imguiSettingsRenderBlockedTab(&ctx);
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
     s_igForceTab = -1;
@@ -8222,7 +12520,11 @@ static void renderMenuBar(ClientSim *cs) {
                 if (overviewInWindow) {
                     if (!s_showSysInfo) sysInfoGraphReset();
                     s_showSysInfo = !s_showSysInfo;
-                } else togglePopOut(&s_popSysInfo, langGetText(STR_DLGSYSINFO_TITLE), 440, 600, 0);
+                } else {
+                    togglePopOut(&s_popSysInfo, langGetText(STR_DLGSYSINFO_TITLE),
+                                 SYSINFO_PANEL_W, 600, SDL_WINDOW_RESIZABLE);
+                    popOutFixWidth(&s_popSysInfo);
+                }
             }
             if (ImGui::MenuItem(langGetText(STR_DLGNETINFO_TITLE), nullptr,
                                 overviewInWindow ? s_showNetInfo : s_popNetInfo.open)) {
@@ -8247,13 +12549,32 @@ static void renderMenuBar(ClientSim *cs) {
                 ImGui::SetTooltip("%s", langGetText(STR_MENU_CLASSIC_MODE_TIP));
             /* No shortcut label while classic mode greys the item out:
                Alt+Enter then toggles the window's full screen instead
-               (fullscreen_key.h), not this item. */
+               (fullscreen_key.h), not this item. With the 3D view up it
+               moves the 3D view between the two layouts there too. */
+            const bool layoutOffered = !noOverviewMenu || s_view3dApplied;
             if (ImGui::MenuItem(langGetText(STR_MENU_OVERVIEW_IN_WINDOW),
-                                noOverviewMenu ? nullptr : "Alt+Enter",
-                                sdl3DrawIsOverviewInWindow(),
-                                cs != nullptr && clientSimIsRunning(cs) && !noOverviewMenu)) {
-                overviewInWindowChoose(!sdl3DrawIsOverviewInWindow());
+                                layoutOffered ? "Alt+Enter" : nullptr,
+                                sdl3ImguiIsOverviewInWindowOpen(),
+                                cs != nullptr && clientSimIsRunning(cs) && layoutOffered)) {
+                overviewInWindowChoose(!sdl3ImguiIsOverviewInWindowOpen());
             }
+#if defined(WINBOLO_SCENE3D)
+            if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D), view3dKeyName(),
+                                gameFrontView3d && sdl3DrawScene3dAvailable(),
+                                cs != nullptr && clientSimIsRunning(cs))) {
+                view3dToggle();
+            }
+            if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D_TOP_DOWN),
+                                view3dOverheadKeyName(),
+                                gameFrontView3d && s_view3dOverhead.on,
+                                view3dOverheadOffered(cs))) {
+                view3dOverheadPress(cs);
+            }
+            if (ImGui::MenuItem(langGetText(STR_PHOTO_MODE), photoKeyName(),
+                                false, sdl3ImguiPhotoModeOffered())) {
+                sdl3ImguiPhotoModeEnter();
+            }
+#endif
             if (noOverviewMenu && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("%s", langGetText(STR_MENU_CLASSIC_MODE_TIP));
         } else {
@@ -8275,11 +12596,16 @@ static void renderMenuBar(ClientSim *cs) {
                 ImGui::SetTooltip("%s", langGetText(STR_MENU_CLASSIC_MODE_TIP));
             /* No shortcut label while classic mode greys the item out, as
                on the desktop: the key does not open it then. */
+            /* The item does what Alt+Enter does (fullScreenActionNow): with
+               the 3D view on, the frame comes up with the 3D picture in the
+               map's place. */
+            const bool pageFull = cs != nullptr && clientSimIsRunning(cs) &&
+                                  fullScreenActionNow(cs) == FULLSCREEN_KEY_WINDOW;
             if (ImGui::MenuItem(langGetText(STR_MENU_OVERVIEW_IN_WINDOW),
                                 overviewSuppressed() ? nullptr : "Alt+Enter",
-                                sdl3DrawIsOverviewInWindow(),
+                                pageFull ? (bool)gameFrontFullScreen : sdl3DrawIsOverviewInWindow(),
                                 cs != nullptr && clientSimIsRunning(cs) && !overviewSuppressed())) {
-                overviewInWindowChoose(!sdl3DrawIsOverviewInWindow());
+                sdl3ImguiToggleFullScreen(cs);
             }
             if (overviewSuppressed() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("%s", langGetText(STR_MENU_CLASSIC_MODE_TIP));
@@ -8302,17 +12628,6 @@ static void renderMenuBar(ClientSim *cs) {
 
     /* ---- Edit ---------------------------------------- */
     if (ImGui::BeginMenu(langGetText(STR_MENU_EDIT))) {
-        if (ImGui::BeginMenu(langGetText(STR_MENU_FRAME_RATE))) {
-            if (ImGui::MenuItem("60", nullptr, frameRate == FRAME_RATE_60)) windowSetFrameRate(FRAME_RATE_60, true);
-            if (ImGui::MenuItem("50", nullptr, frameRate == FRAME_RATE_50)) windowSetFrameRate(FRAME_RATE_50, true);
-            if (ImGui::MenuItem("30", nullptr, frameRate == FRAME_RATE_30)) windowSetFrameRate(FRAME_RATE_30, true);
-            if (ImGui::MenuItem("20", nullptr, frameRate == FRAME_RATE_20)) windowSetFrameRate(FRAME_RATE_20, true);
-            if (ImGui::MenuItem("15", nullptr, frameRate == FRAME_RATE_15)) windowSetFrameRate(FRAME_RATE_15, true);
-            if (ImGui::MenuItem("12", nullptr, frameRate == FRAME_RATE_12)) windowSetFrameRate(FRAME_RATE_12, true);
-            if (ImGui::MenuItem("10", nullptr, frameRate == FRAME_RATE_10)) windowSetFrameRate(FRAME_RATE_10, true);
-            ImGui::EndMenu();
-        }
-
 #ifndef __EMSCRIPTEN__
         /* The web canvas follows the page, so it has no window size to pick. */
         if (ImGui::BeginMenu(langGetText(STR_MENU_WINDOW_SIZE))) {
@@ -8398,7 +12713,17 @@ static void renderMenuBar(ClientSim *cs) {
     if (ImGui::BeginMenu(langGetText(STR_MENU_WINBOLO))) {
         if (ImGui::MenuItem(langGetText(STR_ALLOW_NEW_PLAYERS),    nullptr, (bool)allowNewPlayers))           windowMenuAllowNewPlayers_toggle(cs);
         if (ImGui::MenuItem(langGetText(STR_MENU_SETKEYS),         KMOD_PRIMARY_LABEL "K"))                                 sdl3ImguiShowKeySetup();
-        if (ImGui::MenuItem(langGetText(STR_DLGCHANGENAME_TITLE)))                                            s_showChangeName = true;
+        {
+#ifdef __EMSCRIPTEN__
+            /* The server refuses a name change from a web player, so the web
+             * offers it only in a game this page runs itself: practice and
+             * the tutorial, which have a local server. */
+            const bool canChangeName = (gameFrontGetServerSim() != nullptr);
+#else
+            const bool canChangeName = true;
+#endif
+            if (ImGui::MenuItem(langGetText(STR_DLGCHANGENAME_TITLE), nullptr, false, canChangeName)) s_showChangeName = true;
+        }
         ImGui::Separator();
         if (ImGui::MenuItem(langGetText(STR_MENU_SOUND_EFFECTS),   nullptr, (bool)soundEffects))              windowSoundEffects_toggle();
         if (ImGui::MenuItem(langGetText(STR_MENU_BACKGROUND_SOUND),nullptr, (bool)backgroundSound))           windowBackgroundSoundChange_toggle();
@@ -8435,7 +12760,24 @@ static void renderMenuBar(ClientSim *cs) {
         }
 
         ImGui::Separator();
-        if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),        KMOD_PRIMARY_LABEL ","))                   sdl3ImguiShowSettings();
+        if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),        SETTINGS_SHORTCUT_LABEL))                  sdl3ImguiOpenSettings();
+        /* Pause Game, or Resume Game while a pause is on. In a running single
+           player game, and in a network game where the server lets players
+           pause; elsewhere neither the item nor its separator is drawn. Greyed
+           while it cannot be used. The macOS native bar reads the same
+           control through populateMacMenuState. */
+        {
+            const ClientPauseControl pc = pauseControlNow(cs);
+            if (pc.state != CLIENT_PAUSE_CONTROL_HIDDEN) {
+                char label[160];
+                pauseControlLabel(pc, label, sizeof(label));
+                SDL_strlcat(label, "###pausegame", sizeof(label));
+                ImGui::Separator();
+                if (ImGui::MenuItem(label, KMOD_PRIMARY_LABEL "Shift+G", false,
+                                    pc.state == CLIENT_PAUSE_CONTROL_ENABLED))
+                    pauseControlAct(cs, pc);
+            }
+        }
         ImGui::EndMenu();
     }
 
@@ -8508,10 +12850,10 @@ static void renderMenuBar(ClientSim *cs) {
         }
 #endif
         ImGui::Separator();
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALL),    false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAllNonePlayers(cs, true);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NONE),   false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAllNonePlayers(cs, false);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALLIES), false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckAlliedPlayers(cs);
-        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NEARBY), false, ImGuiSelectableFlags_DontClosePopups))   clientSimCheckNearbyPlayers(cs);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALL),    false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAllNonePlayers(cs, true);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NONE),   false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAllNonePlayers(cs, false);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_ALLIES), false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckAlliedPlayers(cs);
+        if (ImGui::Selectable(langGetText(STR_MENU_SELECT_NEARBY), false, ImGuiSelectableFlags_NoAutoClosePopups))   clientSimCheckNearbyPlayers(cs);
         /* Who we are allied with, for the coloured indicator and the bot chip
          * on each roster row below. The Request / Leave items further down ask
          * allianceActionState instead, so this loop decides nothing. */
@@ -8597,7 +12939,7 @@ static void renderMenuBar(ClientSim *cs) {
                     ImGui::PushStyleVar(ImGuiStyleVar_Alpha,
                                         ImGui::GetStyle().Alpha * 0.45f);
                 }
-                if (ImGui::Selectable(selectLabel, false, ImGuiSelectableFlags_DontClosePopups,
+                if (ImGui::Selectable(selectLabel, false, ImGuiSelectableFlags_NoAutoClosePopups,
                                       ImVec2(nameWidth, 0))) {
                     clientSimTogglePlayerCheckState(cs, (BYTE)i);
                 }
@@ -9060,7 +13402,8 @@ static void applyMainContextUiScale(void) {
     /* Resize events land here every frame of a drag; skip the costly atlas
        rebuild when the quantised scale hasn't actually changed.  The atlas is
        empty at first setup, so that pass always proceeds. */
-    if (io.Fonts->Fonts.Size > 0 && uiScale == s_uiScale) return;
+    if (io.Fonts->Fonts.Size > 0 && uiScale == s_uiScale && !s_lobbyFontsStale) return;
+    s_lobbyFontsStale = false;
     s_uiScale = uiScale;
 
     /* Rebuild the font atlas at the new size.  Clear() first because
@@ -9232,6 +13575,15 @@ static bool turnTapsAccepted(ClientSim *cs) {
     return ns != netLobby && ns != netLobbyCountdown;
 }
 
+/* Does a text box in the game window hold the caret? Read from the game
+   window's own context as its last frame left it (WantTextInputNextFrame, as
+   dropStrayTextInput reads it): the events are handled before the next
+   NewFrame refreshes io.WantTextInput. */
+static bool mainWindowTyping(void) {
+    return s_mainImguiCtx != nullptr &&
+           s_mainImguiCtx->WantTextInputNextFrame == 1;
+}
+
 /* The key the last in-game Key Setup capture took, while it is still down. */
 static SDL_Scancode s_keySetupHeldKey = SDL_SCANCODE_UNKNOWN;
 
@@ -9339,13 +13691,12 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
            It has to: the map overview lays an InvisibleButton over its
            picture to catch a right-drag as a pan, so handing ImGui the press
            first starts a pan, and the capture-flag block further down then
-           drops the event before the game handler ever sees it — which is
-           exactly why Ctrl+right click did nothing but pan in full-screen map
-           mode.
+           drops the event before the game handler ever sees it: Ctrl+right
+           click would do nothing but pan in full-screen map mode.
            Running first means io.WantCaptureMouse cannot be consulted, so
            "over the map and not over a panel" is answered from what the
            frame just drawn recorded (pingOverlaySetClassicSurface /
-           pingOverlaySetOverviewSurface).
+           pingOverlaySetOverviewSurface / pingOverlaySetScene3dSurface).
            A pop-out window's own events are not the game's — the overview
            pop-out keeps its pan and opens no pie — so they are held back
            here and left to the pop-out routing below.
@@ -9361,6 +13712,24 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
            pixels outside the logical surface. Which window it came from is
            asked of the raw copy only because the conversion leaves the
            windowID alone either way. */
+#if defined(WINBOLO_SCENE3D)
+        /* Photo mode has the keys, the pointer, the wheel and the
+           controller: neither ImGui nor the game sees any of them, but for
+           a key or button let go, which ImGui is told of so nothing it saw
+           go down stays held. The window's own events, quitting and the
+           pop-outs' events still go through. */
+        if (s_photo.on && eventBelongsToMainWindow(&rawEv)) {
+            Scene3dPhotoEvent route = scene3dPhotoEventRoute(ev.type);
+            if (route != SCENE3D_PHOTO_EVENT_PASS) {
+                photoTakeEvent(&ev);
+                if (route == SCENE3D_PHOTO_EVENT_RELEASE) {
+                    ImGui_ImplSDL3_ProcessEvent(&ev);
+                }
+                continue;
+            }
+        }
+#endif
+
         if (!imguiKeySetupIsCapturingInGameKey() &&
             eventBelongsToMainWindow(&rawEv) &&
             pingOverlayHandleEvent(cs, &ev)) {
@@ -9442,6 +13811,16 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                     scnPanelSavePopout(i);
                 }
             }
+        }
+
+        /* The game window moved to another display, or a display changed its
+           mode: the refresh rate may have changed, so the Frame rate choice
+           is applied again. On the web, iOS and Android this only stores the
+           value it already holds. Not consumed. */
+        if ((ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && s_window &&
+             ev.window.windowID == SDL_GetWindowID(s_window)) ||
+            ev.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+            windowSetFrameRate(frameRate, false);
         }
 
         /* Route events to pop-out windows — if the event belongs to a
@@ -9677,7 +14056,10 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
                     ev.key.windowID == pwID && scnOwner < 0 &&
                     ev.key.scancode == SDL_SCANCODE_ESCAPE) {
+                    /* The players panel closes its open row first, as it
+                       does in the game window. */
                     if (pw == &s_popMapOverview) mapOverviewClose();
+                    else if (pw == &s_popPlayers && playersPanelCloseOpenRow()) {}
                     else popOutHide(pw);
                     consumedByPopOut = true;
                 }
@@ -9791,14 +14173,34 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 sdl3ImguiShowKeySetup();
                 break;
             case SDL_SCANCODE_COMMA:
-                /* Ctrl+, opens Settings, the shortcut most desktop apps use. */
-                sdl3ImguiShowSettings();
+                /* Ctrl+, opens Settings, the shortcut most desktop apps use,
+                   or brings it forward. Not while a text box has the caret
+                   (key setup's capture has taken its keys before this). */
+                if (settingsShortcutMatches(true, ev.key.mod, ev.key.repeat,
+                                            mainWindowTyping(),
+                                            imguiKeySetupIsCapturingInGameKey())) {
+                    sdl3ImguiOpenSettings();
+                } else {
+                    shortcutTook = false;
+                }
                 break;
             case SDL_SCANCODE_S:
                 windowSaveMap(cs);
                 break;
             case SDL_SCANCODE_G:
-                windowShowGunsight_toggle(cs);
+                /* Shift+G is the WinBolo menu's Pause Game item: it pauses or
+                   resumes the game wherever that item is shown, and does
+                   nothing while the item is greyed. Where the item is not
+                   shown it stays the gunsight toggle, as it was before. This
+                   switch runs whether or not the game is paused, so the same
+                   keys resume it. */
+                if (ev.key.mod & SDL_KMOD_SHIFT) {
+                    const ClientPauseControl pc = pauseControlNow(cs);
+                    if (pc.state != CLIENT_PAUSE_CONTROL_HIDDEN) pauseControlAct(cs, pc);
+                    else                                         windowShowGunsight_toggle(cs);
+                } else {
+                    windowShowGunsight_toggle(cs);
+                }
                 break;
             case SDL_SCANCODE_A:
                 windowAutomaticScrolling_toggle(cs);
@@ -10232,6 +14634,37 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
         if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
             ev.key.windowID == SDL_GetWindowID(s_window)) {
             windowKeyPressed(cs, (int)ev.key.scancode);
+
+            /* The pause key, read from the event rather than from the game
+               tick: no game ticks run while the game is paused, and the
+               same key has to resume it. Reached only when ImGui does not
+               want the keyboard (no text box has the caret and no modal is
+               open) and key setup is not waiting for a key, both tested
+               above.
+
+               Ctrl/Cmd+Shift+G is the Pause Game menu item's shortcut, which
+               toggles the pause itself: the shortcut switch above takes it
+               before here, and on macOS, where that switch is not built, SDL
+               passes the key press here first and then to the native menu
+               bar's item. So a pause key bound to G leaves that press alone,
+               or the one press would pause and resume. */
+            keyItems ki;
+            windowGetKeys(&ki);
+            const bool pauseGameShortcut = ev.key.scancode == SDL_SCANCODE_G &&
+                                           (ev.key.mod & KMOD_PRIMARY) != 0 &&
+                                           (ev.key.mod & SDL_KMOD_SHIFT) != 0;
+            if (ki.kiPause != 0 && (int)ev.key.scancode == ki.kiPause &&
+                !pauseGameShortcut) {
+                pauseControlAct(cs, pauseControlNow(cs));
+            }
+#if defined(WINBOLO_FRAME_GRAPH)
+            /* The frame-time graph's key, read here for the pause key's
+               reason: it works while the game is paused. */
+            if (ki.kiFrameGraph != 0 &&
+                (int)ev.key.scancode == ki.kiFrameGraph) {
+                frameGraphSetShown(!frameGraphShown());
+            }
+#endif
         }
 
         /* Pass RAW event to game handler - it does its own coordinate transform
@@ -10381,7 +14814,6 @@ static void update_steam_input_action_set(ClientSim *cs) {
  * at line ~2038 above; the device-label format mirrors the in-window
  * snprintf at line ~2099. */
 static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
-    s->frameRate       = frameRate;
     s->zoomFactor      = (int)zoomFactor;
     s->smoothScrolling = smoothScrollingEnabled;
     s->autoScrolling   = autoScrollingEnabled;
@@ -10402,6 +14834,14 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
     s->aiMessages            = showAIMessages;
     s->networkStatusMessages = showNetworkStatusMessages;
     s->networkDebugMessages  = showNetworkDebugMessages;
+    /* The same control and label the in-window WinBolo menu's Pause Game
+       item is drawn from. */
+    {
+        const ClientPauseControl pc = pauseControlNow(cs);
+        s->pauseGameShown   = pc.state != CLIENT_PAUSE_CONTROL_HIDDEN;
+        s->pauseGameEnabled = pc.state == CLIENT_PAUSE_CONTROL_ENABLED;
+        pauseControlLabel(pc, s->pauseGameTitle, sizeof(s->pauseGameTitle));
+    }
 
     s->sysInfoOpen     = sdl3ImguiIsSysInfoOpen();
     s->netInfoOpen     = sdl3ImguiIsNetInfoOpen();
@@ -10417,7 +14857,7 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
                              !gameFrontFullScreen && !overviewSuppressed());
     s->overviewInWindow        = sdl3ImguiIsOverviewInWindowOpen();
     s->overviewInWindowEnabled = (cs != nullptr && clientSimIsRunning(cs) &&
-                                  !overviewSuppressed());
+                                  (!overviewSuppressed() || s_view3dApplied));
     s->fullScreenOn            = gameFrontFullScreen;
 
     int dispW = 99999, dispH = 99999;
@@ -10567,11 +15007,22 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
  * non-WBN servers accept at any phase. Clearing the reject after
  * surfacing avoids re-showing the same line in the lobby toast on
  * return to lobby. Non-name reason codes (1-8) fall through and stay
- * pending so the lobby toast still surfaces them later. */
+ * pending so the lobby toast still surfaces them later.
+ *
+ * A refused player pause (CMD_PLAYER_PAUSE) is cleared here with no
+ * message. The Pause Game control already greys itself for every refusal
+ * the client can foresee, so a refusal only follows a second press sent
+ * before the server's answer to the first arrived, or a state change on
+ * its way; and left pending it would come up in the lobby toast after the
+ * game as a refusal nobody can place. */
 static void drainInGameNameReject(ClientSim *cs) {
     if (!cs) return;
     if (clientSimIsInLobby(cs)) return;
     if (clientSimGetLobbyLastRejectPacket(cs) == 0) return;
+    if (clientSimGetLobbyLastRejectPacket(cs) == (uint8_t)CMD_PLAYER_PAUSE) {
+        clientSimClearLobbyLastReject(cs);
+        return;
+    }
     langid msgId;
     switch (clientSimGetLobbyLastRejectReason(cs)) {
         case  9: msgId = STR_NAME_INVALID_EMPTY;           break;  /* CMD_REJECT_NAME_EMPTY */
@@ -10600,15 +15051,29 @@ static void renderTutorialOverlay(ClientSim *cs) {
        TUTORIAL_MAPS_SCRIPT_POPUPS is 0, only a shipped tutorial's script
        has game.popup (tutorialMapsScriptHasPopup). None is taken once the
        round is over: the close at the top of sdl3ImguiPumpAndRender would
-       only shut it again. */
+       only shut it again. A popup that pauses the game waits for the
+       player's first look at the map (tutorialMapsPopupMayOpen), so the map
+       is behind it and not an empty picture. */
     if (cs != NULL && !tutorialOverlayIsOpen() &&
         !clientSimIsRoundOver(cs)) {
         static char s_popupText[SCN_POPUP_TEXT_MAX + 1];
         /* Under the client mutex: in a single-player game the server's
            thread puts popups on this queue as it publishes them. */
         clientMutexWaitFor();
-        const bool took =
-            clientSimTakeScnPopup(cs, s_popupText, sizeof(s_popupText));
+        const OverviewMap *seen = clientSimGetOverviewMap(cs);
+        const bool filled = seen != NULL && seen->generation != 0;
+        bool mayOpen = true;
+        if (filled) {
+            s_popupMapUnseenSince = 0;
+        } else {
+            const Uint64 now = SDL_GetTicks();
+            if (s_popupMapUnseenSince == 0) s_popupMapUnseenSince = now;
+            mayOpen = tutorialMapsPopupMayOpen(
+                clientFrontPopupPausesGame(cs), false,
+                (unsigned long)(now - s_popupMapUnseenSince));
+        }
+        const bool took = mayOpen && clientSimTakeScnPopup(
+                                         cs, s_popupText, sizeof(s_popupText));
         clientMutexRelease();
         if (took) tutorialOverlayShowText(s_popupText);
     }
@@ -10675,14 +15140,19 @@ static void dropStrayTextInput(void) {
 #endif
 }
 
-void sdl3ImguiPumpAndRender(ClientSim *cs) {
+/* The work of sdl3ImguiPumpAndRender that is not drawing. It is a function of
+ * its own because the desktop game loop calls it alone on a pass that draws
+ * no frame (the game window is minimised). Nothing here may start an ImGui
+ * frame, queue ImGui input or touch a renderer: on such a pass no frame
+ * follows to use any of it. */
+void sdl3ImguiPumpNoDraw(ClientSim *cs) {
     /* The preferences' trailing write and the window-settings dirty flag,
-     * once a frame in a game. Here and not in sdl3ImguiProcessEvents because
+     * once a pass in a game. Here and not in sdl3ImguiProcessEvents because
      * every driver's game loop calls this, and the touch layouts (iOS,
      * Android) handle their own events: from there a setting changed in a
      * game reached the disk only when the game ended. The throttle in
      * gameFrontSaveWindowSettings drops moves/resizes that arrive inside its
-     * 500ms window, so pumping each frame also flushes the trailing event in
+     * 500ms window, so pumping each pass also flushes the trailing event in
      * a drag burst once idle. */
     gameFrontPumpDirty();
 
@@ -10715,6 +15185,9 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         }
     }
 
+    /* The saved mutes, applied to whoever holds each slot now. */
+    sdl3ImguiSyncMutes(cs);
+
 #if defined(WINBOLO_VOICE)
     /* Which slot is ours, for the drawers that have no ClientSim of their own
        — the tank labels. Back to not-known without one, so nothing outside a
@@ -10729,10 +15202,6 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        and the input wiring downstream). */
     update_steam_input_action_set(cs);
 
-    /* Feed ImGui gamepad nav from Steam Input on Path A — must run
-       before NewFrame so the events are visible to ImGui this frame. */
-    imguiSteamNavFeedCurrentContext();
-
 #ifdef __APPLE__
     if (!uiModeIsTablet()) {
         MacMenuState mms = {};
@@ -10740,6 +15209,20 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         mac_menubar_refresh(&mms);
     }
 #endif
+}
+
+void sdl3ImguiPumpAndRender(ClientSim *cs) {
+    /* The part that is not drawing: the preferences' write, the per-frame
+       mirrors, the Steam Input action set and the macOS menu bar. */
+    sdl3ImguiPumpNoDraw(cs);
+
+    if (!s_window || !s_renderer) return;
+
+    /* Feed ImGui gamepad nav from Steam Input on Path A — must run
+       before NewFrame so the events are visible to ImGui this frame. It
+       queues ImGui input, so it belongs to the part that draws: on a pass
+       with no frame the events would queue with no frame to take them. */
+    imguiSteamNavFeedCurrentContext();
 
     /* Apply a pending UI-scale change here — after the previous frame's
        SDL_RenderPresent and before this frame's NewFrame — so rebuilding the
@@ -10762,6 +15245,12 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        game view and the full screen map were drawn before this call, so the
        target switch lands between whole draws, as theirs does. */
     mapOverviewPanelRenderOffscreen(cs);
+#endif
+#if defined(WINBOLO_SCENE3D)
+    /* The 3D view's corner map, for the same reason and at the same point:
+       the 3D scene was drawn before this call, from the snapshot the map is
+       drawn from. */
+    view3dInsetRenderOffscreen();
 #endif
 
     /* Ahead of every context's NewFrame this frame; see its comment. */
@@ -10878,9 +15367,10 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
             /* Lobby → running edge: play the game-start jingle, mirroring
                the desktop blocking loop's netRunning break. A Leave or a
                dropped connection exits the lobby too, but not into
-               netRunning, so those stay silent. (Desktop never takes this
+               netRunning, so those stay silent, and so does single player,
+               as in the desktop lobby. (Desktop never takes this
                edge — the blocking lobby owns the frame while inLobby.) */
-            if (cs && clientSimGetNetStatus(cs) == netRunning) {
+            if (cs && clientSimWantsLobbyStartCue(cs)) {
                 soundPlayEffect(lobbyGameStart);
             }
         }
@@ -10922,6 +15412,15 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
                 windowNewGame();
 #endif
             }
+            /* What the lobby's Settings changed, done at the top of the next
+               call, ahead of its NewFrame. The browser has no full screen
+               choice to carry out. */
+            {
+                LobbyPendingWork work;
+                imguiLobbyTakePendingWork(&work);
+                if (work.atlasRebuild) s_lobbyFontsStale = s_pendingUiScaleRebuild = true;
+                if (work.skinReload)   s_pendingSkinReload = true;
+            }
             /* The lobby's copy of the Key Setup popup. This host draws the
                lobby inside the shared frame and returns below, before the
                in-game popup draw further down, so a binding opened from the
@@ -10940,6 +15439,9 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     /* First window of the frame, so the full-window map reads as the backdrop
        every panel, overlay and dialog that follows sits on. Submitting it here
        is not what holds it there — see the reorder inside. */
+#if defined(WINBOLO_SCENE3D)
+    view3dFrame(cs);
+#endif
     renderOverviewInWindow(cs);
 
     /* Pause-overlay open trigger: the controller's Menu/☰ button (the bound
@@ -10967,8 +15469,11 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     /* Auto-dismiss when a REAL controller is (re)connected.  Must use real
        presence, not inputGamepadIsConnected() — the latter is pinned true by
        the Steam Input virtual controller, which would dismiss the dialog the
-       instant it opened. */
-    if (controllerDisconnectIsOpen() && inputGamepadRealControllerConnected()) {
+       instant it opened. A solo game paused for the lost pad is let go
+       whether or not the box is up at that moment. */
+    if ((controllerDisconnectIsOpen() ||
+         clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_CONTROLLER_LOST)) &&
+        inputGamepadRealControllerConnected()) {
         controllerDisconnectClose();
         windowControllerLostPause(cs, false);
     }
@@ -11013,7 +15518,12 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
             else if (s_showGameInfo)       { s_showGameInfo = false;     cancelClosedPanel = true; }
             else if (s_showSettings)       { s_showSettings = false;     cancelClosedPanel = true; }
             else if (s_showSendMsg)        { s_showSendMsg = false;      cancelClosedPanel = true; }
-            else if (s_showPlayersPanel)   { s_showPlayersPanel = false; cancelClosedPanel = true; }
+            else if (s_showPlayersPanel)   {
+                /* An open row closes first, so B steps back out of the
+                   row's buttons to the list before it closes the panel. */
+                if (!playersPanelCloseOpenRow()) s_showPlayersPanel = false;
+                cancelClosedPanel = true;
+            }
             else if (s_brainSettingsOpen)  { s_brainSettingsOpen = false;cancelClosedPanel = true; }
             else if (s_allianceVisible)    { s_allianceVisible = false;  cancelClosedPanel = true; }
         }
@@ -11053,13 +15563,16 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        marker that happens to land under it, and in both UI modes because a
        received ping has to show wherever the game is being played. */
     if (cs && !clientSimIsInLobby(cs)) {
-        /* Where a ping chord may land next poll. The overview records its own
-           surface in renderOverviewInWindow, earlier in this frame; this is
-           the classic view's turn. It has no item of its own to hover-test,
-           so "not over a panel" is ImGui's own capture flag — which was
-           settled from the previous frame's hit-test, which is exactly the
-           frame the next event will be answered against. */
-        if (!sdl3DrawIsOverviewInWindow()) {
+        /* Where a ping chord may land next poll. The overview and the 3D view,
+           the full window's or the classic play field's, record their own
+           surface in renderOverviewInWindow, earlier in this frame, or none
+           where they have no picture; this is the classic view's turn, when
+           it is the one that takes the pointer. It has no item of its own to
+           hover-test, so "not over a panel" is ImGui's own capture flag —
+           which was settled from the previous frame's hit-test, which is
+           exactly the frame the next event will be answered against. */
+        if (pingClassicTakesPointer(sdl3DrawIsOverviewInWindow(),
+                                    sdl3DrawIsScene3dInClassic())) {
             pingOverlaySetClassicSurface(!ImGui::GetIO().WantCaptureMouse);
         }
         pingOverlayDraw(cs);
@@ -11145,9 +15658,29 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 
     renderBrainSettingsWindow();
     renderSettingsPanel(cs);
+#if defined(WINBOLO_SCENE3D)
+    /* The Skin tab's skin turntable, let go of once the panel or its tab
+       has been shut for a moment. */
+    skinTurntable3dReleaseIfUnseen();
+#endif
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+    /* The "Keep this display mode?" box after a resolution is applied in
+       Settings. Drawn here, not in the panel, so it stays up and counts down
+       with the panel closed; a revert goes out through the same deferred
+       full screen change as the panel's. */
+    {
+        SettingsRenderCtx keepCtx = {};
+        keepCtx.cs = cs;
+        keepCtx.inGame = true;
+        keepCtx.pendingZoom = 255;
+        keepCtx.pendingFullScreen = -1;
+        imguiDisplayModeKeepBox(&keepCtx);
+        if (keepCtx.pendingFullScreen >= 0) s_pendingFullScreen = keepCtx.pendingFullScreen;
+    }
+#endif
 
     /* Info panels — standard ImGui windows in the main context */
-    renderSysInfoPanel();
+    renderSysInfoPanel(cs);
     renderNetInfoPanel(cs);
     renderGameInfoPanel(cs);
 #ifdef __EMSCRIPTEN__
@@ -11163,6 +15696,83 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     renderChangeNameModal(cs);
     renderAllianceRequest(cs);
     renderGameVoteWidgets(cs);
+    /* The player's own pause is turned off on the first frame in which they
+       could no longer have turned it on: a pause left on when the game ends
+       or the player leaves it must not freeze the next game. */
+    if (userGamePaused() && !userPauseAllowed(cs)) {
+        windowUserPause(cs, false);
+    }
+#if defined(WINBOLO_SCENE3D)
+    /* The automatic 3D quality check: its first-time offer, where a game
+       drawn by the 3D view can be paused by the player and nothing else has
+       them (never in the tablet layout), and the question and the box
+       saying what it came to for a check asked for in this game, from the
+       offer or from the Settings panel, which is drawn above. */
+    if (cs) {
+        bool otherBoxUp = sdl3ImguiIsDialogOpen() || tutorialOverlayIsOpen() ||
+                          deckPauseIsOpen() || quickChatIsOpen() ||
+                          controllerDisconnectIsOpen() || userGamePaused();
+        imguiAutoQualityGameFrame(cs,
+                                  !uiModeIsTablet() && s_view3dApplied &&
+                                      clientSimIsRunning(cs),
+                                  userPauseAllowed(cs), otherBoxUp);
+        /* WINBOLO_DEBUG_SETTINGS3D, for machines with nobody at them: the
+           Settings panel opened on its 3D tab, once, five seconds into the
+           game. */
+        static Uint64 debugSince = 0;
+        static int debugOpen = -1;  /* -1 not looked, 0 no or done, 1 waiting */
+        if (debugOpen < 0) {
+            debugOpen = debugSwitchGet("WINBOLO_DEBUG_SETTINGS3D") != nullptr ? 1 : 0;
+        }
+        if (debugOpen == 1 && clientSimIsRunning(cs)) {
+            if (debugSince == 0) debugSince = SDL_GetTicks();
+            if (SDL_GetTicks() - debugSince >= 5000) {
+                debugOpen = 0;
+                sdl3ImguiOpenSettings3dTab();
+            }
+        }
+    }
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+    {
+        /* The key as the WINBOLO_DEBUG_UI script presses it, which sends no
+           key event: nothing without a script. */
+        static bool was = false;
+        keyItems keys;
+        windowGetKeys(&keys);
+        bool down = keys.kiFrameGraph > 0 &&
+                    sdl3DrawDebugUiKeyHeld((SDL_Scancode)keys.kiFrameGraph);
+        if (down && !was) frameGraphSetShown(!frameGraphShown());
+        was = down;
+    }
+    imguiFrameGraphOverlay(s_window);
+#endif
+    /* The in-game Settings panel pauses the game while it is open, where the
+       player could pause it themselves, and the pause ends on the first frame
+       in which the panel is closed or pausing is no longer allowed. Checked
+       here, after every place in this frame that opens or closes the panel;
+       a change made later in the frame or between frames is picked up on the
+       next one. Compared with the reason's own state rather than a copy, so
+       the driver turning it off when it leaves the game cannot leave the two
+       out of step. */
+    {
+        bool holdsGame = s_showSettings;
+#if defined(WINBOLO_SCENE3D)
+        /* The automatic 3D quality check's question, its runs and the box
+           saying what it came to hold the game the same way. While the runs
+           have the window this is not looked at again, so the pause stays
+           on until the first game frame after the box is closed. */
+        holdsGame = holdsGame || imguiAutoQualityHoldsGame();
+#endif
+        bool wantSettingsPause = holdsGame && userPauseAllowed(cs);
+        if (wantSettingsPause != clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_SETTINGS)) {
+            windowSettingsPause(cs, wantSettingsPause);
+        }
+    }
+    /* The Paused note, after the two checks above so it shows the player's
+       pause as it stands from here on: there in the frame the pause turns
+       on, and gone in the frame it ends. */
+    renderPauseNote(cs);
     /* Per-frame tick that emits the 3/2/1 newswire lines while a
      * vote-driven back-to-lobby is in-flight. Counts off the local
      * clock; no per-second server broadcast involved. */
@@ -11173,7 +15783,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     imguiKeySetupRenderInGamePopup(cs);
     renderJoinConfirmModal();
 
-    /* Extra render callback (e.g. Android players panel) */
+    /* Extra render callback a platform layer can set */
     if (s_extraRenderFn) {
         s_extraRenderFn(cs);
     }
@@ -11235,6 +15845,11 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     }
 
 
+    /* The 3D view's loading screen, over everything of the frame. */
+#if defined(WINBOLO_SCENE3D)
+    view3dPrepareScreen();
+#endif
+
     /* Controller text entry: bring up Steam's floating keyboard or ours (or
        neither) for this frame and draw / inject ours if it is up. */
     keyboardUpdate();
@@ -11243,6 +15858,9 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     ImGui::EndFrame();
     dialogDrawNavOutline();
     ImGui::Render();
+#if defined(WINBOLO_SCENE3D)
+    photoKeepOwnDrawing(ImGui::GetDrawData());
+#endif
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), s_renderer);
 
     /* Render pop-out windows */
@@ -11251,7 +15869,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 
         if (popOutBeginFrame(&s_popSysInfo)) {
             popOutBeginContent();
-            renderSysInfoContent();
+            renderSysInfoContent(cs);
             popOutEndContent(&s_popSysInfo);
             popOutEndFrame(&s_popSysInfo);
         }
@@ -11275,7 +15893,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         }
         if (popOutBeginFrame(&s_popPlayers)) {
             popOutBeginContent();
-            renderPlayersContent(cs);
+            playersPanelRenderContent(cs);
             popOutEndContent(&s_popPlayers);
             popOutEndFrame(&s_popPlayers);
         }
@@ -11294,6 +15912,9 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
                What the window does from there is overviewInWindowSet's call:
                windowed for the lobby when app full screen is off, still full
                screen when it is on. */
+#if defined(WINBOLO_SCENE3D)
+            view3dGameOver();
+#endif
             overviewInWindowSet(false);
         } else if (!s_overviewWasRunning) {
             /* Only one of the two can come back, because full screen mode
@@ -11406,6 +16027,11 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        mid-frame.  In a game this goes through the in-window map view, the one
        path the File menu and the macOS menu bar use as well, or through the
        window where the server withholds the map (fullScreenActionNow). */
+#if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)
+    /* The Settings Window group's kind of full screen, set on the window
+       before the flag below so that full screen goes straight to it. */
+    imguiDisplayModeApplyPending();
+#endif
     if (s_pendingFullScreen >= 0) {
         bool want = (s_pendingFullScreen != 0);
         s_pendingFullScreen = -1;
@@ -11418,7 +16044,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         } else if (cs != nullptr && clientSimIsRunning(cs) &&
                    fullScreenActionNow(cs) == FULLSCREEN_KEY_WINDOW) {
             /* A game whose server withholds the map (classic mode): the
-               map would refuse to open, so the tick moves the window, the
+               map would refuse to open, so the choice moves the window, the
                same as Alt+Enter does here. */
             windowFullScreenChoose(want);
         } else {
@@ -11440,6 +16066,13 @@ void sdl3ImguiSetExtraRenderCallback(sdl3ImguiExtraRenderFn fn) {
     s_extraRenderFn = fn;
 }
 
+void sdl3ImguiSetDialogFrameWait(void (*fn)(void)) {
+    /* Read by dialogFrameCapEnd on the desktop. This file is also built for
+       Android, iOS and the web, where nothing calls this and the pointer
+       stays null. */
+    g_dialogFrameEndWait = fn;
+}
+
 void sdl3ImguiShowSysInfo(bool open) {
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
     if (!uiModeIsTablet()) {
@@ -11453,7 +16086,9 @@ void sdl3ImguiShowSysInfo(bool open) {
         if (open) {
             if (!s_popSysInfo.open) {
                 sysInfoGraphReset();
-                popOutCreate(&s_popSysInfo, langGetText(STR_DLGSYSINFO_TITLE), 440, 600, 0);
+                popOutCreate(&s_popSysInfo, langGetText(STR_DLGSYSINFO_TITLE),
+                             SYSINFO_PANEL_W, 600, SDL_WINDOW_RESIZABLE);
+                popOutFixWidth(&s_popSysInfo);
             }
         } else {
             if (s_popSysInfo.open) popOutHide(&s_popSysInfo);
@@ -11691,6 +16326,9 @@ bool sdl3ImguiIsOverviewInWindowOpen(void) {
 #if BOLO_MOBILE
     return sdl3DrawIsOverviewInWindow();
 #else
+    /* Under the 3D view the frame is up for the view's sake, so the map's own
+       state is the full screen choice it would come back to. */
+    if (sdl3DrawIsScene3d()) return gameFrontFullScreen;
     if (!uiModeIsTablet()) return sdl3DrawIsOverviewInWindow();
     return false;
 #endif
@@ -11708,14 +16346,35 @@ void sdl3ImguiShowSettings(void) {
 #endif
     }
 }
+void sdl3ImguiOpenSettings(void) {
+    /* A lobby draws a Settings panel of its own and never this one, which
+       would wait and come up over the round. */
+    if (imguiLobbyOpenSettings()) return;
+    if (!s_window) {
+        /* No game: the panel is drawn only in one, so setting the flag now
+           would pop it up when the next game starts. The macOS Preferences
+           item stays in the menu bar after a game, so it gets here. On the
+           welcome screen that item opens the welcome screen's Settings. */
+        if (gameFrontIsAtWelcome()) gameFrontRequestTransition(openSettings);
+        return;
+    }
+    if (s_showSettings) {
+        s_settingsRaise = true;
+        s_closeMenuPopups = true;
+        return;
+    }
+    sdl3ImguiShowSettings();
+}
+/* The in-game Settings panel, opened or brought forward, on its 3D tab. */
+extern "C" void sdl3ImguiOpenSettings3dTab(void) {
+    s_settingsWant3dTab = true;
+    sdl3ImguiOpenSettings();
+}
 extern "C" void sdl3ImguiShowAbout(void) {
     aboutPopupOpen();
 }
 extern "C" void sdl3ImguiShowChangeName(void) {
     s_showChangeName = true;
-}
-extern "C" void sdl3ImguiSetFrameRate(int rate) {
-    windowSetFrameRate(rate, true);
 }
 extern "C" void sdl3ImguiSetZoom(int zoom) {
     s_pendingZoom = (BYTE)zoom;
@@ -11802,19 +16461,34 @@ void sdl3ImguiShowPlayersPanel(bool open) {
     /* Mouse/keyboard desktop: the draggable pop-out window.  Controller mode
        stays on the in-window panel — the pop-out has its own ImGui context and
        receives neither gamepad events nor Steam-nav B/Escape, so a pad user
-       could open it and never close it (see sdl3ImguiShowSendMsg). */
-    if (!uiModeIsTablet() && !uiShouldUseControllerMode()) {
+       could open it and never close it (see sdl3ImguiShowSendMsg).
+       Full screen map mode also stays on the in-window panel, as System
+       Information and the other panels do: a separate OS window would land
+       behind the full screen map. */
+    if (!uiModeIsTablet() && !uiShouldUseControllerMode() && !sdl3DrawIsOverviewInWindow()) {
         if (open) {
             /* popOutCreate re-shows and raises a window it made earlier, so
                opening an already-open pop-out raises it.
-               Opened at the size the docked panel opens at, so the two agree
-               on the room a row needs: the counter columns and the ping fit
-               beside a name rather than squeezing it. The numbers are in the
-               units popOutCreate is given — window size, not the ImGui
-               coordinates the docked panel scales by s_uiScale.
+               Opened at the size the docked panel opens at, 62 by 30 em of
+               the 18 px font, so the two agree on the room a row needs: at
+               60 em and over the counter columns sit on the rows beside the
+               name. The numbers are in the units popOutCreate is given —
+               window size, not the ImGui coordinates the docked panel
+               scales by s_uiScale.
                Resizable so the window can be dragged to another size, which
                is also what leaves it its minimize and maximize boxes. */
-            if (popOutCreate(&s_popPlayers, langGetText(STR_DLGPLAYERS_TITLE), 760, 560,
+            int popW = 1120, popH = 560;
+            {
+                /* No larger than 90% of the screen the game is on, so a
+                   small screen gets a window it can show whole. */
+                SDL_Rect usable;
+                SDL_DisplayID disp = SDL_GetDisplayForWindow(s_window);
+                if (disp && SDL_GetDisplayUsableBounds(disp, &usable)) {
+                    popW = SDL_min(popW, usable.w * 9 / 10);
+                    popH = SDL_min(popH, usable.h * 9 / 10);
+                }
+            }
+            if (popOutCreate(&s_popPlayers, langGetText(STR_DLGPLAYERS_TITLE), popW, popH,
                              SDL_WINDOW_RESIZABLE)) {
                 /* The rows draw country flags, which have to be rasterized
                    against this window's own renderer. Idempotent, so the
@@ -11839,6 +16513,16 @@ void sdl3ImguiShowPlayersPanel(bool open) {
 
 void sdl3ImguiTogglePlayersPanel(void) {
     sdl3ImguiShowPlayersPanel(!playersPanelShown());
+}
+
+void sdl3ImguiTogglePauseGame(ClientSim *cs, bool keyRepeat) {
+    const ClientPauseControl pc = pauseControlNow(cs);
+    /* A held key equivalent repeats. In a network game the control turns to
+       Resume Game as soon as the server's pause arrives, so a repeat could
+       send the resume straight after the pause. The single player pause
+       keeps its behaviour. */
+    if (keyRepeat && pc.network) return;
+    pauseControlAct(cs, pc);
 }
 
 bool sdl3ImguiGameInputWindowHasFocus(void) {
@@ -11883,7 +16567,9 @@ bool sdl3ImguiWantsKeyboard(void) {
     st.textInputActive             = io.WantTextInput;
     st.blockingModalOpen           = infoPanelsBlock || playersPanelBlocks ||
                                      s_sendMsgPanelFocused ||
-                                     s_showSettings || s_brainSettingsOpen;
+                                     s_showSettings || s_brainSettingsOpen ||
+                                     (sdl3DrawScene3dPreparing() &&
+                                      !sdl3DrawScene3dPrepareUnderBar());
     /* Every popup currently on the stack is blocking (menu-bar dropdowns and
        the password / change-name / key-setup / pause / quick-chat modals).
        The transient notifications — alliance request and vote widgets — are
@@ -11892,6 +16578,7 @@ bool sdl3ImguiWantsKeyboard(void) {
     st.allianceNotificationVisible = s_allianceVisible;  /* never suspends */
     st.voteVisible                 = false;              /* votes never suspend */
     st.appHasFocus                 = true;               /* input.c owns the OS-focus gate */
+    st.photoMode                   = sdl3ImguiPhotoModeOn();
     return gameInputSuspended(&st);
 }
 
@@ -11908,6 +16595,9 @@ void sdl3ImguiNewGame(ClientSim *cs) {
     /* The build target is the square a click or Build Now sends the man to,
        and cursor mode may have been left on. */
     buildCursorReset();
+    /* A popup's wait for the first look at the map starts again with the
+       game. */
+    s_popupMapUnseenSince = 0;
     /* The overview panel's copy of the map memory belongs to the last game:
        see sdl3DrawNewGame. */
     overviewSnapshotDestroy(s_overviewSnapshot);
@@ -11957,13 +16647,20 @@ const char *sdl3ImguiGetPlayerName(unsigned char playerNum) {
     return s_playerName[playerNum];
 }
 
+/* The slot whose player has a mute on for this game only, because the saved
+ * list had no room for it, or -1. Its muted toggles say so in their tooltip.
+ * Cleared when a mute on that player is saved or the player leaves. */
+static int s_muteNotSavedSlot = -1;
+
 void sdl3ImguiClearPlayer(unsigned char playerNum) {
     if (playerNum >= MAX_PLAYERS) return;
+    if (s_muteNotSavedSlot == (int)playerNum) s_muteNotSavedSlot = -1;
 #if defined(WINBOLO_VOICE)
     /* The slot is empty, so nothing of the last occupant's may be carried
-     * into it: slots are recycled, and a mute left behind would silence the
-     * next joiner here (and their chat, server-side) while the panel showed
-     * "muted by you" for a player this client never muted. Hooked here
+     * into it: slots are recycled, and a voice mute left behind would
+     * silence the next joiner here while the panel showed "muted by you" for
+     * a player this client never muted. A mute saved against the player who
+     * left is set again by muteSessionSync when they come back. Hooked here
      * because this is where both frontEndClearPlayer implementations that
      * build voice — desktop and wasm — converge. */
     voiceForgetPlayer((int)playerNum);
@@ -11982,6 +16679,152 @@ void sdl3ImguiClearPlayer(unsigned char playerNum) {
         s_allianceVisible  = false;
         s_showAllianceOpen = false;
     }
+}
+
+void sdl3ImguiSyncMutes(ClientSim *cs) {
+    /* The slots as this file mirrors them: the same names and flags the
+     * players panel draws, so a mute applies to exactly the player the panel
+     * shows in that row. */
+    MuteSlotView views[MAX_PLAYERS];
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        views[i].present = s_playerEnabled[i];
+        views[i].name    = s_playerName[i];
+        views[i].flags   = s_playerFlags[i];
+        views[i].country = s_playerCountry[i];
+    }
+    muteSessionSync(cs, views, MAX_PLAYERS);
+}
+
+/* ---- What the players panel (players_panel.cpp) reads from here ---- */
+
+void sdl3ImguiPanelSlots(PlayersPanelSlot out[PANEL_SLOTS]) {
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        out[i].enabled    = s_playerEnabled[i];
+        out[i].name       = s_playerName[i];
+        out[i].country    = s_playerCountry[i];
+        out[i].flags      = s_playerFlags[i];
+        out[i].clientType = s_playerClientType[i];
+        out[i].ping       = s_playerPing[i];
+        out[i].checked    = s_playerChecked[i];
+    }
+}
+
+SDL_Texture *sdl3ImguiPanelIcon(PanelIcon which) {
+    ensureWbnIconsLoaded();
+    const int slot = activeIconSlot();
+    switch (which) {
+        case PANEL_ICON_STAR_FULL:     return s_iconStarFull[slot];
+        default:                       return nullptr;
+    }
+}
+
+SDL_Texture *sdl3ImguiPanelTilesTexture(void) {
+    return activeTilesTexture();
+}
+
+void sdl3ImguiPanelDrawAtlasIcon(SDL_Texture *tex, int srcX, int srcY,
+                                 int srcW, int srcH) {
+    drawAtlasIconFrom(tex, srcX, srcY, srcW, srcH);
+}
+
+ImVec2 sdl3ImguiPanelAtlasIconSize(int srcW, int srcH) {
+    return atlasIconSizeFor(srcW, srcH);
+}
+
+PanelAllianceState sdl3ImguiPanelAllianceState(ClientSim *cs) {
+    AllianceActionState al = allianceActionState(cs);
+    PanelAllianceState st;
+    st.canRequest = al.canRequest;
+    st.canLeave   = al.canLeave;
+    st.rankedGame = al.rankedGame;
+    return st;
+}
+
+bool sdl3ImguiPanelAlliancePending(const char **nameOut, BYTE *numOut) {
+    return alliancePendingGet(nameOut, numOut);
+}
+
+void sdl3ImguiPanelAllianceClearPending(void) {
+    allianceClearPending();
+}
+
+bool sdl3ImguiPanelInPopOut(void) {
+    return s_popOutRenderer != nullptr;
+}
+
+float sdl3ImguiPanelUiScale(void) {
+    return s_uiScale;
+}
+
+bool sdl3ImguiPlayersPanelShown(void) {
+    return playersPanelShown();
+}
+
+/* sdl3imgui.h's SAVED_MUTE_* are mute_session.h's MUTE_PART_* under the
+ * names the GUI uses, so the two can be passed to each other. */
+static_assert(SAVED_MUTE_CHAT == MUTE_PART_CHAT &&
+              SAVED_MUTE_VOICE == MUTE_PART_VOICE &&
+              SAVED_MUTE_PINGS == MUTE_PART_PINGS,
+              "SAVED_MUTE_* and MUTE_PART_* must be the same bits");
+
+unsigned sdl3ImguiPlayerSavedMutes(unsigned char playerNum) {
+    if (playerNum >= MAX_PLAYERS || !s_playerEnabled[playerNum]) return 0;
+    /* What muteSessionSync found for this slot's player when it last applied
+     * the slot. The rows ask every frame, and a search of the list compares
+     * names with two allocations each, so it is not repeated here. */
+    return muteSessionSlotSaved((int)playerNum);
+}
+
+bool sdl3ImguiSetPlayerSavedMute(ClientSim *cs, unsigned char playerNum,
+                                 unsigned parts, bool on) {
+    if (playerNum >= MAX_PLAYERS || !s_playerEnabled[playerNum]) return false;
+    const char   *name  = s_playerName[playerNum];
+    const uint8_t flags = s_playerFlags[playerNum];
+    if (name[0] == '\0' || (flags & PLAYER_FLAG_BOT)) return false;
+    const MuteEntry *e = muteSessionMatch(name, flags);
+    bool chat  = e && e->chat;
+    bool voice = e && e->voice;
+    bool pings = e && e->pings;
+    if (parts & SAVED_MUTE_CHAT)  chat  = on;
+    if (parts & SAVED_MUTE_VOICE) voice = on;
+    if (parts & SAVED_MUTE_PINGS) pings = on;
+    if (!muteSessionSetPlayer(name, (flags & PLAYER_FLAG_WBN_VERIFIED) != 0,
+                              chat, voice, pings)) {
+        return false;
+    }
+    /* The saved list now says what these parts are, so a mute set on them
+     * for this game only is dropped. */
+    muteSessionSetSlotGameMute((int)playerNum, parts, false);
+    if (s_muteNotSavedSlot == (int)playerNum) s_muteNotSavedSlot = -1;
+    /* In force this frame rather than the next pump's. */
+    sdl3ImguiSyncMutes(cs);
+    return true;
+}
+
+void sdl3ImguiSetPlayerGameMute(ClientSim *cs, unsigned char playerNum,
+                                unsigned parts, bool on) {
+    if (playerNum >= MAX_PLAYERS || !s_playerEnabled[playerNum]) return;
+    if (s_playerFlags[playerNum] & PLAYER_FLAG_BOT) {
+        /* A bot is never matched against the saved list, and only its pings
+         * can be muted. Both legs: here at once, and the server, which is
+         * what stops delivering them. */
+        if (parts & SAVED_MUTE_PINGS) {
+            clientSimSetPingMuted(cs, playerNum, on);
+            clientSimNetSendPlayerPingMute(cs, (BYTE)playerNum, on);
+        }
+        return;
+    }
+    muteSessionSetSlotGameMute((int)playerNum, parts, on);
+    if (on) s_muteNotSavedSlot = (int)playerNum;
+    /* In force this frame rather than the next pump's. */
+    sdl3ImguiSyncMutes(cs);
+}
+
+/* A player-row toggle's tooltip: `tip`, or the list-is-full message while
+ * the toggle shows a mute that is on for this game only. */
+static void rowToggleTooltip(int playerNum, bool muted, langid tip) {
+    imguiHelpTooltip(langGetText(muted && playerNum == s_muteNotSavedSlot
+                                     ? STR_BLOCKED_LIST_FULL : tip));
 }
 
 void sdl3ImguiUpdatePlayerMeta(unsigned char playerNum, uint16_t ping,
@@ -12024,6 +16867,13 @@ SDL_Surface *sdl3ImguiGetBotIconSurface(bool isAlly) {
     return isAlly ? s_iconBotChipSurfGreen : s_iconBotChipSurfRed;
 }
 
+SDL_Surface *sdl3ImguiCreateBotIconSurface(bool isAlly, int size) {
+    if (size < 1) return nullptr;
+    return imguiLoadSvgIconSurface(isAlly ? "data/ui/bot-cpu-green.svg"
+                                          : "data/ui/bot-cpu-red.svg",
+                                   size);
+}
+
 #if defined(WINBOLO_VOICE)
 SDL_Surface *sdl3ImguiCreateMicIconSurface(MicIconGlyph glyph, int size) {
     /* Rasterized to order rather than cached: the game view's mute indicator
@@ -12044,11 +16894,9 @@ SDL_Surface *sdl3ImguiCreateMicIconSurface(MicIconGlyph glyph, int size) {
     return imguiLoadSvgIconWhiteSurface(path, size);
 }
 
-/* The next two stay inside the voice test, and not because they are about
- * voice: the log viewer compiles tank_label.c, their only caller, and answers
- * its sdl3imgui calls with its own stubs in src/logviewer/bolo_shim.c. It
- * defines no WINBOLO_VOICE, so a guarded accessor needs no stub there. Tidying
- * the guard away would leave the log viewer without one. */
+/* The next two are inside the voice test because their only caller,
+ * tankLabelFactsLive (tank_label_live.c), asks them only for a tank label's
+ * voice glyph. */
 uint8_t sdl3ImguiPlayerFlags(unsigned char playerNum) {
     if (playerNum >= MAX_PLAYERS) return 0;
     return s_playerFlags[playerNum];
@@ -12072,6 +16920,19 @@ bool sdl3ImguiTankLabelsLong(void) {
 bool sdl3ImguiPlayerIsBot(unsigned char playerNum) {
     if (playerNum >= MAX_PLAYERS) return false;
     return (s_playerFlags[playerNum] & PLAYER_FLAG_BOT) != 0;
+}
+
+bool sdl3ImguiPlayerCountry(unsigned char playerNum, char out[3]) {
+    out[0] = '\0';
+    if (playerNum >= MAX_PLAYERS || !s_playerEnabled[playerNum]) return false;
+    char c0 = (char)tolower((unsigned char)s_playerCountry[playerNum][0]);
+    char c1 = (char)tolower((unsigned char)s_playerCountry[playerNum][1]);
+    if (c0 < 'a' || c0 > 'z' || c1 < 'a' || c1 > 'z') return false;
+    if (c0 == 'x' && c1 == 'x') return false;
+    out[0] = c0;
+    out[1] = c1;
+    out[2] = '\0';
+    return true;
 }
 
 SDL_Texture *sdl3ImguiGetPlatformIcon(uint8_t clientType) {
@@ -12174,12 +17035,9 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
         SDL_Texture *platTex = sdl3ImguiGetPlatformIcon(clientType);
         if (platTex) {
             ImVec4 tint = (flags & PLAYER_FLAG_SUPPORTER) ? SUPPORTER_TINT : NO_TINT;
-            /* ImGui 1.91.9+ removed tint_col from Image(); ImageWithBg takes
-             * (size, uv0, uv1, bg_col, tint_col) - bg transparent. */
-            ImGui::ImageWithBg((ImTextureID)platTex,
-                               ImVec2(iconPx, iconPx),
-                               ImVec2(0, 0), ImVec2(1, 1),
-                               ImVec4(0, 0, 0, 0), tint);
+            /* Rasterised at the size it is drawn at, so it stays sharp at
+             * any font size; platTex above only says the SVG loaded. */
+            sizedIconItem(kPlatformIconPath[clientType], false, iconPx, tint);
             if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) {
                 const char *plat = platformName(clientType);
                 if (flags & PLAYER_FLAG_SUPPORTER) {
@@ -12203,10 +17061,7 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
         }
         if ((flags & (PLAYER_FLAG_WBN_STEAM_LINKED | PLAYER_FLAG_STEAM_BUILD)) && s_iconSteam[iconSlot]) {
             ImVec4 tint = (flags & PLAYER_FLAG_SUPPORTER) ? SUPPORTER_TINT : NO_TINT;
-            ImGui::ImageWithBg((ImTextureID)s_iconSteam[iconSlot],
-                               ImVec2(iconPx, iconPx),
-                               ImVec2(0, 0), ImVec2(1, 1),
-                               ImVec4(0, 0, 0, 0), tint);
+            sizedIconItem("data/ui/steam.svg", false, iconPx, tint);
             imguiHelpTooltip(langGetText((flags & PLAYER_FLAG_WBN_STEAM_LINKED)
                                          ? STR_PLAYER_TIP_STEAM_LINKED
                                          : STR_PLAYER_TIP_STEAM_BUILD));
@@ -12230,6 +17085,18 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
     }
 }
 
+/* The grey a row toggle's icon is drawn in while nothing is muted: it says
+ * the control is there without competing with the name beside it. */
+static const ImVec4 ROW_TOGGLE_TINT_OFF = ImVec4(0.72f, 0.72f, 0.72f, 1.0f);
+
+/* The red badges a row toggle shows while this client has muted that part:
+ * a white glyph struck through by a dark bar on a red rounded square with a
+ * dark rim, drawn in their own colours so they read the same on a dark row
+ * and on the blue of a selected one. */
+#define ROW_BADGE_CHAT_MUTED  "data/ui/chat-muted-badge.svg"
+#define ROW_BADGE_VOICE_MUTED "data/ui/voice-muted-badge.svg"
+#define ROW_BADGE_PINGS_MUTED "data/ui/pings-muted-badge.svg"
+
 #if defined(WINBOLO_VOICE)
 /* Draws the icon again over the bottom of itself, as far up as the fill it
  * is given: the dim glyph underneath is the shape, the tinted redraw over
@@ -12240,12 +17107,11 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
  *
  * How far up, and in what colour, is the caller's to say. A player who is
  * talking fills the speaker with their decoded level; a player muted here
- * fills the barred speaker with micTalkPulse(), because nothing arrives from
+ * fills the red badge with micTalkPulse(), because nothing arrives from
  * them to measure.
  *
- * Call it straight after the widget that drew the icon: the rect comes from
- * that item, and this only adds to the draw list, so the cell is exactly the
- * size an unfilled icon is and the row cannot move.
+ * `icon` is the rectangle the glyph was drawn into, so the fill lands on it
+ * texel for texel and the cell cannot move.
  *
  * One fill and no peak band above it — voiceGetPlayerLevel already returns
  * the held peak, and at this icon size a band would be a pixel or two. The
@@ -12255,15 +17121,15 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
  * map carries no self bit, so the caller's talking branch is unreachable
  * there. That row is filled all the same, from this client's own capture
  * level, which is what the game view's indicator draws from too. */
-static void micDrawLevelFill(SDL_Texture *micTex, float level, ImVec4 tint) {
-    if (level <= 0.0f) return;
+static void micDrawLevelFill(const char *path, bool colour, ImRect icon,
+                             float level, ImVec4 tint) {
+    if (level <= 0.0f || icon.GetWidth() <= 0.0f) return;
     if (level > 1.0f) level = 1.0f;   /* over 1 would sample off the texture */
-
-    ImVec2 mn  = ImGui::GetItemRectMin();
-    ImVec2 mx  = ImGui::GetItemRectMax();
-    float  top = mx.y - (mx.y - mn.y) * level;
-    ImGui::GetWindowDrawList()->AddImage((ImTextureID)micTex,
-                                         ImVec2(mn.x, top), mx,
+    SDL_Texture *tex = sizedIconTexture(path, colour, icon.GetWidth());
+    if (!tex) return;
+    const float top = icon.Max.y - icon.GetHeight() * level;
+    ImGui::GetWindowDrawList()->AddImage((ImTextureID)tex,
+                                         ImVec2(icon.Min.x, top), icon.Max,
                                          ImVec2(0.0f, 1.0f - level),
                                          ImVec2(1.0f, 1.0f),
                                          ImGui::GetColorU32(tint));
@@ -12289,15 +17155,14 @@ static float micTalkPulse(void) {
 
 void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
                          PlayerBitMap talkingMap, bool isSelf, float size,
-                         bool inLobby) {
-    ensureWbnIconsLoaded();
-    const int iconSlot = activeIconSlot();
+                         float hitW, float hitH, bool showNoMic) {
+    const ImVec2 hit(ImMax(hitW, size), ImMax(hitH, size));
 
     /* Resolved in precedence order: muting someone is this client's own
      * doing, so it outranks whatever their microphone is doing — you have to
      * be able to see that you muted them, and to undo it, whatever their
      * state. */
-    bool mutedByMe = voiceIsPlayerMuted(playerNum);
+    bool mutedByMe = !isSelf && voiceIsPlayerMuted(playerNum);
     bool hasMic    = (clientFlags & PLAYER_FLAG_HAS_MIC) != 0;
     bool selfMuted = (clientFlags & PLAYER_FLAG_VOICE_MUTED) != 0;
     bool talking   = (talkingMap & ((PlayerBitMap)1u << playerNum)) != 0;
@@ -12313,13 +17178,12 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
        the setting. Local truth, like selfMuted above. */
     bool voiceOff = isSelf && !voiceIsEnabled();
 
-    if (!inLobby && !isSelf && !hasMic && !mutedByMe) {
-        /* In game, a remote player who has no microphone is not worth a
-         * glyph — the state never changes and the row is read at a glance.
-         * The cell still holds its width, or the name and ping shift
-         * between rows. Muted by this client is checked first and still
-         * draws, so a player you muted stays visible and clickable. */
-        ImGui::Dummy(ImVec2(size, size));
+    if (!showNoMic && !isSelf && !hasMic && !mutedByMe) {
+        /* A remote player who has no microphone, where the caller asked for
+         * no glyph then. The cell still holds its width, or the name and
+         * ping shift between rows. Muted by this client is checked first and
+         * still draws, so a player you muted stays visible and clickable. */
+        ImGui::Dummy(hit);
         return;
     }
 
@@ -12328,31 +17192,36 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
      * which is what the click changes — and a microphone for the two about
      * capture at the other end. Every state on the own row is about this
      * client's own capture, so that row stays on microphones. */
-    SDL_Texture *micTex;
-    ImVec4       micTint;
-    langid       micTip;
-    bool         micLevelFill = false;
-    bool         micPulseFill = false;
-    bool         micInputFill = false;
+    const char *micPath;
+    bool        micColour    = false;
+    ImVec4      micTint;
+    langid      micTip;
+    bool        micLevelFill = false;
+    bool        micPulseFill = false;
+    bool        micInputFill = false;
     if (mutedByMe) {
         /* Their voice never arrives, so the server's own set of who is
          * talking is the only thing that can say they are speaking. It is
          * empty in a running game by design — voice there is alliance-only
          * and publishing the set would say that an enemy is talking — so
-         * this lights in the lobby and the countdown and nowhere else. */
+         * this lights in the lobby and the countdown and nowhere else. The
+         * badge is held back while they talk, so the pulse drawn over it has
+         * something to show against. */
         bool mutedTalking = (clientSimGetVoiceTalkingMap(cs) &
                              ((PlayerBitMap)1u << playerNum)) != 0;
-        micTex  = s_iconSpeakerMuted[iconSlot];
-        micTint = mutedTalking ? MIC_TINT_MUTED_DIM : MIC_TINT_MUTED;
-        micTip  = mutedTalking ? STR_PLAYER_TIP_VOICE_MUTEDBYYOU_TALKING
-                               : STR_PLAYER_TIP_VOICE_MUTEDBYYOU;
+        micPath   = ROW_BADGE_VOICE_MUTED;
+        micColour = true;
+        micTint   = mutedTalking ? ImVec4(1.0f, 1.0f, 1.0f, 0.45f)
+                                 : ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+        micTip    = mutedTalking ? STR_PLAYER_TIP_VOICE_MUTEDBYYOU_TALKING
+                                 : STR_PLAYER_TIP_VOICE_MUTEDBYYOU;
         micPulseFill = mutedTalking;
     } else if (voiceOff) {
-        micTex  = s_iconMicDisabled[iconSlot];
+        micPath = "data/ui/mic-disabled.svg";
         micTint = MIC_TINT_DIM;
         micTip  = STR_DLGLOBBY_VOICE_OFF;
     } else if (!hasMic) {
-        micTex  = s_iconMicOff[iconSlot];
+        micPath = "data/ui/mic-off.svg";
         micTint = MIC_TINT_DIM;
         micTip  = isSelf ? STR_PLAYER_TIP_VOICE_SELF_NOMIC
                          : STR_PLAYER_TIP_VOICE_NOMIC;
@@ -12360,15 +17229,15 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
         /* Dim, because the fill drawn over it carries the talking colour:
          * the glyph is the meter, as it is in the game view's own microphone
          * indicator. */
-        micTex       = s_iconSpeaker[iconSlot];
+        micPath      = "data/ui/speaker.svg";
         micTint      = MIC_TINT_DIM;
         micTip       = STR_PLAYER_TIP_VOICE_TALKING;
         micLevelFill = true;
     } else if (selfMuted) {
         /* The barred microphone, not the barred speaker: the far end
-         * stopped sending, which is theirs to undo, where the barred
-         * speaker means this client stopped listening. */
-        micTex  = s_iconMicMuted[iconSlot];
+         * stopped sending, which is theirs to undo, where the red badge
+         * means this client stopped listening. */
+        micPath = "data/ui/mic-muted.svg";
         micTint = MIC_TINT_DIM;
         micTip  = isSelf ? STR_PLAYER_TIP_VOICE_SELF_MUTED
                          : STR_PLAYER_TIP_VOICE_SELFMUTED;
@@ -12379,10 +17248,10 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
          * being measured, so push-to-talk between presses reads as a live
          * microphone that is not sending rather than as silence — the same
          * two colours the game view's own indicator uses. A remote player
-         * idle here keeps the flat dim speaker; there is nothing to measure
-         * until they speak. */
-        micTex  = isSelf ? s_iconMic[iconSlot] : s_iconSpeaker[iconSlot];
-        micTint = MIC_TINT_DIM;
+         * idle here keeps the flat speaker, grey like the chat and ping
+         * toggles beside it; there is nothing to measure until they speak. */
+        micPath = isSelf ? "data/ui/mic.svg" : "data/ui/speaker.svg";
+        micTint = isSelf ? MIC_TINT_DIM : ROW_TOGGLE_TINT_OFF;
         micTip  = isSelf ? STR_PLAYER_TIP_VOICE_SELF
                          : STR_PLAYER_TIP_VOICE_IDLE;
         micInputFill = isSelf;
@@ -12390,75 +17259,57 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
 
     /* A bot has no microphone and nothing to play back, so its cell is drawn
      * but not live: the glyph greys out and the click that would mute a
-     * player does nothing. Tested here rather than at the two call sites,
-     * which both pass flags carrying PLAYER_FLAG_BOT. The early return above
-     * needs no pair — it draws a Dummy, which looks the same either way. */
+     * player does nothing. */
     if (isBot) ImGui::BeginDisabled();
-    if (!micTex) {
-        /* An SVG that would not load must still hold the column, or
-         * the name and ping shift between rows. */
-        ImGui::Dummy(ImVec2(size, size));
-    } else if (isSelf && (!hasMic || voiceOff)) {
-        /* Not clickable without a microphone or with voice off: there is
-         * nothing to gate.
-         * The clickable branch below toggles a local transmit gate, not
-         * the mute the server rejects against yourself. */
-        ImGui::ImageWithBg((ImTextureID)micTex, ImVec2(size, size),
-                           ImVec2(0, 0), ImVec2(1, 1),
-                           ImVec4(0, 0, 0, 0), micTint);
-        if (micLevelFill) {
-            micDrawLevelFill(micTex, voiceGetPlayerLevel(playerNum),
-                             MIC_TINT_TALKING);
-        } else if (micPulseFill) {
-            micDrawLevelFill(micTex, micTalkPulse(), MIC_TINT_MUTED);
-        } else if (micInputFill) {
-            micDrawLevelFill(micTex, voiceGetInputMeter(),
-                             voiceIsTransmitting() ? MIC_TINT_TALKING
-                                                   : MIC_TINT_NORMAL);
-        }
-        imguiHelpTooltip(langGetText(micTip));
-    } else {
-        char micLabel[64];
+    /* Not clickable on the own row without a microphone or with voice off:
+     * there is nothing to switch. The clickable own row toggles a local
+     * transmit switch, not the mute the server rejects against yourself. */
+    const bool clickable = !(isSelf && (!hasMic || voiceOff));
+    ImVec2 centre;
+    bool clicked = false;
+    if (clickable) {
+        char micLabel[32];
         snprintf(micLabel, sizeof(micLabel), "##mic%d", playerNum);
-        /* Zero FramePadding so the button is exactly the icon: the
-         * default padding would make this cell taller than the
-         * Selectable beside it and leave a dead strip in the row. */
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.08f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1, 1, 1, 0.15f));
-        bool micClicked = ImGui::ImageButton(micLabel, (ImTextureID)micTex,
-                                             ImVec2(size, size),
-                                             ImVec2(0, 0), ImVec2(1, 1),
-                                             ImVec4(0, 0, 0, 0), micTint);
-        ImGui::PopStyleColor(3);
-        ImGui::PopStyleVar();
-        /* Still the button's rect: the pops above changed no item. */
-        if (micLevelFill) {
-            micDrawLevelFill(micTex, voiceGetPlayerLevel(playerNum),
-                             MIC_TINT_TALKING);
-        } else if (micPulseFill) {
-            micDrawLevelFill(micTex, micTalkPulse(), MIC_TINT_MUTED);
-        } else if (micInputFill) {
-            micDrawLevelFill(micTex, voiceGetInputMeter(),
-                             voiceIsTransmitting() ? MIC_TINT_TALKING
-                                                   : MIC_TINT_NORMAL);
-        }
-        imguiHelpTooltip(langGetText(micTip));
-        imguiHandOnHover();
-        if (micClicked) {
-            if (isSelf) {
-                /* A local transmit gate — no server round trip, and the
-                 * server would reject a mute against yourself anyway.
-                 * The state reaches the other players on the next tick,
-                 * from the report voice already publishes on change. */
-                voiceSetSelfMuted(!voiceIsSelfMuted());
-            } else {
-                /* Both legs, always: the local one covers the round trip
-                 * while the server is being told, and the server is the
-                 * authority. Voice only — that player's chat still shows. */
-                voiceSetPlayerMuted(playerNum, !voiceIsPlayerMuted(playerNum));
-                clientSimNetSendPlayerMute(cs, (BYTE)playerNum, voiceIsPlayerMuted(playerNum));
+        clicked = rowToggleButton(micLabel, hit, &centre);
+    } else {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(hit);
+        centre = ImVec2(p.x + hit.x * 0.5f, p.y + hit.y * 0.5f);
+    }
+    const ImRect icon = drawSizedIcon(micPath, micColour, centre, size,
+                                      ImGui::GetColorU32(micTint));
+    if (micLevelFill) {
+        micDrawLevelFill(micPath, micColour, icon,
+                         voiceGetPlayerLevel(playerNum), MIC_TINT_TALKING);
+    } else if (micPulseFill) {
+        micDrawLevelFill(micPath, micColour, icon, micTalkPulse(),
+                         ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    } else if (micInputFill) {
+        micDrawLevelFill(micPath, micColour, icon, voiceGetInputMeter(),
+                         voiceIsTransmitting() ? MIC_TINT_TALKING
+                                               : MIC_TINT_NORMAL);
+    }
+    rowToggleTooltip(playerNum, mutedByMe, micTip);
+    if (clickable) imguiHandOnHover();
+    if (clicked) {
+        if (isSelf) {
+            /* A local transmit switch — no server round trip, and the
+             * server would reject a mute against yourself anyway. The state
+             * reaches the other players on the next tick, from the report
+             * voice already publishes on change. */
+            voiceSetSelfMuted(!voiceIsSelfMuted());
+        } else {
+            /* Into the saved list, which sets both legs — the local one
+             * covers the round trip while the server is being told, and the
+             * server is the authority — and keeps the mute for the next time
+             * this player is seen. Voice only: that player's chat still
+             * shows. With no room left in the list, the mute is set for this
+             * game only. */
+            const bool nowMuted = !voiceIsPlayerMuted(playerNum);
+            if (!sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
+                                             SAVED_MUTE_VOICE, nowMuted)) {
+                sdl3ImguiSetPlayerGameMute(cs, (unsigned char)playerNum,
+                                           SAVED_MUTE_VOICE, nowMuted);
             }
         }
     }
@@ -12466,68 +17317,91 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
 }
 #endif
 
-/* One player's smart-ping mute cell for a player row, beside the voice cell.
- * A size x size toggle: click it to hide (mute) or show that player's smart
- * pings for this client, locally and on the server. Independent of the voice
- * mute, so it is not gated on WINBOLO_VOICE and draws in every build. The
- * local player's own row draws a blank of the same size — you always see your
- * own pings and the server rejects a ping-mute against yourself — so the name
- * still starts at the same x on that row.
+/* One player's chat toggle for a player row. See sdl3imgui.h. */
+void renderPlayerChatMuteCell(struct ClientSim *cs, int playerNum,
+                              uint8_t clientFlags, bool isSelf, float size,
+                              float hitW, float hitH) {
+    const ImVec2 hit(ImMax(hitW, size), ImMax(hitH, size));
+    if (isSelf || (clientFlags & PLAYER_FLAG_BOT) ||
+        playerNum < 0 || playerNum >= MAX_PLAYERS) {
+        ImGui::Dummy(hit);
+        return;
+    }
+    const bool muted = clientSimIsChatMuted(cs, (uint8_t)playerNum) ||
+        (sdl3ImguiPlayerSavedMutes((unsigned char)playerNum) & SAVED_MUTE_CHAT);
+    char label[32];
+    snprintf(label, sizeof(label), "##chat%d", playerNum);
+    ImVec2 centre;
+    const bool clicked = rowToggleButton(label, hit, &centre);
+    if (muted) {
+        drawSizedIcon(ROW_BADGE_CHAT_MUTED, true, centre, size,
+                      ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)));
+    } else {
+        drawSizedIcon("data/ui/chat.svg", false, centre, size,
+                      ImGui::GetColorU32(ROW_TOGGLE_TINT_OFF));
+    }
+    rowToggleTooltip(playerNum, muted, muted ? STR_PLAYER_TIP_CHAT_MUTED
+                                             : STR_PLAYER_TIP_CHAT_SHOWN);
+    imguiHandOnHover();
+    if (clicked) {
+        /* Into the saved list, which keeps it for the next time this player
+         * is seen and applies it at once. With no room left in the list, the
+         * mute is set for this game only. */
+        if (!sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
+                                         SAVED_MUTE_CHAT, !muted)) {
+            sdl3ImguiSetPlayerGameMute(cs, (unsigned char)playerNum,
+                                       SAVED_MUTE_CHAT, !muted);
+        }
+    }
+}
+
+/* One player's smart-ping mute toggle for a player row, beside the voice
+ * cell. Independent of the voice mute, so it is not inside the voice test
+ * and draws in every build. The local player's own row draws a blank of the
+ * same size — you always see your own pings and the server rejects a
+ * ping-mute against yourself — so the cells after it stay in their column.
  *
  * The shape is the ping pie's own centre marker, data/ui/ping/standard.svg —
  * the pin a plain ping puts on the map — so the cell is read against what it
- * silences rather than against a letter. Muted draws standard-muted.svg, the
- * same pin slashed the way mic-muted.svg slashes the microphone, so the two
- * muted states in one row say it the same way. Colour carries it as well as
- * shape, dim when pings are shown and red when they are not, because at a
- * badge's size a diagonal bar is a few pixels and should not be the only
- * thing separating the two. A tooltip names the state either way. */
+ * silences rather than against a letter: grey while their pings show, and
+ * the red badge with that pin struck through while they are hidden, the same
+ * badge the chat and voice toggles use. A tooltip names the state either
+ * way. */
 void renderPlayerPingMuteCell(struct ClientSim *cs, int playerNum, bool isSelf,
-                              float size) {
+                              float size, float hitW, float hitH) {
+    const ImVec2 hit(ImMax(hitW, size), ImMax(hitH, size));
     if (isSelf) {
-        ImGui::Dummy(ImVec2(size, size));
+        ImGui::Dummy(hit);
         return;
     }
-
-    ensureWbnIconsLoaded();
-    bool muted = clientSimIsPingMuted(cs, playerNum);
-    SDL_Texture *pingTex = muted ? s_iconPingMuted[activeIconSlot()]
-                                 : s_iconPing[activeIconSlot()];
-    if (!pingTex) {
-        /* An SVG that would not load must still hold the column, or the
-         * name and the ping column shift between rows. */
-        ImGui::Dummy(ImVec2(size, size));
-        return;
-    }
-    const ImVec4 pingTint = muted ? ImVec4(0.95f, 0.35f, 0.35f, 1.0f)
-                                  : ImVec4(0.70f, 0.70f, 0.70f, 1.0f);
+    const bool muted = clientSimIsPingMuted(cs, playerNum);
     char label[32];
     snprintf(label, sizeof(label), "##ping%d", playerNum);
-
-    /* Zero FramePadding so the button is exactly the icon: the default
-     * padding would make this cell taller than the row's other cells and
-     * leave a dead strip down the row. The same three transparent button
-     * colours the mic cell pushes, so the two sit alike. */
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.08f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1, 1, 1, 0.15f));
-    bool clicked = ImGui::ImageButton(label, (ImTextureID)pingTex,
-                                      ImVec2(size, size),
-                                      ImVec2(0, 0), ImVec2(1, 1),
-                                      ImVec4(0, 0, 0, 0), pingTint);
-    ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar();
-    imguiHelpTooltip(langGetText(muted ? STR_PLAYER_TIP_PING_MUTED
-                                       : STR_PLAYER_TIP_PING_SHOWN));
+    ImVec2 centre;
+    const bool clicked = rowToggleButton(label, hit, &centre);
+    if (muted) {
+        drawSizedIcon(ROW_BADGE_PINGS_MUTED, true, centre, size,
+                      ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)));
+    } else {
+        drawSizedIcon("data/ui/ping/standard.svg", false, centre, size,
+                      ImGui::GetColorU32(ROW_TOGGLE_TINT_OFF));
+    }
+    rowToggleTooltip(playerNum, muted, muted ? STR_PLAYER_TIP_PING_MUTED
+                                             : STR_PLAYER_TIP_PING_SHOWN);
     imguiHandOnHover();
     if (clicked) {
         bool nowMuted = !muted;
-        /* Both legs: the local one reflects the toggle at once while the
-         * server is told, and the server is the authority that stops
-         * delivering that player's pings. */
-        clientSimSetPingMuted(cs, playerNum, nowMuted);
-        clientSimNetSendPlayerPingMute(cs, (BYTE)playerNum, nowMuted);
+        /* A player goes into the saved list, which sets both legs and keeps
+         * the mute for the next time they are seen. A bot has no name worth
+         * saving, and a full list has no room, so those pings are hidden for
+         * this game only. Both legs either way: the local one reflects the
+         * toggle at once while the server is told, and the server is the
+         * authority that stops delivering that player's pings. */
+        if (!sdl3ImguiSetPlayerSavedMute(cs, (unsigned char)playerNum,
+                                         SAVED_MUTE_PINGS, nowMuted)) {
+            sdl3ImguiSetPlayerGameMute(cs, (unsigned char)playerNum,
+                                       SAVED_MUTE_PINGS, nowMuted);
+        }
     }
 }
 
@@ -12541,7 +17415,405 @@ void sdl3ImguiShowKeySetup(void) {
     imguiKeySetupOpenInGame();
 }
 
+/* A check for machines with nobody at them. With WINBOLO_DEBUG_POPOUTS set to
+ * a path prefix, a running game leaves 5 seconds with no pop-out open after
+ * WINBOLO_DEBUG_SHOTS_AT seconds (6 when unset), then opens the desktop
+ * pop-outs one at a time, writes a picture of each as
+ * <prefix>-<name>-<round>.bmp and closes it again, for three rounds. All of
+ * them are then opened together for WINBOLO_DEBUG_POPOUTS_HOLD seconds (30
+ * when unset) and the game quits with them still open. Once a second it
+ * prints how many frames the game window drew in that second. */
+static void debugPopOutsStep(ClientSim *cs) {
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
+    struct Item { const char *name; void (*show)(bool); PopOutWindow *pw; };
+    static const Item items[] = {
+        { "sysinfo",  sdl3ImguiShowSysInfo,      &s_popSysInfo },
+        { "netinfo",  sdl3ImguiShowNetInfo,      &s_popNetInfo },
+        { "gameinfo", sdl3ImguiShowGameInfo,     &s_popGameInfo },
+        { "sendmsg",  sdl3ImguiShowSendMsg,      &s_popSendMsg },
+        { "players",  sdl3ImguiShowPlayersPanel, &s_popPlayers },
+        { "overview", sdl3ImguiShowMapOverview,  &s_popMapOverview },
+    };
+    const int itemCount = (int)(sizeof(items) / sizeof(items[0]));
+    const int rounds = 3;
+    /* -2 not looked yet, -1 off or finished, 0 waiting, 1 idle, 2 one at a
+       time, 3 all open */
+    static int state = -2;
+    static const char *prefix = nullptr;
+    static Uint64 nextAt = 0, secondAt = 0, holdMs = 30000;
+    static int frames = 0, step = 0, framesIn = 0;
+    if (state == -2) {
+        prefix = debugSwitchGet("WINBOLO_DEBUG_POPOUTS");
+        if (prefix == nullptr || prefix[0] == '\0') { state = -1; return; }
+        const char *hold = debugSwitchGet("WINBOLO_DEBUG_POPOUTS_HOLD");
+        if (hold != nullptr && SDL_atof(hold) > 0.0) {
+            holdMs = (Uint64)(SDL_atof(hold) * 1000.0);
+        }
+        state = 0;
+    }
+    if (state == -1 || cs == nullptr || !clientSimIsRunning(cs)) return;
+    Uint64 now = SDL_GetTicks();
+    if (state == 0) {
+        const char *at = debugSwitchGet("WINBOLO_DEBUG_SHOTS_AT");
+        nextAt = now + (Uint64)(((at != nullptr) ? SDL_atof(at) : 6.0) * 1000.0);
+        secondAt = now + 1000;
+        state = 1;
+        return;
+    }
+    frames++;
+    if (now >= secondAt) {
+        fprintf(stderr, "debug popouts: %d frames in the last second\n", frames);
+        frames = 0;
+        secondAt += 1000;
+    }
+    if (state == 1) {
+        if (now < nextAt + 5000) return;
+        state = 2;
+        step = 0;
+        framesIn = -1;
+    }
+    if (state == 2) {
+        const Item &it = items[step % itemCount];
+        if (framesIn < 0) {
+            it.show(true);
+            framesIn = 0;
+            nextAt = now + 1500;
+            return;
+        }
+        framesIn++;
+        if (s_debugPopOutShot != nullptr) return;   /* the picture is pending */
+        if (now < nextAt || framesIn < 30) return;
+        if (framesIn < 1000 && !it.pw->open) {
+            fprintf(stderr, "debug popouts: %s did not open\n", it.name);
+            framesIn = 1000;
+            return;
+        }
+        if (framesIn < 1000) {
+            SDL_snprintf(s_debugPopOutShotPath, sizeof(s_debugPopOutShotPath),
+                         "%s-%s-%d.bmp", prefix, it.name, step / itemCount);
+            s_debugPopOutShot = it.pw;
+            framesIn = 1000;   /* taken on the pop-out's next frame */
+            return;
+        }
+        it.show(false);
+        step++;
+        framesIn = -1;
+        if (step >= itemCount * rounds) {
+            for (int i = 0; i < itemCount; i++) items[i].show(true);
+            fprintf(stderr, "debug popouts: all open\n");
+            nextAt = now + holdMs;
+            state = 3;
+        }
+        return;
+    }
+    if (state == 3 && now >= nextAt) {
+        fprintf(stderr, "debug popouts: quitting with the pop-outs open\n");
+        state = -1;
+        windowSetQuitting();
+    }
+#else
+    (void)cs;
+#endif
+}
+
+/* A check for machines with nobody at them. With WINBOLO_DEBUG_SHOTS set to
+ * a path prefix, a running game writes four pictures of about the same
+ * moment and then quits: <prefix>-classic.bmp, and the 3D view with its
+ * camera at slide 0, 0.5 and 1 as <prefix>-3d-000.bmp, -050 and -100.
+ * WINBOLO_DEBUG_SHOTS_AT is how many seconds into the game the first is
+ * taken, 6 when unset. Called just before the frame is presented. */
+static bool s_debugShotsGameGone = false;
+
+#if defined(WINBOLO_SCENE3D) && defined(WINBOLO_DEBUG_SWITCHES)
+/* The 3D view setting and the camera's slide as the pictures below found
+   them. They change both as they go; while they do, the settings file is
+   given these (sdl3ImguiDebugViewHeld), and they are put back at the end. */
+static bool  s_debugViewHeld       = false;
+static bool  s_debugViewSaved3d    = false;
+static float s_debugViewSavedSlide = 0.0f;
+
+static void debugViewHold(void) {
+    if (s_debugViewHeld) return;
+    s_debugViewHeld       = true;
+    s_debugViewSaved3d    = gameFrontView3d;
+    s_debugViewSavedSlide = gameFrontView3dSlide;
+}
+
+static void debugViewRestore(void) {
+    if (!s_debugViewHeld) return;
+    s_debugViewHeld      = false;
+    gameFrontView3d      = s_debugViewSaved3d;
+    gameFrontView3dSlide = s_debugViewSavedSlide;
+}
+
+bool sdl3ImguiDebugViewHeld(bool *view3d, float *slide) {
+    if (!s_debugViewHeld) return false;
+    *view3d = s_debugViewSaved3d;
+    *slide  = s_debugViewSavedSlide;
+    return true;
+}
+#endif
+
+void sdl3ImguiDebugShots(struct ClientSim *cs) {
+    debugPopOutsStep(cs);
+#if defined(WINBOLO_SCENE3D) && defined(WINBOLO_DEBUG_SWITCHES)
+    struct Step { const char *name; bool view3d; float slide; };
+    static const Step stepsClassicFirst[] = {
+        { "classic", false, 0.0f },
+        { "3d-000",  true,  0.0f },
+        { "3d-050",  true,  0.5f },
+        { "3d-100",  true,  1.0f },
+    };
+    /* WINBOLO_DEBUG_SHOTS_CLASSIC_LAST=1 takes the classic picture straight
+       after the 3D one from above, the two that are compared square for
+       square, and WINBOLO_DEBUG_SHOTS_GAP is the wait before each picture
+       after the first in milliseconds, 1500 when unset. */
+    static const Step stepsClassicLast[] = {
+        { "3d-000",  true,  0.0f },
+        { "3d-050",  true,  0.5f },
+        { "3d-100",  true,  1.0f },
+        { "classic", false, 0.0f },
+    };
+    static const Step *steps = nullptr;
+    static Uint64 gapMs = 1500;
+    const int stepCount = 4;
+    if (steps == nullptr) {
+        const char *last = debugSwitchGet("WINBOLO_DEBUG_SHOTS_CLASSIC_LAST");
+        const char *gap  = debugSwitchGet("WINBOLO_DEBUG_SHOTS_GAP");
+        steps = (last != nullptr && SDL_strcmp(last, "1") == 0) ? stepsClassicLast
+                                                                 : stepsClassicFirst;
+        if (gap != nullptr && SDL_atoi(gap) > 0) gapMs = (Uint64)SDL_atoi(gap);
+    }
+    static int    step     = -2;   /* -2 not looked yet, -1 off or finished */
+    static Uint64 nextAt   = 0;
+    static int    framesIn = 0;
+    static const char *prefix = nullptr;
+    /* WINBOLO_DEBUG_LIFE=1 puts two whole rounds in front of the pictures,
+       all with the 3D view on: the first game is left by the vote to go back
+       to the lobby, whose game starts again by itself; the second is left for
+       the menu, which goes straight back to single player; the pictures are
+       then of the third game. */
+    static int lifeStage = -1;   /* -1 not looked yet; 0, 1 the two games
+                                    before the pictures; 2 the pictures */
+    /* WINBOLO_DEBUG_STRIP="ms:view,view,..." takes a run of pictures in
+       place of the four: one every ms milliseconds from WINBOLO_DEBUG_SHOTS_AT
+       on, as <prefix>-s00.bmp, -s01 and so on. Each view is the 3D camera's
+       slide for that picture, or c for the classic view; the game is in the
+       first one from its start, and changes to the next as each picture is
+       written. It shows what the camera does over time and what a change of
+       view leaves behind. WINBOLO_DEBUG_STRIP_FRAMES is the fewest frames
+       between two pictures, 3 unless set; 1 with a gap of 1 ms writes every
+       frame, which shows the frames a change of view goes through. */
+    {
+        static int stripAt = -2;       /* -2 not looked yet, -1 off or done */
+        static const char *strip = nullptr, *stripView = nullptr;
+        static Uint64 stripGap = 250, stripNext = 0;
+        static int stripWait = 0, stripFrames = 3;
+        if (stripAt == -2) {
+            const char *frames = debugSwitchGet("WINBOLO_DEBUG_STRIP_FRAMES");
+            if (frames != nullptr && SDL_atoi(frames) > 0) stripFrames = SDL_atoi(frames);
+            strip  = debugSwitchGet("WINBOLO_DEBUG_STRIP");
+            prefix = debugSwitchGet("WINBOLO_DEBUG_SHOTS");
+            stripView = (strip != nullptr) ? SDL_strchr(strip, ':') : nullptr;
+            if (stripView == nullptr || prefix == nullptr || prefix[0] == '\0') {
+                stripAt = -1;
+            } else {
+                stripGap = (Uint64)SDL_max(SDL_atoi(strip), 1);
+                stripView++;
+                stripAt = -3;
+            }
+        }
+        if (stripAt != -1) {
+            if (cs == nullptr || !clientSimIsRunning(cs)) return;
+            Uint64 stripNow = SDL_GetTicks();
+            bool classic = (stripView[0] == 'c');
+            debugViewHold();
+            gameFrontView3d = !classic;
+            if (!classic) gameFrontView3dSlide = (float)SDL_atof(stripView);
+            if (stripAt == -3) {
+                const char *at = debugSwitchGet("WINBOLO_DEBUG_SHOTS_AT");
+                stripNext = stripNow + (Uint64)(((at != nullptr) ? SDL_atof(at) : 6.0) * 1000.0);
+                /* WINBOLO_DEBUG_RESIZE=WxH gives the window that size for
+                   the whole run. */
+                const char *resize = debugSwitchGet("WINBOLO_DEBUG_RESIZE");
+                int rw = 0, rh = 0;
+                if (resize != nullptr && SDL_sscanf(resize, "%dx%d", &rw, &rh) == 2 &&
+                    rw > 0 && rh > 0) {
+                    SDL_SetWindowSize(s_window, rw, rh);
+                }
+                stripAt = 0;
+                step = -1;
+                return;
+            }
+            stripWait++;
+            if (stripNow < stripNext || stripWait < stripFrames) return;
+            char stripPath[FILENAME_MAX];
+            SDL_snprintf(stripPath, sizeof(stripPath), "%s-s%02d.bmp", prefix, stripAt);
+            sdl3DrawDebugDumpTo(stripPath);
+            fprintf(stderr, "debug strip: s%02d at %u ms, heading %d\n", stripAt,
+                    (unsigned)stripNow, (int)clientSimGetTank256Dir(cs));
+            stripAt++;
+            stripWait = 0;
+            stripNext += stripGap;
+            stripView = SDL_strchr(stripView, ',');
+            if (stripView == nullptr) {
+                stripAt = -1;
+                debugViewRestore();
+                windowSetQuitting();
+            } else {
+                stripView++;
+            }
+            return;
+        }
+    }
+    if (step == -1) return;
+    if (step == -4) {
+        /* Left a game: the game's teardown (sdl3ImguiCleanup) says when it
+           has gone, and the next call here is in the next game. */
+        if (!s_debugShotsGameGone) return;
+        step = -2;
+    }
+    s_debugShotsGameGone = false;
+    if (cs == nullptr || !clientSimIsRunning(cs)) return;
+    Uint64 now = SDL_GetTicks();
+    if (step == -3) {
+        if (now < nextAt) return;
+        if (lifeStage == 0) {
+            fprintf(stderr, "debug life: voting to go back to the lobby\n");
+            clientSimNetSendGameVoteToggle(cs, GAME_VOTE_KIND_BACK_TO_LOBBY,
+                                           GAME_VOTE_TOGGLE_OPEN_ONLY);
+        } else {
+            fprintf(stderr, "debug life: leaving for the menu\n");
+            gameFrontRequestTransition(openSetup);
+            windowNewGame();
+        }
+        lifeStage++;
+        step = -4;
+        return;
+    }
+    if (step == -2) {
+        prefix = debugSwitchGet("WINBOLO_DEBUG_SHOTS");
+        if (prefix == nullptr || prefix[0] == '\0') { step = -1; return; }
+        const char *at = debugSwitchGet("WINBOLO_DEBUG_SHOTS_AT");
+        double secs = (at != nullptr) ? SDL_atof(at) : 6.0;
+        if (secs < 0.5) secs = 0.5;
+        if (lifeStage == -1) {
+            /* Not in a network game, where the vote would be a real one. */
+            const char *life = debugSwitchGet("WINBOLO_DEBUG_LIFE");
+            lifeStage = (life != nullptr && SDL_strcmp(life, "1") == 0 &&
+                         clientSimIsSinglePlayer(cs)) ? 0 : 2;
+        }
+        if (lifeStage < 2) {
+            fprintf(stderr, "debug life: game %d running\n", lifeStage + 1);
+            debugViewHold();
+            gameFrontView3d      = true;
+            gameFrontView3dSlide = 0.3f;
+            nextAt = now + (Uint64)(secs * 1000.0);
+            step   = -3;
+            return;
+        }
+        nextAt   = now + (Uint64)(secs * 1000.0);
+        step     = 0;
+        framesIn = 0;
+        debugViewHold();
+        gameFrontView3d      = steps[0].view3d;
+        gameFrontView3dSlide = steps[0].slide;
+        return;
+    }
+    /* Long enough in each view for it to come up and its camera to settle. */
+    framesIn++;
+    /* WINBOLO_DEBUG_PICTURE=1 saves the scene as photo mode's F9 does,
+       early in each 3D picture's wait. */
+    if (steps[step].view3d && framesIn == 4) {
+        const char *picture = debugSwitchGet("WINBOLO_DEBUG_PICTURE");
+        if (picture != nullptr && SDL_strcmp(picture, "1") == 0) photoShoot();
+    }
+    /* WINBOLO_DEBUG_CLICK=x,y puts the pointer at that fraction of the window
+       and clicks once in each 3D picture's wait, so the square marker and the
+       builder's errand show. */
+    if (steps[step].view3d) {
+        static float clickX = -1.0f, clickY = -1.0f;
+        static bool  clickRead = false;
+        if (!clickRead) {
+            clickRead = true;
+            const char *click = debugSwitchGet("WINBOLO_DEBUG_CLICK");
+            if (click != nullptr) SDL_sscanf(click, "%f,%f", &clickX, &clickY);
+        }
+        /* The click sends the builder, so not in a network game. */
+        if (clickX >= 0.0f && clickY >= 0.0f && clientSimIsSinglePlayer(cs)) {
+            ImGuiIO &io = ImGui::GetIO();
+            /* Every frame: with no real pointer in the window the platform
+               layer keeps reporting it as outside. */
+            io.AddMousePosEvent(clickX * io.DisplaySize.x,
+                                clickY * io.DisplaySize.y);
+            if (framesIn == 5) {
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            } else if (framesIn == 7) {
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            }
+        }
+    }
+    static Uint64 stepStart = 0;
+    if (framesIn == 3) stepStart = SDL_GetTicksNS();
+    if (now < nextAt || framesIn < 12) return;
+    /* How long a frame took in this view, for comparing the views' cost. */
+    {
+        double perFrame = (double)(SDL_GetTicksNS() - stepStart) / 1.0e6 /
+                          (double)(framesIn - 3);
+        float sceneMs = 0.0f;
+        int chunks = 0, models = 0;
+        scene3dViewStats(sdl3DrawScene3dView(), &sceneMs, &chunks, &models);
+        fprintf(stderr,
+                "debug shots: %s %.1f ms a frame over %d frames; the 3D scene "
+                "took %.1f ms of the last one (%d chunks, %d models)\n",
+                steps[step].name, perFrame, framesIn - 3, (double)sceneMs,
+                chunks, models);
+    }
+    char path[FILENAME_MAX];
+    SDL_snprintf(path, sizeof(path), "%s-%s.bmp", prefix, steps[step].name);
+    sdl3DrawDebugDumpTo(path);
+    step++;
+    if (step >= stepCount) {
+        step = -1;
+        /* The setting goes back to what it was, so the run leaves the
+           player's file as it found it. */
+        debugViewRestore();
+        windowSetQuitting();
+        return;
+    }
+    gameFrontView3d      = steps[step].view3d;
+    gameFrontView3dSlide = steps[step].slide;
+    /* WINBOLO_DEBUG_RESIZE=WxH gives the window that size before the second
+       3D picture and presses the full screen key before the third, so the
+       two show the 3D view after each. */
+    {
+        const char *resize = debugSwitchGet("WINBOLO_DEBUG_RESIZE");
+        int rw = 0, rh = 0;
+        if (resize != nullptr && SDL_sscanf(resize, "%dx%d", &rw, &rh) == 2 &&
+            rw > 0 && rh > 0) {
+            if (step == 2) {
+                SDL_SetWindowSize(s_window, rw, rh);
+            } else if (step == 3) {
+                sdl3ImguiToggleFullScreen(cs);
+            }
+        }
+    }
+    nextAt   = now + gapMs;
+    framesIn = 0;
+#else
+    (void)cs;
+#endif
+}
+
+bool sdl3ImguiIsGameWindowUp(void) { return s_window != nullptr; }
+
 void sdl3ImguiCleanup(void) {
+    s_debugShotsGameGone = true;
+    /* The System Info window's reading thread: started again when the
+       window next asks. */
+    gpuUsageShutdown();
+    /* Made on the window's renderer, so let go of before it is. */
+    lobbyReelDropFade();
     if (!s_window) return;
     /* Runs on return-to-lobby, end-of-game and process exit, so it is the last
        chance to drop the in-window map view: neither the lobby nor the next
@@ -12549,6 +17821,9 @@ void sdl3ImguiCleanup(void) {
        Dropping the view is unconditional; the window state that follows is
        overviewInWindowSet's call, and stays full screen while app full screen
        is on. */
+#if defined(WINBOLO_SCENE3D)
+    view3dGameOver();
+#endif
     overviewInWindowSet(false);
     /* And the edge that brings it back has to be rearmed with it. A return to
        the lobby keeps the ClientSim — winbolo.c skips the teardown on that
@@ -12557,6 +17832,8 @@ void sdl3ImguiCleanup(void) {
        Left latched, the second game of a session came up windowed-view inside
        a still-full-screen window, and the pop-out did not come back either. */
     s_overviewWasRunning = false;
+    /* Report's window is for a player of the game that has just ended. */
+    reportPlayerClose();
     /* The classic screen's touch controls are laid out each frame of a game
        only; their places go with it, so a finger on the next screen is not
        taken for one. */
@@ -12580,6 +17857,21 @@ void sdl3ImguiCleanup(void) {
     s_showGameInfo     = false;
     s_showSendMsg      = false;
     s_showPlayersPanel = false;
+    /* A tutorial message still up, or waiting to come back after another
+       popup took its place (Leave Game from the pause menu opened over it),
+       belongs to the game that is ending: drop it and lift its pause, or the
+       next game would start paused under the old message. */
+    tutorialOverlayReset();
+    if (s_lastTutorialPause) {
+        windowTutorialPause(nullptr, false);
+        s_lastTutorialPause = false;
+    }
+    /* The Controller Disconnected box goes with the game as well, up or
+       waiting to come back. Each host clears the lost-controller pause as
+       the game ends, and the pause is only turned on when a controller
+       disconnects, so a box left open would come up in the next game with a
+       single player game running behind it. */
+    controllerDisconnectClose();
     inputGamepadShutdown();
     /* All of these were made on the Map Overview pop-out's renderer. The
        renderer is kept for the next game (see popOutCreate), and each is made

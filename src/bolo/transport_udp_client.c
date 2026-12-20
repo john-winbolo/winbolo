@@ -279,8 +279,8 @@ typedef struct {
                                         * is a stale change the fresh blob already
                                         * carries and is dropped on the drain. */
 
-    /* Join reject reason from server, rendered locally via langGetTextFmt
-     * after Phase 9d wire format change. Sized for the longest expected
+    /* Join reject reason from server, rendered locally via
+     * langGetTextFmt. Sized for the longest expected
      * localized rendering. */
     char joinRejectReason[256];
 
@@ -332,7 +332,7 @@ typedef struct {
      * once the map installs. The delayed-ring seed is a separate source. */
     bool specLobbyMapDownloading;
 
-    /* Phase 3 — UDP hole-punching fallback. Empty trackerAddr disables
+    /* UDP hole-punching fallback. Empty trackerAddr disables
      * punch entirely (LAN/manual-connect joiners). */
     char           trackerAddr[FILENAME_MAX];
     unsigned short trackerPort;
@@ -346,6 +346,12 @@ typedef struct {
      * JOIN_REQUEST so the server's GeoIP-failed fallback path can use
      * it uniformly (loopback, LAN, missing MMDB). */
     char fallbackCountry[3];
+
+    /* Bot Host bot connection. When set, every JOIN carries
+     * JOIN_FLAG_BOT_SLOT and this one-time token after the cookie, and the
+     * server binds the connection to the bot seat it handed the Bot Host. */
+    bool    botSlot;
+    uint8_t botSlotToken[JOIN_BOT_SLOT_TOKEN_LEN];
 
     /* Lobby map upload — the PACKET_LOBBY_MAP_UPLOAD_* state machine that
      * used to live in imgui_lobby's per-frame pump. The frontend kicks it
@@ -580,7 +586,7 @@ static void udpClientSendTo(TransportUdpClientCtx *c, const uint8_t *buf, int le
 #endif
     c->packetsSentThisSec++;
     c->bytesSentThisSec += len;
-    if (!udpClientLoggedLocalPort) {
+    if (!udpClientLoggedLocalPort && !udpSocketHooksOn()) {
         /* NB: don't name this `local` — brain.h does `#define local static`
          * for its Lua-flavoured pseudo-keyword and that macro is in scope
          * through the include chain.  `local sockaddr_storage foo;` then
@@ -666,7 +672,8 @@ static uint64_t unpackConnId(const uint8_t *buf) {
 }
 
 /* Build an input packet into buf, returns length.
- * Wire layout: [header 8][connId 8][count 1][29-byte inputs…]. */
+ * Wire layout: [header 8][connId 8][count 1][21-byte inputs…]
+ * (INPUT_PACKET_WIRE_SIZE each). */
 static int buildInputPacket(TransportUdpClientCtx *c, uint8_t *buf) {
     int offset;
     int i, count;
@@ -1621,10 +1628,10 @@ static void clientSimApplyControlOrdered(TransportUdpClientCtx *c,
 
 /* Map resync (desync recovery) timing/limits. localTick runs at 100/s. */
 #define MAP_RESYNC_REQUEST_RESEND_TICKS 75   /* ~0.75s between request resends */
-#define MAP_RESYNC_GRACE_TICKS         1000  /* ~10s = 2 full-sync intervals */
+#define MAP_RESYNC_GRACE_TICKS         1000  /* ~10s = 4 full-sync intervals */
 #define MAP_RESYNC_MAX_ATTEMPTS        10    /* give up + disconnect after this */
 /* Require this many consecutive full-sync checksum mismatches before requesting
- * a resync. Full-syncs are FULL_SYNC_INTERVAL ticks apart (~5s), while a
+ * a resync. Full-syncs are FULL_SYNC_INTERVAL ticks apart (~2.5s), while a
  * transient divergence from in-flight reliable CHANNEL_MAP events self-resolves
  * within ~1 RTT — far inside a single full-sync — so a short debounce drops the
  * spurious resync yet still recovers a divergence that genuinely persists. */
@@ -2685,7 +2692,7 @@ static void clientBulkOnComplete(void *ctx, const BulkStreamHeader *h,
     }
 }
 
-/* Parse the WS↔UDP relay's 0x01 metadata frame. Layout (Phase 0):
+/* Parse the WS↔UDP relay's 0x01 metadata frame. Layout:
  *   [0]      0x01
  *   [1]      N           name length
  *   [2..]    name        N bytes, UTF-8, not NUL-terminated
@@ -2933,14 +2940,26 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
 
             /* Slot-assignment funnel — same function the SP
              * local-transport path calls.  Both transports MUST funnel
-             * here so neither can drift.  clientType/clientFlags are
-             * placeholders; the authoritative values arrive via
-             * CTRL_PLAYER_JOIN during the subscriber's sync replay
-             * (clientSimApplyControl(CTRL_PLAYER_JOIN) writes the
-             * server-authoritative type/flags onto the Players
-             * struct). */
-            clientSimOnAssignedSlot(c->clientSim, c->playerNum,
-                                    c->playerName, 0, 0);
+             * here so neither can drift.  The accept carries no
+             * clientType/clientFlags; the server's values come in a
+             * CTRL_PLAYER_JOIN (clientSimApplyControl writes them onto
+             * the Players struct).
+             *
+             * Pass the values this client already holds for the slot, not
+             * 0. A first join holds none yet, and the sync replay that
+             * follows the accept brings them. But the re-join a lobby map
+             * change sends the client on gets the accept again from the
+             * server's already-connected branch, with no replay after it.
+             * A 0 here then stayed for the rest of the connection in every
+             * bit the snapshot does not carry: PLAYER_FLAG_BOT,
+             * PLAYER_FLAG_ADMIN, PLAYER_FLAG_STEAM_BUILD. A Bot Host bot
+             * stays connected from one round to the next, so after the
+             * return to the lobby its brain lost its own bit in
+             * info.player_bots and took its own markers as a human's. */
+            clientSimOnAssignedSlot(
+                c->clientSim, c->playerNum, c->playerName,
+                playersGetClientType(&c->clientSim->sim.plyrs, assignedSlot),
+                playersGetClientFlags(&c->clientSim->sim.plyrs, assignedSlot));
 
             /* Seed the timing estimator's clock offset from the accept's
              * serverTick (the snapshot-derived estimate refines it shortly).
@@ -3013,7 +3032,7 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
         break;
 
     case PACKET_JOIN_REJECT: {
-        /* Wire format (Phase 9d):
+        /* Wire format:
          *   [header 8] [langid 2 BE] [argCount 1] [args...] */
         langid id = 0;
         MessageArgs args;
@@ -3381,14 +3400,22 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
          * MAX_SNAPSHOT_EVENTS. A running tick can send about twice that
          * across the two channels, and what a drain leaves in the effect
          * channel's 64-deep ring is evicted by the next tick's burst rather
-         * than waiting like a reliable segment does. */
+         * than waiting like a reliable segment does.
+         *
+         * The two drains share the one snapshotEvents array, so each takes
+         * an event off its channel only while the array has room for it:
+         * the game drain counts what is already staged, the map drain
+         * counts the game events as well. An event taken off a channel has
+         * been acknowledged and is never sent again, so one the splice then
+         * had no room for was lost for good; one left on its channel is
+         * drained with the next snapshot. */
         {
             GameEvent chanGameEv[MAX_SNAPSHOT_EVENTS];
             uint8_t chanBuf[CHANNEL_MAX_SEG];
             uint16_t chanLen;
             int chanCount = 0;
             int mapTailCount;
-            while (chanCount < MAX_SNAPSHOT_EVENTS &&
+            while (eventTailStartIdx + chanCount < MAX_SNAPSHOT_EVENTS &&
                    channelReceive(&c->channelMux, CHANNEL_GAME, chanBuf, &chanLen)) {
                 if (unpackGameEvent(chanBuf, chanLen, &chanGameEv[chanCount]) > 0) {
                     chanCount++;
@@ -3399,7 +3426,7 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
              * splice places ahead of them (game-then-map order). Drop any event
              * tagged older than the installed map generation — a stale change a
              * resync already superseded. */
-            while (newEventCount < MAX_SNAPSHOT_EVENTS &&
+            while (newEventCount + chanCount < MAX_SNAPSHOT_EVENTS &&
                    channelReceive(&c->channelMux, CHANNEL_MAP, chanBuf, &chanLen)) {
                 GameEvent mapEv;
                 uint32_t evGen;
@@ -4222,11 +4249,11 @@ static void udpClientProcessPacket(TransportUdpClientCtx *c,
         memcpy(c->wbnServerKey, newKey, sizeof(c->wbnServerKey));
         if (keyChanged) {
 #ifdef __EMSCRIPTEN__
-            /* Web slot: reauth re-presents the single-use join_code, so only do
-             * it for the initial key (the one delivery that verifies the code).
-             * On later return-to-lobby rotations the server re-stamps the web
-             * identity itself, so we just adopt the new key and hand it to JS to
-             * refresh the shareable URL — no reauth, no re-mint. */
+            /* Web slot: reauth presents the join_code, so only do it for the
+             * initial key (the one delivery that hands the server the code).
+             * The server keeps the code and verifies it again itself on later
+             * return-to-lobby rotations, so we just adopt the new key and hand
+             * it to JS to refresh the shareable URL — no reauth, no re-mint. */
             if (wasEmpty) {
                 udpClientSendWbnReauth(c);
             }
@@ -4303,10 +4330,11 @@ static int udpClientRecvFrom(TransportUdpClientCtx *c, uint8_t *buf, int cap,
             len = udpRecvFrom(c->sock, buf, cap, fromAddr);
         }
         if (len <= 0) {
-            fprintf(stderr, "  [udp client] lockstep: %u of %u server "
+            WB_CONSOLE_INFO(WB_LOG_CAT_NET,
+                            "  [udp client] lockstep: %u of %u server "
                             "datagrams arrived in %dms; going on without "
-                            "the rest\n", (unsigned)c->test_rx_count,
-                    (unsigned)c->test_rx_expect, UDP_CLIENT_TEST_RX_WAIT_MS);
+                            "the rest", (unsigned)c->test_rx_count,
+                            (unsigned)c->test_rx_expect, UDP_CLIENT_TEST_RX_WAIT_MS);
             c->test_rx_count = c->test_rx_expect;
         }
     }
@@ -4570,7 +4598,7 @@ static bool udpClientTick(void *ctx) {
                  * + 2-byte trailing fallbackCountry + JOIN_COOKIE_LEN
                  * address-proof cookie (additive, per the connect-driven
                  * model). Server treats the trailing fields as optional. */
-                uint8_t jbuf[PACKET_HEADER_SIZE + PACKET_MAX_PLAYER_NAME + MAP_STR_SIZE + 3 + WBN_JOIN_KEY_WIRE_LEN + 1 + 2 + 2 + JOIN_COOKIE_LEN];
+                uint8_t jbuf[PACKET_HEADER_SIZE + PACKET_MAX_PLAYER_NAME + MAP_STR_SIZE + 3 + WBN_JOIN_KEY_WIRE_LEN + 1 + 2 + 2 + JOIN_COOKIE_LEN + JOIN_BOT_SLOT_TOKEN_LEN];
                 int joffset = PACKET_HEADER_SIZE;
                 char playerKey[WBN_JOIN_KEY_WIRE_LEN];
                 memset(playerKey, 0, sizeof(playerKey));
@@ -4648,6 +4676,8 @@ static bool udpClientTick(void *ctx) {
                 /* Tankless spectator join: the server branches to the
                  * spectator-accept path (0xFF slot, no map). */
                 if (c->spectator)              joinFlags |= JOIN_FLAG_SPECTATOR;
+                /* Bot Host bot connection: the token follows the cookie. */
+                if (c->botSlot)                joinFlags |= JOIN_FLAG_BOT_SLOT;
                 /* The frontend can show the rejoin question. */
                 if (clientSimGetAskRejoin(c->clientSim))
                                                joinFlags |= JOIN_FLAG_ASK_REJOIN;
@@ -4679,6 +4709,10 @@ static bool udpClientTick(void *ctx) {
                     memset(jbuf + joffset, 0, JOIN_COOKIE_LEN);
                 }
                 joffset += JOIN_COOKIE_LEN;
+                if (c->botSlot) {
+                    memcpy(jbuf + joffset, c->botSlotToken, JOIN_BOT_SLOT_TOKEN_LEN);
+                    joffset += JOIN_BOT_SLOT_TOKEN_LEN;
+                }
                 /* Join requests bypass delay — they're control plane */
                 udpClientSendTo(c, jbuf, joffset);
                 {
@@ -5043,6 +5077,13 @@ Transport transportUdpClientCreate(ClientSim *clientSim,
         return t;
     }
 
+    /* The server's port for whoever reads it from the ClientSim (the
+     * Bot Host inside the client joins the same server): a front end that
+     * set it already keeps its own. The address is stored above. */
+    if (clientSim != NULL && clientSimGetServerPort(clientSim) == 0) {
+        clientSimSetServerPort(clientSim, serverPort);
+    }
+
     /* Copy player name, password, and WBN credentials */
     memset(c->playerName, 0, PACKET_MAX_PLAYER_NAME);
     strncpy(c->playerName, playerName, PACKET_MAX_PLAYER_NAME - 1);
@@ -5087,6 +5128,22 @@ Transport transportUdpClientCreate(ClientSim *clientSim,
      * ends with CTRL_LOBBY_SYNC_COMPLETE, which re-sets it true. */
     if (c->clientSim != NULL) {
         c->clientSim->lobbySyncSettled = false;
+        /* Forget any pause state from an earlier connection. The server's
+         * join sync carries CTRL_PAUSE_STATE only while a pause is on or
+         * players may pause, so nothing else would clear it; such a
+         * server's sync sets it again. Nothing of the new sync can have been
+         * applied yet: no packet has been sent. */
+        c->clientSim->serverPauseFlags  = 0;
+        c->clientSim->serverPauseReason = SIM_PAUSE_REASON_NONE;
+        c->clientSim->serverPauseWho    = SIM_PAUSE_WHO_NONE;
+        c->clientSim->serverPauseTimeLeftSec  = 0;
+        c->clientSim->serverPauseCountdownSec = 0;
+        c->clientSim->serverPauseCooldownSec  = 0;
+        c->clientSim->serverPausesPerPlayer   = 0;
+        memset(c->clientSim->serverPausesLeft, 0,
+               sizeof(c->clientSim->serverPausesLeft));
+        c->clientSim->serverPauseArrivedMs    = 0;
+        c->clientSim->serverPauseEventCount = 0;
     }
     c->joinAttempts = 0;
     c->haveJoinCookie = false; /* acquire a cookie via PACKET_JOIN_CHALLENGE */
@@ -5185,7 +5242,7 @@ void transportUdpClientDestroy(Transport *t) {
             udpClientSendTo(c, qbuf, PACKET_HEADER_SIZE);
             WB_LOG_DEBUG(WB_LOG_CAT_NET, "client sent PACKET_QUIT to server");
         }
-        closesocket(c->sock);
+        udpCloseSocket(c->sock);
     }
     if (c->mapDownloadBuf != NULL) {
         free(c->mapDownloadBuf);
@@ -5318,6 +5375,17 @@ uint16_t pingEwmaUpdate(PingEwma *e, uint16_t sample) {
     return (uint16_t)((e->valueQ8 + 128) >> 8);
 }
 
+bool transportUdpClientGetWbnServerKey(Transport *t, char *out, size_t outSize) {
+    TransportUdpClientCtx *c;
+    if (out == NULL || outSize == 0) return false;
+    out[0] = '\0';
+    if (t == NULL || t->ctx == NULL) return false;
+    c = (TransportUdpClientCtx *)t->ctx;
+    if (c->wbnServerKey[0] == '\0') return false;
+    snprintf(out, outSize, "%s", c->wbnServerKey);
+    return true;
+}
+
 uint16_t transportUdpClientGetPing(Transport *t) {
     TransportUdpClientCtx *c;
     if (t == NULL || t->ctx == NULL) return 0;
@@ -5348,6 +5416,16 @@ void transportUdpClientChannelTestStats(Transport *t, uint8_t ch,
     if (expectedSeq) *expectedSeq = c->channelMux.ch[ch].expectedSeq;
     if (ackedSeq)    *ackedSeq    = c->channelMux.ch[ch].ackedSeq;
     if (framesRx)    *framesRx    = c->channelFramesRx;
+}
+
+/* A Bot Host bot connection: see transport_udp.h. */
+bool transportUdpClientSetBotSlotToken(Transport *t, const uint8_t *token) {
+    TransportUdpClientCtx *c;
+    if (t == NULL || t->ctx == NULL || token == NULL) return false;
+    c = (TransportUdpClientCtx *)t->ctx;
+    c->botSlot = true;
+    memcpy(c->botSlotToken, token, JOIN_BOT_SLOT_TOKEN_LEN);
+    return true;
 }
 
 /* Test-only: begin a real map resync now, without waiting for a checksum
@@ -5551,6 +5629,11 @@ void transportUdpClientReportMapChecksum(Transport *t, bool matched) {
     WB_LOG_INFO(WB_LOG_CAT_NET,
         "map checksum mismatch -> resync request gen=%u attempt=%u",
         (unsigned)c->activeResyncGen, (unsigned)c->resyncAttempts);
+}
+
+uint32_t transportUdpClientGetNewestSnapshotTick(Transport *t) {
+    if (t == NULL || t->ctx == NULL) return 0;
+    return ((TransportUdpClientCtx *)t->ctx)->lastSnapshotServerTick;
 }
 
 uint32_t transportUdpClientGetMapInvalidateCount(Transport *t) {
@@ -6144,11 +6227,11 @@ static void udpClientUploadCleanup(TransportUdpClientCtx *c) {
  * USE_LOCAL first when the caller derived a data/maps-relative path,
  * else announce via BEGIN. `buf` is copied; caller retains ownership. */
 /* useLocalLen is what the USE_LOCAL pre-check reports and hashes over, which
- * for a packed map is its map body rather than the whole file: the server
- * answers that check from serverSimReadMapFile, which trims a map at its
- * terminator, so comparing whole files would NACK every packed map both
- * sides already have. len stays the whole file — that is what a fallback
- * upload sends, container and all. */
+ * for a packed map is its map body and ground heights (boloMapIdentityBytes)
+ * rather than the whole file: the server answers that check from
+ * serverSimReadMapFile, which leaves out the scenario container, so comparing
+ * whole files would NACK every packed map both sides already have. len stays
+ * the whole file — that is what a fallback upload sends, container and all. */
 /* kind (UPLOAD_KIND_MAP / _SCRIPT) picks the size cap and rides BEGIN. */
 static bool udpClientUploadStart(TransportUdpClientCtx *c,
                                   uint8_t kind,
@@ -6497,20 +6580,26 @@ bool transportUdpClientStartLobbyMapUploadFromPath(Transport *t,
     }
     /* What the pre-check asks about is the map, not the file. A packed map
        carries a scenario container after its terminator, and the server
-       answers from serverSimReadMapFile, which trims there — so a whole-file
-       hash and length would miss on every packed map both sides already have
-       and the client would upload one it did not need to. A file with no map
-       in it keeps its whole length, which is what the check has always
-       compared. */
+       answers from serverSimReadMapFile, which leaves that container out —
+       so a whole-file hash and length would miss on every packed map both
+       sides already have and the client would upload one it did not need to.
+       A file with no map in it keeps its whole length, which is what the
+       server answers about for such a file. */
     bodyLen = fileLen;
     if (haveRelPath) {
-        size_t trimmed = 0;
-        if (boloMapBodyLength((const unsigned char *)fileData, fileLen,
-                              &trimmed) &&
-            trimmed > 0 && trimmed <= fileLen) {
-            bodyLen = trimmed;
+        /* The map and its ground heights, which is what the server answers
+           about: a file with the same body and other heights, or none, is
+           another map. A flat map's bytes here are its body alone. */
+        unsigned char *identity = NULL;
+        size_t identityLen = 0;
+        if (boloMapIdentityBytes((const unsigned char *)fileData, fileLen,
+                                 &identity, &identityLen)) {
+            bodyLen = identityLen;
+            md5Compute(identity, identityLen, md5);
+            free(identity);
+        } else {
+            md5Compute(fileData, bodyLen, md5);
         }
-        md5Compute(fileData, bodyLen, md5);
         md5ToHex(md5, md5Hex);
     }
 
@@ -6643,7 +6732,7 @@ uint8_t transportUdpClientGetLobbyMapUploadProgressPercent(Transport *t) {
 
 #ifdef WB_FUZZ
 /* ================================================================
- * Fuzz-only client-snapshot seam (hardening plan §1.2)
+ * Fuzz-only client-snapshot seam
  *
  * Drives udpClientProcessPacket's PACKET_STATE_SNAPSHOT path with attacker-
  * controlled bytes. udpClientProcessPacket and TransportUdpClientCtx have

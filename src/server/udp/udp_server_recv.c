@@ -89,8 +89,9 @@ static int SDLCALL serverRecvThreadFunc(void *userdata) {
                 SDL_AddAtomicInt(&recvSeenTotal, 1);
 #endif
                 if ((recvDropCount & 255) == 1) {
-                    fprintf(stderr, "[UDP SERVER] Recv queue full, dropped %u packets\n",
-                            recvDropCount);
+                    WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                                    "[UDP SERVER] Recv queue full, dropped %u packets",
+                                    recvDropCount);
                 }
                 continue;
             }
@@ -165,7 +166,7 @@ uint32_t udpServerRecvDropCount(void) {
 NetImpair srvImpairIn;
 NetImpair srvImpairOut;
 
-bool srvImpairPeer(const NetImpair *ni, const BoloAddr *addr) {
+bool srvImpairPeerFixed(const NetImpair *ni, const BoloAddr *addr) {
     struct in_addr v4;
     if (!ni->cfg.lanOnly) {
         return true;
@@ -182,20 +183,10 @@ bool srvImpairPeer(const NetImpair *ni, const BoloAddr *addr) {
             return false;
         }
     }
-#ifdef BOT_HOST_LINK_H
-    /* Only in a build with Bot Host support. BOT_HOST_LINK_H is the
-     * include guard of bot_host_link.h, which comes in through
-     * transport_udp_server_internal.h and brings udpServer.botHostAllow
-     * and udpServer.botHostAllowCount with it. Without that header this
-     * block is not compiled, and every LAN peer gets the lag. If the
-     * guard is renamed or the include is removed, this block and the
-     * -bothosts help line in servermain.c drop out with no compile
-     * error, so change the test here in the same commit.
-     *
-     * udpServer.botHostAllow is the -bothosts list, IPv4 in network
-     * order. A listed host is on the LAN, but its bots must not get the
-     * extra lag. Any port matches: a host's bot connections come from
-     * ports of their own. */
+    /* udpServer.botHostAllow is the -bothosts list, IPv4 in network order.
+     * A listed host is on the LAN, but its bots must not get the extra
+     * lag. Any port matches: a host's bot connections come from ports of
+     * their own. */
     {
         int i;
         for (i = 0; i < udpServer.botHostAllowCount; i++) {
@@ -205,7 +196,36 @@ bool srvImpairPeer(const NetImpair *ni, const BoloAddr *addr) {
             }
         }
     }
-#endif
+    return true;
+}
+
+bool srvImpairPeer(const NetImpair *ni, const BoloAddr *addr) {
+    if (!srvImpairPeerFixed(ni, addr)) return false;
+    if (!ni->cfg.lanOnly) return true;
+    /* A connected Bot Host that is not a player's (one taken by the key,
+     * or the server's own child) and each of its bot connections: the same
+     * rule. Here the port must match too, as such a host can be on the
+     * computer of a player who is to get the lag. A player's built-in host
+     * keeps the lag: its bots play over that player's link. */
+    {
+        int i;
+        int h = serverFindBotHost(addr);
+        if (h >= 0 && !udpServer.botHosts[h].playerHost) return false;
+        for (i = 0; i < MAX_TANKS; i++) {
+            int sh;
+            if (!udpServer.clients[i].connected ||
+                !udpServer.clients[i].botSlot ||
+                !boloAddrEqual(&udpServer.clients[i].addr, addr)) {
+                continue;
+            }
+            sh = udpServer.botSeats[i].host;
+            if (sh >= 0 && sh < MAX_BOT_HOSTS &&
+                udpServer.botHosts[sh].connected &&
+                !udpServer.botHosts[sh].playerHost) {
+                return false;
+            }
+        }
+    }
     return true;
 }
 
@@ -308,23 +328,17 @@ static void srvDrainImpair(ServerSim *sim) {
 #endif
 }
 
-/* Receive all pending packets from clients (polled fallback) */
-void transportUdpServerRecv(ServerSim *sim) {
+/* The packets alone, with no new tick: the socket (polled fallback) or the
+ * recv thread's queue. transportUdpServerRecv and
+ * transportUdpServerDrainRecvQueue start a tick and then call these; the
+ * lockstep wait (transportUdpServerLockstepWait) calls them inside a tick,
+ * so the tick count, the cooldowns and the per-tick input count stay as
+ * they are. */
+static void srvRecvPackets(ServerSim *sim) {
     uint8_t buf[UDP_MAX_PAYLOAD];
     BoloAddr fromAddr;
     BoloAddr localAddr;
     int len;
-    int c;
-
-    if (!udpServer.running) return;
-
-    udpServerTickPerClientCooldowns();
-
-    for (c = 0; c < MAX_TANKS; c++) {
-        udpServer.clients[c].inputsThisTick = 0;
-    }
-
-    udpServer.tickCount++;
 
     while ((len = udpRecvFromLocal(udpServer.sock, buf, sizeof(buf), &fromAddr,
                                    &localAddr)) > 0) {
@@ -339,20 +353,8 @@ void transportUdpServerRecv(ServerSim *sim) {
     srvDrainImpair(sim);
 }
 
-/* Drain the recv thread's packet queue (called from timer callback) */
-void transportUdpServerDrainRecvQueue(ServerSim *sim) {
-    int c;
+static void srvDrainQueuePackets(ServerSim *sim) {
     int head, tail;
-
-    if (!udpServer.running) return;
-
-    udpServerTickPerClientCooldowns();
-
-    for (c = 0; c < MAX_TANKS; c++) {
-        udpServer.clients[c].inputsThisTick = 0;
-    }
-
-    udpServer.tickCount++;
 
     tail = SDL_GetAtomicInt(&recvQueueTail);
     head = SDL_GetAtomicInt(&recvQueueHead);
@@ -373,6 +375,49 @@ void transportUdpServerDrainRecvQueue(ServerSim *sim) {
         head = SDL_GetAtomicInt(&recvQueueHead);
     }
     srvDrainImpair(sim);
+}
+
+void transportUdpServerRecvPacketsOnly(ServerSim *sim) {
+    if (!udpServer.running) return;
+    if (recvThread != NULL) {
+        srvDrainQueuePackets(sim);
+    } else {
+        srvRecvPackets(sim);
+    }
+}
+
+/* Receive all pending packets from clients (polled fallback) */
+void transportUdpServerRecv(ServerSim *sim) {
+    int c;
+
+    if (!udpServer.running) return;
+
+    udpServerTickPerClientCooldowns();
+
+    for (c = 0; c < MAX_TANKS; c++) {
+        udpServer.clients[c].inputsThisTick = 0;
+    }
+
+    udpServer.tickCount++;
+
+    srvRecvPackets(sim);
+}
+
+/* Drain the recv thread's packet queue (called from timer callback) */
+void transportUdpServerDrainRecvQueue(ServerSim *sim) {
+    int c;
+
+    if (!udpServer.running) return;
+
+    udpServerTickPerClientCooldowns();
+
+    for (c = 0; c < MAX_TANKS; c++) {
+        udpServer.clients[c].inputsThisTick = 0;
+    }
+
+    udpServer.tickCount++;
+
+    srvDrainQueuePackets(sim);
 }
 
 /* Returns true if a dedicated recv thread is running */

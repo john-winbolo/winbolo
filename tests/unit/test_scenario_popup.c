@@ -430,7 +430,7 @@ int run_tutorial_tokens_long_key_names(void) {
     char     out[64];
     char     buf[16];
 
-    /* Andrew's range keys: Keypad . and Keypad Enter. */
+    /* Range keys on the keypad: Keypad . and Keypad Enter. */
     memset(&keys, 0, sizeof(keys));
     keys.kiGunIncrease = SDL_SCANCODE_KP_PERIOD;
     keys.kiGunDecrease = SDL_SCANCODE_KP_ENTER;

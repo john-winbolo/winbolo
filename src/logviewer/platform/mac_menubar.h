@@ -42,6 +42,7 @@ struct LvMenuState {
     bool showOverview;
     bool showTank;
     bool showChat;
+    bool showBotHosts;
     bool showScenarioPanel;
     bool tankBars;             /* Options > Tank Bars checkmark */
     bool builderStatus;        /* Options > Tank Builder Status checkmark */
@@ -82,6 +83,13 @@ void lv_mac_menubar_uninstall(void);
 /* Push the snapshot into the native menu. Cheap to call every frame;
  * NULL is a no-op. */
 void lv_mac_menubar_refresh(const struct LvMenuState *s);
+
+/* Turn the viewer's menus off, and on again, around a window that runs its
+ * own loop over the viewer (the game's Settings window): every menu but the
+ * application menu is greyed out, so that only About, Preferences and Quit
+ * can be picked meanwhile. The items inside keep the states refresh gave
+ * them. */
+void lv_mac_menubar_set_enabled(bool enabled);
 
 #ifdef __cplusplus
 }

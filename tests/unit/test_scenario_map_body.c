@@ -538,16 +538,19 @@ int run_scenario_map_preview_passes_plain_bytes(void) {
 
 /* PACKET_LOBBY_MAP_USE_LOCAL is the client saying "I have this map; if your
  * copy is the same, use yours instead of taking my upload". The server
- * answers it from serverSimReadMapFile, which trims a packed map at its
- * terminator, so what the two sides compare has to be the map body: a client
- * that measured and hashed the whole file missed on every packed map both
- * sides already had, and uploaded one that did not need uploading.
+ * answers it from serverSimReadMapFile, which leaves the scenario container
+ * out of a packed map, so what the two sides compare has to be the map
+ * without it: a client that measured and hashed the whole file would miss on
+ * every packed map both sides already had, and upload one that did not need
+ * uploading.
  *
  * The client's half of that is transportUdpClientStartLobbyMapUploadFromPath,
- * which needs a connected transport to reach. What it now computes is
- * boloMapBodyLength over the file it loaded, then the hash over that much;
- * this case does the same arithmetic against the same file and holds it
- * against what the server answers, which is the comparison the handler makes.
+ * which needs a connected transport to reach. What it computes is
+ * boloMapIdentityBytes over the file it loaded, then the hash over those
+ * bytes: the map body, and the ground heights where a map has them. This map
+ * has none, so those bytes are its body alone, and this case measures the
+ * file with boloMapBodyLength, hashes that much and holds it against what the
+ * server answers, which is the comparison the handler makes.
  * The whole-file figures are checked too, so the case fails if the two ever
  * become the same thing and it stops proving anything. */
 int run_scenario_map_body_use_local_compare(void) {
@@ -587,7 +590,7 @@ int run_scenario_map_body_use_local_compare(void) {
                   "the fixture's container is empty, so this case cannot tell "
                   "a whole-file compare from a body compare");
 
-    /* What the client now measures and hashes. */
+    /* What the client measures and hashes for this map: its body. */
     UT_ASSERT_MSG(boloMapBodyLength(whole, wholeLen, &bodyLen),
                   "the packed file would not measure as a map");
     UT_ASSERT_MSG(bodyLen == mapLen,

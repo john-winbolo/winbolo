@@ -235,6 +235,19 @@ void luaBrainsSetNextStartEngineTick(unsigned int tick) {
   (void)tick;
 }
 
+/* udp_server_botrec.c reads which brain-debug parts are on, to tell the
+ * Bot Hosts what to record. The tests run no brains: all parts are on, the
+ * default of the real one. */
+void luaBrainsGetDebugParts(int *print2_on, int *pool_on, int *viz_on,
+                            int *jsonl_on);
+void luaBrainsGetDebugParts(int *print2_on, int *pool_on, int *viz_on,
+                            int *jsonl_on) {
+  if (print2_on) *print2_on = 1;
+  if (pool_on)   *pool_on   = 1;
+  if (viz_on)    *viz_on    = 1;
+  if (jsonl_on)  *jsonl_on  = 1;
+}
+
 /* client_sim.c::netProcessedDnsLookup pairs clientMutexWaitFor with
  * clientMutexRelease around a player-location write. The tests never
  * exercise the DNS-lookup completion path, but the symbols still need
@@ -401,6 +414,10 @@ void frontEndUpdatePlayerFlags(struct ClientSim *cs, playerNumbers value, uint8_
 
 void frontEndDrawDownload(ClientSim *cs, bool justBlack) {
   (void)cs; (void)justBlack;
+}
+
+void frontEndDrawReturningToLobby(ClientSim *cs) {
+  (void)cs;
 }
 
 void frontEndAudioReturningToLobby(bool active) {
@@ -600,8 +617,23 @@ void winboloNetGetServerKey(char *keyBuff) {
     SDL_strlcpy(keyBuff, wbnStubServerKey, WINBOLONET_KEY_LEN);
   }
 }
+/* winboloNetClientLeaveGame spy: the web reauth cases watch these to prove a
+ * leave is posted for a slot that holds a key, and under which key. The real
+ * one posts client/leave only when the slot has a key, and reads it when it
+ * is called, so wbnStubLeaveCalls counts keyed leaves only and
+ * wbnStubLastLeaveKey is the key at that moment. */
+int  wbnStubLeaveCalls = 0;
+char wbnStubLastLeaveKey[WINBOLONET_KEY_LEN] = "";
+
 void winboloNetClientLeaveGame(BYTE playerNum, BYTE numPlayers, BYTE freeBases, BYTE freePills) {
-  (void)playerNum; (void)numPlayers; (void)freeBases; (void)freePills;
+  (void)numPlayers; (void)freeBases; (void)freePills;
+  if (playerNum < MAX_TANKS && wbnStubPlayerKey[playerNum][0] != '\0') {
+    wbnStubLeaveCalls++;
+    SDL_strlcpy(wbnStubLastLeaveKey, wbnStubPlayerKey[playerNum],
+                WINBOLONET_KEY_LEN);
+    /* The real one empties the slot's key once the leave is queued. */
+    wbnStubPlayerKey[playerNum][0] = '\0';
+  }
 }
 void winboloNetSendLock(bool isLocked) {
   wbnStubSendLockCalls++;
@@ -610,6 +642,41 @@ void winboloNetSendLock(bool isLocked) {
 bool winboloNetIsPlayerParticipant(BYTE playerNum) {
   if (playerNum >= MAX_TANKS) return FALSE;
   return wbnStubPlayerKey[playerNum][0] != '\0' ? TRUE : FALSE;
+}
+/* The real one answers "" with WinBolo.net off; here the keys are whatever a
+ * test put in wbnStubPlayerKey, so a case can give a seat a key without
+ * settling a verify. */
+void winboloNetGetPlayerKey(BYTE playerNum, char *keyBuff) {
+  if (keyBuff == NULL) return;
+  keyBuff[0] = '\0';
+  if (playerNum >= MAX_TANKS) return;
+  SDL_strlcpy(keyBuff, wbnStubPlayerKey[playerNum], WINBOLONET_KEY_LEN);
+}
+
+/* winbolonetServerSetGameOver spy: the round-result cases read the last
+ * result the sim handed over and count the calls. The real one holds the
+ * result until the session's quit and each quit posts it first; here
+ * wbnStubGameOverHeld is that held state, and the two quits below record a
+ * "game_over" job ahead of their "quit" when it is set, so a lifecycle case
+ * reads the order the real module sends in. */
+int           wbnStubGameOverCalls = 0;
+bool          wbnStubGameOverHeld = FALSE;
+WbnGameResult wbnStubLastGameOver;
+
+static uint32_t wbnStubRecordJob(const char *what);
+
+void winbolonetServerSetGameOver(const WbnGameResult *result) {
+  if (wbnStubRunning != TRUE || result == NULL) return;
+  wbnStubGameOverCalls++;
+  wbnStubGameOverHeld = TRUE;
+  wbnStubLastGameOver = *result;
+}
+
+static void wbnStubSendHeldGameOver(void) {
+  if (wbnStubGameOverHeld == TRUE) {
+    wbnStubGameOverHeld = FALSE;
+    wbnStubRecordJob("game_over");
+  }
 }
 bool winboloNetVerifyClientKey(const char *playerKey, const char *playerName,
                                BYTE playerNum, char *errorMsg,
@@ -621,8 +688,10 @@ bool winboloNetVerifyClientKey(const char *playerKey, const char *playerName,
 }
 bool winboloNetVerifyJoinCode(const char *joinCode, char *playerNameOut,
                               bool *isLoggedInOut, char *countryOut,
-                              int *userIdOut, char *errorMsg) {
+                              int *userIdOut, char *playerKeyOut,
+                              char *errorMsg) {
   (void)joinCode;
+  if (playerKeyOut)  playerKeyOut[0]  = '\0';
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';
@@ -732,6 +801,7 @@ bool wbnStubWorkerRefuses = FALSE;
 void winbolonetEndSession(uint32_t drainMaxMs) {
   (void)drainMaxMs;
   wbnStubEndSessionCalls++;
+  wbnStubSendHeldGameOver();
   wbnStubRecordJob("quit");
 }
 
@@ -741,6 +811,7 @@ bool winbolonetQueueEndSession(void) {
      * caller sends the rotation itself. */
     return FALSE;
   }
+  wbnStubSendHeldGameOver();
   wbnStubRecordJob("quit");
   return TRUE;
 }
@@ -856,7 +927,8 @@ uint32_t winbolonetThreadAddUpload(const char *fileName, const char *key) {
  * result-ready flag, so the drain below delivers either kind.
  *
  * wbnStubJoinCodeOk defaults FALSE, which is what winboloNetVerifyJoinCode
- * has always answered here. */
+ * has always answered here. wbnStubJoinCodePlayerKey is the player_key the
+ * reply carries, empty for a reply without one. */
 int      wbnStubJoinCodeQueueCalls = 0;
 char     wbnStubJoinCodeLast[128] = "";
 int      wbnStubApplyJoinCodeCalls = 0;
@@ -864,6 +936,7 @@ bool     wbnStubJoinCodeOk = FALSE;
 bool     wbnStubJoinCodeLoggedIn = FALSE;
 char     wbnStubJoinCodeName[PACKET_MAX_PLAYER_NAME] = "";
 char     wbnStubJoinCodeCountry[3] = "";
+char     wbnStubJoinCodePlayerKey[WINBOLONET_KEY_LEN] = "";
 
 uint32_t winbolonetQueueVerifyJoinCode(const char *joinCode) {
   wbnStubJoinCodeQueueCalls++;
@@ -877,9 +950,11 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
                                          char *playerNameOut,
                                          bool *isLoggedInOut,
                                          char *countryOut, int *userIdOut,
+                                         char *playerKeyOut,
                                          char *errorMsg) {
   (void)status; (void)response;
   wbnStubApplyJoinCodeCalls++;
+  if (playerKeyOut)  playerKeyOut[0]  = '\0';
   if (playerNameOut) playerNameOut[0] = '\0';
   if (isLoggedInOut) *isLoggedInOut   = FALSE;
   if (countryOut)    countryOut[0]    = '\0';
@@ -895,6 +970,9 @@ bool winbolonetApplyVerifyJoinCodeResult(int status, const char *response,
   if (isLoggedInOut) *isLoggedInOut = wbnStubJoinCodeLoggedIn;
   if (countryOut)    SDL_strlcpy(countryOut, wbnStubJoinCodeCountry, 3);
   if (userIdOut)    *userIdOut = 4242;
+  if (playerKeyOut) {
+    SDL_strlcpy(playerKeyOut, wbnStubJoinCodePlayerKey, WINBOLONET_KEY_LEN);
+  }
   return TRUE;
 }
 
@@ -968,10 +1046,31 @@ const char *ut_wbn_get_public_last_path(void) {
   return s_ut_getPublicPath;
 }
 
+/* The cancel flag the last of the two was handed: NULL from the plain form,
+ * which takes none. */
+static volatile int *s_ut_getPublicCancelFlag = NULL;
+
+volatile int *ut_wbn_get_public_last_cancel_flag(void) {
+  return s_ut_getPublicCancelFlag;
+}
+
 int wbn_api_get_public(const char *path, char **response_out) {
   SDL_strlcpy(s_ut_getPublicPath, path ? path : "", sizeof(s_ut_getPublicPath));
+  s_ut_getPublicCancelFlag = NULL;
   if (response_out) *response_out = NULL;
   return -1;
+}
+
+/* The form wbnFetchServerList calls. A request whose flag is already set
+ * is given up on (-2), as the real transport does before it sends. */
+int wbn_api_get_public_cancellable(const char *path, char **response_out,
+                                   volatile int *cancel_flag,
+                                   int *retry_after_out) {
+  SDL_strlcpy(s_ut_getPublicPath, path ? path : "", sizeof(s_ut_getPublicPath));
+  s_ut_getPublicCancelFlag = cancel_flag;
+  if (response_out) *response_out = NULL;
+  if (retry_after_out) *retry_after_out = -1;
+  return (cancel_flag != NULL && *cancel_flag) ? -2 : -1;
 }
 
 /* POST transport lives in http.c; stubbed to keep curl out of the link.

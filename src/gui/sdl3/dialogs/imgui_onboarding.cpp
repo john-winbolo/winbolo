@@ -40,6 +40,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "dialog_footer.h"
 #include "imgui_winbolonet.h"   /* imguiWinbolonetDrawSection — Account step */
 #include "imgui_keysetup.h"     /* embedded key-rebind form — Keys step */
@@ -49,6 +50,7 @@ extern "C" {
 #include "../sdl3draw.h"
 #include "global.h"             /* PLAYER_NAME_LEN */
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "../../lang.h"
 #include "../../gamefront.h"   /* gameFrontSetOnboardingComplete, name + token */
 #include "playername_validate.h" /* playerNameValidate — Name step gate */
@@ -167,6 +169,9 @@ extern "C" int imguiOnboardingShow(void) {
                 imguiKeySetupHandleInGameScancode((int)ev.key.scancode);
                 continue;
             }
+            /* The 2D/3D switch, as in a game; the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
             dialogHandleGamepadCancelEvent(window, &ev);   /* B backs out to welcome */
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
@@ -328,8 +333,8 @@ extern "C" int imguiOnboardingShow(void) {
         switch (currentStep) {
         case ONBOARD_STEP_ACCOUNT:
             /* WBN sign-in widget — draws the Sign In button / signed-in
-             * status and runs its own login popup. Sign In only; the
-             * browser create-account path lands in a later phase. */
+             * status and runs its own login popup, which also
+             * has the create-account link. */
             imguiWinbolonetDrawSection(false);
             break;
         case ONBOARD_STEP_NAME:
@@ -435,6 +440,7 @@ extern "C" int imguiOnboardingShow(void) {
         ImGui::End(); /* ##OnboardingPanel */
         ImGui::End(); /* ##OnboardingBg */
 
+        sdl3ImguiView3dSwitchNotice();
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for this dialog's fields */
         ImGui::Render();
@@ -452,7 +458,11 @@ extern "C" int imguiOnboardingShow(void) {
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
+        /* sync cloud prefs from menus (login join + debounced upload) */
+        if (dialogPumpPrefsMovedWindow(window)) {
+            dialogSetWindowSize(window, 1024, 768);
+            s = dialogRebuildForWindow(window);
+        }
         dialogFrameCapEnd(frameCapStart);
     }
 

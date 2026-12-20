@@ -1,8 +1,8 @@
 /*
  * Smart-ping geometry, bindings and wire shape (test_ping.c).
  *
- * Three headers with no state, no SDL window and no game behind them, and
- * the shape of the event they end up producing:
+ * Headers with no state, no SDL window and no game behind them, and the
+ * shape of the event they end up producing:
  *
  *   ping_binding.h - packing a chord (modifiers plus a key OR a mouse
  *                    button) into the plain int keyItems and the prefs file
@@ -31,6 +31,10 @@
  *                    server's writer and the client's reader both read out
  *                    of the same two switches.
  *
+ *   ping_overlay.h - which view records the map a ping is put on: the
+ *                    classic one only where neither the full screen map nor
+ *                    a 3D view has the pointer.
+ *
  *   ping_kinds.h   - the per-kind table, the fade curve, and shortening a
  *                    sender's name to what a marker draws: the cut counts
  *                    UTF-8 characters rather than bytes, so a Cyrillic or
@@ -53,6 +57,7 @@
 #include "../../src/gui/sdl3/ping_binding.h"
 #include "../../src/gui/sdl3/ping_pie.h"
 #include "../../src/gui/sdl3/ping_edge.h"
+#include "../../src/gui/sdl3/ping_overlay.h"
 #include "test_harness.h"
 
 /* SDL's right mouse button. Spelled out rather than included so this file
@@ -292,7 +297,7 @@ int run_ping_pie_slices(void) {
                       "slice %d kind mismatch", i);
     }
 
-    /* The order Andrew asked for: Caution at the top, then clockwise. */
+    /* The order: Caution at the top, then clockwise. */
     UT_ASSERT(kPingPieSlices[0] == PING_KIND_CAUTION);
     UT_ASSERT(kPingPieSlices[1] == PING_KIND_ASSIST);
     UT_ASSERT(kPingPieSlices[2] == PING_KIND_ATTACK);
@@ -490,6 +495,27 @@ int run_ping_edge_size_from_distance(void) {
                               PING_EDGE_ICON_MAX_PX) <
               pingEdgeSizeFor(nearF, PING_EDGE_ICON_MIN_PX,
                               PING_EDGE_ICON_MAX_PX));
+
+    /* The world marker over the 3D view: the square's own size in the
+     * picture, the longer of its two widths, held between the two knobs in
+     * classic squares. A square near the horizon, or one the camera could
+     * not measure, is never smaller than a classic square; one beside the
+     * camera never bigger than the upper knob. */
+    {
+        const float classicPx = 32.0f;
+        const float lo = classicPx * PING_SCENE3D_MARKER_MIN_SQUARES;
+        const float hi = classicPx * PING_SCENE3D_MARKER_MAX_SQUARES;
+        UT_ASSERT(PING_SCENE3D_MARKER_MIN_SQUARES >= 1.0f);
+        UT_ASSERT(hi > lo);
+        UT_ASSERT(pingScene3dMarkerPx(0.0f, 0.0f, classicPx) == lo);
+        UT_ASSERT(pingScene3dMarkerPx(3.0f, 1.0f, classicPx) == lo);
+        UT_ASSERT(pingScene3dMarkerPx(600.0f, 200.0f, classicPx) == hi);
+        UT_ASSERT(pingScene3dMarkerPx(lo + 5.0f, lo + 2.0f, classicPx) ==
+                  lo + 5.0f);
+        UT_ASSERT(pingScene3dMarkerPx(lo + 2.0f, lo + 5.0f, classicPx) ==
+                  lo + 5.0f);
+        UT_ASSERT(pingScene3dMarkerPx(NAN, NAN, classicPx) == lo);
+    }
     return 0;
 }
 
@@ -904,5 +930,16 @@ int run_ping_name_truncate(void) {
                          PT_CYR2 PING_NAME_ELLIPSIS) == 0);
     }
 
+    return 0;
+}
+
+int run_ping_surface_choice(void) {
+    /* The classic window, in 2D. */
+    UT_ASSERT(pingClassicTakesPointer(false, false));
+    /* The 3D view over the classic window's play field has its own. */
+    UT_ASSERT(!pingClassicTakesPointer(false, true));
+    /* The full screen map, and the 3D view in its place. */
+    UT_ASSERT(!pingClassicTakesPointer(true, false));
+    UT_ASSERT(!pingClassicTakesPointer(true, true));
     return 0;
 }

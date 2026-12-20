@@ -40,9 +40,18 @@ extern "C" {
     uint32_t lv_screenGetTimeRunning(void);
     bool lv_playersIsInUse(BYTE playerNumber);
     void lv_playersGetPlayerName(BYTE playerNum, char *dest, size_t destSize);
+    void lv_playersGetTankDetails(BYTE playerNumber, BYTE *mx, BYTE *my,
+                                  BYTE *px, BYTE *py, BYTE *frame,
+                                  bool *onBoat);
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
+#if defined(LV_SCENE3D)
+    #include "../game_view3d.h"
+#endif
 }
+#if defined(LV_SCENE3D)
+#include "scene3d_view.h"
+#endif
 
 /* The square's side in screen pixels. Starts at one pixel a panel unit; the
  * preference and a resize drag change it. */
@@ -105,10 +114,27 @@ static const char *panelPlayerName(void *ctx, uint8_t slot) {
     return names[slot];
 }
 
+/* The way the picture faces, radians clockwise from north, for the panel's
+ * rose and needles: the 3D view's camera while its scene is shown, and 0 for
+ * the 2D map, which is north-up. */
+static float panelViewYaw(void) {
+#if defined(LV_SCENE3D)
+    if (lv_view3dSceneShown()) {
+        const Scene3dView *view = lv_view3dView();
+        const Scene3dCamera *cam =
+            (view != nullptr) ? scene3dViewCamera(view) : nullptr;
+        if (cam != nullptr) return cam->yaw;
+    }
+#endif
+    return 0.0f;
+}
+
 void lv_imgui_scenario_panel_window(bool logLoaded) {
     const LvPresPanelRow *row;
     bool                  have;
     uint32_t              tick = 0;
+    bool                  haveSelf = false;
+    float                 selfX = 0.0f, selfY = 0.0f;
 
     /* Reset Windows puts the square back to its smallest. Ahead of the
      * returns below, so the reset takes whether or not the panel is drawn
@@ -130,6 +156,25 @@ void lv_imgui_scenario_panel_window(bool logLoaded) {
         s_len = row->len;
         memcpy(s_bytes, row->bytes, row->len);
         tick = lv_screenServerTickAt(lv_screenGetTimeRunning());
+        /* The followed tank, for a needle_to to point from: its square and
+           the pixel in it, sixteen world units a pixel. A slot nobody holds
+           reads as square 0, which no tank stands on. */
+        {
+            BYTE slot = lv_screenFollowedSlot();
+            BYTE mx = 0, my = 0, px = 0, py = 0, frame = 0;
+            bool onBoat = false;
+            if (slot < MAX_TANKS && lv_playersIsInUse(slot)) {
+                lv_playersGetTankDetails(slot, &mx, &my, &px, &py, &frame,
+                                         &onBoat);
+            }
+            if (mx != 0 && my != 0) {
+                haveSelf = true;
+                selfX = (float)mx * (float)SCN_PANEL_WORLD_PER_SQUARE +
+                        (float)px * 16.0f;
+                selfY = (float)my * (float)SCN_PANEL_WORLD_PER_SQUARE +
+                        (float)py * 16.0f;
+            }
+        }
     }
     lv_clientMutexRelease();
     if (!have || scnPanelParse(s_bytes, s_len, &s_list) != SCN_PANEL_OK) {
@@ -206,6 +251,10 @@ void lv_imgui_scenario_panel_window(bool logLoaded) {
         env.scale      = side / (float)SCN_PANEL_UNITS;
         env.alpha      = 1.0f;
         env.tiles      = (void *)lv_drawGetTilesTexture();
+        env.yaw        = panelViewYaw();
+        env.haveSelf   = haveSelf;
+        env.selfX      = selfX;
+        env.selfY      = selfY;
         /* The square's room in the layout. */
         ImGui::Dummy(ImVec2(side, side));
         scnPanelDraw(&s_list, origin.x, origin.y, &env);

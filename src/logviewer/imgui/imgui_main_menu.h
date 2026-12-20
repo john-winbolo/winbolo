@@ -33,6 +33,7 @@ extern bool lv_g_show_tank_window;
 extern bool lv_g_tank_show_base;
 extern bool lv_g_tank_show_lag;
 extern bool lv_g_show_chat_window;
+extern bool lv_g_show_bot_hosts_window;
 extern bool lv_g_reset_window_positions;
 
 /* Whether the map outlines the regions the recording's scripts.json
@@ -88,6 +89,17 @@ int  lv_imgui_has_regions(void);
 void lv_imgui_toggle_regions(void);
 int  lv_imgui_get_dns_lookups(void);
 void lv_imgui_toggle_dns_lookups(void);
+
+/* Settings... in the menus, which opens the host's settings window. Shown
+ * only while the host has one: logViewerRun turns it on when WinBolo has
+ * given it a settings window (logViewerSetSettingsHandler) and off again on
+ * the way out. A pick is only noted here; the host takes it once the frame
+ * is drawn and opens the window outside the viewer's ImGui context. */
+void lv_imgui_main_menu_set_has_settings(bool on);
+bool lv_imgui_main_menu_has_settings(void);
+void lv_imgui_main_menu_request_settings(void);
+/* The pick, if one was made since the last call; cleared by the call. */
+bool lv_imgui_main_menu_take_settings_request(void);
 
 /* Wrappers around static helpers in imgui_main_menu.cpp that the macOS
  * shim needs to invoke. zoom_at_center centres the zoom on the current

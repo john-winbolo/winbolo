@@ -39,6 +39,7 @@
 #include "winbolo.h"
 #include "visibility_presets.h"  /* VisibilitySettings / VisibilityPreset */
 #include "../winbolonet/winbolonet_client.h"  /* WbnStats */
+#include "../server/server_bothost_hosting.h"  /* SERVER_BOT_HOSTS_TEXT_LEN */
 
 
 /* Default keys — SDL_Scancode values (USB HID page 07) */
@@ -71,6 +72,18 @@
 #define DEFAULT_OVERVIEW_ZOOMIN   46  /* SDL_SCANCODE_EQUALS */
 #define DEFAULT_OVERVIEW_ZOOMOUT  45  /* SDL_SCANCODE_MINUS */
 
+/* The 3D view's switch and its camera's slide. Only builds with the 3D view
+   bind them: the desktop's 3D build and the web. */
+#if defined(WINBOLO_SCENE3D) || defined(__EMSCRIPTEN__)
+#define DEFAULT_VIEW3D            60  /* SDL_SCANCODE_F3 */
+#define DEFAULT_VIEW3D_SLIDE_UP   75  /* SDL_SCANCODE_PAGEUP */
+#define DEFAULT_VIEW3D_SLIDE_DOWN 78  /* SDL_SCANCODE_PAGEDOWN */
+/* The camera straight down over the tank and back. */
+#define DEFAULT_VIEW3D_STRAIGHT_DOWN 61  /* SDL_SCANCODE_F4 */
+/* The 3D view's photo mode, on the key the Log Viewer's has. */
+#define DEFAULT_PHOTO_MODE        65  /* SDL_SCANCODE_F8 */
+#endif
+
 /* Quick-build keys — number row 1-5 */
 #define DEFAULT_QUICKTREE    30   /* SDL_SCANCODE_1 */
 #define DEFAULT_QUICKROAD    31   /* SDL_SCANCODE_2 */
@@ -101,6 +114,9 @@
    wants to be hard to hit by accident. */
 #define DEFAULT_PUSHTOTALK   20   /* SDL_SCANCODE_Q */
 #define DEFAULT_MUTEMIC      29   /* SDL_SCANCODE_Z */
+
+/* Pauses and resumes a single player game. */
+#define DEFAULT_PAUSE        72   /* SDL_SCANCODE_PAUSE */
 
 #define PREFERENCE_FILE "WinBolo.ini"
 
@@ -182,6 +198,9 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, struct C
 *  isQuiting  - TRUE if we are quiting
 *********************************************************/
 void gameFrontEnd(keyItems *keys, bool gamePlayed, bool isQuiting);
+/* Once a frame: runs the Bot Host inside this program while the player is
+ * in a game on a server, and stops it when not (bothost_embed.h). */
+void gameFrontBotHostService(struct ClientSim *cs);
 
 /*********************************************************
 *NAME:          gameFrontSaveTankPrefs
@@ -931,6 +950,12 @@ void gameFrontShutdownServer(void);
 *********************************************************/
 bool gameFrontHasLocalServer(void);
 
+/* Steps the host bot capacity of a game this client hosts (the CPU speed
+ * test and the bot brain's answer, as WinBoloDS finds its own). Call once
+ * a frame on the main thread, outside the sim mutex. Does nothing in single
+ * player or with no hosted game. */
+void gameFrontPollHostedBotCapacity(void);
+
 /*********************************************************
 *NAME:          gameFrontSetServerPaused
 *PURPOSE:
@@ -949,6 +974,16 @@ void gameFrontSetServerPaused(bool paused);
 *  or NULL if not in single-player mode.
 *********************************************************/
 ServerSim *gameFrontGetServerSim(void);
+
+/*********************************************************
+*NAME:          gameFrontApplyOwnServerReserve
+*PURPOSE:
+*  Sends the saved Keep CPU free to the server this client
+*  hosts in its own process: the free CPU it keeps for its
+*  own bots. Does nothing when no such server runs. Takes
+*  the server mutex.
+*********************************************************/
+void gameFrontApplyOwnServerReserve(void);
 
 /*********************************************************
 *NAME:          gameFrontGetPlayerNum
@@ -1169,6 +1204,143 @@ extern bool  gameFrontScnPanelCloseAsk;
  * out. It survives the automatic exit from the in-window map view at the end
  * of a game and is cleared only by the player turning full screen off. */
 extern bool  gameFrontFullScreen;
+/* The 3D main view: whether a game opens in it, and where its camera sits
+   between the chase position (0) and straight down (1). The first also picks
+   the GPU renderer at the next start, which the view needs. */
+extern bool  gameFrontView3d;
+extern float gameFrontView3dSlide;
+/* How far the 3D camera's eye is from what it looks at, as a multiple of where
+   the camera's slide puts it: below 1 nearer. The wheel and the map's zoom
+   keys step it, and it is held to what each slide allows when drawn. */
+extern float gameFrontView3dZoom;
+/* Where the 3D camera is when a game opens: where it was last left, the
+   chase position, or straight down. */
+#define VIEW3D_OPEN_AS_LEFT  0
+#define VIEW3D_OPEN_CHASE    1
+#define VIEW3D_OPEN_TOP_DOWN 2
+extern int   gameFrontView3dOpen;
+/* Whether the 3D ground wears the classic tiles in place of the painted
+   style. */
+extern bool  gameFrontView3dTiles;
+/* What the 3D view spends on its looks: 0 low, 1 medium, 2 high, 3 ultra,
+   4 Custom, whose values are kept with it (view3d_detail.h). */
+extern int   gameFrontView3dQuality;
+/* The tank's own motion in the 3D view (its rocking, the shudder of a hit,
+   the aerial's swing and the exhaust), at every quality. */
+extern bool  gameFrontView3dTankMotion;
+/* The marks drawn over the 3D scene: an armour bar over the player's own
+   tank, a marker over the builder while it is out of the tank and in the
+   picture, the stock bars over the base the status panel's base bars show, a
+   bar over each pillbox in sight, and a beam of light over each base near
+   the tank, drawn in the scene itself. */
+extern bool  gameFrontView3dHudArmour;
+extern bool  gameFrontView3dHudBuilder;
+extern bool  gameFrontView3dHudBaseStock;
+extern bool  gameFrontView3dHudPillArmour;
+extern bool  gameFrontView3dHudBaseBeams;
+/* The 3D view's faint lines along the edges of the map's squares, and its
+   camera shaking at an explosion near the tank. */
+extern bool  gameFrontView3dGrid;
+extern bool  gameFrontView3dShake;
+/* The wind in the 3D view's trees and ground cover, in every 3D view the
+   program draws; flags fly either way (view3dWindRead in view3d_detail.h). */
+extern bool  gameFrontView3dWind;
+/* The 3D camera's own choices. The angle it looks down at from as far out
+   as it goes, in degrees below the horizon: 90 straight down, less a tilted
+   picture. And how many seconds its turn behind the tank is smoothed over, 0
+   for a camera that turns at once. */
+#define VIEW3D_TOP_ANGLE_MIN     45.0f
+#define VIEW3D_TOP_ANGLE_MAX     90.0f
+#define VIEW3D_TURN_TIME_MAX     1.5f
+#define VIEW3D_TURN_TIME_DEFAULT 0.0f
+/* Whether the straight down key's camera (scene3d_overhead.h) was on when
+   the last game ended, so the next game's 3D view comes up with it on, at
+   its furthest zoom. It never puts the 3D view on by itself. Off when the
+   player last turned it off with its key or by leaving the 3D view. */
+extern bool  gameFrontView3dStraightDown;
+/* How the 3D chase camera picks the way it faces from the tank's aim
+   (Camera Heading): 0 straight behind the aim, and 1 the
+   bubble round the tank (Scene3dCamHeadingMode, whose numbers these are).
+   VIEW3D_CAM_HEADING_COUNT is how many there are. */
+#define VIEW3D_CAM_HEADING_FOLLOW 0
+#define VIEW3D_CAM_HEADING_BUBBLE 1
+#define VIEW3D_CAM_HEADING_COUNT  2
+extern int   gameFrontView3dCamHeading;
+extern float gameFrontView3dTopAngle;
+extern float gameFrontView3dTurnTime;
+/* The 3D view's little drifting clouds: whether there are any, and whether
+   they are also seen overhead while the camera is below them. The second
+   does nothing with the first off. */
+extern bool  gameFrontView3dClouds;
+extern bool  gameFrontView3dCloudsOverhead;
+/* Smoke from the player's own tank in the 3D view when it is damaged. Only
+   ever the player's own: no other tank smokes in a game. */
+extern bool  gameFrontView3dTankSmoke;
+/* Each tank in the 3D view flies its player's country flag, or the bot chip
+   for a bot, on its aerial; off, every tank flies the pennant in its team
+   colour. */
+extern bool  gameFrontView3dTankFlags;
+/* Ground out of sight in the 3D view: how much it is dimmed, greyed and
+   cooled, 0 to 100 percent of the built-in look; how much it is blurred, 0
+   for not at all to 200 percent of a little out of focus (medium quality and
+   up); and a thin line round what is in sight (medium and up). Then the
+   focus blur, VIEW3D_FOCUS_*, and how strong it is, 0 to 200 percent of its
+   own (medium and up; the kinds by distance at ultra alone, the one at the
+   top and bottom of the picture drawn for them at medium and high). */
+#define VIEW3D_SIGHT_DIM_DEFAULT   100
+#define VIEW3D_SIGHT_BLUR_MAX      200
+#define VIEW3D_FOCUS_BUILT_IN      0 /* the top and bottom of the picture */
+#define VIEW3D_FOCUS_OFF           1
+#define VIEW3D_FOCUS_DEPTH         2 /* by distance from the tank */
+#define VIEW3D_FOCUS_BAND          3 /* a band across the ground */
+#define VIEW3D_FOCUS_CLOSE         4 /* by distance, close in only */
+#define VIEW3D_FOCUS_KINDS         5
+#define VIEW3D_FOCUS_STRENGTH_DEFAULT 100
+#define VIEW3D_FOCUS_STRENGTH_MAX  200
+extern int   gameFrontView3dSightDim;
+extern int   gameFrontView3dSightBlur;
+extern bool  gameFrontView3dSightLine;
+extern int   gameFrontView3dFocusBlur;
+extern int   gameFrontView3dFocusStrength;
+/* The dim and blurs a skin recommends: which of them it names
+   (VIEW3D_SKIN_*) and their values in the settings' own units, percent of
+   the sight dim and of the sight blur, VIEW3D_FOCUS_* and percent of the
+   focus blur's strength. */
+#define VIEW3D_SKIN_SIGHT_BLUR     0x1u
+#define VIEW3D_SKIN_FOCUS_BLUR     0x2u
+#define VIEW3D_SKIN_FOCUS_STRENGTH 0x4u
+#define VIEW3D_SKIN_SIGHT_DIM      0x8u
+typedef struct {
+  unsigned named;
+  int      sightDim;
+  int      sightBlur;
+  int      focusBlur;
+  int      focusStrength;
+} View3dSkinValues;
+
+/*********************************************************
+ *NAME:          gameFrontView3dSkinValues
+ *PURPOSE:
+ * The dim and blurs the active skin recommends in its [Scene3d] SightDim,
+ * SightBlur, FocusBlur and FocusBlurStrength. They are only a
+ * recommendation: the 3D view always draws the player's own, which Settings
+ * may set to these.
+ *ARGUMENTS:
+ *  out - Filled; out->named is 0 when the skin recommends none
+ *********************************************************/
+void gameFrontView3dSkinValues(View3dSkinValues *out);
+/* The small classic map in the 3D view's corner: its side in pixels, which
+   the grip on its corner and Settings both set and the view holds to what
+   the window allows, and its zoom as a scale on the overview's ladder. */
+extern float gameFrontView3dInsetSize;
+extern float gameFrontView3dInsetZoom;
+/* Where the player has dragged it to: its top left corner, in pixels from
+   the scene's. Below 0, it has not been moved and stands in its own place
+   by the build strip. */
+extern float gameFrontView3dInsetX;
+extern float gameFrontView3dInsetY;
+/* Whether the note on the 3D view's keys has been shown: it is shown once. */
+extern bool  gameFrontView3dHintShown;
 
 extern bool gameFrontUseUpnp;
 extern bool gameFrontUseNatTraversal;
@@ -1181,6 +1353,19 @@ extern bool gameFrontUseNatTraversal;
  * gameFrontHostingScriptUploadPolicy a ScriptUploadPolicy value. */
 extern unsigned short gameFrontHostingPort;            /* default 27500 */
 extern bool           gameFrontHostingAllowSpec;       /* default Yes   */
+extern bool           gameFrontHostingAllowGuests;     /* default Yes   */
+                              /* Let players who are not signed in to
+                               * WinBolo.net join from the web client.
+                               * Reaches the server as
+                               * ServerInstanceConfig.allowGuests, which
+                               * only tells WinBolo.net. */
+extern int            gameFrontHostingPausesPerPlayer;  /* default 2 */
+                              /* The Pauses per player a hosted game's
+                               * lobby starts with, 0 to
+                               * SIM_PAUSES_PER_PLAYER_MAX. Set on the sim
+                               * before the server starts, so an emptied
+                               * lobby goes back to it; the lobby's own
+                               * control does not change it. */
 extern bool           gameFrontHostingScripts;          /* default Yes   */
                               /* Run the script beside a hosted map. Off
                                * hosts the map plainly, so a player with a
@@ -1240,6 +1425,15 @@ extern char           gameFrontHostingServerDesc[SERVER_DESC_LEN];
                               /* The longer description shown beside it;
                                * "" = none. At most 200 bytes
                                * (SERVER_DESC_MAX). */
+extern char           gameFrontHostingBotHosts[SERVER_BOT_HOSTS_TEXT_LEN];
+                              /* The WinBoloBotHost programs a hosted game may
+                               * use, as -bothosts: "ip[:port],..."; blank =
+                               * none (the default). */
+extern char           gameFrontHostingBotHostKey[SERVER_BOT_HOST_KEY_MAX + 1];
+                              /* As -bothostkey; "" = none (the default). */
+extern bool           gameFrontHostingBotHostCustom;   /* default No (Official) */
+                              /* As -bothost-code custom: Bot Hosts download
+                               * this server's brain files. */
 extern char           gameFrontLobbyServerName[SERVER_NAME_LEN];
                               /* The name of the server the lobby is for: the
                                * host's own name when hosting, else the name
@@ -1248,6 +1442,8 @@ extern char           gameFrontLobbyServerName[SERVER_NAME_LEN];
 
 void gameFrontSetHostingPort(unsigned short port);
 void gameFrontSetHostingAllowSpec(bool allow);
+void gameFrontSetHostingAllowGuests(bool allow);
+void gameFrontSetHostingPausesPerPlayer(int count);
 void gameFrontSetHostingScripts(bool allow);
 void gameFrontSetHostingMaxSpec(int maxSpec);
 void gameFrontSetHostingSpecDelay(int seconds);
@@ -1269,6 +1465,12 @@ void gameFrontSetHostingVoiceMode(int mode);
  * description to [HOSTING] Server Name / Server Description. */
 void gameFrontSetHostingServerName(const char *name);
 void gameFrontSetHostingServerDesc(const char *desc);
+/* Store and persist the hosted game's Bot Host settings to [HOSTING]
+ * "Bot Hosts" / "Bot Host Key" / "Bot Host Code" (server_bothost_hosting.h).
+ * The next hosted game applies them. */
+void gameFrontSetHostingBotHosts(const char *list);
+void gameFrontSetHostingBotHostKey(const char *key);
+void gameFrontSetHostingBotHostCustom(bool custom);
 
 /* Visibility rules a hosted game starts with ([GAME OPTIONS] section).
  * Read by gameFrontGetPrefs and pushed onto the sim with
@@ -1277,9 +1479,11 @@ void gameFrontSetHostingServerDesc(const char *desc);
  * dialog state machine — because both open a lobby whose Visibility
  * dropdown has to start on what this player last chose. Each policy
  * global holds a ViewPolicy value; the decay globals hold seconds in the
- * VIEW_DECAY_MIN_SECS..VIEW_DECAY_MAX_SECS range. Each starts on the
- * rules an unconfigured server runs, so hosting with an untouched INI
- * leaves the sim as serverSimInit created it. */
+ * VIEW_DECAY_MIN_SECS..VIEW_DECAY_MAX_SECS range. Until the preferences
+ * are read each holds the rules an unconfigured server runs, named beside
+ * it. gameFrontGetPrefs puts a new player on the "Line of sight" preset
+ * (visibility_presets.h); for anyone else a missing key still means the
+ * unconfigured server's rule. */
 extern int gameFrontViewPillPolicy;     /* VIEW_POLICY_STOCK_PILL */
 extern int gameFrontViewBasePolicy;     /* VIEW_POLICY_STOCK_BASE */
 extern int gameFrontViewAllyPolicy;     /* VIEW_POLICY_STOCK_ALLY */
@@ -1290,10 +1494,12 @@ extern int gameFrontViewAllyDecaySecs;
  * both are set: it forces pill Key, base Off and ally Off. Default off. */
 extern bool gameFrontClassicMode;
 /* Allied tanks standing in trees are sent to their allies. Applied before
- * classic mode, which forces it back off. Default off. */
+ * classic mode, which forces it back off. Off for a missing key, on for a
+ * new player, whose preset has it. */
 extern bool gameFrontAlliesInTrees;
 /* Sounds are sent with the side of the screen they happen on. Applied
- * before classic mode, which forces it back off. Default off. */
+ * before classic mode, which forces it back off. Off for a missing key, on
+ * for a new player, whose preset has it. */
 extern bool gameFrontPositionalSound;
 /* Which block of squares the map overview keeps live. Holds an
  * OverviewWindow; starts on OVERVIEW_WINDOW_STOCK. */

@@ -16,7 +16,8 @@
  */
 
 /* The dedicated server's -mod, -mod-required, -mod-locked and -setting,
- * read off the command line.
+ * read off the command line, how -bothostsonly sits with -botcapacity, and
+ * -bothostsonly-wait.
  *
  * Split out of servermain.c so the unit tests reach it without linking
  * main(): the comma split, the blank and missing values, the -mod-locked
@@ -31,6 +32,7 @@
 #define WINBOLO_SERVER_ARGS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "server_sim.h"
 
@@ -111,5 +113,34 @@ ServerModArgsResult serverArgsApplyMods(ServerSim *sim, int argc,
 bool serverArgsApplySetting(ServerSim *sim, const char *arg,
                             const char *defaultFile, ServerArgsSay say,
                             void *ctx);
+
+/*********************************************************
+ *NAME:          serverArgsNoLocalBotsCapacity
+ *PURPOSE:
+ *  -bothostsonly and the server's own bot slots. capacity is
+ *  what -botcapacity (or -maxbots) set, 0 to 16, or below 0
+ *  when neither set one. With -bothostsonly the server runs no
+ *  bot itself, so its slots are 0: true, with *out 0, for a
+ *  capacity of 0 or none. A capacity above 0 asks the server
+ *  to run bots itself: false, and the dedicated server prints
+ *  SERVER_NO_LOCAL_BOTS_CONFLICT_TEXT and exits with 1.
+ *********************************************************/
+#define SERVER_NO_LOCAL_BOTS_CONFLICT_TEXT \
+    "Error: with -bothostsonly the server never runs bots itself, so " \
+    "-botcapacity (or -maxbots) can only be 0"
+bool serverArgsNoLocalBotsCapacity(int capacity, int *out);
+
+/*********************************************************
+ *NAME:          serverArgsNoLocalBotsWait
+ *PURPOSE:
+ *  -bothostsonly-wait <secs>: how long a bot with no Bot Host
+ *  waits in a running game before the server drops it. A whole
+ *  number of seconds from 0 to SERVER_NO_LOCAL_BOTS_WAIT_MAX_SECS
+ *  (0 drops it at once): true, with *msOut in milliseconds.
+ *  Anything else (empty, a sign, text, past the top): false,
+ *  and *msOut is left alone.
+ *********************************************************/
+#define SERVER_NO_LOCAL_BOTS_WAIT_MAX_SECS 3600
+bool serverArgsNoLocalBotsWait(const char *text, uint32_t *msOut);
 
 #endif /* WINBOLO_SERVER_ARGS_H */

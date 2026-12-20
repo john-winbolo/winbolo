@@ -103,9 +103,13 @@ static bool packReadWhole(const char *path, uint8_t **out, size_t *outLen,
  * either way, and the written bytes are still there to look at.
  *
  * A body of length 0 writes the container on its own, which is what a
- * .scenario file is. */
+ * .scenario file is. The tail is whatever else the map carried after its
+ * body that the write has to keep - its height chunk - and goes after the
+ * container, where a reader that reads only the container still finds it
+ * first. */
 static bool packWriteMap(const char *path, const uint8_t *body, size_t bodyLen,
                          const uint8_t *container, size_t containerLen,
+                         const uint8_t *tail, size_t tailLen,
                          char *err, size_t errLen) {
     char  tmp[SCN_IO_MAP_PATH_MAX + sizeof(PACK_TEMP_SUFFIX)];
     FILE *f;
@@ -126,7 +130,8 @@ static bool packWriteMap(const char *path, const uint8_t *body, size_t bodyLen,
         return false;
     }
     if ((bodyLen > 0 && fwrite(body, 1, bodyLen, f) != bodyLen) ||
-        fwrite(container, 1, containerLen, f) != containerLen) {
+        fwrite(container, 1, containerLen, f) != containerLen ||
+        (tailLen > 0 && fwrite(tail, 1, tailLen, f) != tailLen)) {
         fclose(f);
         remove(tmp);
         chunkErr(err, errLen, "%s: the packed file could not be written out",
@@ -269,6 +274,8 @@ bool scnIoSetWorkshopId(const char *path, uint64_t id, uint64_t author,
     size_t         body         = 0;
     uint8_t       *container    = NULL;
     size_t         containerLen = 0;
+    const uint8_t *tail         = NULL;
+    size_t         tailLen      = 0;
     bool           isMap;
     bool           ok = false;
 
@@ -298,6 +305,10 @@ bool scnIoSetWorkshopId(const char *path, uint64_t id, uint64_t author,
             goto done;
         }
         body = (size_t)(chunk - file);
+        /* Whatever follows the container - a height chunk - is kept. What
+           sits between the map and the container is inside body already. */
+        tail    = chunk + chunkLen;
+        tailLen = fileLen - body - chunkLen;
     } else {
         chunk    = file;
         chunkLen = fileLen;
@@ -307,8 +318,8 @@ bool scnIoSetWorkshopId(const char *path, uint64_t id, uint64_t author,
                               &containerLen, err, errLen)) {
         goto done;
     }
-    if (!packWriteMap(path, file, body, container, containerLen, err,
-                      errLen)) {
+    if (!packWriteMap(path, file, body, container, containerLen, tail,
+                      tailLen, err, errLen)) {
         goto done;
     }
     ok = true;
@@ -329,6 +340,9 @@ bool scnIoWriteMapChunk(const char *mapPath, const ScenarioManifest *m,
     uint8_t        *container    = NULL;
     size_t          containerLen = 0;
     size_t          body         = 0;
+    const uint8_t  *tail         = NULL;
+    size_t          heightAt     = 0;
+    size_t          heightLen    = 0;
     ScnPackageEntry entries[2];
     bool            ok = false;
 
@@ -364,8 +378,16 @@ bool scnIoWriteMapChunk(const char *mapPath, const ScenarioManifest *m,
                  mapPath);
         goto done;
     }
-    if (!packWriteMap(mapPath, file, body, container, containerLen, err,
-                      errLen)) {
+    /* The map's heights are not the scenario's to drop: the height chunk
+       goes back on after the new container, wherever it sat before. */
+    if (boloMapFindChunk((const unsigned char *)file, fileLen,
+                         BOLO_MAP_HEIGHT_CHUNK_MAGIC, &heightAt, &heightLen)) {
+        tail = file + heightAt;
+    } else {
+        heightLen = 0;
+    }
+    if (!packWriteMap(mapPath, file, body, container, containerLen, tail,
+                      heightLen, err, errLen)) {
         goto done;
     }
     ok = true;

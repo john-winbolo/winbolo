@@ -35,6 +35,7 @@
 #include "frontend.h"
 #include "server_sim.h"
 #include "server_text.h"   /* serverTextSanitize, SERVER_NAME_LEN / SERVER_DESC_LEN */
+#include "word_filter.h"
 #include "../server/server_lifecycle.h"
 #include "../server/server_dedicated_log.h"
 #include "../scenario/scenario_host.h"
@@ -58,7 +59,11 @@
 #include "../gui/sdl3/build_cursor.h"
 #include "../gui/voice.h"
 #include "../common/prefs.h"
+#include "../gui/sdl3/view3d_detail.h"
+#include "../gui/sdl3/skin_source.h"  /* the skin's values, view3d_prefs.inc */
+#include "../gui/sdl3/key_claims.h"   /* keyDefaultGiveWay */
 #include "cJSON.h"
+#include "playername_validate.h"  /* playerNameValidate — the guest dialog's name check */
 #include "gamefront_wasm.h"
 
 /* Forward declaration */
@@ -72,14 +77,34 @@ extern void wbPrefsPumpUpload(uint64_t nowMs);  /* prefs_bridge_wasm.c */
  * on HTTP 200; on any other outcome writes a malloc'd reason string through
  * *errOut (caller frees) when the backend supplied one. On a 401,
  * navigateOn401 non-zero sends the page to the WinBolo.net login and back;
- * zero marks the page signed out and leaves it where it is. Returns the HTTP
- * status, or -1 on a transport error. */
+ * zero marks the page signed out and leaves it where it is.
+ *
+ * Guest play: guestMode is WASM_MINT_GUEST_* below. textJson holds the
+ * translated text of the page's guest dialog (wasmGuestDialogText); NULL
+ * leaves the dialog out, and a 401 then behaves as it did before guests. The
+ * dialog runs inside the same awaited call, so this returns once, with the
+ * outcome: *guestOut is set to 1 when the code was minted for a guest.
+ * Returns the HTTP status, WASM_MINT_CANCELLED when the player closed the
+ * dialog with Cancel, or -1 on a transport error. */
 EM_ASYNC_JS(int, wasmMintJoinCode,
             (const char *gameKey, char *out, int outSize, char **errOut,
-             int navigateOn401), {
+             int navigateOn401, int guestMode, const char *textJson,
+             int *guestOut), {
     try {
+        let text = null;
+        if (textJson) {
+            try { text = JSON.parse(UTF8ToString(textJson)); }
+            catch (e) { text = null; }
+        }
         const r = await Module.wbMintJoinCode(UTF8ToString(gameKey),
-                                              navigateOn401 !== 0);
+                                              navigateOn401 !== 0,
+                                              { guest: guestMode, text: text });
+        if (r && r.guest === true) {
+            setValue(guestOut, 1, 'i32');
+        }
+        if (r && r.cancelled === true) {
+            return -2;
+        }
         if (r && r.status === 200 && typeof r.code === 'string') {
             stringToUTF8(r.code, out, outSize);
         } else if (r && typeof r.error === 'string') {
@@ -95,10 +120,112 @@ EM_ASYNC_JS(int, wasmMintJoinCode,
     }
 });
 
+/* guestMode for wasmMintJoinCode. NONE asks without a name and offers the
+ * guest dialog only when WinBolo.net answers 401 with guest_allowed true.
+ * ASK opens the dialog straight away: the player chose Play as guest in the
+ * finder. AGAIN asks again under the name WinBolo.net gave the last guest
+ * code of this join (a password retry), opening the dialog only if that
+ * fails. */
+#define WASM_MINT_GUEST_NONE  0
+#define WASM_MINT_GUEST_ASK   1
+#define WASM_MINT_GUEST_AGAIN 2
+
+/* What wasmMintJoinCode returns when the player cancelled the guest dialog. */
+#define WASM_MINT_CANCELLED   (-2)
+
+/* WinBolo.net's longest guest name, in characters. */
+#define WASM_GUEST_NAME_MAX_CHARS 32
+
+/* The guest dialog's text, as the JSON object shell.html's wbMintJoinCode
+ * reads. Returns a malloc'd string (caller frees), or NULL when it cannot be
+ * built, which leaves guest play out of the mint. */
+static char *wasmGuestDialogText(void) {
+  static const struct {
+    const char *key;
+    int         id;
+  } kText[] = {
+    { "prompt",      STR_WEB_GUEST_PROMPT },
+    { "nameLabel",   STR_WEB_GUEST_NAME },
+    { "play",        STR_WEB_GUEST_PLAY },
+    { "signIn",      STR_DLGWBN_SIGNIN_OK },
+    { "cancel",      STR_CANCEL },
+    { "invalid",     STR_WEB_GUEST_NAME_INVALID },
+    { "taken",       STR_WEB_GUEST_NAME_TAKEN },
+    { "notAllowed",  STR_WEB_GUEST_NOT_ALLOWED },
+    { "tryLater",    STR_WEB_GUEST_TRY_LATER },
+    { "tooLong",     STR_WEB_GUEST_NAME_TOO_LONG },
+    { "unreachable", STR_WEB_JOIN_CODE_UNREACHABLE },
+  };
+  cJSON *obj = cJSON_CreateObject();
+  char *json;
+  size_t i;
+  if (obj == NULL) return NULL;
+  /* langGetText hands back a shared buffer; cJSON copies each string
+   * before the next call overwrites it. */
+  for (i = 0; i < sizeof(kText) / sizeof(kText[0]); i++) {
+    cJSON_AddStringToObject(obj, kText[i].key, langGetText(kText[i].id));
+  }
+  json = cJSON_PrintUnformatted(obj);
+  cJSON_Delete(obj);
+  return json;
+}
+
+/* The translated reason a guest name is refused, for a validation failure. */
+static const char *wasmGuestNameErrorText(PlayerNameValidationError err) {
+  switch (err) {
+    case PLAYER_NAME_ERR_EMPTY:           return langGetText(STR_DLGSETNAME_BLANK_ERR);
+    case PLAYER_NAME_ERR_RESERVED_PREFIX: return langGetText(STR_DLGSETNAME_STAR_ERR);
+    case PLAYER_NAME_ERR_RESERVED_SUFFIX: return langGetText(STR_NAME_INVALID_RESERVED_SUFFIX);
+    case PLAYER_NAME_ERR_MIXED_SCRIPTS:   return langGetText(STR_NAME_INVALID_MIXED_SCRIPTS);
+    case PLAYER_NAME_ERR_INVALID_UTF8:
+    case PLAYER_NAME_ERR_DISALLOWED_CHAR:
+    case PLAYER_NAME_ERR_TOO_LONG:
+    default:                              return langGetText(STR_NAME_INVALID_CHARS);
+  }
+}
+
+/* The guest dialog's name check, called from shell.html (Module.ccall) when
+ * the player submits a name, before anything is sent. The page is waiting
+ * inside wasmMintJoinCode then, so this must never suspend: it only reads
+ * the string and the language table. Returns "N" and the name to send
+ * (whitespace stripped and normalised, as playerNameValidate leaves it), or
+ * "E" and the translated reason it was refused. The reply lives in a static
+ * buffer that the next call overwrites; ccall copies it out at once. */
+EMSCRIPTEN_KEEPALIVE
+const char *wbWasmGuestNameCheck(const char *name) {
+  static char reply[512];
+  char stripped[256];
+  char validated[PLAYER_NAME_LEN];
+  PlayerNameValidationError err = PLAYER_NAME_OK;
+  const unsigned char *p;
+  size_t chars = 0;
+
+  SDL_strlcpy(stripped, name ? name : "", sizeof(stripped));
+  playerNameStripWhitespace(stripped);
+  /* Characters, not bytes: count every byte that does not continue a UTF-8
+   * sequence. A name cut short by the copy above is far past the limit
+   * already. */
+  for (p = (const unsigned char *)stripped; *p != '\0'; p++) {
+    if ((*p & 0xC0) != 0x80) chars++;
+  }
+  if (chars > WASM_GUEST_NAME_MAX_CHARS) {
+    snprintf(reply, sizeof(reply), "E%s",
+             langGetText(STR_WEB_GUEST_NAME_TOO_LONG));
+    return reply;
+  }
+  if (!playerNameValidate(stripped, validated, sizeof(validated), &err)) {
+    snprintf(reply, sizeof(reply), "E%s", wasmGuestNameErrorText(err));
+    return reply;
+  }
+  snprintf(reply, sizeof(reply), "N%s", validated);
+  return reply;
+}
+
 /* Default user-facing message for a mint failure when the backend gave no
  * error body of its own. */
 static const char *gameFrontMintFailReason(int status) {
   switch (status) {
+    case WASM_MINT_CANCELLED: return langGetText(STR_WEB_JOIN_CANCELLED);
     case 401: return langGetText(STR_WEB_JOIN_NEED_SIGNIN);
     case 403: return langGetText(STR_WEB_JOIN_NOT_ACCEPTING);
     case 404: return langGetText(STR_WEB_JOIN_LINK_INVALID);
@@ -185,8 +312,8 @@ int gameFrontDialogX = -1;
 int gameFrontDialogY = -1;
 
 /* Lobby players/map divider offsets ([WINDOW] section on desktop). The wasm
- * build never persists window settings, but the shared lobby dialog code
- * (imgui_lobby.cpp) references the symbols. */
+ * build does not keep these between page loads, but the shared lobby dialog
+ * code (imgui_lobby.cpp) references the symbols. */
 float gameFrontLobbySplit = 0.0f;
 float gameFrontLobbySplitRecap = 0.0f;
 
@@ -203,9 +330,148 @@ bool  gameFrontOverviewFollow = TRUE;
 bool  gameFrontShowMapOverview = FALSE;
 bool  gameFrontFullScreen = FALSE;
 
+/* The 3D view's settings, their values until changed and their keys in the
+   WINDOW section, shared with the desktop's gamefront.c. */
+#include "../gui/sdl3/view3d_prefs.inc"
+
+/* ---- The 3D view's settings on this device ----
+   The WINDOW section is the device's own: it is neither sent to WinBolo.net
+   nor taken from it (prefs.c), and the page's preferences document lasts
+   only as long as the page. So the browser keeps the section's 3D view
+   keys itself, in its localStorage under VIEW3D_LOCAL_ITEM: they are put
+   into the document before the 3D settings are read from it, and kept
+   again whenever they are written. */
+#define VIEW3D_LOCAL_ITEM "wbView3dSettings"
+#define VIEW3D_LOCAL_PREFIX "3D View"
+
+/* The item's text, malloc'd, or NULL where there is none or the browser
+   keeps nothing for the page. */
+EM_JS(char *, wasmView3dLocalGetJs, (const char *item), {
+  try {
+    var v = window.localStorage.getItem(UTF8ToString(item));
+    if (!v) return 0;
+    var n = lengthBytesUTF8(v) + 1;
+    var p = _malloc(n);
+    if (p) stringToUTF8(v, p, n);
+    return p;
+  } catch (e) {
+    return 0;
+  }
+});
+
+/* Keeps text as the item, where it differs from what is kept. */
+EM_JS(void, wasmView3dLocalPutJs, (const char *item, const char *text), {
+  try {
+    var name = UTF8ToString(item);
+    var v = UTF8ToString(text);
+    if (window.localStorage.getItem(name) !== v) window.localStorage.setItem(name, v);
+  } catch (e) {
+  }
+});
+
+/* Puts the kept 3D view keys into the WINDOW section of the page's
+   document, before gameFrontView3dPrefsRead reads them. */
+static void wasmView3dLocalLoad(void) {
+  char *text = wasmView3dLocalGetJs(VIEW3D_LOCAL_ITEM);
+  cJSON *kept = text != NULL ? cJSON_Parse(text) : NULL;
+  cJSON *item;
+  free(text);
+  if (!cJSON_IsObject(kept)) {
+    cJSON_Delete(kept);
+    return;
+  }
+  prefsHoldWrites(true);
+  cJSON_ArrayForEach(item, kept) {
+    if (item->string == NULL || !cJSON_IsString(item) ||
+        strncmp(item->string, VIEW3D_LOCAL_PREFIX, strlen(VIEW3D_LOCAL_PREFIX)) != 0) {
+      continue;
+    }
+    prefsSetString("WINDOW", item->string, item->valuestring);
+  }
+  prefsHoldWrites(false);
+  prefsFlush();
+  cJSON_Delete(kept);
+}
+
+/* Keeps the WINDOW section's 3D view keys, as the document has them now. */
+static void wasmView3dLocalSave(void) {
+  size_t size = 0;
+  char *doc = SDL_LoadFile(WASM_PREFS_PATH, &size);
+  cJSON *root = doc != NULL ? cJSON_ParseWithLength(doc, size) : NULL;
+  cJSON *window = cJSON_GetObjectItemCaseSensitive(root, "WINDOW");
+  cJSON *kept = cJSON_CreateObject();
+  cJSON *item;
+  SDL_free(doc);
+  if (cJSON_IsObject(window) && kept != NULL) {
+    cJSON_ArrayForEach(item, window) {
+      if (item->string == NULL || !cJSON_IsString(item) ||
+          strncmp(item->string, VIEW3D_LOCAL_PREFIX, strlen(VIEW3D_LOCAL_PREFIX)) != 0) {
+        continue;
+      }
+      cJSON_AddStringToObject(kept, item->string, item->valuestring);
+    }
+    if (cJSON_GetArraySize(kept) > 0) {
+      char *text = cJSON_PrintUnformatted(kept);
+      if (text != NULL) wasmView3dLocalPutJs(VIEW3D_LOCAL_ITEM, text);
+      cJSON_free(text);
+    }
+  }
+  cJSON_Delete(kept);
+  cJSON_Delete(root);
+}
+
+/* ---- The 3D view's keys giving way to the player's ----
+   As on the desktop (gamefront.c): the 3D view's keys came after the
+   others, so a player's preferences may already give one of their defaults
+   to another action. Such a key, when the document does not name it, is
+   left unbound, and not written back while it stays unbound, so the default
+   is offered again once the key is free. */
+#define VIEW3D_WEB_KEY_COUNT 4
+static bool s_view3dKeyHeld[VIEW3D_WEB_KEY_COUNT];
+
+static int *wasmView3dKey(keyItems *keys, int i, const char **name, int *dflt) {
+  switch (i) {
+    case 0: *name = "3D View";            *dflt = DEFAULT_VIEW3D;            return &keys->kiView3d;
+    case 1: *name = "3D View Slide Up";   *dflt = DEFAULT_VIEW3D_SLIDE_UP;   return &keys->kiView3dSlideUp;
+    case 2: *name = "3D View Slide Down"; *dflt = DEFAULT_VIEW3D_SLIDE_DOWN; return &keys->kiView3dSlideDown;
+    case 3: *name = "3D View Straight Down"; *dflt = DEFAULT_VIEW3D_STRAIGHT_DOWN;
+            return &keys->kiView3dStraightDown;
+    default: *name = NULL;                *dflt = 0;                         return NULL;
+  }
+}
+
+void gameFrontWasmView3dKeysGiveWay(keyItems *keys, const cJSON *kSection) {
+  int i;
+  for (i = 0; i < VIEW3D_WEB_KEY_COUNT; i++) {
+    const char *name;
+    int dflt;
+    int *field = wasmView3dKey(keys, i, &name, &dflt);
+    bool named;
+    if (field == NULL) continue;
+    named = kSection != NULL && cJSON_GetObjectItemCaseSensitive(kSection, name) != NULL;
+    /* Only the default itself gives way: a key the player chose on this
+       page stays theirs. */
+    if (named || *field != dflt) continue;
+    if (keyDefaultGiveWay(keys, field, false)) {
+      s_view3dKeyHeld[i] = true;
+      printf("[WASM] Key \"%s\" left unbound: its default key is already bound "
+             "to another action\n", name);
+    }
+  }
+}
+
+/* True when the i'th key is one left unbound above and still is, so it is
+   not written. Once the player has bound it, it is written from then on as
+   any other key, unbound again included. */
+static bool wasmView3dKeyLeftOut(int i, int code) {
+  if (i < 0 || i >= VIEW3D_WEB_KEY_COUNT) return false;
+  if (code != 0) s_view3dKeyHeld[i] = false;
+  return s_view3dKeyHeld[i];
+}
+
 /* Scenario panel position, size and two opacities (-1 = never moved/resized/set;
- * [WINDOW] section on desktop). The wasm build never persists window
- * settings, but the shared scenario panel in sdl3imgui.cpp reads and writes
+ * [WINDOW] section on desktop). The wasm build does not keep these between
+ * page loads, but the shared scenario panel in sdl3imgui.cpp reads and writes
  * the symbols. */
 int gameFrontScnPanelX = -1;
 int gameFrontScnPanelY = -1;
@@ -248,6 +514,8 @@ bool gameFrontUseNatTraversal = FALSE;
  * the desktop build would. */
 unsigned short gameFrontHostingPort             = 27500;
 bool           gameFrontHostingAllowSpec        = TRUE;
+bool           gameFrontHostingAllowGuests      = TRUE;
+int            gameFrontHostingPausesPerPlayer  = SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
 bool           gameFrontHostingScripts          = TRUE;
 int            gameFrontHostingMaxSpec          = 16;
 int            gameFrontHostingSpecDelay        = HOSTING_SPEC_DELAY_DEFAULT_SECS;
@@ -352,6 +620,12 @@ static void gameFrontSetDefaultKeys(keyItems *keys) {
   keys->kiQuickMine    = DEFAULT_QUICKMINE;
   keys->kiPushToTalk   = DEFAULT_PUSHTOTALK;
   keys->kiMuteMic      = DEFAULT_MUTEMIC;
+  keys->kiPause        = DEFAULT_PAUSE;
+  keys->kiView3d          = DEFAULT_VIEW3D;
+  keys->kiView3dSlideUp   = DEFAULT_VIEW3D_SLIDE_UP;
+  keys->kiView3dSlideDown = DEFAULT_VIEW3D_SLIDE_DOWN;
+  keys->kiView3dStraightDown = DEFAULT_VIEW3D_STRAIGHT_DOWN;
+  keys->kiFrameGraph   = 0;  /* no frame-time graph in the web client */
   /* Smart-ping chord slots. The web client runs the same pie menu as the
      desktop (ping_overlay.cpp is in the wasm build and shared sdl3imgui.cpp
      drives it), so it starts on the same chords: Ctrl and Alt with the right
@@ -577,6 +851,22 @@ bool gameFrontWasmSetup(keyItems *keys) {
    * no game start seeds them again, so they last for the page. */
   gameFrontSetDefaultKeys(keys);
 
+  /* The 3D view's settings, from the page's preferences document with
+     what this browser kept of them put in first. A player
+     who has never chosen a 3D quality gets Low here (the desktop's Medium is
+     too much for most browsers); never chosen, it is not written, as on the
+     desktop. */
+  wasmView3dLocalLoad();
+  gameFrontView3dPrefsRead();
+  {
+    View3dQuality q;
+    gameFrontView3dQualityGet(&q);
+    if (!q.chosen) {
+      q.choice = SCENE3D_PRESET_LOW;
+      gameFrontView3dQualityPut(&q);
+    }
+  }
+
   langSetup();
   /* The browser's language, as a fresh desktop install picks it
    * (gameFrontStart): langAutoDetect loads the first lang file that
@@ -734,21 +1024,32 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
       strncpy(password, launch->password, sizeof(password) - 1);
       password[sizeof(password) - 1] = '\0';
     }
+    /* Whether an earlier mint of this join was a guest's. A password retry
+     * mints again, and asks again under the same guest name. */
+    bool mintedAsGuest = FALSE;
     for (;;) {
-    /* Mint the single-use join code from the game_key just before connecting.
+    /* Mint the join code from the game_key just before connecting.
      * A fresh code is minted on every (re)connect: a page refresh or relay
-     * failover re-runs this path and mints again, so a consumed code is never
-     * reused. The mint blocks here via ASYNCIFY; on failure we surface the
+     * failover re-runs this path and mints again, so a code from an earlier
+     * connection is never reused. The mint blocks here via ASYNCIFY; on failure we surface the
      * reason and bail into the error dialog rather than connecting anonymously. */
     char joinCode[128] = "";
     if (haveGameKey) {
       char *mintErr = NULL;
+      char *guestText = wasmGuestDialogText();
+      int guestMode = mintedAsGuest ? WASM_MINT_GUEST_AGAIN
+                    : launch->guest ? WASM_MINT_GUEST_ASK
+                                    : WASM_MINT_GUEST_NONE;
+      int isGuest = 0;
       /* A page opened from a /join/ link goes to the login on a 401 and
        * comes back to the same link. A join from the page's finder stays
        * in the page: the error below says to sign in, and the finder then
-       * offers it. */
+       * offers it. When WinBolo.net says the game takes guests, either one
+       * offers the guest dialog first, which also holds Sign in. */
       int mintStatus = wasmMintJoinCode(gameKey, joinCode, sizeof(joinCode),
-                                        &mintErr, launch->inPage ? 0 : 1);
+                                        &mintErr, launch->inPage ? 0 : 1,
+                                        guestMode, guestText, &isGuest);
+      free(guestText);
       if (mintStatus != 200 || joinCode[0] == '\0') {
         const char *reason = (mintErr && mintErr[0] != '\0')
                            ? mintErr : gameFrontMintFailReason(mintStatus);
@@ -759,6 +1060,12 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
         return FALSE;
       }
       free(mintErr);
+      if (isGuest) {
+        /* The JOIN keeps the web<n> name chosen above; the server renames
+         * the slot to the guest name once it has checked the code. */
+        mintedAsGuest = TRUE;
+        printf("[WASM] network play: joining as a guest\n");
+      }
     }
 
     const char *wbnArg = haveGameKey ? joinCode
@@ -1060,8 +1367,8 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
        * its join. They are in force already and this changes nothing. */
       serverSimScenarioApplyLobbyRules(wasmServerSim);
     }
-    /* Phase 2: connect registers the auto-subscriber. Clear the
-     * legacy handle so the teardown path's unregister is a no-op. */
+    /* Connect registers the auto-subscriber. Clear this
+     * handle so the teardown path's unregister is a no-op. */
     wasmControlSub = SUBSCRIBER_HANDLE_INVALID;
     printf("[WASM] Single-player ServerSim ready\n");
   }
@@ -1295,6 +1602,10 @@ bool gameFrontSetupServer(void)               { return FALSE; }
 /* The page's own server: a practice game's (or the tutorial's), from its
  * creation in gameFrontWasmStart to gameFrontEnd. */
 bool gameFrontHasLocalServer(void)            { return wasmServerSim != NULL; }
+/* The web client hosts no game, so it has no hosted server to measure or to
+ * keep CPU free for. */
+void gameFrontPollHostedBotCapacity(void)     { }
+void gameFrontApplyOwnServerReserve(void)     { }
 
 /* Lobby/host helpers the in-game lobby pulls in now that it renders in the
  * web build (C6). Host-only / Steam / persistence features that are inert in
@@ -1379,6 +1690,12 @@ uint8_t gameFrontSpBotLevel(const char *brainPath, uint8_t mode) {
  * script, and the map chooser's scripted tag reads it too. */
 void gameFrontSetHostingPort(unsigned short port)    { gameFrontHostingPort = port; }
 void gameFrontSetHostingAllowSpec(bool allow)        { gameFrontHostingAllowSpec = allow; }
+void gameFrontSetHostingAllowGuests(bool allow)      { gameFrontHostingAllowGuests = allow; }
+void gameFrontSetHostingPausesPerPlayer(int count) {
+  if (count < 0) count = 0;
+  if (count > SIM_PAUSES_PER_PLAYER_MAX) count = SIM_PAUSES_PER_PLAYER_MAX;
+  gameFrontHostingPausesPerPlayer = count;
+}
 
 void gameFrontSetHostingScripts(bool allow) {
   gameFrontHostingScripts = allow;
@@ -1541,6 +1858,12 @@ bool gameFrontConsumeRequestedTransition(openingStates *out) {
   return TRUE;
 }
 
+/* The desktop asks this when its menu bar's Settings item is chosen with no
+ * game running, to open the welcome screen's Settings. The browser has no
+ * menu bar outside a game, and its menu page opens Settings from its own
+ * row, so nothing here has to be told the menu is showing. */
+bool gameFrontIsAtWelcome(void) { return FALSE; }
+
 
 ServerSim *gameFrontGetServerSim(void) {
   return wasmServerSim;
@@ -1601,16 +1924,19 @@ static void wasmPrefsSetFloat(const char *section, const char *key,
 }
 
 /* Write the settings the web applies from a WinBolo.net prefs document
- * (wasmApplyJoinPrefs in main_wasm.c), one for one: every key that function
- * reads, this writes, under the desktop's section and name, and nothing
- * else. The
- * document lives on MEMFS for the page; wbPrefsPumpUpload sends it to
- * WinBolo.net when the player is signed in. A write that changes nothing
- * leaves the document clean, so calling this with no change uploads
- * nothing. */
+ * (wasmApplyJoinPrefs in main_wasm.c): every key that function reads, this
+ * writes, under the desktop's section and name, except a 3D view key left
+ * unbound for one of the player's own. It also writes the 3D view's settings,
+ * which this browser keeps. The document lives on MEMFS for the page;
+ * wbPrefsPumpUpload sends it to WinBolo.net when the player is signed in. A
+ * write that changes nothing leaves the document clean, so calling this with
+ * no change uploads nothing. */
 void gameFrontPutPrefs(keyItems *keys) {
   int i;
 
+  /* Every setting below in one write of the document (prefsFlush at the
+     end), not one for each that changed. */
+  if (s_wasmPrefsRecord == NULL) prefsHoldWrites(true);
   wasmPrefsSetInt("KEYS", "Forward",        keys->kiForward);
   wasmPrefsSetInt("KEYS", "Backwards",      keys->kiBackward);
   wasmPrefsSetInt("KEYS", "Left",           keys->kiLeft);
@@ -1636,6 +1962,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetInt("KEYS", "Quick Wall",     keys->kiQuickWall);
   wasmPrefsSetInt("KEYS", "Quick Pillbox",  keys->kiQuickPillbox);
   wasmPrefsSetInt("KEYS", "Quick Mine",     keys->kiQuickMine);
+  wasmPrefsSetInt("KEYS", "Pause",          keys->kiPause);
   wasmPrefsSetInt("KEYS", "Ping 1",         keys->kiPing[0]);
   wasmPrefsSetInt("KEYS", "Ping 2",         keys->kiPing[1]);
   wasmPrefsSetInt("KEYS", "Ping 3",         keys->kiPing[2]);
@@ -1648,6 +1975,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetBool("MENU", "Show Gunsight",   showGunsight);
   wasmPrefsSetBool("MENU", "Sound Effects",   soundEffects);
   wasmPrefsSetBool("MENU", "Show Newswire Messages",  showNewswireMessages);
+  wasmPrefsSetBool("MENU", "Filter Offensive Words",  wordFilterIsEnabled() != 0);
   wasmPrefsSetBool("MENU", "Show Assistant Messages", showAssistantMessages);
   wasmPrefsSetBool("MENU", "Show AI Messages",        showAIMessages);
   wasmPrefsSetBool("MENU", "Show Network Status Messages",
@@ -1693,6 +2021,26 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetFloat("VOICE", "Mic Gain",     voiceGetMicGain());
   wasmPrefsSetFloat("VOICE", "Voice Volume", voiceGetOutputVolume());
   wasmPrefsSetBool("VOICE", "Tank Icons", windowGetShowTankMicIcons());
+
+  /* The 3D view's own keys and settings, as the desktop writes them; a
+     default key left unbound for the player's own is not written while it
+     stays so. The WINDOW section is the device's own (prefs.c): it is
+     neither sent to WinBolo.net nor taken from it, so a snapshot leaves it
+     out, and this browser keeps it between page loads (wasmView3dLocalSave). */
+  if (!wasmView3dKeyLeftOut(0, keys->kiView3d))
+    wasmPrefsSetInt("KEYS", "3D View",            keys->kiView3d);
+  if (!wasmView3dKeyLeftOut(1, keys->kiView3dSlideUp))
+    wasmPrefsSetInt("KEYS", "3D View Slide Up",   keys->kiView3dSlideUp);
+  if (!wasmView3dKeyLeftOut(2, keys->kiView3dSlideDown))
+    wasmPrefsSetInt("KEYS", "3D View Slide Down", keys->kiView3dSlideDown);
+  if (!wasmView3dKeyLeftOut(3, keys->kiView3dStraightDown))
+    wasmPrefsSetInt("KEYS", "3D View Straight Down", keys->kiView3dStraightDown);
+  if (s_wasmPrefsRecord == NULL) {
+    gameFrontView3dPrefsWrite();
+    prefsHoldWrites(false);
+    prefsFlush();
+    wasmView3dLocalSave();
+  }
 }
 
 /* Write the current settings, with the key bindings the game holds. */

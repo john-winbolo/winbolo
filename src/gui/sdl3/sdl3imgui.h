@@ -66,6 +66,23 @@ void sdl3ImguiProcessEvents(struct ClientSim *cs);
 void sdl3ImguiResetFrameState(void);
 
 void sdl3ImguiPumpAndRender(struct ClientSim *cs);
+
+/* The work sdl3ImguiPumpAndRender does that is not drawing, for a pass of
+   the game loop that draws no frame: the preferences' trailing write, the
+   per-frame mirrors of the sim, the Steam Input action set and the macOS
+   menu bar refresh. sdl3ImguiPumpAndRender calls it first, so a loop calls
+   one or the other on a pass, never both. Starts no ImGui frame, queues no
+   ImGui input and touches no renderer. */
+void sdl3ImguiPumpNoDraw(struct ClientSim *cs);
+
+/* True when at least one pop-out window of the game (a panel, the map
+   overview, a scenario panel or the Scenario Text window) is open, shown
+   and not minimised. Pop-outs are drawn and presented by
+   sdl3ImguiPumpAndRender, so while this is true the game loop must keep
+   drawing frames even when the game window is minimised. Always false
+   where there are no pop-outs (the web, iOS, Android). */
+bool sdl3ImguiAnyPopoutVisible(void);
+
 void sdl3ImguiClearNavFocus(void);
 
 /*********************************************************
@@ -100,11 +117,41 @@ typedef void (*sdl3ImguiExtraRenderFn)(struct ClientSim *cs);
 void sdl3ImguiSetExtraRenderCallback(sdl3ImguiExtraRenderFn fn);
 
 /*********************************************************
+*NAME:          sdl3ImguiSetDialogFrameWait
+*PURPOSE:
+*  Sets the wait that every dialog's own loop makes after
+*  its present on the desktop (dialogFrameCapEnd in
+*  dialogs/imgui_dialog_utils.h). The desktop game calls it
+*  once at startup with the Frame rate setting's wait, so a
+*  dialog opened during a game is paced when the setting has
+*  turned vsync off. Nothing else calls it; without a call,
+*  or with NULL, a dialog's loop makes only the fallback wait
+*  (frame_fallback.h), which waits only when the present did
+*  not. Has no effect on Android, iOS and the web, whose
+*  dialog loops have a wait of their own.
+*********************************************************/
+void sdl3ImguiSetDialogFrameWait(void (*fn)(void));
+
+/*********************************************************
 *NAME:          sdl3ImguiCleanup
 *PURPOSE:
 *  Shutdown ImGui backends and destroy the ImGui context.
 *********************************************************/
 void sdl3ImguiCleanup(void);
+/* True from the game window's setup to sdl3ImguiCleanup: a game is up, and
+   none of the screens outside one is. */
+bool sdl3ImguiIsGameWindowUp(void);
+/* Writes the WINBOLO_DEBUG_SHOTS pictures; does nothing without the
+   variable. Called just before the in-game frame is presented. */
+void sdl3ImguiDebugShots(struct ClientSim *cs);
+#if defined(WINBOLO_SCENE3D) && defined(WINBOLO_DEBUG_SWITCHES)
+/* While those pictures have the 3D view setting and the camera's slide
+   changed: true, with the values they found, which are the ones to save. */
+bool sdl3ImguiDebugViewHeld(bool *view3d, float *slide);
+#endif
+/* True while a running game is about to open in the 3D view and has not yet:
+   the frame loop leaves the classic picture out of that frame. */
+bool sdl3ImguiView3dAboutToOpen(struct ClientSim *cs);
 
 /*********************************************************
 *NAME:          sdl3ImguiDestroyPopOuts
@@ -141,13 +188,48 @@ void sdl3ImguiShowMapOverview(bool open);
 /* In-window Map Overview: the map fills the game window and the window goes
  * fullscreen. Desktop only, like the pop-out above. */
 void sdl3ImguiShowOverviewInWindow(bool active);
-/* The one full screen command. In a game it is the full screen map above,
- * which carries the window full screen with it; outside one there is no map
- * to show, so it is the plain app full screen flag. Alt+Enter and the macOS
- * Window menu item both come through here so the two routes cannot drift. */
+/* The one full screen command. In a game it is the full screen map above, or
+ * with the 3D view up that view in the full screen layout, and either carries
+ * the window full screen with it; outside one there is no map to show, so it
+ * is the plain app full screen flag. Alt+Enter and the macOS Window menu item
+ * both come through here so the two routes cannot drift. */
 void sdl3ImguiToggleFullScreen(struct ClientSim *cs);
 void sdl3ImguiShowPlayersPanel(bool open);
+
+/* The saved mute list (client_frontend/mute_session.h) against the slots this
+ * file mirrors. sdl3ImguiSyncMutes applies the list to whoever holds each
+ * slot now; every game loop's pump and the lobby frame call it.
+ * sdl3ImguiPlayerSavedMutes answers the SAVED_MUTE_* parts on in the entry
+ * that applies to a slot's player: 0 when there is none, the slot is empty
+ * or it holds a bot. sdl3ImguiSetPlayerSavedMute turns the named parts of
+ * that player's entry on or off, saves the list and applies it at once;
+ * false for an empty slot, a bot, or a list that could not take the
+ * change. sdl3ImguiSetPlayerGameMute is what a caller does then: it turns
+ * the named parts on or off for the player in that slot for this game only
+ * (a bot's pings, or a player the full list has no room for), and the
+ * player's muted toggles say in their tooltip that the list is full. */
+#define SAVED_MUTE_CHAT  0x1u
+#define SAVED_MUTE_VOICE 0x2u
+#define SAVED_MUTE_PINGS 0x4u
+#define SAVED_MUTE_ALL   (SAVED_MUTE_CHAT | SAVED_MUTE_VOICE | SAVED_MUTE_PINGS)
+struct ClientSim;
+void     sdl3ImguiSyncMutes(struct ClientSim *cs);
+unsigned sdl3ImguiPlayerSavedMutes(unsigned char playerNum);
+bool     sdl3ImguiSetPlayerSavedMute(struct ClientSim *cs,
+                                     unsigned char playerNum,
+                                     unsigned parts, bool on);
+void     sdl3ImguiSetPlayerGameMute(struct ClientSim *cs,
+                                    unsigned char playerNum,
+                                    unsigned parts, bool on);
 void sdl3ImguiTogglePlayersPanel(void);
+/* Whether the players panel is showing, docked or popped out. */
+bool sdl3ImguiPlayersPanelShown(void);
+/* The macOS native WinBolo menu's Pause Game item: does what the in-window
+ * item does, pausing or resuming a single player game, or in a network game
+ * sending the player's pause or resume. Does nothing where the item is
+ * hidden or greyed. keyRepeat is true when the item was chosen by a held
+ * key equivalent repeating; a network game ignores such a repeat. */
+void sdl3ImguiTogglePauseGame(struct ClientSim *cs, bool keyRepeat);
 
 /* True iff the corresponding info / send-message popout is currently
  * open. On desktop the popout lives in its own native window; on the
@@ -220,12 +302,24 @@ void sdl3ImguiShowKeySetup(void);
 *********************************************************/
 void sdl3ImguiShowSettings(void);
 
+/*********************************************************
+*NAME:          sdl3ImguiOpenSettings
+*PURPOSE:
+*  Open the Settings panel, or bring it to the front when
+*  it is already open; never closes it. The Settings key
+*  (Ctrl+comma, Cmd+comma on Apple), the WinBolo menu item
+*  that shows that key and the macOS Preferences item call
+*  this. Outside a game, on the welcome screen, it asks the
+*  welcome screen for its Settings dialog instead; on the
+*  other screens before a game it does nothing.
+*********************************************************/
+void sdl3ImguiOpenSettings(void);
+
 void sdl3ImguiShowAbout(void);
 void sdl3ImguiShowChangeName(void);
 
 /* Thin int-parameter wrappers used by the native macOS menu bar so the
  * .mm file doesn't need to pull in bolo enum / dialog-utils headers. */
-void sdl3ImguiSetFrameRate(int rate);
 void sdl3ImguiSetZoom(int zoom);
 void sdl3ImguiSetMessageLabelLen(struct ClientSim *cs, int len);
 void sdl3ImguiSetTankLabelLen(struct ClientSim *cs, int len);
@@ -280,6 +374,21 @@ void sdl3ImguiToggleScnPanelShown(int owner);
 *  while the user is typing.
 *********************************************************/
 bool sdl3ImguiWantsKeyboard(void);
+
+/*********************************************************
+*NAME:          sdl3ImguiPhotoModeOn / sdl3ImguiPhotoModeOffered
+*               / sdl3ImguiPhotoModeEnter
+*PURPOSE:
+*  The 3D view's photo mode (scene3d_photo.h). On: it is
+*  up, and has every key, button and stick. Offered: it can
+*  be had in the game as it stands now. Enter: puts it up
+*  from a menu (the pause menu's button), or says in a line
+*  why it cannot be had. A build without the 3D view has
+*  none of it.
+*********************************************************/
+bool sdl3ImguiPhotoModeOn(void);
+bool sdl3ImguiPhotoModeOffered(void);
+void sdl3ImguiPhotoModeEnter(void);
 
 /*********************************************************
 *NAME:          sdl3ImguiSetPlayer / ClearPlayer / SetPlayerCheckState
@@ -352,6 +461,18 @@ SDL_Texture *sdl3ImguiSpeakerIconTexture(void);
 *  Returns NULL if the SVG could not be loaded.
 *********************************************************/
 SDL_Surface *sdl3ImguiGetBotIconSurface(bool isAlly);
+
+/*********************************************************
+*NAME:          sdl3ImguiCreateBotIconSurface
+*PURPOSE:
+*  The same chip as sdl3ImguiGetBotIconSurface, rasterized
+*  afresh at size by size pixels (RGBA32), for a picture
+*  bigger than the tank label's, such as the flag a bot's
+*  tank flies in the 3D view. The caller owns what comes
+*  back and destroys it. NULL if the SVG could not be
+*  loaded.
+*********************************************************/
+SDL_Surface *sdl3ImguiCreateBotIconSurface(bool isAlly, int size);
 
 /*********************************************************
 *NAME:          sdl3ImguiPlayerIsAlly
@@ -440,6 +561,17 @@ bool sdl3ImguiPlayerIsSelf(unsigned char playerNum);
 *********************************************************/
 bool sdl3ImguiPlayerIsBot(unsigned char playerNum);
 
+/*********************************************************
+*NAME:          sdl3ImguiPlayerCountry
+*PURPOSE:
+*  The two-letter country the given player slot is known
+*  by in the cached player list (the same the players
+*  panel draws a flag for), lower case, into out. False,
+*  with out empty, for an empty slot or a country not
+*  known: none given, or the unknown "XX".
+*********************************************************/
+bool sdl3ImguiPlayerCountry(unsigned char playerNum, char out[3]);
+
 /* Whether tank labels are the long kind, name and location. The bot chip
  * beside a name rides with the location: a short label is the bare name
  * for a person and a bot alike. */
@@ -472,6 +604,21 @@ bool sdl3ImguiScnPanelShown(struct ClientSim *cs);
 *********************************************************/
 void sdl3ImguiScnPanelDraw(struct ClientSim *cs, float originX, float originY,
                            float side, float alpha, bool backing);
+
+#if defined(WINBOLO_SCENE3D)
+/*********************************************************
+*NAME:          sdl3ImguiScnNeedleTargets
+*PURPOSE:
+*  The places the scenario panels' needle_to primitives
+*  point at right now, for the 3D view to show as well:
+*  each script's panel in turn, in list order, up to max of
+*  them. Answers how many were written; 0 with no ClientSim
+*  or no needle_to on any panel.
+*********************************************************/
+struct ScnPanelNeedleTarget;
+int sdl3ImguiScnNeedleTargets(struct ClientSim *cs,
+                              struct ScnPanelNeedleTarget *out, int max);
+#endif
 
 /*********************************************************
 *NAME:          sdl3ImguiGetPlatformIcon
@@ -568,20 +715,49 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
                         const char *countryCode, bool showCountry,
                         const RenderPlayerNameOpts *opts);
 
+/* The three toggles on another player's row, shared by the lobby's player
+ * list and the in-game players panel so the two look and behave alike: chat,
+ * voice and pings, in that order. Each is a button `hitW` x `hitH` (either
+ * may be 0, meaning `size`) with its icon, `size` square, centred in it, so a
+ * caller can give a touch screen a bigger target than the icon. While a part
+ * reaches you the icon is grey; while you have muted it, it is a red badge
+ * with the glyph struck through. The tooltip names the state and what a
+ * click does. A click turns that part of the player's entry in the saved
+ * mute list (sdl3ImguiSetPlayerSavedMute) on or off. Each is an ordinary
+ * item, so a controller can move to it and press it. Draws only; the caller
+ * owns layout (SameLine, cursor positioning). */
+
+/*********************************************************
+*NAME:          renderPlayerChatMuteCell
+*PURPOSE:
+*  The chat toggle: a speech bubble, grey while their chat
+*  shows, the red badge while you have muted it. The own row
+*  and a bot's row get a blank of the same size.
+*ARGUMENTS:
+*  cs          - client sim, for the chat mute in force
+*  playerNum   - player slot; also keys the ImGui id
+*  clientFlags - that player's PLAYER_FLAG_* bits (BOT)
+*  isSelf      - true when playerNum is the local player
+*  size        - icon edge length in pixels
+*  hitW, hitH  - the button's size, at least `size`
+*********************************************************/
+void renderPlayerChatMuteCell(struct ClientSim *cs, int playerNum,
+                              uint8_t clientFlags, bool isSelf, float size,
+                              float hitW, float hitH);
+
 #if defined(WINBOLO_VOICE)
 /*********************************************************
 *NAME:          renderPlayerMicCell
 *PURPOSE:
-*  Renders one player's voice cell for a player row: a
-*  size x size icon whose shape and tint reflect the
-*  player's voice state, resolved in precedence order
-*  (muted by this client, voice switched off on the own
-*  row, no microphone, talking, muted
-*  their own microphone, idle), with a tooltip naming that
-*  state. A talking player's speaker is drawn dim and filled
-*  from the bottom, in the talking colour, to how loud they
-*  are right now — the glyph is the meter, so a filled cell
-*  is the same size as an empty one.
+*  The voice toggle. Its icon reflects the player's voice
+*  state, resolved in precedence order (muted by this
+*  client, voice switched off on the own row, no microphone,
+*  talking, muted their own microphone, idle), with a tooltip
+*  naming that state and what a click does. A talking
+*  player's speaker is drawn dim and filled from the bottom,
+*  in the talking colour, to how loud they are right now —
+*  the glyph is the meter, so a filled cell is the same size
+*  as an empty one. Muted by this client is the red badge.
 *
 *  The shape says which end the state belongs to. A speaker
 *  for the states about playback here — a remote player
@@ -590,60 +766,49 @@ void renderPlayerNameEx(const char *name, uint8_t flags, uint8_t clientType,
 *  about capture at the other end, no microphone and muted
 *  their own. Every state on the local player's own row is
 *  about this client's own capture, so that row is
-*  microphones throughout.
-*
-*  On another player's row the icon is a button that toggles
-*  this client's mute of that player, locally and on the
-*  server; on the local player's own row it is a plain
-*  image. If the icon texture failed to load a blank of the
-*  same size holds the column. Loads the icon textures on
-*  first use. Draws only — the caller owns layout
-*  (SameLine, cursor positioning).
+*  microphones throughout, and a click there turns this
+*  client's own microphone off and on.
 *
 *ARGUMENTS:
 *  cs          - client sim, for the server-side mute send
 *  playerNum   - player slot (0..MAX_PLAYERS-1); also keys
 *                the ImGui id so each row's button is unique
 *  clientFlags - that player's PLAYER_FLAG_* bits (HAS_MIC,
-*                VOICE_MUTED)
+*                VOICE_MUTED, BOT)
 *  talkingMap  - PlayerBitMap of players producing voice now
 *  isSelf      - true when playerNum is the local player
 *  size        - icon edge length in pixels
-*  inLobby     - true from the lobby table, false from the
-*                in-game players panel. Decides whether a
-*                remote player with no microphone is drawn at
-*                all: in game that icon is clutter, so the
-*                cell is left blank and only holds its width,
-*                while in the lobby knowing that someone
-*                cannot talk is the point. A player muted by
-*                this client is drawn either way — that state
-*                outranks it.
+*  hitW, hitH  - the button's size, at least `size`
+*  showNoMic   - whether a remote player with no microphone
+*                gets a glyph. False leaves that cell blank,
+*                holding its width; a player muted by this
+*                client is drawn either way.
 *********************************************************/
 void renderPlayerMicCell(struct ClientSim *cs, int playerNum, uint8_t clientFlags,
                          PlayerBitMap talkingMap, bool isSelf, float size,
-                         bool inLobby);
+                         float hitW, float hitH, bool showNoMic);
 #endif
 
 /*********************************************************
 *NAME:          renderPlayerPingMuteCell
 *PURPOSE:
-*  Renders one player's smart-ping mute toggle for a player
-*  row, beside the voice cell: a size x size button that
-*  hides or shows that player's smart pings for this client,
-*  locally and on the server (CMD_PLAYER_PING_MUTE). Muting
-*  is independent of the voice mute, so this is not
-*  gated on WINBOLO_VOICE. The local player's own row draws a
-*  blank of the same size — you always see your own pings.
-*  Draws only; the caller owns layout (SameLine, sizing).
+*  The smart-ping toggle: hides or shows that player's smart
+*  pings for this client, locally and on the server
+*  (CMD_PLAYER_PING_MUTE). A player's goes into the saved
+*  list; a bot's lasts for this game only. Independent of the
+*  voice mute, so it is not inside the WINBOLO_VOICE test.
+*  The local player's own row draws a blank of the same size
+*  — you always see your own pings.
 *ARGUMENTS:
 *  cs        - client sim, for the server-side mute send and
 *              the reflected client-side muted state
 *  playerNum - player slot; also keys the ImGui id
 *  isSelf    - true when playerNum is the local player
-*  size      - cell edge length in pixels
+*  size      - icon edge length in pixels
+*  hitW, hitH - the button's size, at least `size`
 *********************************************************/
 void renderPlayerPingMuteCell(struct ClientSim *cs, int playerNum, bool isSelf,
-                              float size);
+                              float size, float hitW, float hitH);
 
 /* The size the badge run beside a player name draws at — the platform icon,
  * the WBN shield, the Steam mark, the bot chip, the smart-ping mute cell and

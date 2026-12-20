@@ -97,14 +97,25 @@ void mapPreviewPopupSetShowChange(bool show);
 
 struct ClientSim;
 /* Per-frame lobby context for start labels / click-to-claim. cs == NULL
- * disables the overlay. effectiveHost gates nothing here (labels are
- * read-only and claims are self-only this phase) but is stored for the
- * later host arm-and-click enhancement. The context is consumed and
- * cleared by each mapPreviewPopupRenderModal, so a frame that doesn't
- * set it leaves the overlay off — keeping a stale ClientSim pointer
- * from leaking into non-lobby callers of the popup. */
+ * disables the overlay. effectiveHost: the viewer may move any player's
+ * start and use a start off that team's side; everyone else may only
+ * choose or move their own. The context is consumed and cleared by each
+ * mapPreviewPopupRenderModal, so a frame that doesn't set it leaves the
+ * overlay off — keeping a stale ClientSim pointer from leaking into
+ * non-lobby callers of the popup. */
 void mapPreviewPopupSetStartPicker(struct ClientSim *cs, int myPlayerNum,
                                    bool effectiveHost);
+
+/* The menu on a start (1-based) the popup's map opens on a right click,
+ * for a caller to draw inside its own ImGui::BeginPopup: for each holder
+ * the viewer may act for (the host for anyone, a player for themselves)
+ * Team side and Unassign, then for the host the list of connected players
+ * to put on it, each one whose team side rejects the start marked so.
+ * sideMask is the start's side mask (startSideMaskFor) and haveMask
+ * whether it is known. Closes the popup after a choice. The lobby's own
+ * map panel opens the same menu. */
+void mapPreviewPopupStartMenuItems(struct ClientSim *cs, int start, int mySlot,
+                                   bool host, bool haveMask, BYTE sideMask);
 
 /* Call on dialog exit to free all resources. */
 void mapPreviewPopupDestroy(void);

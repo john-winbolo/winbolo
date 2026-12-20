@@ -26,6 +26,8 @@
 #include <stddef.h>   /* offsetof */
 #include "skin_source.h"
 #include "platform_types.h"   /* BOLO_STATIC_ASSERT */
+#include "tilemap.h"          /* gTileMap, the sprite names */
+#include "tileloader.h"       /* SKIN_DENSITY_MAX */
 
 #include <SDL3/SDL.h>
 
@@ -65,6 +67,10 @@ struct SkinSource {
      * inflate. A source is immutable once open, so it never goes stale. */
     bool            iniLoaded;
     SkinInfo        ini;
+    /* skinSourceContent's answer, kept the same way: the skin pickers ask
+     * for the active skin's every frame. */
+    bool            contentKnown;
+    SkinContent     content;
     /* Never reused, unlike the address: a cache keyed on this cannot
      * mistake a source opened into a freed one's block for that source. */
     uint64_t        serial;
@@ -74,6 +80,9 @@ static char        s_activeId[SKIN_ID_MAX];
 static char        s_requestedId[SKIN_ID_MAX];
 static SkinSource *s_activeSource;
 static uint64_t    s_nextSerial = 1;   /* 0 is reserved for "no source" */
+/* Counts every close or replacement of the active source (written with the
+   lock held, read without it by skinActiveChangeCount). */
+static SDL_AtomicInt s_activeChanges;
 
 /* This module used to be the render thread's alone. It is not any more: the
  * map chooser's preview worker rasterises a thumbnail with minimapRenderPixels,
@@ -135,6 +144,27 @@ static void normaliseName(const char *in, char *out, size_t outLen) {
         out[o++] = c;
     }
     out[o] = '\0';
+}
+
+/* The folders inside a skin that hold files a reader looks for: sounds/ for
+ * the sounds (sound.c) and 3d/ for the 3D view's models and ground images
+ * (scene3d_skin_host.c). Every other file sits at the top level. Indexing,
+ * zipping, extracting and clearing out a skin walk these same folders. */
+static const char *const kSkinFolders[] = { "sounds", "3d" };
+#define SKIN_FOLDER_COUNT ((int)(sizeof(kSkinFolders) / sizeof(kSkinFolders[0])))
+
+/* True when key, a normalised name, is "<folder>/<name>" for one of
+ * kSkinFolders, with nothing deeper. */
+static bool isFolderKey(const char *key) {
+    int i;
+    for (i = 0; i < SKIN_FOLDER_COUNT; i++) {
+        size_t n = SDL_strlen(kSkinFolders[i]);
+        if (SDL_strncmp(key, kSkinFolders[i], n) == 0 && key[n] == '/' &&
+            key[n + 1] != '\0' && SDL_strchr(key + n + 1, '/') == NULL) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Ceilings on what one archive may ask for. An entry's size comes from the
@@ -203,6 +233,7 @@ static bool isSkinLikeName(const char *name) {
     if (len == 0) return false;
     if (SDL_strcasecmp(name, "skin.ini") == 0) return true;
     if (SDL_strcasecmp(name, "sounds") == 0) return true;
+    if (SDL_strcasecmp(name, "3d") == 0) return true;
     if (len < 5) return false;
     return SDL_strcasecmp(name + len - 4, ".png") == 0 ||
            SDL_strcasecmp(name + len - 4, ".svg") == 0 ||
@@ -353,8 +384,20 @@ static SkinSource *sourceAlloc(bool isZip, const char *path) {
     if (!src) return NULL;
     src->isZip = isZip;
     SDL_strlcpy(src->path, path, sizeof(src->path));
-    src->serial = s_nextSerial++;
+    /* Sources are opened on more than one thread (the Settings window's
+       skin preview opens its own on a thread of its own), and two must never
+       share a serial: views share a skin by it. */
+    {
+        static SDL_SpinLock serialLock = 0;
+        SDL_LockSpinlock(&serialLock);
+        src->serial = s_nextSerial++;
+        SDL_UnlockSpinlock(&serialLock);
+    }
     return src;
+}
+
+int skinActiveChangeCount(void) {
+    return SDL_GetAtomicInt(&s_activeChanges);
 }
 
 uint64_t skinSourceSerial(const SkinSource *src) {
@@ -362,8 +405,9 @@ uint64_t skinSourceSerial(const SkinSource *src) {
 }
 
 /* If every indexed name sits under one top-level folder, drop that folder so
- * skinname/tiles.bmp is found as tiles.bmp. "sounds/" is left alone: a skin
- * whose only files are sound overrides is under it legitimately. */
+ * skinname/tiles.bmp is found as tiles.bmp. "sounds/" and "3d/" are left
+ * alone: a skin whose only files are sound overrides, or 3D models, is under
+ * one legitimately. */
 static void stripCommonPrefix(SkinSource *src) {
     char prefix[SKIN_PATH_MAX];
     const char *slash;
@@ -376,7 +420,9 @@ static void stripCommonPrefix(SkinSource *src) {
     if (plen >= sizeof(prefix)) return;
     SDL_memcpy(prefix, src->entries[0].key, plen);
     prefix[plen] = '\0';
-    if (SDL_strcmp(prefix, "sounds/") == 0) return;
+    if (SDL_strcmp(prefix, "sounds/") == 0 || SDL_strcmp(prefix, "3d/") == 0) {
+        return;
+    }
     for (i = 0; i < src->count; i++) {
         if (SDL_strncmp(src->entries[i].key, prefix, plen) != 0) return;
         if (src->entries[i].key[plen] == '\0') return;
@@ -456,9 +502,31 @@ static SkinSource *openZip(const char *path) {
     return src;
 }
 
-/* Indexes the top level plus the sounds/ subdirectory, the two listings a
- * skin layout can put files in. Both go into the same index the zip side
- * builds, so a lookup costs the same either way. */
+/* Indexes the files of the folder `sub` under path as "sub/name". */
+static void indexSubdirectory(SkinSource *src, const char *path,
+                              const char *sub) {
+    char dir[SKIN_PATH_MAX];
+    char **list;
+    int count = 0;
+    int i;
+
+    SDL_snprintf(dir, sizeof(dir), "%s/%s", path, sub);
+    list = listDirectory(dir, &count);
+    if (!list) return;
+    for (i = 0; i < count; i++) {
+        char rel[SKIN_PATH_MAX];
+        char key[SKIN_PATH_MAX];
+        if (!list[i] || list[i][0] == '\0') continue;
+        SDL_snprintf(rel, sizeof(rel), "%s/%s", sub, list[i]);
+        normaliseName(rel, key, sizeof(key));
+        if (key[0] != '\0') indexAdd(src, key, rel, NULL, 0);
+    }
+    freeDirectoryList(list, count);
+}
+
+/* Indexes the top level plus the sounds/ and 3d/ subdirectories, the
+ * listings a skin layout can put files in. All go into the same index the
+ * zip side builds, so a lookup costs the same either way. */
 static SkinSource *openDirectory(const char *path) {
     SkinSource *src;
     char **top;
@@ -467,9 +535,6 @@ static SkinSource *openDirectory(const char *path) {
     int skinLike = 0;
     int archiveIdx = -1;
     int i;
-    char soundsDir[SKIN_PATH_MAX];
-    char **snd;
-    int sndCount = 0;
 
     top = listDirectory(path, &topCount);
     if (!top) return NULL;
@@ -508,18 +573,8 @@ static SkinSource *openDirectory(const char *path) {
     }
     freeDirectoryList(top, topCount);
 
-    SDL_snprintf(soundsDir, sizeof(soundsDir), "%s/sounds", path);
-    snd = listDirectory(soundsDir, &sndCount);
-    if (snd) {
-        for (i = 0; i < sndCount; i++) {
-            char rel[SKIN_PATH_MAX];
-            char key[SKIN_PATH_MAX];
-            if (!snd[i] || snd[i][0] == '\0') continue;
-            SDL_snprintf(rel, sizeof(rel), "sounds/%s", snd[i]);
-            normaliseName(rel, key, sizeof(key));
-            if (key[0] != '\0') indexAdd(src, key, rel, NULL, 0);
-        }
-        freeDirectoryList(snd, sndCount);
+    for (i = 0; i < SKIN_FOLDER_COUNT; i++) {
+        indexSubdirectory(src, path, kSkinFolders[i]);
     }
 
     if (!indexBuild(src)) {
@@ -559,6 +614,62 @@ void skinSourceClose(SkinSource *src) {
 
 bool skinSourceExists(SkinSource *src, const char *relName) {
     return indexFind(src, relName) != NULL;
+}
+
+bool skinSourceHasFolder(SkinSource *src, const char *folder) {
+    char key[SKIN_PATH_MAX];
+    size_t n;
+    int i;
+    if (!src || !folder) return false;
+    normaliseName(folder, key, sizeof(key));
+    n = SDL_strlen(key);
+    if (n == 0) return false;
+    for (i = 0; i < src->count; i++) {
+        const char *k = src->entries[i].key;
+        /* Directly in it: a folder inside it is ignored, as the readers
+         * of 3d/ ignore it. */
+        if (SDL_strncmp(k, key, n) != 0 || k[n] != '/' || k[n + 1] == '\0' ||
+            SDL_strchr(k + n + 1, '/') != NULL) {
+            continue;
+        }
+        /* A folder skin's index names the folders in it too. */
+        if (!src->isZip && src->entries[i].rel != NULL) {
+            char full[SKIN_PATH_MAX * 2];
+            SDL_PathInfo info;
+            SDL_snprintf(full, sizeof(full), "%s/%s", src->path,
+                         src->entries[i].rel);
+            if (!SDL_GetPathInfo(full, &info) ||
+                info.type != SDL_PATHTYPE_FILE) {
+                continue;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+int skinSourceEntryCount(SkinSource *src) {
+    return src ? src->count : 0;
+}
+
+bool skinSourceIsArchive(SkinSource *src) {
+    return src != NULL && src->isZip;
+}
+
+const char *skinSourceEntryName(SkinSource *src, int index, bool *isFolder) {
+    const SkinIndexEntry *e;
+    if (isFolder) *isFolder = false;
+    if (!src || index < 0 || index >= src->count) return NULL;
+    e = &src->entries[index];
+    /* A zip's index holds files only; a folder's names its folders too. */
+    if (isFolder && !src->isZip && e->rel != NULL) {
+        char full[SKIN_PATH_MAX * 2];
+        SDL_PathInfo info;
+        SDL_snprintf(full, sizeof(full), "%s/%s", src->path, e->rel);
+        *isFolder = SDL_GetPathInfo(full, &info) &&
+                    info.type == SDL_PATHTYPE_DIRECTORY;
+    }
+    return e->key;
 }
 
 bool skinSourceRead(SkinSource *src, const char *relName,
@@ -652,7 +763,13 @@ bool skinSourceReadHead(SkinSource *src, const char *relName,
          * stays compressed. */
         while (n < max) {
             int r = unzReadCurrentFile(src->zip, p + n, (unsigned int)(max - n));
-            if (r <= 0) break;
+            if (r < 0) {
+                /* An entry that does not inflate is a read failure, not a
+                 * shorter file. */
+                unzCloseCurrentFile(src->zip);
+                return false;
+            }
+            if (r == 0) break;
             n += (size_t)r;
         }
         unzCloseCurrentFile(src->zip);
@@ -671,39 +788,21 @@ bool skinSourceReadHead(SkinSource *src, const char *relName,
 static void skinInfoClear(SkinInfo *info) {
     int32_t *c = (int32_t *)&info->mapPalette;
     size_t   n = sizeof(info->mapPalette) / sizeof(int32_t);
+    int32_t *w = (int32_t *)&info->windowPalette;
+    size_t   wn = sizeof(info->windowPalette) / sizeof(int32_t);
     size_t   i;
 
     SDL_memset(info, 0, sizeof(*info));
     info->recommendedFilter = SKIN_FILTER_NONE;
-    /* SkinMapPalette is int32_t throughout, so its entries clear in one walk
-       and adding a colour to it needs no edit here. */
+    /* SkinMapPalette and SkinWindowPalette are int32_t throughout, so their
+       entries clear in one walk each and adding a colour to either needs no
+       edit here. */
     for (i = 0; i < n; i++) c[i] = SKIN_COLOUR_NONE;
-}
-
-/* A colour from [MapPalette]: "#rrggbb", "rrggbb" or "0xrrggbb", six hex
-   digits either way. SKIN_COLOUR_NONE for anything else, including a short
-   or long run of digits, so a typo keeps the built-in colour rather than
-   drawing some other colour the author did not choose. */
-static int32_t parsePaletteColour(const char *v) {
-    uint32_t rgb = 0;
-    int      i;
-
-    if (v[0] == '#') {
-        v++;
-    } else if (v[0] == '0' && (v[1] == 'x' || v[1] == 'X')) {
-        v += 2;
-    }
-    for (i = 0; i < 6; i++) {
-        char c = v[i];
-        uint32_t digit;
-        if (c >= '0' && c <= '9')      digit = (uint32_t)(c - '0');
-        else if (c >= 'a' && c <= 'f') digit = (uint32_t)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') digit = (uint32_t)(c - 'A' + 10);
-        else return SKIN_COLOUR_NONE;
-        rgb = (rgb << 4) | digit;
-    }
-    if (v[6] != '\0') return SKIN_COLOUR_NONE;
-    return (int32_t)rgb;
+    for (i = 0; i < wn; i++) w[i] = SKIN_COLOUR_NONE;
+    skinScene3dClear(&info->scene3d);
+    skinScene3dPaletteClear(&info->scene3dPalette);
+    skinScene3dBuildingsClear(&info->scene3dBuildings);
+    skinScene3dCoverClear(&info->scene3dCover);
 }
 
 /* The [MapPalette] keys, and where each one lands. */
@@ -760,9 +859,41 @@ static bool applyPaletteKey(SkinMapPalette *out, const char *k, const char *v) {
     size_t i;
     for (i = 0; i < sizeof(kPaletteKeys) / sizeof(kPaletteKeys[0]); i++) {
         if (SDL_strcasecmp(k, kPaletteKeys[i].key) == 0) {
-            int32_t rgb = parsePaletteColour(v);
+            int32_t rgb = skinParseColour(v);
             if (rgb != SKIN_COLOUR_NONE) {
                 *(int32_t *)((char *)out + kPaletteKeys[i].offset) = rgb;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The [WindowPalette] keys, and where each one lands. */
+static const struct {
+    const char *key;
+    size_t      offset;
+} kWindowKeys[] = {
+    { "Bars",     offsetof(SkinWindowPalette, bars)     },
+    { "BarBoxes", offsetof(SkinWindowPalette, barBoxes) },
+    { "Panels",   offsetof(SkinWindowPalette, panels)   },
+    { "Text",     offsetof(SkinWindowPalette, text)     },
+};
+
+/* One key per entry, as for kPaletteKeys. */
+BOLO_STATIC_ASSERT(sizeof(kWindowKeys) / sizeof(kWindowKeys[0]) ==
+                       sizeof(SkinWindowPalette) / sizeof(int32_t),
+                   skin_window_keys_cover_every_entry);
+
+/* As applyPaletteKey, for [WindowPalette]. */
+static bool applyWindowKey(SkinWindowPalette *out, const char *k,
+                           const char *v) {
+    size_t i;
+    for (i = 0; i < sizeof(kWindowKeys) / sizeof(kWindowKeys[0]); i++) {
+        if (SDL_strcasecmp(k, kWindowKeys[i].key) == 0) {
+            int32_t rgb = skinParseColour(v);
+            if (rgb != SKIN_COLOUR_NONE) {
+                *(int32_t *)((char *)out + kWindowKeys[i].offset) = rgb;
             }
             return true;
         }
@@ -790,7 +921,12 @@ static int parseFilterName(const char *v) {
 typedef enum {
     INI_SECTION_OTHER = 0,
     INI_SECTION_SKIN,
-    INI_SECTION_MAP_PALETTE
+    INI_SECTION_MAP_PALETTE,
+    INI_SECTION_WINDOW_PALETTE,
+    INI_SECTION_SCENE3D,
+    INI_SECTION_SCENE3D_PALETTE,
+    INI_SECTION_SCENE3D_BUILDINGS,
+    INI_SECTION_SCENE3D_COVER
 } IniSection;
 
 static void parseSkinIni(char *text, SkinInfo *out) {
@@ -825,6 +961,16 @@ static void parseSkinIni(char *text, SkinInfo *out) {
                 section = INI_SECTION_SKIN;
             } else if (SDL_strncasecmp(line, "[MapPalette]", 12) == 0) {
                 section = INI_SECTION_MAP_PALETTE;
+            } else if (SDL_strncasecmp(line, "[WindowPalette]", 15) == 0) {
+                section = INI_SECTION_WINDOW_PALETTE;
+            } else if (SDL_strncasecmp(line, "[Scene3d]", 9) == 0) {
+                section = INI_SECTION_SCENE3D;
+            } else if (SDL_strncasecmp(line, "[Scene3dPalette]", 16) == 0) {
+                section = INI_SECTION_SCENE3D_PALETTE;
+            } else if (SDL_strncasecmp(line, "[Scene3dBuildings]", 18) == 0) {
+                section = INI_SECTION_SCENE3D_BUILDINGS;
+            } else if (SDL_strncasecmp(line, "[Scene3dCover]", 14) == 0) {
+                section = INI_SECTION_SCENE3D_COVER;
             } else {
                 section = INI_SECTION_OTHER;
             }
@@ -847,6 +993,16 @@ static void parseSkinIni(char *text, SkinInfo *out) {
 
         if (section == INI_SECTION_MAP_PALETTE) {
             applyPaletteKey(&out->mapPalette, k, v);
+        } else if (section == INI_SECTION_WINDOW_PALETTE) {
+            applyWindowKey(&out->windowPalette, k, v);
+        } else if (section == INI_SECTION_SCENE3D) {
+            skinScene3dApplyKey(&out->scene3d, k, v);
+        } else if (section == INI_SECTION_SCENE3D_PALETTE) {
+            skinScene3dPaletteApplyKey(&out->scene3dPalette, k, v);
+        } else if (section == INI_SECTION_SCENE3D_BUILDINGS) {
+            skinScene3dBuildingsApplyKey(&out->scene3dBuildings, k, v);
+        } else if (section == INI_SECTION_SCENE3D_COVER) {
+            skinScene3dCoverApplyKey(&out->scene3dCover, k, v);
         } else if (SDL_strcasecmp(k, "Name") == 0) {
             SDL_strlcpy(out->name, v, sizeof(out->name));
         } else if (SDL_strcasecmp(k, "Author") == 0) {
@@ -865,6 +1021,28 @@ static void parseSkinIni(char *text, SkinInfo *out) {
             out->recommendedFilter = parseFilterName(v);
         }
     }
+}
+
+void skinSourceParseIniText(char *text, SkinInfo *out) {
+    if (!out) return;
+    skinInfoClear(out);
+    if (text) parseSkinIni(text, out);
+}
+
+const char *skinMapPaletteKeyName(int index) {
+    if (index < 0 ||
+        (size_t)index >= sizeof(kPaletteKeys) / sizeof(kPaletteKeys[0])) {
+        return NULL;
+    }
+    return kPaletteKeys[index].key;
+}
+
+const char *skinWindowPaletteKeyName(int index) {
+    if (index < 0 ||
+        (size_t)index >= sizeof(kWindowKeys) / sizeof(kWindowKeys[0])) {
+        return NULL;
+    }
+    return kWindowKeys[index].key;
 }
 
 void skinSourceReadIni(SkinSource *src, SkinInfo *out) {
@@ -886,6 +1064,62 @@ void skinSourceReadIni(SkinSource *src, SkinInfo *out) {
     }
     *out = src->ini;
     skinSourceUnlock();
+}
+
+/* ------------------------------------------------------------------ */
+/* What a skin holds                                                   */
+/* ------------------------------------------------------------------ */
+
+bool skinSourceIs2dOnly(SkinSource *src) {
+    SkinInfo info;
+    int keys;
+    skinSourceReadIni(src, &info);
+    keys = skinScene3dCount(&info.scene3d) +
+           skinScene3dPaletteCount(&info.scene3dPalette) +
+           skinScene3dBuildingsCount(&info.scene3dBuildings) +
+           skinScene3dCoverCount(&info.scene3dCover);
+    return keys <= 0 && !skinSourceHasFolder(src, "3d");
+}
+
+/* True when the skin holds any file the 2D view draws with: a whole sheet or
+ * a background by the names tileloader.c and sdl3draw.c read them under, or
+ * a sprite of gTileMap[] in any form the sheet is built from. Index lookups
+ * only, and the first file found ends it. */
+static bool holds2dArt(SkinSource *src) {
+    static const char *const bmps[] = { "tiles.bmp", "skin.bmp", "skin32.bmp",
+                                        "background.bmp", "screen.bmp" };
+    char name[SKIN_PATH_MAX];
+    int i, n;
+    for (i = 0; i < (int)(sizeof(bmps) / sizeof(bmps[0])); i++) {
+        if (skinSourceExists(src, bmps[i])) return true;
+    }
+    for (i = 0; i < (int)TILE_MAP_COUNT; i++) {
+        SDL_snprintf(name, sizeof(name), "%s.png", gTileMap[i].name);
+        if (skinSourceExists(src, name)) return true;
+        SDL_snprintf(name, sizeof(name), "%s.svg", gTileMap[i].name);
+        if (skinSourceExists(src, name)) return true;
+        for (n = 2; n <= SKIN_DENSITY_MAX; n++) {
+            SDL_snprintf(name, sizeof(name), "%s@%dx.png", gTileMap[i].name, n);
+            if (skinSourceExists(src, name)) return true;
+        }
+    }
+    return false;
+}
+
+SkinContent skinSourceContent(SkinSource *src) {
+    SkinContent content;
+    if (!src) return SKIN_CONTENT_NONE;
+    skinSourceLock();
+    if (!src->contentKnown) {
+        int bits = SKIN_CONTENT_NONE;
+        if (holds2dArt(src)) bits |= SKIN_CONTENT_2D;
+        if (!skinSourceIs2dOnly(src)) bits |= SKIN_CONTENT_3D;
+        src->content = (SkinContent)bits;
+        src->contentKnown = true;
+    }
+    content = src->content;
+    skinSourceUnlock();
+    return content;
 }
 
 /* ------------------------------------------------------------------ */
@@ -914,10 +1148,16 @@ static bool zipAddFile(zipFile zf, const char *srcPath, const char *entryName) {
 }
 
 /* Adds every file directly inside dir. relPrefix names the folder inside the
- * skin ("sounds", or NULL for the top level); wrapFolder prefixes the whole
- * archive. A missing directory is only a failure when required. */
+ * skin (one of kSkinFolders, or NULL for the top level); wrapFolder prefixes
+ * the whole archive. A missing directory is only a failure when required.
+ *
+ * A file the index would leave out of the archive is left out of it here, so
+ * the archive holds what a reader of it takes: a name that would climb out
+ * of the skin or that skinSourceOpen drops as housekeeping, a file over
+ * SKIN_ENTRY_MAX_BYTES, and everything once *added reaches
+ * SKIN_ENTRY_MAX_COUNT. *added counts the entries written, across levels. */
 static bool zipAddLevel(zipFile zf, const char *dir, const char *relPrefix,
-                        const char *wrapFolder, bool required) {
+                        const char *wrapFolder, bool required, int *added) {
     char **list;
     int count = 0;
     int i;
@@ -929,10 +1169,39 @@ static bool zipAddLevel(zipFile zf, const char *dir, const char *relPrefix,
     for (i = 0; i < count && ok; i++) {
         char full[SKIN_PATH_MAX * 2];
         char entry[SKIN_PATH_MAX * 2];
+        char key[SKIN_PATH_MAX];
         SDL_PathInfo info;
         if (!list[i] || list[i][0] == '\0') continue;
         SDL_snprintf(full, sizeof(full), "%s/%s", dir, list[i]);
         if (!SDL_GetPathInfo(full, &info) || info.type != SDL_PATHTYPE_FILE) {
+            continue;
+        }
+        /* The name as the index would hold it once the archive is read. */
+        if (relPrefix) {
+            SDL_snprintf(entry, sizeof(entry), "%s/%s", relPrefix, list[i]);
+        } else {
+            SDL_snprintf(entry, sizeof(entry), "%s", list[i]);
+        }
+        normaliseName(entry, key, sizeof(key));
+        if (key[0] == '\0' || isJunkKey(key)) continue;
+        if (!isSafeKey(key) || SDL_strchr(list[i], '/') != NULL ||
+            SDL_strchr(list[i], '\\') != NULL) {
+            WB_LOG_WARN(WB_LOG_CAT_ASSET,
+                        "skinSourceZipDirectory: leaving out '%s', its name "
+                        "would escape the skin", full);
+            continue;
+        }
+        if (info.size > (Uint64)SKIN_ENTRY_MAX_BYTES) {
+            WB_LOG_WARN(WB_LOG_CAT_ASSET,
+                        "skinSourceZipDirectory: leaving out '%s', %llu bytes "
+                        "is over the %u byte limit", full,
+                        (unsigned long long)info.size, SKIN_ENTRY_MAX_BYTES);
+            continue;
+        }
+        if (*added >= SKIN_ENTRY_MAX_COUNT) {
+            WB_LOG_WARN(WB_LOG_CAT_ASSET,
+                        "skinSourceZipDirectory: leaving out '%s', the skin "
+                        "already has %d files", full, SKIN_ENTRY_MAX_COUNT);
             continue;
         }
         if (wrapFolder && relPrefix) {
@@ -946,6 +1215,7 @@ static bool zipAddLevel(zipFile zf, const char *dir, const char *relPrefix,
             SDL_snprintf(entry, sizeof(entry), "%s", list[i]);
         }
         ok = zipAddFile(zf, full, entry);
+        if (ok) (*added)++;
     }
 
     freeDirectoryList(list, count);
@@ -954,18 +1224,21 @@ static bool zipAddLevel(zipFile zf, const char *dir, const char *relPrefix,
 
 bool skinSourceZipDirectory(const char *dir, const char *outZip,
                             const char *wrapFolder) {
-    char soundsDir[SKIN_PATH_MAX];
+    char subDir[SKIN_PATH_MAX];
     zipFile zf;
     bool ok;
+    int added = 0;
+    int i;
 
     if (!dir || !*dir || !outZip || !*outZip) return false;
     zf = zipOpen(outZip, APPEND_STATUS_CREATE);
     if (!zf) return false;
 
-    ok = zipAddLevel(zf, dir, NULL, wrapFolder, true);
-    if (ok) {
-        SDL_snprintf(soundsDir, sizeof(soundsDir), "%s/sounds", dir);
-        ok = zipAddLevel(zf, soundsDir, "sounds", wrapFolder, false);
+    ok = zipAddLevel(zf, dir, NULL, wrapFolder, true, &added);
+    for (i = 0; ok && i < SKIN_FOLDER_COUNT; i++) {
+        SDL_snprintf(subDir, sizeof(subDir), "%s/%s", dir, kSkinFolders[i]);
+        ok = zipAddLevel(zf, subDir, kSkinFolders[i], wrapFolder, false,
+                         &added);
     }
     if (zipClose(zf, NULL) != ZIP_OK) ok = false;
     return ok;
@@ -976,7 +1249,7 @@ bool skinSourceZipDirectory(const char *dir, const char *outZip,
 /* ------------------------------------------------------------------ */
 
 bool skinSourceExtractTo(SkinSource *src, const char *dir) {
-    char soundsDir[SKIN_PATH_MAX];
+    char subDir[SKIN_PATH_MAX];
     int  i;
     bool ok = true;
 
@@ -984,10 +1257,12 @@ bool skinSourceExtractTo(SkinSource *src, const char *dir) {
 
     /* Made up front rather than per file: SDL_CreateDirectory reports
      * success when the directory is already there, and the top level and
-     * sounds/ are the only two levels a skin layout puts files in. */
+     * kSkinFolders are the only levels a skin layout puts files in. */
     if (!SDL_CreateDirectory(dir)) return false;
-    SDL_snprintf(soundsDir, sizeof(soundsDir), "%s/sounds", dir);
-    if (!SDL_CreateDirectory(soundsDir)) return false;
+    for (i = 0; i < SKIN_FOLDER_COUNT; i++) {
+        SDL_snprintf(subDir, sizeof(subDir), "%s/%s", dir, kSkinFolders[i]);
+        if (!SDL_CreateDirectory(subDir)) return false;
+    }
 
     for (i = 0; i < src->count && ok; i++) {
         char          full[SKIN_PATH_MAX * 2];
@@ -995,9 +1270,10 @@ bool skinSourceExtractTo(SkinSource *src, const char *dir) {
         size_t        len = 0;
         SDL_IOStream *io;
 
-        /* A directory source indexes every top-level name, the sounds/
-         * folder among them; only the files are worth extracting. A zip
-         * source never indexes a directory entry, so it needs no check. */
+        /* A directory source indexes every name at the top level and in
+         * kSkinFolders, the folders among them; only the files are worth
+         * extracting. A zip source never indexes a directory entry, so it
+         * needs no check. */
         if (!src->isZip) {
             SDL_PathInfo pi;
             const char  *rel = src->entries[i].rel ? src->entries[i].rel
@@ -1011,21 +1287,19 @@ bool skinSourceExtractTo(SkinSource *src, const char *dir) {
         /* The key is about to become a path under dir. The index refused
          * anything that could climb out of it, and this refuses it again so
          * the extractor does not depend on that. Only the top level and
-         * sounds/ exist to write into: a file anywhere deeper is one no
+         * kSkinFolders exist to write into: a file anywhere else is one no
          * reader would have found, so it is left out rather than failing
          * the whole rebuild. */
         {
-            const char *key   = src->entries[i].key;
-            const char *slash = SDL_strchr(key, '/');
+            const char *key = src->entries[i].key;
             if (!isSafeKey(key)) {
                 ok = false;
                 break;
             }
-            if (slash && (SDL_strncmp(key, "sounds/", 7) != 0 ||
-                          SDL_strchr(slash + 1, '/') != NULL)) {
+            if (SDL_strchr(key, '/') != NULL && !isFolderKey(key)) {
                 WB_LOG_WARN(WB_LOG_CAT_ASSET,
                             "skinSourceExtractTo: leaving out '%s', nothing "
-                            "reads files below sounds/", key);
+                            "reads files there", key);
                 continue;
             }
         }
@@ -1219,27 +1493,32 @@ static bool rewriteSkinIni(const char *dir, uint64_t id,
     return ok;
 }
 
-/* Empties a scratch directory and removes it: the files in its sounds/
- * folder, that folder, then the files at the top level. SDL_RemovePath will
- * not delete a directory with anything left in it, so the order matters. */
+/* Empties a scratch directory and removes it: the files in each of its
+ * kSkinFolders, those folders, then the files at the top level.
+ * SDL_RemovePath will not delete a directory with anything left in it, so the
+ * order matters. */
 static void removeSkinTree(const char *dir) {
-    char   soundsDir[SKIN_PATH_MAX];
+    char   subDir[SKIN_PATH_MAX];
     char **list;
     int    count = 0;
     int    i;
+    int    f;
 
-    SDL_snprintf(soundsDir, sizeof(soundsDir), "%s/sounds", dir);
-    list = listDirectory(soundsDir, &count);
-    if (list) {
-        for (i = 0; i < count; i++) {
-            char full[SKIN_PATH_MAX * 2];
-            if (!list[i] || list[i][0] == '\0') continue;
-            SDL_snprintf(full, sizeof(full), "%s/%s", soundsDir, list[i]);
-            SDL_RemovePath(full);
+    for (f = 0; f < SKIN_FOLDER_COUNT; f++) {
+        SDL_snprintf(subDir, sizeof(subDir), "%s/%s", dir, kSkinFolders[f]);
+        count = 0;
+        list = listDirectory(subDir, &count);
+        if (list) {
+            for (i = 0; i < count; i++) {
+                char full[SKIN_PATH_MAX * 2];
+                if (!list[i] || list[i][0] == '\0') continue;
+                SDL_snprintf(full, sizeof(full), "%s/%s", subDir, list[i]);
+                SDL_RemovePath(full);
+            }
+            freeDirectoryList(list, count);
         }
-        freeDirectoryList(list, count);
+        SDL_RemovePath(subDir);
     }
-    SDL_RemovePath(soundsDir);
 
     count = 0;
     list = listDirectory(dir, &count);
@@ -1286,10 +1565,10 @@ bool skinSourceResolveArchive(const char *dir, char *out, size_t outLen) {
 
 /* Unpacks the archive into a scratch folder, puts the id and the publisher in
  * the skin.ini there, zips it back up and swaps it in.
- * skinSourceZipDirectory writes the top level plus sounds/, which is exactly
- * the skin layout, so the round trip is lossless for a valid skin; an archive
- * whose files sat under a wrapping top-level folder comes back flat, which
- * reads the same. */
+ * skinSourceZipDirectory writes the top level plus sounds/ and 3d/, which is
+ * exactly the skin layout, so the round trip is lossless for a valid skin; an
+ * archive whose files sat under a wrapping top-level folder comes back flat,
+ * which reads the same. */
 static bool rewriteArchiveSkinIni(const char *archive, uint64_t id,
                                   uint64_t authorSteamId) {
     char        scratch[SKIN_PATH_MAX];
@@ -1347,6 +1626,7 @@ static bool rewriteArchiveKeepingActive(const char *archive, uint64_t id,
                 SDL_strcmp(s_activeSource->path, archive) == 0;
 
     if (wasActive) {
+        SDL_AddAtomicInt(&s_activeChanges, 1);
         skinSourceClose(s_activeSource);
         s_activeSource = NULL;
     }
@@ -1433,11 +1713,13 @@ static void scanRecord(ScanState *st, const char *id, const char *base,
     e->kind = kind;
 
     /* Display name comes from skin.ini when the skin carries one. Opening
-     * every candidate to read it is the price of the scan. */
+     * every candidate to read it is the price of the scan; what the skin
+     * holds then comes from the same open source. */
     skinInfoClear(&info);
     src = skinSourceOpen(path);
     if (src) {
         skinSourceReadIni(src, &info);
+        e->content = skinSourceContent(src);
         skinSourceClose(src);
     }
     SDL_strlcpy(e->displayName, info.name[0] ? info.name : base,
@@ -1611,6 +1893,7 @@ bool skinSetActive(const char *id) {
        it - it asked skinGetActiveSource for the pointer under this same
        lock, so it either finishes before the close or sees the new source. */
     skinSourceLock();
+    SDL_AddAtomicInt(&s_activeChanges, 1);
 
     if (s_activeSource) {
         skinSourceClose(s_activeSource);
@@ -1655,6 +1938,50 @@ bool skinSetActive(const char *id) {
     }
     skinSourceUnlock();
     return true;
+}
+
+bool skinSetActiveFromPath(const char *id, const char *path) {
+    bool ok;
+
+    if (!id || id[0] == '\0' || SDL_strcasecmp(id, "default") == 0) {
+        skinSetActive("");
+        return false;
+    }
+    if (id != s_requestedId) {
+        SDL_strlcpy(s_requestedId, id, sizeof(s_requestedId));
+    }
+
+    /* Held until the replacement is open, as in skinSetActive. */
+    skinSourceLock();
+    SDL_AddAtomicInt(&s_activeChanges, 1);
+    if (s_activeSource) {
+        skinSourceClose(s_activeSource);
+        s_activeSource = NULL;
+    }
+    s_activeId[0] = '\0';
+    if (path && path[0] != '\0') {
+        s_activeSource = skinSourceOpen(path);
+        if (s_activeSource) {
+            SDL_strlcpy(s_activeId, id, sizeof(s_activeId));
+        }
+    }
+    ok = s_activeSource != NULL;
+    skinSourceUnlock();
+    return ok;
+}
+
+bool skinGetActivePath(char *out, size_t outLen) {
+    bool ok = false;
+
+    if (!out || outLen == 0) return false;
+    out[0] = '\0';
+    skinSourceLock();
+    if (s_activeSource && SDL_strlen(s_activeSource->path) < outLen) {
+        SDL_strlcpy(out, s_activeSource->path, outLen);
+        ok = true;
+    }
+    skinSourceUnlock();
+    return ok;
 }
 
 const char *skinGetActive(void) {

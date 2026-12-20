@@ -11,10 +11,12 @@
  *                pulsing out of it, a second ring closing onto
  *                it once as the ping lands, and the sender's
  *                name underneath. Drawn with the
- *                SDL_Renderer as part of the game frame,
- *                between the terrain and the sprites, so the
- *                tanks, shells and builders it points at stay
- *                on top of it. The live client and the replay
+ *                SDL_Renderer as part of the game frame. The
+ *                flat views draw it between the terrain and
+ *                the sprites, so the tanks, shells and
+ *                builders it points at stay on top of it; the
+ *                3D view draws it over the finished picture,
+ *                so over them. The live client and the replay
  *                viewer both call this, so a ping looks the
  *                same in a recording as it did in the game.
  *********************************************************/
@@ -64,12 +66,12 @@ typedef struct {
    or NULL for none.
 
    NO alpha argument, deliberately. Every caller draws the same thing — the
-   world marker, over live map — in the game view, the full screen map and
-   the replay, so all three have to blink alike. They each used to choose an
-   alpha and pass it in; one was changed and two were not, and a ping stopped
-   blinking as soon as the full screen map came up. The curves are chosen
-   here now, from ageMs, and cannot drift: pingWorldMarkerAlpha for the
-   marker, pingDisplayAlpha for the name and the arrival ring.
+   world marker, over live map — in the game view, the full screen map, the
+   3D view and the replay, so all of them have to blink alike. An alpha each
+   caller chose could be changed in one and not in the others, and a ping
+   would then blink in one view and not in the next. The curves are chosen
+   here, from ageMs, and cannot drift: pingWorldMarkerAlpha for the marker,
+   pingDisplayAlpha for the name and the arrival ring.
 
    A caller must NOT skip this while the blink is dark. The name is steady
    for the ping's whole life and is drawn in the gaps; skip only once the

@@ -14,3 +14,5 @@
 {"tick":0,"type":"CTRL_SERVER_TEXT","text":"HeadlessBot has joined."}
 {"tick":0,"type":"CTRL_MAP_DOWNLOAD_COMPLETE"}
 {"tick":62,"type":"CTRL_ALLIANCE_LEAVE","playerNum":0}
+{"tick":0,"type":"CTRL_SERVER_BOT_SLOTS"}
+{"tick":0,"type":"CTRL_BOT_HOST_STATUS"}

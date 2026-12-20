@@ -68,6 +68,7 @@
 #include "mines.h"
 #include "labels.h"
 #include "players.h"
+#include "screen_prepare.h"  /* screenTanksPrepare, screenLgmPrepare */
 #include "tankexp.h"
 #include "log.h"
 #include "screenbrainmap.h"
@@ -148,8 +149,7 @@ static void csCallbackMineVisible(void *ctx, BYTE mx, BYTE my, BYTE sourcePlayer
   /* no-op — client receives mine visibility via EVENT_MINE_VISIBLE from server */
 }
 
-/* Brain state now lives inside the ClientSim struct (see client_sim.h).
- * The static globals were removed in the Phase 0 refactor. */
+/* Brain state is in struct ClientSim (client_sim_internal.h). */
 
 /* Forward declaration — definition lives further down with the other
  * chatSendFunc helpers. clientSimCreate references this as the default
@@ -210,6 +210,7 @@ bool clientSimCreate(ClientSim *cs) {
   bool savedIsUdpTransport = cs->isUdpTransport;
   bool savedTransportTicksServer = cs->transportTicksServer;
   struct ServerSim *savedBoundServerSim = cs->boundServerSim;
+  const ClientSimBrainRelay *savedBrainRelay = cs->brainRelay;
   SubscriberHandle savedAutoSubHandle = cs->autoSubHandle;
   BrainList savedBrainList = cs->lobbyBrainList;
   /* The per-brain lobby texts arrive with that list and are never resent,
@@ -228,6 +229,7 @@ bool clientSimCreate(ClientSim *cs) {
   cs->isUdpTransport     = savedIsUdpTransport;
   cs->transportTicksServer = savedTransportTicksServer;
   cs->boundServerSim     = savedBoundServerSim;
+  cs->brainRelay         = savedBrainRelay;
   cs->autoSubHandle      = savedAutoSubHandle;
   cs->lobbyBrainList     = savedBrainList;
   cs->lobbyBrainTexts    = savedBrainTexts;
@@ -239,6 +241,9 @@ bool clientSimCreate(ClientSim *cs) {
   cs->serverPort         = savedServerPort;
   cs->isLanOnly          = savedIsLanOnly;
   cs->pendingAllianceRequestFrom = 0xFF;
+  /* No cap until the server says one; the zero would read as a server that
+   * runs no bots. */
+  cs->lobbyHostBotCapacity = -1;
   /* The classic gameplay numbers. A zeroed table would make every rule 0, so
    * this runs before anything can read one. */
   simRulesClassic(&cs->sim.rules);
@@ -320,6 +325,7 @@ bool clientSimCreate(ClientSim *cs) {
   cs->serverShellCount = 0;
   cs->projectedShellCount = 0;
   cs->projectionPingMs = 0;
+  cs->brainPingMs = 0;
   cs->inputTickOffset = 0;
   memset(cs->displayPing, 0, sizeof(cs->displayPing));
   explosionsCreate(&cs->sim.expl);
@@ -475,7 +481,9 @@ void clientSimOnAssignedSlot(ClientSim *cs, BYTE playerNum,
      * step on one side without breaking it on the other. */
     clientSimSetPlayerNum(cs, playerNum);
     clientSimSetupSelf(cs, playerNum, playerName, clientType, clientFlags);
-    frontEndApplyLocalTankPrefs(cs);
+    /* The player's own tank settings: not for a bot connection of the Bot
+     * Host inside the program. */
+    if (!cs->noFrontEnd) frontEndApplyLocalTankPrefs(cs);
 }
 
 /*********************************************************
@@ -583,6 +591,12 @@ void clientSimDestroy(ClientSim *cs) {
   free(cs);
 }
 
+/* True while the server's last CTRL_PAUSE_STATE says the whole game is
+ * paused. The server then moves nothing, so the client predicts nothing. */
+static bool clientSimServerGamePaused(const ClientSim *cs) {
+  return (cs->serverPauseFlags & SIM_PAUSE_FLAG_GAME) != 0;
+}
+
 /*********************************************************
  *NAME:          clientSimKeysTick
  *PURPOSE:
@@ -598,6 +612,10 @@ void clientSimKeysTick(ClientSim *cs, const InputPacket *pkt) {
     return;
   }
   clientStateRecordInput(&cs->clientState, pkt);
+  if (clientSimServerGamePaused(cs)) {
+    /* Recorded but not predicted, for the reason clientSimGameTick gives. */
+    return;
+  }
   clientStatePredictTick(cs, &cs->clientState, pkt, &MY_TANK(cs), &cs->sim, TRUE, FALSE);
 }
 
@@ -618,6 +636,13 @@ void clientSimGameTick(ClientSim *cs, const InputPacket *pkt, bool isBrain) {
   bool canFire = false;
 
   if (!cs->clientState.initialized || !cs->clientState.hasPredictedTank) {
+    return;
+  }
+  if (clientSimServerGamePaused(cs)) {
+    /* The server drops this input and counts it as processed, so it is
+     * recorded but not predicted: a predicted move would only be pulled
+     * back by the next snapshot, again and again while a key is held. */
+    clientStateRecordInput(&cs->clientState, pkt);
     return;
   }
 
@@ -2190,6 +2215,17 @@ uint8_t clientSimGetPlayerAccountFlags(ClientSim *cs, BYTE playerNum) {
   return playersGetAccountFlags(&clientSimGetGameSim(cs)->plyrs, playerNum);
 }
 
+bool clientSimGetPlayerNameOf(ClientSim *cs, BYTE playerNum, char *dest,
+                              size_t destSize) {
+  if (dest == NULL || destSize == 0) return false;
+  dest[0] = '\0';
+  if (cs == NULL || playerNum >= MAX_TANKS) return false;
+  players plrs = clientSimGetGameSim(cs)->plyrs;
+  if (plrs == NULL || plrs->item[playerNum].inUse != TRUE) return false;
+  SDL_strlcpy(dest, plrs->item[playerNum].playerName, destSize);
+  return true;
+}
+
 void clientSimGetPlayerCountryCode(ClientSim *cs, BYTE playerNum, char *dest) {
   playersGetCountryCode(&clientSimGetGameSim(cs)->plyrs, playerNum, dest);
 }
@@ -2228,10 +2264,6 @@ void netGetOurAddressStr(ClientSim *cs, char *dest) {
 
 void netSecond(void) {
   /* no-op — old ring protocol timing removed */
-}
-
-int netGetNetTime(void) {
-  return 0;
 }
 
 void netSendTrackerUpdate(void) {
@@ -2357,6 +2389,9 @@ bool clientSimIsMapSkipAvailable(const ClientSim *cs)     { return cs->mapSkipAv
 bool clientSimIsLobbyAvailable(const ClientSim *cs)       { return cs->lobbyAvailable; }
 bool clientSimIsMapSkipMyVote(const ClientSim *cs)        { return cs->mapSkipMyVote; }
 bool clientSimIsLobbyHiddenMines(const ClientSim *cs)     { return cs->lobbyHiddenMines; }
+bool clientSimIsLobbyPillsStartHeated(const ClientSim *cs) { return cs ? cs->lobbyPillsStartHeated : false; }
+uint8_t clientSimGetLobbyHeatedPillCount(const ClientSim *cs) { return cs ? cs->lobbyHeatedPillCount : 0; }
+uint8_t clientSimGetPausesPerPlayer(const ClientSim *cs) { return cs ? cs->lobbyPausesPerPlayer : 0; }
 /* The one place the stored negative is turned back into the positive
  * question every caller actually asks. A server that never sends the byte
  * leaves lobbySmartPingsOff false, so it reads as allowed. */
@@ -2431,6 +2466,82 @@ const ClientPlayerStats *clientSimGetPlayerStats(const ClientSim *cs,
 const ClientSpectatorSlot *clientSimGetSpectatorSlot(const ClientSim *cs, uint8_t idx) {
   if (idx >= MAX_SPECTATORS) return NULL;
   return &cs->spectatorSlots[idx];
+}
+
+const ClientBotHostRow *clientSimGetBotHostRow(const ClientSim *cs, uint8_t idx) {
+  if (cs == NULL || idx >= CLIENT_BOT_HOST_ROWS) return NULL;
+  return &cs->botHostRows[idx];
+}
+
+int clientSimBotHostRowsNoBots(const ClientSim *cs, uint8_t *idx, int cap) {
+  int i, n = 0;
+  if (cs == NULL || idx == NULL) return 0;
+  for (i = 0; i < CLIENT_BOT_HOST_ROWS && n < cap; i++) {
+    const ClientBotHostRow *r = &cs->botHostRows[i];
+    if (i == CLIENT_BOT_HOST_SERVER_ROW || !r->connected) continue;
+    if (r->seats != 0 || r->used != 0) continue;
+    idx[n++] = (uint8_t)i;
+  }
+  return n;
+}
+
+bool clientSimGameHasBot(const ClientSim *cs) {
+  int i;
+  if (cs == NULL) return false;
+  for (i = 0; i < 16; i++) {
+    if (cs->lobbySlots[i].connected && cs->lobbySlots[i].isBot) return true;
+  }
+  for (i = 0; i < CLIENT_BOT_HOST_ROWS; i++) {
+    const ClientBotHostRow *r = &cs->botHostRows[i];
+    if (r->connected && (r->seats != 0 || r->used != 0)) return true;
+  }
+  return false;
+}
+
+bool clientSimGetBotTiming(const ClientSim *cs, OverrunRecord *out) {
+  uint8_t bytes[OVERRUN_RECORD_MAX_BYTES];
+  uint16_t len;
+  if (cs == NULL || out == NULL) return false;
+  len = cs->botTimingLen;
+  if (len == 0 || len > sizeof(bytes)) return false;
+  memcpy(bytes, cs->botTimingBytes, len);
+  return overrunRecordDecode(bytes, (int)len, out);
+}
+
+bool clientSimGetBotHostTicket(const ClientSim *cs, uint8_t *player,
+                               uint8_t *ticket, char *brain, uint32_t *gen) {
+  if (cs == NULL || !cs->botHostTicketValid) return false;
+  if (player != NULL) *player = cs->botHostTicketPlayer;
+  if (ticket != NULL) memcpy(ticket, cs->botHostTicket, BOT_HOST_TICKET_LEN);
+  if (brain != NULL) {
+    SDL_strlcpy(brain, cs->botHostTicketBrain, BOT_HOST_BRAIN_NAME_LEN);
+  }
+  if (gen != NULL) *gen = cs->botHostTicketGen;
+  return true;
+}
+
+void clientSimSetNoFrontEnd(ClientSim *cs, bool v) {
+  if (cs != NULL) cs->noFrontEnd = v;
+}
+
+bool clientSimGetNoFrontEnd(const ClientSim *cs) {
+  return cs != NULL && cs->noFrontEnd;
+}
+
+bool clientSimBotHostSyncing(const ClientSim *cs, int *percent) {
+  bool any = false;
+  int low = 100;
+  int i;
+  if (cs != NULL) {
+    for (i = 0; i < CLIENT_BOT_HOST_ROWS; i++) {
+      const ClientBotHostRow *r = &cs->botHostRows[i];
+      if (!r->connected || r->state != BOT_HOST_SYNC_SYNCING) continue;
+      any = true;
+      if (r->percent < low) low = r->percent;
+    }
+  }
+  if (percent != NULL) *percent = any ? low : 100;
+  return any;
 }
 
 const ScnPanelList *clientSimGetScnPanel(const ClientSim *cs, uint8_t id) {
@@ -2676,6 +2787,76 @@ bool clientSimGetVoiceEveryone(const ClientSim *cs) {
   return cs->voiceEveryoneInRound;
 }
 
+uint8_t clientSimGetServerPauseFlags(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPauseFlags;
+}
+
+uint8_t clientSimGetServerPauseReason(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPauseReason;
+}
+
+uint8_t clientSimGetServerPauseWho(const ClientSim *cs) {
+  if (cs == NULL) return SIM_PAUSE_WHO_NONE;
+  return cs->serverPauseWho;
+}
+
+uint8_t clientSimGetServerPausesPerPlayer(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return cs->serverPausesPerPlayer;
+}
+
+uint8_t clientSimGetPausesLeftOf(const ClientSim *cs, uint8_t slot) {
+  if (cs == NULL || slot >= MAX_TANKS) return 0;
+  return cs->serverPausesLeft[slot];
+}
+
+uint8_t clientSimGetMyPausesLeft(const ClientSim *cs) {
+  if (cs == NULL || cs->isSpectator) return 0;
+  return clientSimGetPausesLeftOf(cs, cs->myPlayerNum);
+}
+
+/* The whole seconds left of a time that had totalMs left when the pause
+ * event arrived, nowMs later; rounded up, so it reads 0 only once the time
+ * is over, and never below 0. A nowMs before the arrival counts as no time
+ * gone. */
+static uint32_t pauseSecondsLeft(const ClientSim *cs, uint64_t totalMs,
+                                 uint64_t nowMs) {
+  uint64_t gone = nowMs > cs->serverPauseArrivedMs
+                      ? nowMs - cs->serverPauseArrivedMs : 0;
+  if (gone >= totalMs) return 0;
+  return (uint32_t)((totalMs - gone + 999u) / 1000u);
+}
+
+uint32_t clientSimGetServerPauseSecondsLeft(const ClientSim *cs, uint64_t nowMs) {
+  if (cs == NULL) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)cs->serverPauseTimeLeftSec * 1000u, nowMs);
+}
+
+uint32_t clientSimGetServerPauseCountdown(const ClientSim *cs, uint64_t nowMs) {
+  if (cs == NULL) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)cs->serverPauseCountdownSec * 1000u, nowMs);
+}
+
+uint32_t clientSimGetServerPauseCooldown(const ClientSim *cs, uint64_t nowMs) {
+  if (cs == NULL) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)cs->serverPauseCooldownSec * 1000u, nowMs);
+}
+
+uint32_t clientSimGetServerPauseOthersResumeIn(const ClientSim *cs, uint64_t nowMs) {
+  /* The time a player's pause had run when the event was sent is the
+   * longest pause less the time it had left. The server rounds its time
+   * left up, so this is at most the true time run, and the wait shown never
+   * ends before the server takes another player's resume. timeLeftSec is 0
+   * with no player's pause on and once its countdown has started. */
+  if (cs == NULL || cs->serverPauseTimeLeftSec == 0) return 0;
+  int64_t ranSec = (int64_t)SIM_TIMEOUT_MAX_SECONDS - (int64_t)cs->serverPauseTimeLeftSec;
+  int64_t waitSec = (int64_t)SIM_TIMEOUT_OTHERS_RESUME_SECONDS - ranSec;
+  if (waitSec <= 0) return 0;
+  return pauseSecondsLeft(cs, (uint64_t)waitSec * 1000u, nowMs);
+}
+
 bool clientSimIsMapSkipVote(const ClientSim *cs, BYTE n) {
   if (n >= 16) return false;
   return cs->mapSkipVotes[n];
@@ -2851,6 +3032,43 @@ bool clientSimIsPingMuted(const ClientSim *cs, uint8_t player) {
   return (cs->pingMutedByMe & ((PlayerBitMap)1u << player)) != 0;
 }
 
+void clientSimSetChatMuted(ClientSim *cs, uint8_t player, bool muted) {
+  if (cs == NULL || player >= MAX_TANKS) {
+    return;
+  }
+  if (muted) {
+    cs->chatMutedByMe |= (PlayerBitMap)1u << player;
+  } else {
+    cs->chatMutedByMe &= ~((PlayerBitMap)1u << player);
+  }
+}
+
+bool clientSimIsChatMuted(const ClientSim *cs, uint8_t player) {
+  if (cs == NULL || player >= MAX_TANKS) {
+    return false;
+  }
+  return (cs->chatMutedByMe & ((PlayerBitMap)1u << player)) != 0;
+}
+
+void clientSimSetSpectatorChatMuted(ClientSim *cs, uint8_t specIdx,
+                                    bool muted) {
+  if (cs == NULL || specIdx >= MAX_SPECTATORS || specIdx >= 32) {
+    return;
+  }
+  if (muted) {
+    cs->specChatMutedByMe |= (uint32_t)1u << specIdx;
+  } else {
+    cs->specChatMutedByMe &= ~((uint32_t)1u << specIdx);
+  }
+}
+
+bool clientSimIsSpectatorChatMuted(const ClientSim *cs, uint8_t specIdx) {
+  if (cs == NULL || specIdx >= MAX_SPECTATORS || specIdx >= 32) {
+    return false;
+  }
+  return (cs->specChatMutedByMe & ((uint32_t)1u << specIdx)) != 0;
+}
+
 const OverviewMap *clientSimGetOverviewMap(const ClientSim *cs) {
   if (cs == NULL) {
     return NULL;
@@ -2950,6 +3168,16 @@ void clientSimSetBoundServerSim(ClientSim *cs, struct ServerSim *sim) {
 struct ServerSim *clientSimGetBoundServerSim(const ClientSim *cs) {
   if (cs == NULL) return NULL;
   return cs->boundServerSim;
+}
+
+void clientSimSetBrainRelay(ClientSim *cs, const ClientSimBrainRelay *relay) {
+  if (cs == NULL) return;
+  cs->brainRelay = relay;
+}
+
+const ClientSimBrainRelay *clientSimGetBrainRelay(const ClientSim *cs) {
+  if (cs == NULL) return NULL;
+  return cs->brainRelay;
 }
 
 void clientSimSetConnectErrorReason(ClientSim *cs, const char *str) {
@@ -3076,6 +3304,7 @@ void clientSimResetWorld(ClientSim *cs) {
   earlyBlastReset(&cs->earlyBlast);
   cs->projectedShellCount = 0;
   cs->projectionPingMs = 0;
+  cs->brainPingMs = 0;
   cs->inputTickOffset = 0;
   /* Base-death prediction is stamped in input ticks, which restart with the
    * round; a stamp carried over would compare against the wrong clock. */
@@ -3200,6 +3429,10 @@ bool clientSimIsLanOnly(const ClientSim *cs)                    { return cs->isL
 void clientSimSetIsSinglePlayer(ClientSim *cs, bool v)          { cs->isSinglePlayer = v; }
 void clientSimSetIsLanOnly(ClientSim *cs, bool v)               { cs->isLanOnly = v; }
 
+bool clientSimWantsLobbyStartCue(const ClientSim *cs) {
+    return cs != NULL && cs->netStat == netRunning && !cs->isSinglePlayer;
+}
+
 bool     clientSimGetLobbyOpenHost(const ClientSim *cs)              { return cs->lobbyOpenHost; }
 BYTE     clientSimGetLobbyHostSlot(const ClientSim *cs)             { return cs ? cs->lobbyHostSlot : 0; }
 bool     clientSimGetLobbyAutoLockOnGameStart(const ClientSim *cs)   { return cs->lobbyAutoLockOnGameStart; }
@@ -3258,6 +3491,10 @@ bool clientSimGetAlliesInTrees(const ClientSim *cs) {
 
 bool clientSimGetPositionalSound(const ClientSim *cs) {
   return cs ? cs->positionalSound : false;
+}
+
+int clientSimGetLobbyHostBotCapacity(const ClientSim *cs) {
+  return cs ? cs->lobbyHostBotCapacity : -1;
 }
 
 uint8_t clientSimGetOverviewWindow(const ClientSim *cs) {
@@ -4021,6 +4258,19 @@ bool specDrainLiveResumed(void *handle) {
   return clientSimSpectatorIsLiveLobby((const ClientSim *)handle);
 }
 
+void specDrainServerPause(void *handle, uint8_t *outFlags, uint8_t *outReason,
+                          uint32_t *outEventCount) {
+  const ClientSim *cs = (const ClientSim *)handle;
+  uint8_t flags = clientSimGetServerPauseFlags(cs);
+  /* A reason is only meaningful while something is paused. */
+  uint8_t reason = (flags != 0) ? clientSimGetServerPauseReason(cs) : 0;
+  if (outFlags != NULL) *outFlags = flags;
+  if (outReason != NULL) *outReason = reason;
+  if (outEventCount != NULL) {
+    *outEventCount = (cs != NULL) ? cs->serverPauseEventCount : 0;
+  }
+}
+
 bool specSeedDecodeInfo(const uint8_t *seed, size_t seedLen, SpecSeedInfo *out) {
   BYTE *scratch;
   const BYTE *ctrl = NULL;
@@ -4237,6 +4487,10 @@ void clientSimSetAutoScrollOverride(ClientSim *cs, bool value) {
   cs->scroll.autoScrollOverRide = value;
 }
 
+void clientSimSetScrollSuspended(ClientSim *cs, bool suspended) {
+  scrollSetSuspended(&cs->scroll, suspended);
+}
+
 bool clientSimGetMyTankMapPos(ClientSim *cs, BYTE *mapX, BYTE *mapY) {
   if (!clientSimIsMyTankAlive(cs)) return false;
   if (mapX) *mapX = tankGetMX(&MY_TANK(cs));
@@ -4250,6 +4504,13 @@ bool clientSimGetMyTankMapPosF(ClientSim *cs, float *mapX, float *mapY) {
   tankGetWorld(&MY_TANK(cs), &wx, &wy);
   if (mapX) *mapX = (float)wx / (float)(1 << TANK_SHIFT_MAPSIZE);
   if (mapY) *mapY = (float)wy / (float)(1 << TANK_SHIFT_MAPSIZE);
+  return true;
+}
+
+bool clientSimGetMyLgmMapPosF(ClientSim *cs, float *mapX, float *mapY) {
+  if (!cs || MY_LGM(cs) == NULL || !lgmIsOut(&MY_LGM(cs))) return false;
+  if (mapX) *mapX = (float)lgmGetWX(&MY_LGM(cs)) / (float)(1 << TANK_SHIFT_MAPSIZE);
+  if (mapY) *mapY = (float)lgmGetWY(&MY_LGM(cs)) / (float)(1 << TANK_SHIFT_MAPSIZE);
   return true;
 }
 
@@ -4304,7 +4565,8 @@ void clientSimBuildShellList(ClientSim *cs, screenBullets *sb,
         spy = (BYTE)conv;
         sframe = (BYTE)(utilGetDir((TURNTYPE)ss->angle) + SHELL_START_EXPLODE + 1);
         screenBulletsAddItem(sb, (BYTE)(smx - originX), (BYTE)(smy - originY),
-                             spx, spy, sframe, swx, swy);
+                             spx, spy, sframe, swx, swy,
+                             utilGetFineDir((TURNTYPE)ss->angle));
       }
     }
   } else {
@@ -4331,7 +4593,8 @@ void clientSimBuildShellList(ClientSim *cs, screenBullets *sb,
         spy = (BYTE)conv;
         sframe = (BYTE)(utilGetDir((TURNTYPE)ps->angle) + SHELL_START_EXPLODE + 1);
         screenBulletsAddItem(sb, (BYTE)(smx - originX), (BYTE)(smy - originY),
-                             spx, spy, sframe, (BYTE)sx, (BYTE)sy);
+                             spx, spy, sframe, (BYTE)sx, (BYTE)sy,
+                             utilGetFineDir((TURNTYPE)ps->angle));
       }
     }
   }
@@ -4359,7 +4622,8 @@ void clientSimBuildShellList(ClientSim *cs, screenBullets *sb,
       ppy = (BYTE)conv;
       pframe = (BYTE)(utilGetDir(ps->angle) + SHELL_START_EXPLODE + 1);
       screenBulletsAddItem(sb, (BYTE)(pmx - originX), (BYTE)(pmy - originY),
-                           ppx, ppy, pframe, (BYTE)ps->x, (BYTE)ps->y);
+                           ppx, ppy, pframe, (BYTE)ps->x, (BYTE)ps->y,
+                           utilGetFineDir(ps->angle));
     }
   }
 }
@@ -4430,6 +4694,14 @@ bool clientSimGetGunsightPos(ClientSim *cs, BYTE *mapX, BYTE *mapY,
   return true;
 }
 
+bool clientSimGetShotEnd(ClientSim *cs, BYTE *mapX, BYTE *mapY,
+                         BYTE *pixelX, BYTE *pixelY) {
+  if (!cs || MY_TANK(cs) == NULL) return false;
+  if (!clientSimIsMyTankAlive(cs)) return false;
+  tankGetGunsight(&cs->sim, &MY_TANK(cs), mapX, mapY, pixelX, pixelY);
+  return true;
+}
+
 /* --- The map overview's render snapshot --- */
 
 struct OverviewSnapshot {
@@ -4444,6 +4716,17 @@ struct OverviewSnapshot {
   bool          mapValid;
   bool          haveMap;
 
+  /* The ground heights, copied whenever they differ from the sim's. They
+   * belong to the map and not to the memory, so the memory's generation
+   * does not cover them: a map installed over another can leave it where it
+   * was. hasHeights is false for a flat map, which the reader answers with
+   * NULL. */
+  BYTE          heights[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+  bool          hasHeights;
+  /* The game's height_step_block when the copy was taken, for a drawer that
+   * marks the steps a tank cannot cross. */
+  int           heightStepBlock;
+
   /* The per-frame lists, already through the live-square filter. The two
    * linked lists are emptied and rebuilt on every fill. */
   screenTanks   tks;
@@ -4456,6 +4739,12 @@ struct OverviewSnapshot {
   float         tankX;
   float         tankY;
   bool          blackout;
+
+  /* The player's own fireball, while it flies after their tank has died: its
+   * middle in squares, to the 256th of a square the sim keeps it at. */
+  bool          ownFireValid;
+  float         ownFireX;
+  float         ownFireY;
 
   bool          gunsightValid;
   BYTE          gsMX;
@@ -4567,6 +4856,7 @@ static void overviewViewFilterEntities(const OverviewMap *om, BYTE me,
     if (!overviewSquareIsLive(om, mx, my)) continue;
     screenLgmGetSubPixel(allLgms, count, &wx, &wy);
     screenLgmAddItem(outLgms, mx, my, px, py, frame, wx, wy);
+    if (screenLgmIsOwn(allLgms, count)) screenLgmSetLastOwn(outLgms);
   }
 
   /* Shells, shell explosions and tank explosions share one list and one
@@ -4577,8 +4867,43 @@ static void overviewViewFilterEntities(const OverviewMap *om, BYTE me,
     screenBulletsGetItem(allSb, bullet, &mx, &my, &px, &py, &frame);
     if (!overviewSquareIsLive(om, mx, my)) continue;
     screenBulletsGetSubPixel(allSb, bullet, &wx, &wy);
-    screenBulletsAddItem(outSb, mx, my, px, py, frame, wx, wy);
+    screenBulletsAddItem(outSb, mx, my, px, py, frame, wx, wy,
+                         screenBulletsGetAngle(allSb, bullet));
   }
+}
+
+/* The player's own fireball: where it is, and, where the square it is on is
+ * not live, its entry in the snapshot's list all the same. The view the
+ * player watches follows it, as the classic view centres on it, so it is
+ * never left out of the picture that follows it. The entry is made as
+ * tkExplosionCalcScreenBullets makes it. Only while the player's own tank is
+ * dead: no other fireball is theirs. Nothing here goes back to the sim. */
+static void overviewSnapshotTakeOwnFire(ClientSim *cs, OverviewSnapshot *s) {
+  tkExplosion q;
+  WORLD conv;
+  BYTE mx, my, px, py;
+
+  if (s->tankAlive) return;
+  for (q = clientSimGetGameSim(cs)->tankExplosions; q != NULL; q = q->next) {
+    if (q->creator == s->myPlayerNum) break;
+  }
+  if (q == NULL) return;
+  s->ownFireValid = true;
+  s->ownFireX = (float)q->x / (float)(1 << TANK_SHIFT_MAPSIZE);
+  s->ownFireY = (float)q->y / (float)(1 << TANK_SHIFT_MAPSIZE);
+  mx = (BYTE)(q->x >> TANK_SHIFT_MAPSIZE);
+  my = (BYTE)(q->y >> TANK_SHIFT_MAPSIZE);
+  if (overviewSquareIsLive(&s->map, mx, my)) return;
+  conv = q->x;
+  conv <<= TANK_SHIFT_MAPSIZE;
+  conv >>= TANK_SHIFT_PIXELSIZE;
+  px = (BYTE)conv;
+  conv = q->y;
+  conv <<= TANK_SHIFT_MAPSIZE;
+  conv >>= TANK_SHIFT_PIXELSIZE;
+  py = (BYTE)conv;
+  screenBulletsAddItem(&s->sb, mx, my, px, py, TANK_EXPLOSION_FRAME,
+                       (BYTE)q->x, (BYTE)q->y, 0);
 }
 
 OverviewSnapshot *overviewSnapshotCreate(void) {
@@ -4619,6 +4944,9 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
   s->tankX         = 0.0f;
   s->tankY         = 0.0f;
   s->blackout      = false;
+  s->ownFireValid  = false;
+  s->ownFireX      = 0.0f;
+  s->ownFireY      = 0.0f;
   s->gunsightValid = false;
   s->gsMX = s->gsMY = s->gsPX = s->gsPY = 0;
   s->inItemView    = false;
@@ -4633,7 +4961,29 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
   s->pingCount     = 0;
   memset(s->scnMarkers, 0, sizeof(s->scnMarkers));
   s->haveMap       = (cs != NULL);
-  if (cs == NULL) return;
+  if (cs == NULL) {
+    s->hasHeights = false;
+    return;
+  }
+
+  /* The heights. One compare of 64 KB a fill, and a copy and a scan only on
+   * the fill after a map with different heights went in. */
+  s->heightStepBlock = clientSimGetHeightStepBlock(cs);
+#ifndef WINBOLO_HEIGHTS
+  /* Every map is flat in this build: there is nothing to compare or copy. */
+  s->hasHeights = false;
+#else
+  {
+    const uint8_t *live = clientSimGetMapHeights(cs);
+
+    if (live == NULL) {
+      s->hasHeights = false;
+    } else if (!s->mapValid || memcmp(s->heights, live, sizeof(s->heights)) != 0) {
+      memcpy(s->heights, live, sizeof(s->heights));
+      s->hasHeights = clientSimMapHasHeights(cs);
+    }
+  }
+#endif
 
   /* The pings, on the clock the drawer ages them against. Sampled here rather
    * than in the render so the ring — written from the network thread — is
@@ -4690,14 +5040,25 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
       if (pillsIsActive(&gs->pb, i) == FALSE) {
         continue;
       }
-      l = &s->itemLabels[s->itemLabelCount++];
+      /* Nor is a pill known to have left the square its record still holds,
+       * or one being carried, whose record holds the square it was lifted
+       * from: the lookup by square passes over both, and that square is not
+       * where a label for either belongs. */
+      if (pillsGetPosState(&gs->pb, (BYTE)(i - 1)) == PILL_SQUARE_MOVED) {
+        continue;
+      }
       memset(&item, 0, sizeof(item));
       pillsGetPill(&gs->pb, &item, i);
+      if (item.inTank != FALSE) {
+        continue;
+      }
+      l = &s->itemLabels[s->itemLabelCount++];
       l->mapX   = item.x;
       l->mapY   = item.y;
       l->number = (BYTE)(pillsGetViewPillNum(&gs->pb, item.x, item.y,
-                                             FALSE, FALSE) - 1);
+                                             TRUE, FALSE) - 1);
       l->isBase = false;
+      l->dead   = false;
     }
     n = basesGetNumBases(&gs->bs);
     for (i = 1; i <= n && s->itemLabelCount < MAX_PILLS + MAX_BASES; i++) {
@@ -4713,6 +5074,8 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
       l->mapY   = item.y;
       l->number = (BYTE)(basesGetBaseNum(&gs->bs, item.x, item.y) - 1);
       l->isBase = true;
+      l->dead   = item.owner != NEUTRAL &&
+                  basesGetStatusNum(gs, i) == baseDead;
     }
   }
 
@@ -4725,6 +5088,7 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
   overviewViewFilterEntities(&s->map, s->myPlayerNum, s->tankAlive, &allTks,
                              &allLgms, &allSb, &s->tks, &s->lgms, &s->sb,
                              &s->selfDrawn);
+  overviewSnapshotTakeOwnFire(cs, s);
   screenBulletsDestroy(&allSb);
   screenLgmDestroy(&allLgms);
   screenTanksDestroy(&allTks);
@@ -4733,6 +5097,15 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
 const OverviewMap *overviewSnapshotMap(const OverviewSnapshot *s) {
   if (s == NULL || !s->haveMap) return NULL;
   return &s->map;
+}
+
+const uint8_t *overviewSnapshotHeights(const OverviewSnapshot *s) {
+  if (s == NULL || !s->haveMap || !s->hasHeights) return NULL;
+  return s->heights;
+}
+
+int overviewSnapshotHeightStepBlock(const OverviewSnapshot *s) {
+  return s != NULL ? s->heightStepBlock : 0;
 }
 
 const screenTanks *overviewSnapshotTanks(const OverviewSnapshot *s) {
@@ -4769,6 +5142,14 @@ bool overviewSnapshotTankPos(const OverviewSnapshot *s, float *mapX,
 
 bool overviewSnapshotBlackout(const OverviewSnapshot *s) {
   return s ? s->blackout : false;
+}
+
+bool overviewSnapshotOwnFireball(const OverviewSnapshot *s, float *mapX,
+                                 float *mapY) {
+  if (s == NULL || !s->ownFireValid) return false;
+  if (mapX) *mapX = s->ownFireX;
+  if (mapY) *mapY = s->ownFireY;
+  return true;
 }
 
 bool overviewSnapshotGunsight(const OverviewSnapshot *s, BYTE *mapX,
@@ -4849,6 +5230,24 @@ void clientSimShowMessages(ClientSim *cs, BYTE msgType, bool isShown) {
 
 void clientSimNetStatusMessage(ClientSim *cs, char *messageStr) {
   clientMessageAdd(clientSimGetMessages(cs), networkStatus, (char *) "Network Status", messageStr);
+}
+
+void clientSimAssistantMessage(ClientSim *cs, const char *top,
+                               const char *bottom) {
+  char heading[256];
+  char line[256];
+  if (cs == NULL || top == NULL || bottom == NULL) {
+    return;
+  }
+  SDL_strlcpy(heading, top, sizeof(heading));
+  SDL_strlcpy(line, bottom, sizeof(line));
+  clientMessageAdd(clientSimGetMessages(cs), assistantMessage, heading, line);
+}
+
+void clientSimNewswireText(ClientSim *cs, const char *text) {
+  if (cs == NULL || text == NULL) return;
+  clientMessageAdd(clientSimGetMessages(cs), newsWireMessage,
+                   (char *) "WinBolo", (char *) text);
 }
 
 void clientSimSetCursorPos(ClientSim *cs, BYTE posX, BYTE posY) {
@@ -5150,7 +5549,10 @@ baseAlliance clientSimGetBaseAlliance(ClientSim *cs, BYTE baseNum) {
 }
 
 BYTE clientSimGetPillNumPos(ClientSim *cs, BYTE mx, BYTE my) {
-  return pillsGetViewPillNum(&clientSimGetGameSim(cs)->pb, (BYTE) (clientSimGetXOffset(cs) + mx), (BYTE) (clientSimGetYOffset(cs) + my), FALSE, FALSE);
+  /* A grounded pill only: a carried pill's record still holds the square it
+     was lifted from, and the number drawn there has to be that of the pill the
+     view draws on it, which is never a carried one. */
+  return pillsGetViewPillNum(&clientSimGetGameSim(cs)->pb, (BYTE) (clientSimGetXOffset(cs) + mx), (BYTE) (clientSimGetYOffset(cs) + my), TRUE, FALSE);
 }
 
 BYTE clientSimGetBaseNumPos(ClientSim *cs, BYTE mx, BYTE my) {
@@ -5229,6 +5631,65 @@ bool clientSaveMap(ClientSim *csPtr, char *fileName) {
 
 BYTE clientSimGetMapTerrain(const ClientSim *cs, BYTE x, BYTE y) {
   return mapGetPos(&clientSimGetGameSim((ClientSim *)cs)->mp, x, y);
+}
+
+/* The map a height reader works on, or NULL when there is none to read. */
+static map *clientSimHeightMap(const ClientSim *cs) {
+  GameSim *gs;
+
+  if (cs == NULL) return NULL;
+  gs = clientSimGetGameSim((ClientSim *)cs);
+  if (gs == NULL || gs->mp == NULL) return NULL;
+  return &gs->mp;
+}
+
+BYTE clientSimGetMapHeight(const ClientSim *cs, BYTE x, BYTE y) {
+  map *mp = clientSimHeightMap(cs);
+
+  return mp != NULL ? mapGetHeight(mp, x, y) : 0;
+}
+
+bool clientSimMapHasHeights(const ClientSim *cs) {
+#ifdef WINBOLO_HEIGHTS
+  map *mp = clientSimHeightMap(cs);
+
+  return mp != NULL && mapHasHeights(mp) == TRUE;
+#else
+  /* Every map is flat in this build. */
+  (void)cs;
+  return false;
+#endif
+}
+
+const uint8_t *clientSimGetMapHeights(const ClientSim *cs) {
+  map *mp = clientSimHeightMap(cs);
+
+  return mp != NULL ? mapGetHeights(mp) : NULL;
+}
+
+int clientSimGetHeightSlopeSpeed(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return (int) SIM_RULES_HEIGHT_SLOPE_SPEED(&clientSimGetGameSim((ClientSim *)cs)->rules);
+}
+
+int clientSimGetHeightStepBlock(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return (int) SIM_RULES_HEIGHT_STEP_BLOCK(&clientSimGetGameSim((ClientSim *)cs)->rules);
+}
+
+bool clientSimGetHeightSight(const ClientSim *cs) {
+  if (cs == NULL) return false;
+  return SIM_RULES_HEIGHT_SIGHT(&clientSimGetGameSim((ClientSim *)cs)->rules) != 0;
+}
+
+bool clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out, size_t cap) {
+  map *mp = clientSimHeightMap(cs);
+
+  if (mp == NULL || out == NULL || cap < (size_t)CLIENT_SIM_HEIGHT_BYTES) {
+    return false;
+  }
+  memcpy(out, mapGetHeights(mp), CLIENT_SIM_HEIGHT_BYTES);
+  return true;
 }
 
 bool clientSimMapIsMine(const ClientSim *cs, BYTE x, BYTE y) {
@@ -5310,6 +5771,19 @@ bool clientSimGetBaseStats(ClientSim *cs, BYTE i,
   return true;
 }
 
+BYTE clientSimGetStatusBase(ClientSim *cs) {
+  WORLD wx = 0, wy = 0;
+  GameSim *gs;
+  BYTE b;
+  if (cs == NULL || MY_TANK(cs) == NULL) return 0;
+  gs = clientSimGetGameSim(cs);
+  /* The same pick client_ui_events.c makes each tick for the status panel. */
+  tankGetWorld(&MY_TANK(cs), &wx, &wy);
+  b = basesGetClosest(gs, wx, wy);
+  if (b == 0 || b > basesGetNumBases(&gs->bs)) return 0;
+  return b;
+}
+
 bool clientSimGetStart(ClientSim *cs, BYTE i,
                        BYTE *x, BYTE *y, BYTE *dir) {
   GameSim *gs = clientSimGetGameSim(cs);
@@ -5320,5 +5794,11 @@ bool clientSimGetStart(ClientSim *cs, BYTE i,
   if (x)   *x   = s.x;
   if (y)   *y   = s.y;
   if (dir) *dir = startsConvertDir((BYTE)((s.dir < 16) ? s.dir : 0));
+  return true;
+}
+
+bool clientSimGetServerBotSlots(const ClientSim *cs, ClientServerBotSlots *out) {
+  if (cs == NULL || !cs->serverBotSlotsHave) return false;
+  if (out != NULL) *out = cs->serverBotSlots;
   return true;
 }

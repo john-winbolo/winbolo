@@ -81,7 +81,7 @@ float lobbyConnectivityBadgeWidth(float s) {
     return lobbyBadgeWidthOf(shortText, lobbyIcons()->info != nullptr, s);
 }
 
-void lobbyRenderConnectivityBadge(SDL_Renderer *renderer, float s) {
+void lobbyRenderConnectivityBadge(SDL_Renderer *renderer, float s, float rightRoom) {
     ServerPortmapInfo pm;
     serverInstanceGetPortmapInfo(&pm);
 
@@ -136,7 +136,7 @@ void lobbyRenderConnectivityBadge(SDL_Renderer *renderer, float s) {
      * row; we just absorb the slack on our left. */
     float iconSize    = icon ? 18.0f * s : 0.0f;
     float badgeWidth  = lobbyBadgeWidthOf(shortText, icon != nullptr, s);
-    float availW      = ImGui::GetContentRegionAvail().x;
+    float availW      = ImGui::GetContentRegionAvail().x - rightRoom;
     if (availW > badgeWidth) {
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availW - badgeWidth));
     }
@@ -276,6 +276,9 @@ void lobbyRenderRejectToast(ClientSim *cs, float s) {
         case 14: reason = langGetText(STR_DLGSETNAME_INUSE_ERR);           break;  /* CMD_REJECT_NAME_TAKEN */
         case 15: reason = langGetText(STR_DLGLOBBY_REJECT_BOT_LIMIT);      break;  /* CMD_REJECT_BOT_LIMIT */
         case 16: reason = langGetText(STR_DLGLOBBY_REJECT_SCENARIO);       break;  /* CMD_REJECT_SCENARIO */
+        case 17: reason = langGetText(STR_DLGLOBBY_REJECT_SCENARIO_TEAM);  break;  /* CMD_REJECT_SCENARIO_TEAM */
+        case 18: reason = langGetText(STR_DLGLOBBY_REJECT_SLOT_FLOOR);     break;  /* CMD_REJECT_SLOT_FLOOR */
+        case 19: reason = langGetText(STR_DLGLOBBY_REJECT_NO_BOT_HOST);    break;  /* CMD_REJECT_NO_BOT_HOST */
         default: break;
     }
     ImGui::PushStyleColor(ImGuiCol_Text, wbThemeColor(g_theme->lockBadge));

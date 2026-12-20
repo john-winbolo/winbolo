@@ -3,8 +3,9 @@
  * wbnServerListParse (GET /api/v1/games 200 body), and for
  * wbnServerListPickAddress, which chooses a row's address.
  *
- * No network. The module references wbn_api_get_public (in
- * http.c) only from wbnFetchServerList, which is stubbed in
+ * No network. The module references
+ * wbn_api_get_public_cancellable (in http.c) only from
+ * wbnFetchServerList, which is stubbed in
  * test_stubs.c so the binary links without curl; the stub keeps
  * the path it was handed, so the request path is checked here
  * and the fetch itself is validated live.
@@ -42,6 +43,7 @@ static int parse_full_entry(void) {
         "\"has_lobby\":true,"
         "\"allow_new_players\":true,"
         "\"auto_lock\":false,"
+        "\"allow_guests\":true,"
         "\"time_limit\":true,"
         "\"time_minutes\":30,"
         "\"free_bases\":4,"
@@ -85,6 +87,7 @@ static int parse_full_entry(void) {
     UT_ASSERT_MSG(s->randomMap && s->ranked && s->inLobby && s->hasLobby,
                   "flags should be true");
     UT_ASSERT_MSG(s->allowNewPlayers && !s->autoLock, "new-players/auto-lock");
+    UT_ASSERT_MSG(s->allowGuests, "allowGuests should be true");
     UT_ASSERT_MSG(s->timeLimit && s->timeMinutes == 30, "time limit/minutes");
     UT_ASSERT_MSG(s->freeBases == 4 && s->freePills == 8, "free bases/pills");
     UT_ASSERT_MSG(s->numBases == 16 && s->numPills == 12, "total bases/pills");
@@ -140,6 +143,9 @@ static int parse_defaults(void) {
     const WbnServerListEntry *s = &list.servers[0];
     UT_ASSERT_MSG(!s->hasLobby && !s->ranked && !s->allowSpectators,
                   "missing bools default false");
+    /* Absent "allow_guests" is false: a server or tracker that predates the
+     * key never offered guest play. */
+    UT_ASSERT_MSG(!s->allowGuests, "absent allow_guests should be false");
     UT_ASSERT_MSG(s->country[0] == '\0', "country default empty, got \"%s\"", s->country);
     UT_ASSERT_MSG(s->map[0] == '\0', "map default empty");
     UT_ASSERT_MSG(s->port == 0 && s->numPlayers == 0 && s->spectatorCount == 0,
@@ -201,12 +207,30 @@ static int parse_view_out_of_range(void) {
     return 0;
 }
 
+static int parse_allow_guests(void) {
+    /* An explicit false and a string read as no guests; a true reads as
+     * guests allowed. */
+    const char *body =
+        "{\"servers\":[{\"address\":\"a\",\"allow_guests\":false},"
+        "{\"address\":\"b\",\"allow_guests\":\"yes\"},"
+        "{\"address\":\"c\",\"allow_guests\":true}]}";
+    WbnServerList list;
+    UT_ASSERT(wbnServerListParse(body, &list));
+    UT_ASSERT_MSG(list.count == 3, "count=%d", list.count);
+    UT_ASSERT_MSG(!list.servers[0].allowGuests, "false allow_guests read true");
+    UT_ASSERT_MSG(!list.servers[1].allowGuests, "string allow_guests read true");
+    UT_ASSERT_MSG(list.servers[2].allowGuests, "true allow_guests read false");
+    wbnServerListFree(&list);
+    return 0;
+}
+
 int run_wbn_serverlist_parse(void) {
     int rc;
     rc = parse_full_entry();            if (rc) return rc;
     rc = parse_forward_compat_version(); if (rc) return rc;
     rc = parse_defaults();              if (rc) return rc;
     rc = parse_view_out_of_range();     if (rc) return rc;
+    rc = parse_allow_guests();          if (rc) return rc;
     return 0;
 }
 
@@ -734,14 +758,31 @@ int run_wbn_serverlist_pick_address(void) {
 
 /* -------------------------------------------------------------------- */
 
-/* wbnFetchServerList asks for the list with v6=1. The wbn_api_get_public stub
- * in test_stubs.c refuses every request and keeps the path it was handed. */
+/* wbnFetchServerList asks for the list with v6=1. The
+ * wbn_api_get_public_cancellable stub in test_stubs.c refuses every request
+ * and keeps the path it was handed. */
 int run_wbn_serverlist_fetch_path(void) {
     WbnServerList list;
-    UT_ASSERT(!wbnFetchServerList(&list));
+    volatile int cancel = 0;
+    UT_ASSERT(!wbnFetchServerList(&list, NULL));
     UT_ASSERT_MSG(list.count == 0 && list.servers == NULL,
                   "a refused fetch left count=%d", list.count);
     UT_ASSERT_MSG(strcmp(ut_wbn_get_public_last_path(), "games?v6=1") == 0,
                   "path=\"%s\"", ut_wbn_get_public_last_path());
+    UT_ASSERT(ut_wbn_get_public_last_cancel_flag() == NULL);
+
+    /* The caller's flag reaches the request: without it a finder that is
+     * left mid-search waits the request out. */
+    UT_ASSERT(!wbnFetchServerList(&list, &cancel));
+    UT_ASSERT(ut_wbn_get_public_last_cancel_flag() == &cancel);
+
+    /* A fetch the caller gave up on is a failed fetch with an empty list,
+     * the same as a refused one. */
+    cancel = 1;
+    list.count = 7;
+    UT_ASSERT(!wbnFetchServerList(&list, &cancel));
+    UT_ASSERT(ut_wbn_get_public_last_cancel_flag() == &cancel);
+    UT_ASSERT_MSG(list.count == 0 && list.servers == NULL,
+                  "a cancelled fetch left count=%d", list.count);
     return 0;
 }

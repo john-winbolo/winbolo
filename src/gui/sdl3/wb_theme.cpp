@@ -92,6 +92,7 @@ static const WbTheme s_themeDark = {
     /* scenarioTagBg      */ IM_COL32( 92,  62,  30, 255),  /* burnt amber   */
     /* scenarioTagBorder  */ IM_COL32(190, 136,  62, 255),  /* bright amber  */
     /* scenarioTagText    */ IM_COL32(246, 210, 156, 255),  /* pale amber    */
+    /* capacityLessText   */ IM_COL32(214, 140,  40, 255),  /* mid amber     */
 };
 
 /* The single live theme pointer. Defaults to Dark; swap-then-apply

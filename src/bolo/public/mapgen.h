@@ -186,6 +186,9 @@ extern "C" {
 #define MAPGEN_ROADS_RING       5
 #define MAPGEN_ROADS_COUNT      6
 
+/* The largest MapGenConfig.hills. */
+#define MAPGEN_HILLS_MAX 10
+
 typedef struct MapGenConfig {
     /* Region to generate into (playable area or selection, pre-normalized) */
     int x1, y1, x2, y2;
@@ -211,6 +214,16 @@ typedef struct MapGenConfig {
      * Shared by every generator type; travels in the seed string as an
      * optional "Z" suffix so seeds written before it read as full. */
     int size;
+
+    /* Ground heights. 0, the default, leaves the map flat. 1 to
+     * MAPGEN_HILLS_MAX raises hills on the land the generator made, taller
+     * for a bigger number; 5 gives hills four or five walls high. The
+     * terrain and the objects are the same squares either way: the heights
+     * are worked out afterwards, from the seed, on their own sequence of
+     * random numbers. Travels in the seed string (mapGenConfigToSeed). A
+     * flat map's seed says nothing of hills, so a full seed written by a
+     * build without hills names the same flat map. */
+    int hills;
 
     /* Generator-specific parameters */
     union {
@@ -339,7 +352,8 @@ void mapGenEffectiveRegion(const MapGenConfig *cfg,
  * 'S' and holds the size too, in base 32 (0-9 and A-V), 27 characters.
  * A Size that is not full adds "Z" and two hex digits, except on a
  * Natural seed, which then starts with 'Q' and gains one digit, so that
- * every seed fits in 30 characters. out must be at least 32 bytes. */
+ * every flat seed fits in 30 characters. Hills add "Y" and one hex digit
+ * after all of that. out must be at least 34 bytes. */
 void mapGenConfigToSeed(const MapGenConfig *cfg, char *out, size_t outLen);
 
 /* Composite seed decoding: parses a seed string back into a config struct.

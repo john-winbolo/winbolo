@@ -80,6 +80,13 @@ typedef enum {
   GP_ACT_PING_ATTACK,
   GP_ACT_PING_ON_MY_WAY,
   GP_ACT_PING_BOT_COMMAND,
+  /* The 3D view. The two slide actions are held: the camera moves towards
+     straight down, or back towards the chase position, for as long as one
+     is. The third switches the view on and off. All unbound by default:
+     the pad has no spare button. */
+  GP_ACT_VIEW3D_SLIDE_UP,
+  GP_ACT_VIEW3D_SLIDE_DOWN,
+  GP_ACT_VIEW3D_TOGGLE,
   GP_ACT_COUNT
 } GamepadAction;
 
@@ -142,6 +149,17 @@ bool inputGamepadIsBuildCancelEdge(void);       /* Cancel-build press, consumed 
 bool inputGamepadIsLockHeadingHeld(void);       /* Lock-direction held (live state) */
 bool inputGamepadIsTankViewEdge(void);          /* Tank-view press, consumed on read */
 bool inputGamepadIsViewPlayersEdge(void);      /* D-pad Right press, consumed on read */
+/* The 3D view's camera slide: +1 while the towards-straight-down binding is
+   held, -1 while the towards-chase one is, 0 otherwise. Live held state; the
+   caller moves the camera at its own rate. Bindings of the SDL gamepad table
+   only: Steam Input has no action for it and reads 0. */
+int  inputGamepadGetView3dSlide(void);
+bool inputGamepadIsView3dToggleEdge(void);     /* 3D view press, consumed on read */
+/* Whether an event is a press of the 3D view binding: a button bound to it
+   going down, or a trigger bound to it crossing to pressed. For the screens
+   outside a game, whose loops do not hand events to inputGamepadProcessEvent
+   and so leave every other action's edge alone. Any pad's events count. */
+bool inputGamepadEventIsView3dToggle(const SDL_Event *e);
 
 /* --- Smart ping --- */
 /* Is the pie-menu binding held? The pie opens while it is and sends what the
@@ -166,6 +184,25 @@ extern float g_gamepadTankSensitivity;
 /* Right-stick build-cursor move sensitivity (clamped 0.25..2.0 by UI). Lower =
    finer building: the build cursor moves more slowly per stick deflection. */
 extern float g_gamepadBuildCursorSensitivity;
+
+/* The pad as the 3D view's photo mode reads it, live, with nothing consumed
+   and no binding of the game's in the way: both sticks past their deadzones
+   (-1..1, +y down), the two triggers (0..1), and the buttons it uses. Under
+   Steam Input the sticks are the tank-move and map-scroll actions, the
+   triggers read 0, `save` is the Fire action and `leave` the Pause one, and
+   the others read false. False, and all zero, with no pad. */
+typedef struct GamepadPhoto {
+  float lx, ly, rx, ry;
+  float lt, rt;
+  bool  save;    /* A */
+  bool  home;    /* Y */
+  bool  leave;   /* B or Start */
+  bool  raise;   /* right shoulder */
+  bool  lower;   /* left shoulder */
+  bool  fast;    /* left stick pressed */
+  bool  help;    /* Back */
+} GamepadPhoto;
+bool inputGamepadReadPhoto(GamepadPhoto *out);
 
 SDL_Gamepad     *inputGamepadGetActiveHandle(void);  /* may be NULL */
 SDL_GamepadType  inputGamepadGetActiveType(void);

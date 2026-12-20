@@ -238,6 +238,8 @@ void scrollCreate(ScrollState *ss) {
   ss->xPositive = TRUE;
   ss->yPositive = TRUE;
   ss->autoScrollOverRide = FALSE;
+  ss->suspended = FALSE;
+  ss->heldOverRide = FALSE;
   ss->mods = FALSE;
   ss->stickyX = FALSE;
   ss->stickyXDir = FALSE;
@@ -890,7 +892,7 @@ bool scrollUpdate(ScrollState *ss, GameSim *sim, BYTE *xValue, BYTE *yValue, BYT
   bool returnValue;
 
   returnValue = TRUE;
-  if (tankIsDead == TRUE) {
+  if (tankIsDead == TRUE || ss->suspended) {
     returnValue = FALSE;
   } else if (g_scrollMechanism == SCROLL_MECH_CLASSIC_NO_AUTOSCROLL) {
     /* Classic, autoscroll disabled: manual keys + screen-edge nudge only.
@@ -960,7 +962,7 @@ bool scrollUpdate(ScrollState *ss, GameSim *sim, BYTE *xValue, BYTE *yValue, BYT
                                             gunsightX, gunsightY, angle);
     }
   } else {
-    /* SCROLL_MECH_ENHANCED — John's current sub-tile / threat-aware path. */
+    /* SCROLL_MECH_ENHANCED — the sub-tile / threat-aware path. */
     if (manual == TRUE) {
       returnValue = scrollManual(ss, xValue, yValue, objectX, objectY, angle);
     } else if (ss->autoScroll == TRUE && isTank == TRUE && tankIsDead == FALSE) {
@@ -971,6 +973,27 @@ bool scrollUpdate(ScrollState *ss, GameSim *sim, BYTE *xValue, BYTE *yValue, BYT
   }
 
   return returnValue;
+}
+
+/* Stops or restarts the following of the tank. Stopping remembers the manual
+ * hold; restarting puts it back and drops what a mechanism had under way (a
+ * slide between squares, a look towards a threat), so the window carries on
+ * from where it has been put as if it had always stood there. */
+void scrollSetSuspended(ScrollState *ss, bool suspended) {
+  if (ss->suspended == suspended) {
+    return;
+  }
+  ss->suspended = suspended;
+  if (suspended) {
+    ss->heldOverRide = ss->autoScrollOverRide;
+  } else {
+    ss->autoScrollOverRide = ss->heldOverRide;
+    ss->initialized = FALSE;
+  }
+  ss->subPosX = 0;
+  ss->subPosY = 0;
+  ss->peekPhase = 0;
+  ss->peekUntilTick = 0;
 }
 
 bool scrollCheck(BYTE xValue, BYTE yValue, BYTE objectX, BYTE objectY) {

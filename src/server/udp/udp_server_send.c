@@ -53,6 +53,7 @@
 #include "server_sim.h"      /* ServerSim, ServerState, serverStateRunning,
                               * serverSimGetState, serverSimApplyInput,
                               * serverSimGetLastProcessedInput,
+                              * serverSimInputIsQueued,
                               * serverSimBuildSnapshot */
 #include "channel_mux.h"     /* channelRecvFrame, channelSend, channelTick,
                               * channelBuildFrame, CHANNEL_MAP,
@@ -67,11 +68,14 @@ void serverHandleInput(const uint8_t *buf, int len,
                        const BoloAddr *fromAddr,
                        ServerSim *sim) {
     int clientIdx;
-    /* INPUT framing: [header 8][connId 8][count 1][25-byte inputs…]. */
+    /* INPUT framing: [header 8][connId 8][count 1][21-byte inputs…]
+     * (INPUT_PACKET_WIRE_SIZE each). */
     int pos = PACKET_HEADER_SIZE + 8;
     uint8_t inputCount;
     uint64_t connId = 0;
     bool rehome = false;
+    uint32_t packetNewest = 0;
+    bool gotInput = false;
     int i;
 
     /* Match the session by connId first so a client whose NAT mapping rebound
@@ -83,6 +87,11 @@ void serverHandleInput(const uint8_t *buf, int len,
     }
     clientIdx = transportUdpServerFindByConnId(udpServer.clients, connId,
                                                fromAddr, &rehome);
+    if (clientIdx == UDP_SERVER_CONN_ID_REFUSED) {
+        /* A bot connection's connId from another address: dropped, and not
+         * handed to the IP:port lookup as the sender's own input. */
+        return;
+    }
     if (clientIdx >= 0) {
         if (rehome) {
             char oldAddr[BOLO_ADDR_STR_LEN];
@@ -111,6 +120,13 @@ void serverHandleInput(const uint8_t *buf, int len,
         return;
     }
 
+    /* A Bot Host bot's input drives the tank only once the seat's brain has
+     * moved to the host; the first one is what moves it. */
+    if (udpServer.clients[clientIdx].botSlot &&
+        !serverBotSlotOnInput(sim, clientIdx)) {
+        return;
+    }
+
     if (len < pos + 1) return;
     inputCount = buf[pos++];
     if (inputCount > INPUT_REDUNDANCY_COUNT) inputCount = INPUT_REDUNDANCY_COUNT;
@@ -123,8 +139,26 @@ void serverHandleInput(const uint8_t *buf, int len,
         unpackInputPacket(buf + pos, &pkt);
         pos += INPUT_PACKET_WIRE_SIZE;
 
+        if (!gotInput || pkt.tick > packetNewest) packetNewest = pkt.tick;
+        gotInput = true;
+
         /* Override playerNum to prevent spoofing */
         pkt.playerNum = (uint8_t)clientIdx;
+
+        /* The bots are paused: a bot whose brain runs on a Bot Host does
+         * what a paused bot on the server does (runBotPausedJob in
+         * bot_manager.c). It slows down and gives no other order. The host
+         * sees the pause on its bot connection and sends only this brake
+         * input then, with no think; the input is still replaced here, for
+         * an input sent before the host saw the pause and for an older
+         * host. */
+        if (udpServer.clients[clientIdx].botSlot &&
+            serverSimAreBotsPaused(sim)) {
+            pkt.buttons = INPUT_BTN_DECEL;
+            pkt.actions = 0;
+            pkt.buildAction = 0;
+            pkt.flags &= (uint8_t)~INPUT_FLAG_GUNSIGHT_MASK;
+        }
 
         /* pkt.mapEventAck is not read. It dates from when map events rode
          * the snapshot tail and this was their ack; they ride CHANNEL_MAP now
@@ -137,17 +171,46 @@ void serverHandleInput(const uint8_t *buf, int len,
          * control events CHANNEL_CONTROL, both acked on the channel frame
          * trailer ingested below. */
 
-        /* Only apply if this is a newer input than what we last processed,
-         * or if it is the one that breaks a stall-advance lockout: a tick
-         * this client has never sent before, arriving stale because the slot
-         * has been stall-advanced past everything the client has produced.
-         * Dropping that one here is what makes the lockout permanent. */
-        if (pkt.tick > serverSimGetLastProcessedInput(sim, clientIdx) ||
+        /* Only apply if this is a newer input than what we last processed
+         * and not a copy of one already queued, or if it is the one that
+         * breaks a stall-advance lockout: a tick this client has never sent
+         * before, arriving stale because the slot has been stall-advanced
+         * past everything the client has produced. Dropping that one here is
+         * what makes the lockout permanent.
+         *
+         * The copy test is what keeps the redundancy resends out. Each tick
+         * rides in several packets, and a tick that is queued but not yet
+         * processed still passes the last-processed test, so without it
+         * every copy took a queue slot and loss with jitter overflowed the
+         * queue. It asks for the same input, not for a tick number below
+         * the newest queued: tick numbers do not always arrive in order. A
+         * client that has fallen behind with no measured ping numbers a
+         * keys input above the game input that follows it
+         * (clientBuildInputPacket), and that game input has to reach the
+         * queue for the dequeue to carry its mine or build order on. */
+        if ((pkt.tick > serverSimGetLastProcessedInput(sim, clientIdx) &&
+             !serverSimInputIsQueued(sim, &pkt)) ||
             serverSimInputWouldRebase(sim, (BYTE)clientIdx, pkt.tick)) {
-            if (udpServer.clients[clientIdx].inputsThisTick >= INPUT_REDUNDANCY_COUNT) break;
+            /* Over this tick's allowance: do not admit it, but keep reading.
+             * Leaving the loop here left pos inside the inputs not yet read,
+             * and those bytes were then handed to channelRecvFrame below as
+             * the trailer. */
+            if (udpServer.clients[clientIdx].inputsThisTick >= INPUT_REDUNDANCY_COUNT) continue;
             serverSimApplyInput(sim, &pkt);
             udpServer.clients[clientIdx].inputsThisTick++;
         }
+    }
+
+    /* The lockstep wait for the server's own Bot Host child
+     * (transportUdpServerLockstepWait) counts each packet whose newest
+     * input tick differs from the packet before: a new move, not a resend.
+     * "Differs", not "is newer", so a new round's lower ticks count too. */
+    if (gotInput &&
+        (!udpServer.clients[clientIdx].inputNewestHave ||
+         packetNewest != udpServer.clients[clientIdx].inputNewestTick)) {
+        udpServer.clients[clientIdx].inputNewestTick = packetNewest;
+        udpServer.clients[clientIdx].inputNewestHave = true;
+        udpServer.clients[clientIdx].inputNewCount++;
     }
 
     /* Anything past the inputs is the parallel channel layer's trailer. */

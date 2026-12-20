@@ -12,7 +12,7 @@
  *   two buttons: what the player is subscribed to, and the
  *   mods, scenarios and scenario maps of their own they can
  *   publish through the shared publish window. A skin is
- *   published from the skin picker on the Display tab.
+ *   published from the skin picker on the Skin tab.
  *
  *   Desktop only. The .cpp is compiled into the desktop
  *   client alone; this header only declares, so it can be

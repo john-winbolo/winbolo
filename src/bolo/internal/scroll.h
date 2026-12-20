@@ -65,6 +65,11 @@ struct ScrollState {
   BYTE scrollX, scrollY;
   BYTE xPositive, yPositive;
   bool autoScrollOverRide;
+  /* Set while a view that places the window itself is up (the 3D view):
+   * scrollUpdate then leaves the window alone, whatever the mechanism.
+   * heldOverRide is autoScrollOverRide as it was when that began. */
+  bool suspended;
+  bool heldOverRide;
   bool mods;
   bool stickyX, stickyXDir, stickyY, stickyYDir;
 
@@ -120,7 +125,7 @@ struct ScrollState {
 /* ------------------------------------------------------------------
  * Scrolling mechanism selector (experiment scaffold).
  *
- * Switches the whole view-scroll algorithm. ENHANCED is John's current
+ * Switches the whole view-scroll algorithm. ENHANCED is the
  * sub-tile / threat-aware autoscroll. The CLASSIC_* modes reproduce the
  * original integer-tile WinBolo behaviour (no sub-tile smoothing) as a
  * starting point to build new mechanisms on. Two orthogonal knobs let a
@@ -131,7 +136,8 @@ typedef enum {
   SCROLL_MECH_CLASSIC_NO_AUTOSCROLL = 0, /* original, autoscroll off */
   SCROLL_MECH_CLASSIC_AUTOSCROLL    = 1, /* original gunsight-edge autoscroll */
   SCROLL_MECH_ENHANCED              = 2, /* current sub-tile / threat-aware */
-  SCROLL_MECH_ANDREW_ENHANCED       = 3, /* Andrew's variant (WIP; = enhanced for now) */
+  SCROLL_MECH_ANDREW_ENHANCED       = 3, /* v1 autoscroll; a crosshair at the
+                                          * edge scrolls hard, at any speed */
   SCROLL_MECH_V1_WITH_THREATS       = 4  /* v1 autoscroll + moving-only lateral
                                           * bias toward the side with threats */
 } ScrollMechanism;
@@ -172,6 +178,7 @@ bool scrollCenterWorld(ScrollState *ss, BYTE *xValue, BYTE *yValue, WORLD worldX
  * whole-tile paths use objectX/objectY. With the offset at zero these equal
  * the raw tank position. */
 bool scrollUpdate(ScrollState *ss, GameSim *sim, BYTE *xValue, BYTE *yValue, BYTE objectX, BYTE objectY, bool isTank, BYTE gunsightX, BYTE gunsightY, BYTE speed, BYTE armour, TURNTYPE angle, bool manual, bool tankIsDead, WORLD ownRenderX, WORLD ownRenderY);
+void scrollSetSuspended(ScrollState *ss, bool suspended);
 bool scrollCheck(BYTE xValue, BYTE yValue, BYTE objectX, BYTE objectY);
 bool scrollManual(ScrollState *ss, BYTE *xValue, BYTE *yValue, BYTE objectX, BYTE objectY, TURNTYPE angle);
 bool scrollNoAutoScroll(ScrollState *ss, BYTE *xValue, BYTE *yValue, BYTE objectX, BYTE objectY, TURNTYPE angle);

@@ -34,8 +34,10 @@
 #include "wire_limits.h"   /* LobbySettingType, LOBBY_LOCK_* for serverSimGetSettingLockBit */
 #include "server_sim_internal.h"
 #include "lobby_bot_pools.h"
+#include "bot_manager.h"   /* botManagerIsBot / IsRemote */
 #include "start_sides.h"            /* START_SIDE_ANY, START_SIDE_COUNT for serverSimGetLobbySide */
 #include "server_sim_lifecycle.h"   /* lobbyAutoUnreadyOnChange — the setters that clear ready state */
+#include "../../common/wb_log.h"
 
 /*********************************************************
  * Server option setters.
@@ -420,6 +422,30 @@ void serverSimSetPaused(ServerSim *sim, bool paused) {
 
 BYTE serverSimGetMapTerrain(const ServerSim *sim, BYTE x, BYTE y) {
     return mapGetPos(&((ServerSim *)sim)->sim.mp, x, y);
+}
+
+BYTE serverSimGetMapHeight(const ServerSim *sim, BYTE x, BYTE y) {
+    if (sim == NULL || sim->sim.mp == NULL) return 0;
+    return mapGetHeight(&((ServerSim *)sim)->sim.mp, x, y);
+}
+
+bool serverSimMapHasHeights(const ServerSim *sim) {
+#ifdef WINBOLO_HEIGHTS
+    if (sim == NULL || sim->sim.mp == NULL) return false;
+    return mapHasHeights(&((ServerSim *)sim)->sim.mp) == TRUE;
+#else
+    /* Every map is flat in this build. */
+    (void)sim;
+    return false;
+#endif
+}
+
+bool serverSimCopyMapHeights(const ServerSim *sim, BYTE *out, size_t cap) {
+    if (sim == NULL || sim->sim.mp == NULL || out == NULL) return false;
+    if (cap < (size_t)SERVER_SIM_HEIGHT_BYTES) return false;
+    memcpy(out, mapGetHeights(&((ServerSim *)sim)->sim.mp),
+           SERVER_SIM_HEIGHT_BYTES);
+    return true;
 }
 
 /* Shots a wall square still takes before it is rubble, or 0 for a square
@@ -823,6 +849,14 @@ void serverSimSetAutoLockOnGameStart(ServerSim *sim, bool v) {
     if (sim) sim->autoLockOnGameStart = v;
 }
 
+bool serverSimGetAllowGuests(const ServerSim *sim) {
+    return sim ? sim->allowGuests : false;
+}
+
+void serverSimSetAllowGuests(ServerSim *sim, bool v) {
+    if (sim) sim->allowGuests = v;
+}
+
 bool serverSimGetOpenHost(const ServerSim *sim) {
     return sim ? sim->openHost : false;
 }
@@ -875,6 +909,10 @@ uint32_t serverSimGetSettingLockBit(uint8_t lstSettingType) {
         case LST_SMART_PINGS_OFF:   return LOBBY_LOCK_SMART_PINGS;
         case LST_MODS_OFF:          return LOBBY_LOCK_MODS;
         case LST_POSITIONAL_SOUND:  return LOBBY_LOCK_POSITIONAL_SOUND;
+        case LST_PILLS_START_HEATED: return LOBBY_LOCK_PILLS_HEATED;
+        case LST_PAUSES_PER_PLAYER: return 0u;  /* no lock bit */
+        /* No lock bit: -bothost-slots locks a row. */
+        case LST_BOT_HOST_SLOTS:    return 0u;
         default:                    return 0xFFFFFFFFu;  /* unknown setting */
     }
 }
@@ -1180,8 +1218,9 @@ int serverSimEmptyScriptSessionDir(ServerSim *sim) {
         if (SDL_RemovePath(path)) {
             removed++;
         } else {
-            fprintf(stderr, "Warning: could not remove session script '%s': "
-                            "%s\n", path, SDL_GetError());
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "Warning: could not remove session script '%s': "
+                            "%s", path, SDL_GetError());
         }
     }
     SDL_free(names);
@@ -1198,8 +1237,9 @@ ScriptUploadPolicy scriptUploadPolicyResolve(const char *word) {
     if (SDL_strcasecmp(word, "off") == 0)     return SCRIPT_UPLOAD_OFF;
     if (SDL_strcasecmp(word, "allow") == 0)   return SCRIPT_UPLOAD_ALLOW;
     if (SDL_strcasecmp(word, "persist") == 0) return SCRIPT_UPLOAD_PERSIST;
-    fprintf(stderr, "Warning: unknown script upload policy '%s', using off\n",
-            word);
+    WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                    "Warning: unknown script upload policy '%s', using off",
+                    word);
     return SCRIPT_UPLOAD_OFF;
 }
 
@@ -1225,6 +1265,25 @@ uint16_t hostingSpecDelayResolve(const char *word) {
         return HOSTING_SPEC_DELAY_MAX_SECS;
     }
     return (uint16_t)secs;
+}
+
+uint8_t hostingPausesPerPlayerResolve(const char *word) {
+    char *end = NULL;
+    long count;
+    if (word == NULL || word[0] == '\0') {
+        return SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
+    }
+    count = SDL_strtol(word, &end, 10);
+    if (end == word || *end != '\0') {
+        return SIM_PAUSES_PER_PLAYER_NETWORK_DEFAULT;
+    }
+    if (count < 0) {
+        return 0;
+    }
+    if (count > SIM_PAUSES_PER_PLAYER_MAX) {
+        return SIM_PAUSES_PER_PLAYER_MAX;
+    }
+    return (uint8_t)count;
 }
 
 uint16_t serverSimGetViewDecaySecs(const ServerSim *sim, ViewCategory cat) {
@@ -1288,6 +1347,17 @@ void serverSimSetHiddenMines(ServerSim *sim, bool hiddenMines) {
     if (sim->sim.mns != NULL) {
         minesSetAllowHiddenMines(&sim->sim.mns, hiddenMines);
     }
+}
+
+/* Plain sense: true keeps the map's pillbox speeds at the start of a game.
+ * false is what a sim nobody has configured holds and what a NULL sim
+ * answers. */
+void serverSimSetPillsStartHeated(ServerSim *sim, bool on) {
+    if (sim) sim->pillsStartHeated = on;
+}
+
+bool serverSimGetPillsStartHeated(const ServerSim *sim) {
+    return sim ? sim->pillsStartHeated : false;
 }
 
 /* Negative sense throughout — see the field in server_sim_internal.h.
@@ -1359,9 +1429,128 @@ BYTE serverSimGetMaxPlayers(const ServerSim *sim) {
     return (sim->maxPlayers > 0) ? sim->maxPlayers : (BYTE)MAX_TANKS;
 }
 
-BYTE serverSimGetMaxBots(const ServerSim *sim) {
-    if (sim == NULL) return 0;
-    return sim->maxBots;
+int serverSimGetHostBotCapacity(const ServerSim *sim) {
+    if (sim == NULL) return SERVER_HOST_BOT_CAPACITY_NONE;
+    if (sim->serverBotSlots >= 0) return sim->serverBotSlots;
+    return sim->hostBotCapacity;
+}
+
+int serverSimGetHostBotCapacityRecommended(const ServerSim *sim) {
+    if (sim == NULL) return SERVER_HOST_BOT_CAPACITY_NONE;
+    return sim->hostBotCapacity;
+}
+
+int serverSimGetServerBotSlots(const ServerSim *sim) {
+    return sim ? sim->serverBotSlots : -1;
+}
+
+void serverSimLockServerBotSlots(ServerSim *sim, int slots) {
+    if (sim == NULL) return;
+    if (slots < 0) slots = 0;
+    if (slots > MAX_TANKS) slots = MAX_TANKS;
+    sim->serverBotSlots = slots;
+    serverSimPublishLobbySettings(sim);
+}
+
+void serverSimSetServerBotSlotsFloor(ServerSim *sim, int floor, int bots) {
+    ControlEvent evt;
+    if (sim == NULL) return;
+    if (floor < 0) floor = 0;
+    if (floor > MAX_TANKS) floor = MAX_TANKS;
+    if (bots < 0) bots = 0;
+    if (bots > MAX_TANKS) bots = MAX_TANKS;
+    if (sim->serverBotSlotsFloor == floor && sim->serverBotSlotsBots == bots) {
+        return;
+    }
+    sim->serverBotSlotsFloor = floor;
+    sim->serverBotSlotsBots = bots;
+    /* Only this event: the other settings did not change. */
+    serverSimFillServerBotSlotsEvent(sim, &evt);
+    serverSimPublishControl(sim, &evt);
+}
+
+int serverSimGetServerBotSlotsFloor(const ServerSim *sim) {
+    return sim ? sim->serverBotSlotsFloor : 0;
+}
+
+void serverSimFillServerBotSlotsEvent(const ServerSim *sim,
+                                      ControlEvent *evt) {
+    memset(evt, 0, sizeof(*evt));
+    evt->type = CTRL_SERVER_BOT_SLOTS;
+    if (sim == NULL) {
+        evt->u.serverBotSlots.value = LOBBY_HOST_BOT_CAPACITY_WIRE_NONE;
+        evt->u.serverBotSlots.recommended = LOBBY_HOST_BOT_CAPACITY_WIRE_NONE;
+        return;
+    }
+    evt->u.serverBotSlots.value =
+        lobbyHostBotCapacityToWire(serverSimGetHostBotCapacity(sim));
+    evt->u.serverBotSlots.recommended =
+        lobbyHostBotCapacityToWire(sim->hostBotCapacity);
+    evt->u.serverBotSlots.locked = sim->serverBotSlots >= 0 ? 1 : 0;
+    evt->u.serverBotSlots.floor = (uint8_t)sim->serverBotSlotsFloor;
+    evt->u.serverBotSlots.bots = (uint8_t)sim->serverBotSlotsBots;
+    evt->u.serverBotSlots.less =
+        sim->hostBotCapacityLess > 0 && sim->hostBotCapacity >= 0
+            ? (uint8_t)sim->hostBotCapacityLess : 0u;
+}
+
+void serverSimSetHostBotCapacityLess(ServerSim *sim, int less) {
+    ControlEvent evt;
+    if (sim == NULL) return;
+    if (less <= 0) less = -1;
+    if (less > MAX_TANKS) less = MAX_TANKS;
+    if (sim->hostBotCapacityLess == less) return;
+    sim->hostBotCapacityLess = less;
+    serverSimFillServerBotSlotsEvent(sim, &evt);
+    serverSimPublishControl(sim, &evt);
+}
+
+int serverSimGetHostBotCapacityLess(const ServerSim *sim) {
+    return sim ? sim->hostBotCapacityLess : -1;
+}
+
+void serverSimSetHostBotCapacity(ServerSim *sim, int capacity) {
+    if (sim == NULL) return;
+    /* Anything else below 0 is no cap; above 16 is 16, the most seats. */
+    if (capacity < 0 && capacity != SERVER_HOST_BOT_CAPACITY_MEASURING) {
+        capacity = SERVER_HOST_BOT_CAPACITY_NONE;
+    } else if (capacity > MAX_TANKS) {
+        capacity = MAX_TANKS;
+    }
+    if (sim->hostBotCapacity == capacity) return;
+    sim->hostBotCapacity = capacity;
+    serverSimPublishLobbySettings(sim);
+}
+
+int serverSimGetGameBotLimit(const ServerSim *sim) {
+    if (sim == NULL) return SERVER_HOST_BOT_CAPACITY_NONE;
+    if (sim->gameBotLimitSet) return sim->gameBotLimit;
+    return serverSimGetHostBotCapacity(sim);
+}
+
+void serverSimSetGameBotLimit(ServerSim *sim, int limit, bool set) {
+    int before;
+    if (sim == NULL) return;
+    if (limit < 0 && limit != SERVER_HOST_BOT_CAPACITY_MEASURING) {
+        limit = SERVER_HOST_BOT_CAPACITY_NONE;
+    } else if (limit > MAX_TANKS) {
+        limit = MAX_TANKS;
+    }
+    before = serverSimGetGameBotLimit(sim);
+    sim->gameBotLimitSet = set;
+    sim->gameBotLimit = set ? limit : SERVER_HOST_BOT_CAPACITY_NONE;
+    if (serverSimGetGameBotLimit(sim) != before) {
+        serverSimPublishLobbySettings(sim);
+    }
+}
+
+bool serverSimHostBotCapacityAllowsAdd(int capacity, int lobbyBots) {
+    /* The capacity is a warning only (the Add Bot button's mouse-over in
+     * the lobby): an add past it goes on. Only the CPU speed test's wait
+     * holds an add; it ends when the test and the bot brain's answer end,
+     * with a number or with no cap (server_bot_capacity.c). */
+    (void)lobbyBots;
+    return capacity != SERVER_HOST_BOT_CAPACITY_MEASURING;
 }
 
 BYTE serverSimGetMaxSpectators(const ServerSim *sim) {

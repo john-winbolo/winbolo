@@ -49,10 +49,11 @@
  * obvious next thing to want. */
 #define OVERVIEW_F_SIGHT     0x04
 /* Inside a live region and not seen out of that region's own origin all the
- * same - behind a building, or deep in a wood. The square keeps the tile it
- * last showed rather than being rewritten, nothing moving on it is drawn, and
- * it is left in full fog. Only set while line of sight is masking the live
- * blocks. */
+ * same - behind a building, deep in a wood, or behind higher ground under the
+ * height_sight rule. The square keeps the tile it last showed rather than
+ * being rewritten, nothing moving on it is drawn, and it is left in full fog.
+ * Only set while the Line Of Sight setting or the height_sight rule is masking
+ * the live blocks. */
 #define OVERVIEW_F_HIDDEN    0x08
 
 /* The tank region is the full scroll envelope of the main view. An item view
@@ -96,12 +97,27 @@ typedef struct OverviewRect {
 typedef struct OverviewMap {
     BYTE         tile[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];   /* [x][y] tilenum index as last seen */
     BYTE         flags[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];  /* [x][y] OVERVIEW_F_* */
+    /* [x][y] the tile the ground under a pillbox shows, as the square would
+     * show it with the pillbox gone, for a square whose tile is a pillbox's;
+     * OVERVIEW_UNSEEN on every other square and where nothing is known. Only
+     * the 3D view reads it, to draw the pillbox on what it stands on. It is
+     * the terrain alone and never a base, which is what sets it apart from
+     * ground below. */
+    BYTE         under[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+    /* For a square whose tile is a pillbox: the base or ground tile it would
+     * have shown without one, taken at the same moment the pillbox was written.
+     * It is what the square goes back to when the pillbox is known to have
+     * left, so that taking it off shows the ground as last seen and not as it
+     * is now. Not for frontends, and meaningless on any other square. */
+    BYTE         ground[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
     /* Whether the latest update masked the blocks round the tank by line of
      * sight, so some of their squares are hidden rather than live. It is the
      * record of what the map did rather than of which mode is on, so a frontend
      * reads the squares it was handed and cannot be caught out by a mode
      * changed between the update and the drawing of it. */
     bool         hiddenActive;
+    BYTE         sightRules;   /* the SIGHT_RULE_* bits the last update masked
+                                  its blocks under; 0 with nothing hiding */
     OverviewRect live[OVERVIEW_MAX_REGIONS];             /* regions used by the latest update */
     int          liveCount;
     OverviewRect prevLive[OVERVIEW_MAX_REGIONS];         /* regions used by the update before it */
@@ -118,6 +134,10 @@ typedef struct OverviewMap {
     bool         baseWasLive[MAX_BASES];                 /* base i had a region last update */
     bool         allyWasLive[MAX_TANKS];                 /* player i's tank had a region last update */
     bool         pillWasInTank[MAX_PILLS];               /* pill i was being carried last update */
+    bool         pillWasMoved[MAX_PILLS];                /* pill i was known to have left its square last update */
+    bool         pillHadSquare[MAX_PILLS];               /* pill i was on the map last update, so the two below mean something */
+    BYTE         pillLastX[MAX_PILLS];                   /* the square its record held then */
+    BYTE         pillLastY[MAX_PILLS];
     unsigned     generation;                             /* +1 per update that changed anything */
     unsigned     seenCount;                              /* squares with tile != OVERVIEW_UNSEEN */
 } OverviewMap;

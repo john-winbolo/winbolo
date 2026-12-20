@@ -222,6 +222,34 @@ static bool tankBuildingCollision(GameSim *sim, tank *value, WORLD x, WORLD y,
 }
 
 /*********************************************************
+ * tankSolidFrom - tankBuildingCollision, plus the step in
+ * the ground that height_step_block makes a wall of: the
+ * square under (x, y) is solid to a tank whose centre is at
+ * (fromX, fromY) when the ground between the two squares
+ * steps by more than the rule allows. The step is a wall
+ * from both sides, so a tank neither climbs it nor drives
+ * off the top of it. With the rule at 0 this is
+ * tankBuildingCollision and nothing else.
+ *********************************************************/
+static bool tankSolidFrom(GameSim *sim, tank *value, WORLD fromX, WORLD fromY,
+                          WORLD x, WORLD y, BumpInfo *bumptype,
+                          bool isFirstBump) {
+  if (tankBuildingCollision(sim, value, x, y, bumptype, isFirstBump)) {
+    return TRUE;
+  }
+  if (SIM_RULES_HEIGHT_STEP_BLOCK(&sim->rules) != 0 &&
+      mapHeightStepBlocks(sim, &sim->mp,
+                          (BYTE) (fromX >> TANK_SHIFT_MAPSIZE),
+                          (BYTE) (fromY >> TANK_SHIFT_MAPSIZE),
+                          (BYTE) (x >> TANK_SHIFT_MAPSIZE),
+                          (BYTE) (y >> TANK_SHIFT_MAPSIZE)) == TRUE) {
+    *bumptype |= BumpInfo_SolidWall;
+    return TRUE;
+  }
+  return FALSE;
+}
+
+/*********************************************************
  * tankNudgeOtherTanks - Iteratively nudge this tank away
  * from all other living tanks that overlap.
  *********************************************************/
@@ -319,16 +347,16 @@ static BumpInfo tankNudgeBuildingsMac(GameSim *sim, tank *value, int maxNudges) 
     const WORLD bottom = (WORLD)(y + reachDown);
     const WORLD right = (WORLD)(x + reachRight);
     /* Whether a solid square presses on each side of the box */
-    bool above = tankBuildingCollision(sim, value, x, top, &bumptype, first);
-    bool below = tankBuildingCollision(sim, value, x, bottom, &bumptype, first);
-    bool toLeft = tankBuildingCollision(sim, value, left, y, &bumptype, first);
-    bool toRight = tankBuildingCollision(sim, value, right, y, &bumptype, first);
+    bool above = tankSolidFrom(sim, value, x, y, x, top, &bumptype, first);
+    bool below = tankSolidFrom(sim, value, x, y, x, bottom, &bumptype, first);
+    bool toLeft = tankSolidFrom(sim, value, x, y, left, y, &bumptype, first);
+    bool toRight = tankSolidFrom(sim, value, x, y, right, y, &bumptype, first);
 
     if (!above && !below && !toLeft && !toRight) {
-      bool northWest = tankBuildingCollision(sim, value, left, top, &bumptype, first);
-      bool northEast = tankBuildingCollision(sim, value, right, top, &bumptype, first);
-      bool southWest = tankBuildingCollision(sim, value, left, bottom, &bumptype, first);
-      bool southEast = tankBuildingCollision(sim, value, right, bottom, &bumptype, first);
+      bool northWest = tankSolidFrom(sim, value, x, y, left, top, &bumptype, first);
+      bool northEast = tankSolidFrom(sim, value, x, y, right, top, &bumptype, first);
+      bool southWest = tankSolidFrom(sim, value, x, y, left, bottom, &bumptype, first);
+      bool southEast = tankSolidFrom(sim, value, x, y, right, bottom, &bumptype, first);
 
       above = northWest || northEast;
       below = southWest || southEast;
@@ -393,7 +421,11 @@ static BumpInfo tankNudgeBuildings(GameSim *sim, tank *value, int maxNudges) {
         BumpInfo bt = BumpInfo_None;
         int minX, maxX, minY, maxY, qx, qy, dx, dy, d2;
         if (gx < 0 || gy < 0 || gx > 255 || gy > 255) continue;
-        if (!tankBuildingCollision(sim, value,
+        /* From the square the centre was in when this pass began, which is
+         * the square the nine being looked at are round. */
+        if (!tankSolidFrom(sim, value,
+              (WORLD)((cmx << TANK_SHIFT_MAPSIZE) + TILE / 2),
+              (WORLD)((cmy << TANK_SHIFT_MAPSIZE) + TILE / 2),
               (WORLD)((gx << TANK_SHIFT_MAPSIZE) + TILE / 2),
               (WORLD)((gy << TANK_SHIFT_MAPSIZE) + TILE / 2), &bt, isFirstBump))
           continue;                              /* tile not solid */
@@ -2493,6 +2525,28 @@ void tankAccel(GameSim *sim, tank *value, BYTE bmx, BYTE bmy, tankButton tb) {
   SPEEDTYPE slowKeyRate = (SPEEDTYPE) (sim->rules.tank_brake_rate * accelPct / 100);
 
   rawCap = mapGetSpeed(sim,mp,pb,bs,bmx,bmy,(*value)->onBoat, gameSimGetTankPlayer(sim, value));
+  /* height_slope_speed: the cap is cut going uphill and raised a little
+     going down, by the rise from the square the tank is on to the square one
+     square's length ahead of it the way it is facing. A boat is on water,
+     which is level. Skipped altogether with the rule at 0, which leaves
+     the classic cap. */
+  if (SIM_RULES_HEIGHT_SLOPE_SPEED(&sim->rules) != 0 && (*value)->onBoat == FALSE && rawCap > 0) {
+    int aheadX;
+    int aheadY;
+    int scaled;
+
+    utilCalcDistance(&aheadX, &aheadY, (TURNTYPE) utilGet16Dir((*value)->angle), 1 << TANK_SHIFT_MAPSIZE);
+    aheadX += (int) (*value)->x;
+    aheadY += (int) (*value)->y;
+    if (aheadX < 0) aheadX = 0; else if (aheadX > WORLD_MAX) aheadX = WORLD_MAX;
+    if (aheadY < 0) aheadY = 0; else if (aheadY > WORLD_MAX) aheadY = WORLD_MAX;
+    scaled = (int) rawCap * mapHeightSlopePct(sim, mp, bmx, bmy,
+                                              (BYTE) (aheadX >> TANK_SHIFT_MAPSIZE),
+                                              (BYTE) (aheadY >> TANK_SHIFT_MAPSIZE)) / 100;
+    if (scaled < 1) scaled = 1;
+    if (scaled > 255) scaled = 255;
+    rawCap = (BYTE) scaled;
+  }
   /* rawCap is at most 255 and the percent at most TANK_MOD_SPEED_MAX, so the
      product fits an int with room to spare. */
   displace = (SPEEDTYPE) ((rawCap * tankModPct((*value)->mods.speed)) / 100);

@@ -680,7 +680,7 @@ static bool galleryPathLink(const char *id, const char *text) {
             font->CalcTextSizeA(size, FLT_MAX, 0.0f, lineStart[i], lineEnd[i])
                 .x;
         const float uy = IM_TRUNC(y + size) - 0.5f;
-        dl->AddLine(ImVec2(pos.x, uy), ImVec2(pos.x + w, uy), col, 1.0f);
+        dl->AddLine(ImVec2(pos.x, uy), ImVec2(pos.x + w, uy), col, 1.0f, ImDrawFlags_StrokeLegacy);
     }
     return pressed;
 }
@@ -986,7 +986,7 @@ static void galleryRenderSplitter(float s, float height, float minW,
                                    : ImGuiCol_Separator;
     ImGui::GetWindowDrawList()->AddLine(ImVec2(x, a.y), ImVec2(x, b.y),
                                         ImGui::GetColorU32(col),
-                                        (hovered || active) ? 2.0f : 1.0f);
+                                        (hovered || active) ? 2.0f : 1.0f, ImDrawFlags_StrokeLegacy);
 }
 
 void clipGifGalleryRender(float s, const ClipGifGalleryHost *host) {

@@ -10,6 +10,11 @@
  *                               persists survives a write->read cycle, and
  *                               an earlier write is not clobbered by a
  *                               later one.
+ *   - prefs_view3d_roundtrip:   every [WINDOW] key the Settings dialog's
+ *                               3D Renderer tab sets, written in the
+ *                               form gameFrontPutPrefs writes it, reads
+ *                               back the same after the document is shut
+ *                               and loaded again.
  *
  * Stubbed out on Windows: the prefs document is file-backed and these
  * tests use /tmp paths.
@@ -21,6 +26,7 @@
 
 int run_prefs_document_roundtrip(void) { return 0; }
 int run_prefs_keys_roundtrip(void)     { return 0; }
+int run_prefs_view3d_roundtrip(void)   { return 0; }
 
 #else
 
@@ -158,6 +164,75 @@ int run_prefs_keys_roundtrip(void) {
         UT_ASSERT_MSG(strcmp(buf, expected) == 0,
                       "binding lost or clobbered for [KEYS] %s: "
                       "wrote '%s', read '%s'", keys[i], expected, buf);
+    }
+
+    prefsShutdown();
+    cleanup(path);
+    return 0;
+}
+
+/* -------------------------------------------------------------------- */
+
+int run_prefs_view3d_roundtrip(void) {
+    char path[1024];
+
+    UT_ASSERT(utScratchPath(path, sizeof(path), PREFS_LEAF));
+    cleanup(path);
+    prefsInit(path);
+
+    /* Each key the 3D tab's controls set, under [WINDOW], with a value in
+     * the form gameFrontPutPrefs writes and, where the setting has one,
+     * other than its default, so a read that fell back to the default
+     * cannot pass. The skin is kept under [SETTINGS] and has tests of its
+     * own (gfx_prefs_skin_and_tile_detail). */
+    static const struct { const char *key; const char *value; } rows[] = {
+        { "3D View",                     "Yes"  },  /* the view itself */
+        { "3D View Quality",             "4"    },  /* Custom */
+        { "3D View Custom Set",          "Yes"  },
+        { "3D View Custom Anti-aliasing", "8"   },
+        { "3D View Custom Shadows",      "0"    },
+        { "3D View Tank Motion",         "No"   },
+        { "3D View Classic Tiles",       "Yes"  },
+        { "3D View Grid",                "No"   },
+        { "3D View Corner Map Size",     "240"  },
+        { "3D View Opens",               "1"    },
+        { "3D View Turn Time",           "1.25" },
+        { "3D View Top Angle",           "60"   },
+        { "3D View Camera Shake",        "No"   },
+        { "3D View Armour Bar",          "No"   },
+        { "3D View Builder Marker",      "No"   },
+        { "3D View Base Stock",          "No"   },
+        { "3D View Pillbox Armour",      "No"   },
+        { "3D View Base Beams",          "No"   },
+        { "3D View Clouds",              "No"   },
+        { "3D View Clouds Overhead",     "No"   },
+        { "3D View Smoke From Own Tank", "No"   },
+        { "3D View Flags On Tanks",      "No"   },
+        { "3D View Dim Out Of Sight",    "40"   },
+        { "3D View Blur Out Of Sight",   "70"   },
+        { "3D View Line Round Sight",    "Yes"  },
+        { "3D View Focus Blur",          "2"    },
+        { "3D View Focus Blur Strength", "55"   },
+    };
+    const int n = (int)(sizeof(rows) / sizeof(rows[0]));
+    int i;
+
+    for (i = 0; i < n; i++) {
+        UT_ASSERT_MSG(prefsSetString("WINDOW", rows[i].key, rows[i].value),
+                      "write failed for [WINDOW] %s", rows[i].key);
+    }
+
+    /* Shut and loaded again, so the values come back off the file rather
+     * than out of the document still in memory. */
+    prefsShutdown();
+    prefsInit(path);
+
+    for (i = 0; i < n; i++) {
+        char buf[64];
+        prefsGetString("WINDOW", rows[i].key, UNSET, buf, sizeof(buf));
+        UT_ASSERT_MSG(strcmp(buf, rows[i].value) == 0,
+                      "[WINDOW] %s: wrote '%s', read '%s'",
+                      rows[i].key, rows[i].value, buf);
     }
 
     prefsShutdown();

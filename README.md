@@ -94,7 +94,8 @@ from the in-game menu, without a separate server.
 
 [docs/SERVER_OPTIONS.md](docs/SERVER_OPTIONS.md) describes every server
 option: maps, lobby, bots and bot names, teams, uploads, logging and the
-testing options.
+testing options. It also describes the console commands that pause the
+game or the AI players.
 
 ## Tests
 
@@ -117,11 +118,13 @@ baseline scenario.
 | Document | Contents |
 |---|---|
 | [docs/BUILDING.md](docs/BUILDING.md) | Building, packaging and releasing on every platform |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the source is split into layers, and which directories may include which headers |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The rules: how the source is split into layers, which directories may include which headers, and which file under `docs/architecture/` covers each kind of change |
 | [docs/SERVER_OPTIONS.md](docs/SERVER_OPTIONS.md) | Every command-line option of the dedicated server, `WinBoloDS` |
+| [docs/BOT_HOSTS.md](docs/BOT_HOSTS.md) | Bot Hosts: running a server's bots on other computers and on players' computers |
 | [docs/TOOLS.md](docs/TOOLS.md) | Developer tools that are not part of a normal build |
 | [docs/SCENARIO_API.md](docs/SCENARIO_API.md) | Writing scenario scripts |
-| [docs/SKINS.md](docs/SKINS.md) | Making a skin |
+| [docs/SKINS.md](docs/SKINS.md) | Making a skin: 2D art, sounds, packaging and publishing |
+| [docs/SKINS_3D.md](docs/SKINS_3D.md) | Making a 3D skin: models, images and settings for the 3D view |
 | [docs/replay-format.md](docs/replay-format.md) | The `.wbv` replay file format |
 | [docs/logging.md](docs/logging.md) | Logging |
 | [tests/README.md](tests/README.md) | The headless client and test infrastructure |

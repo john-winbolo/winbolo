@@ -37,6 +37,9 @@ VERDICT_PREFIX = "ROOST VERDICT "
 #              so a headless round has to skip the lobby altogether.
 #   -ai yes    without it the server refuses to seat a brain at all.
 #   -asap      ticks back to back; the simulation is unchanged.
+#   -bots-in-process  the bots think in the server's own process. Without
+#              it they move to the server's Bot Host child at a tick that
+#              depends on how fast the child starts, so runs would differ.
 #   -seed      one seed, so a test that passes passes again.
 # The brain the server runs when no -brain is given (servermain.c looks for
 # this path first), so an .args file that leaves -brain out still gets the
@@ -57,6 +60,7 @@ DEFAULT_ARGS = [
     "-brain", DEFAULT_BRAIN,
     "-seed", "42",
     "-asap",
+    "-bots-in-process",
 ]
 
 # A round that has not said anything by here is a round that is stuck.  The

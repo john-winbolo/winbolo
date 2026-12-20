@@ -514,6 +514,40 @@ int run_sp_lobby_first_start_matches_second(void) {
     return 0;
 }
 
+/* A single player game starts without the lobby's game-start sound, as it
+ * has no countdown sound either; a game that is not single player plays it
+ * once the round is running, and no lobby plays it before then. */
+int run_sp_lobby_start_is_silent(void) {
+    ServerSim *sim = NULL;
+    ClientSim *cs = NULL;
+    FqStart start;
+
+    UT_ASSERT(fq_setup_lobby(&sim, &cs));
+
+    /* In the lobby: no sound, single player or not. */
+    UT_ASSERT_MSG(!clientSimWantsLobbyStartCue(cs),
+                  "the single player lobby wants the start sound before the "
+                  "game is running");
+    clientSimSetIsSinglePlayer(cs, false);
+    UT_ASSERT_MSG(!clientSimWantsLobbyStartCue(cs),
+                  "a lobby wants the start sound before the game is running");
+    clientSimSetIsSinglePlayer(cs, true);
+
+    if (fq_ready_and_start(sim, cs, &start) != 0) return 1;
+    UT_ASSERT(clientSimGetNetStatus(cs) == netRunning);
+    UT_ASSERT_MSG(!clientSimWantsLobbyStartCue(cs),
+                  "a running single player game wants the start sound");
+
+    clientSimSetIsSinglePlayer(cs, false);
+    UT_ASSERT_MSG(clientSimWantsLobbyStartCue(cs),
+                  "a running game that is not single player does not want "
+                  "the start sound");
+    clientSimSetIsSinglePlayer(cs, true);
+
+    fq_teardown(sim, cs);
+    return 0;
+}
+
 int run_sp_frame_queue_keeps_departed_player_gone(void) {
     ServerSim *sim = NULL;
     ClientSim *cs = NULL;

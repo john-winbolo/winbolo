@@ -126,6 +126,7 @@ extern "C" {
 #endif
 #include "client_net.h"
 #include "brain_list.h"      /* BrainModes — cached per catalogue entry below */
+#include "brain_capacity.h"  /* BrainCapacityAddState — Add Bot's capacity rule */
 #include "types.h"
 #include "imgui_mapchooser.h"
 /* VisibilitySettings, named by the value renderer the server browser and
@@ -137,6 +138,8 @@ extern "C" {
 /* The reel's public calls and the embed calls a screen outside the lobby
  * uses; the rest of the reel is declared below. */
 #include "lobby_reel.h"
+/* LobbyReelCamera: who moves the reel's camera, held in LobbyReelState. */
+#include "lobby_reel_view.h"
 #if BOLO_RECAP_CLIP_GIF
 /* CLIP_GIF_LEN_DEFAULT_MS, the GIF length LobbyReelState starts at, and
  * ClipGifMeta, named by the gallery's declarations below. Carries its own
@@ -215,6 +218,7 @@ typedef struct LobbyIconCache {
     SDL_Texture  *play;
     SDL_Texture  *pause;
     SDL_Texture  *openWindow;
+    SDL_Texture  *autoCamera;
     bool          attempted;
     /* The renderer instance the icons above were created against. SDL_Texture
      * is tied to the renderer that created it, so if the renderer instance
@@ -355,6 +359,10 @@ typedef struct LobbyReelState {
      * player's — the reel resumes on its own when the recap comes back, but
      * only then. */
     bool  autoPaused = false;
+    /* Who moves the camera: the reel's own until the player uses a camera
+     * control on it, then the player's until the Automatic camera button or
+     * the next reel (lobby_reel_view.h). */
+    LobbyReelCamera camera = { false, false, false };
     float viewW      = 0.0f;
     float viewH      = 0.0f;
     /* Where the seek slider sits, and whether the player is dragging it. Held
@@ -485,6 +493,29 @@ unsigned int lobbyBotDifficultyTaglineId(uint8_t difficulty);
 unsigned int lobbyBotDifficultyDescId(uint8_t difficulty);
 void lobbyBotBrainBaseName(ClientSim *cs, int slot, char *out, size_t outSz);
 bool lobbyAddBotPending(ClientSim *cs);
+/* Add Bot's capacity rule (brainCapacityAddState): MEASURING while the CPU
+ * speed test runs, FULL once the bots reach the capacity: the server's over
+ * UDP, else the answer of the brain the next Add Bot adds. Only MEASURING
+ * turns Add Bot off (brainCapacityAddBlocks); FULL is a warning.
+ * capacityOut (may be NULL) gets the capacity, or BRAIN_CAPACITY_UNKNOWN. */
+BrainCapacityAddState lobbyAddBotState(ClientSim *cs, int *capacityOut);
+/* Why Add Bot is off (the CPU speed test runs), for its tooltip, or NULL
+ * when it is on. */
+const char *lobbyAddBotOffReason(ClientSim *cs);
+/* The capacity warning for Add Bot's tooltip, or NULL below the
+ * capacity. */
+const char *lobbyAddBotWarning(ClientSim *cs);
+/* After an Add Bot button: shows text (when not NULL) on mouse-over, on or
+ * off: why the button is off, or the capacity warning. */
+void lobbyAddBotTooltip(const char *text);
+/* The lobby's CPU speed test: Open when a lobby opens or is joined (starts
+ * the run when none is stored for this version), Poll each lobby frame
+ * (gives a finished run's result to the brains), Close when the game
+ * starts or the player leaves (stops a run, which then stores nothing).
+ * Nothing on builds without the test. */
+void lobbyCpuSpeedOpen(void);
+void lobbyCpuSpeedPoll(void);
+void lobbyCpuSpeedClose(void);
 void lobbySendAddBotDebounced(ClientSim *cs,
                               int namingPool, uint8_t teamNumber);
 void lobbySendRemoveBot(ClientSim *cs, uint8_t slot);
@@ -528,6 +559,34 @@ void lobbySendTeamSide(ClientSim *cs, uint8_t teamId, uint8_t startSide);
 void lobbySendSetting(ClientSim *cs,
                       uint8_t settingType,
                       const uint8_t *value, uint8_t valueLen);
+
+/* A bot slots box, 0 to MAX_TANKS: the Max bots box of the player's own
+ * Bot Host row. Values above recommended (-1: none yet) show greyer, in
+ * the list and on the closed box, with overTip on mouse-over; they stay
+ * selectable. tip shows on the closed box otherwise, or first when
+ * tipFirst; NULL for none. Values below floor (the slot floor: the bots
+ * that run there and have no room elsewhere) and below value may not be
+ * picked: they show disabled, with floorTip on mouse-over. 0 for no floor.
+ * Returns the value picked, or -1.
+ * less: the top of the brain's "less capacity" band (-1 or not above
+ * recommended: none). With a band, values above recommended and at most
+ * less show amber with lessTip, and values above less show greyer with
+ * limitedTip, in place of overTip. The closed box takes its value's
+ * colour. autoItem, when not NULL, is a first item (Dynamic: the brain's
+ * answer, as in Settings > Network), shown as chosen when autoNow; picking
+ * it returns LOBBY_SLOTS_PICKED_AUTO. */
+#define LOBBY_SLOTS_PICKED_AUTO (-2)
+int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
+                       int recommended, const char *tip,
+                       bool tipFirst, const char *overTip, int floor,
+                       const char *floorTip, int less, const char *lessTip,
+                       const char *limitedTip, const char *autoItem,
+                       bool autoNow);
+
+/* The slot floor's mouse-over line for a bot slots box: bots it runs, the
+ * floor, and whether the other places have some room. Empty when floor is
+ * 0. */
+void lobbySlotFloorTip(char *out, size_t outLen, int bots, int floor);
 
 /* chooser */
 void lobbyChooserReset(void);
@@ -651,6 +710,18 @@ bool lobbyDrawPreviewCompass(ClientSim *cs, bool effHostMap,
 bool lobbyPreviewInteract(ClientSim *cs, int myPlayerNum, bool effHostMap,
                           ImVec2 imgMin, float innerSize,
                           int bx0, int by0, int bx1, int by1);
+/* The menu a right click on a start opens in lobbyPreviewInteract, as the
+ * zoomed popup's map has (mapPreviewPopupStartMenuItems). Call it once a
+ * frame after the flat picture's items, in the same window. */
+void lobbyPreviewStartMenu(ClientSim *cs, int myPlayerNum, bool effHostMap);
+/* The preview in 3D (the player's choice, where it can be drawn) over the
+ * square box at boxMin, with the starts picked on it as on the flat
+ * picture, and the 2D/3D switch over it in either view; see
+ * lobby_map_preview.cpp. */
+bool lobbyPreview3dDraw(ClientSim *cs, int myPlayerNum, bool effHostMap,
+                        SDL_Renderer *renderer, ImVec2 boxMin, float boxSize,
+                        bool *clicked);
+bool lobbyPreview3dSwitch(ImVec2 boxMin, float boxSize);
 SDL_Texture *lobbyBuildMapPreview(SDL_Renderer *renderer,
                                   const BYTE *compressedData, int dataLen,
                                   LobbyMapBounds *bounds,
@@ -776,7 +847,8 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                                    int myPlayerNum, float s, bool isHost);
 
 /* status */
-void lobbyRenderConnectivityBadge(SDL_Renderer *renderer, float s);
+/* Right-aligned on the current row, rightRoom pixels short of its end. */
+void lobbyRenderConnectivityBadge(SDL_Renderer *renderer, float s, float rightRoom);
 /* The width the badge needs (icon, gap and short text), or 0 when it shows
  * nothing, for a header that has to decide which row it goes on. */
 float lobbyConnectivityBadgeWidth(float s);
@@ -934,6 +1006,16 @@ MapChooserState *lobbyChooserWbnTab(void);
  * LOBBY_CHAT_INPUT_SIZE bytes. */
 char     *lobbyFrameChatInput(void);
 
+/* ── lobby_settings_panel.cpp — the Settings panel over the lobby ────── */
+bool lobbySettingsPanelIsOpen(void);
+/* Nothing else is in front of the lobby. Inside an ImGui context only. */
+bool lobbySettingsPanelMayOpen(void);
+void lobbySettingsPanelOpen(void);
+void lobbySettingsPanelClose(void);
+/* The lobby is over: close the panel, saving what it changed. */
+void lobbySettingsPanelReset(void);
+void lobbySettingsPanelRender(ClientSim *cs, float s, int winW, int winH);
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -953,6 +1035,7 @@ void lvEmbedSetViewportSize(int viewW, int viewH);
 bool lvEmbedFrameTexture(void **outTexture, int *outTexW, int *outTexH,
                          int *outSrcX, int *outSrcY, int *outSrcW, int *outSrcH);
 float lvEmbedGetZoomLevel(void);
+int  lvEmbedTexelScale(void);
 int  lvEmbedTankLabelCount(float pxPerSourcePx);
 bool lvEmbedTankLabel(int index, void **outTexture, int *outX, int *outY,
                       int *outW, int *outH);
@@ -963,6 +1046,8 @@ bool lvEmbedIsPlaying(void);
 void lvEmbedWheel(int localX, int localY, float wheelY);
 void lvEmbedPanBegin(void);
 void lvEmbedPanDelta(float dxScreenPx, float dyScreenPx);
+void lvEmbedViewKeep(void);
+void lvEmbedViewPutBack(void);
 void lvEmbedGetProgress(uint32_t *outCurMs, uint32_t *outTotalMs);
 void lvEmbedSeekRatio(float ratio);
 void lvEmbedSeekToClip(uint32_t roundRelMs, int mapX, int mapY);

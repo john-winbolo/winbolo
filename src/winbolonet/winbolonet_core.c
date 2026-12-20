@@ -38,6 +38,7 @@
 #include "server_sim.h"
 #include "winbolonetevents.h"
 #include "winbolonetthread.h"
+#include "../common/wb_log.h"
 
 bool winboloNetRunning = FALSE;
 
@@ -75,6 +76,10 @@ void winbolonetDestroy(bool isServer) {
     }
     httpDestroy();
   }
+  /* A round's result that was never posted: winbolonetGoodbye above posts
+   * and drops one, so this is a result held when WinBolo.net was already
+   * off, or with no session to quit. */
+  winbolonetServerDropGameOver();
   winbolonetEventsDestroy();
   winboloNetRunning = FALSE;
 }
@@ -92,6 +97,11 @@ void winbolonetGoodbye(void) {
   /* Send off final data */
   winbolonetServerUpdate(0, 0, 0, TRUE);
 
+  /* The result of a round that ended with the server, ahead of the quit:
+     WinBolo.net works the game out at the quit and refuses a result that
+     arrives after it. */
+  winbolonetServerPostHeldGameOver();
+
   /* Shutdown */
   body = cJSON_CreateObject();
   cJSON_AddStringToObject(body, "server_key", winboloNetServerKey);
@@ -101,7 +111,8 @@ void winbolonetGoodbye(void) {
   if (resp) {
     cJSON *errObj = cJSON_GetObjectItem(resp, "error");
     if (errObj && cJSON_IsString(errObj)) {
-      fprintf(stderr, "WinBolo.net quit error: %s\n", errObj->valuestring);
+      WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                       "WinBolo.net quit error: %s", errObj->valuestring);
     }
     cJSON_Delete(resp);
   }

@@ -22,15 +22,16 @@
 #include <limits.h>
 #include <wchar.h>
 #include "../lv_utf8_path.h"
-#else
-#include <SDL3/SDL.h>
 #endif
+#include <SDL3/SDL.h>
+#include "../../gui/sdl3/native_dialog.h"
 
 static int g_initialized = 0;
 
-#ifndef _WIN32
+/* The viewer's window: the dialogs are owned by it, and it is looked after
+   while they are open (native_dialog.h). NULL until the viewer has one; the
+   focused window is used then. */
 static SDL_Window *g_dialog_window = NULL;
-#endif
 
 int lv_platform_dialogs_init(void) {
     g_initialized = 1;
@@ -39,20 +40,22 @@ int lv_platform_dialogs_init(void) {
 
 void lv_platform_dialogs_shutdown(void) {
     g_initialized = 0;
-#ifndef _WIN32
     g_dialog_window = NULL;
-#endif
 }
 
 void lv_platform_dialogs_set_window(void *window) {
-#ifndef _WIN32
     g_dialog_window = (SDL_Window *)window;
-#else
-    (void)window;
-#endif
 }
 
 #ifdef _WIN32
+
+/* The window a dialog is owned by, as Windows knows it. An owned dialog
+   stays in front of its window, full screen or not. */
+static HWND dlg_owner(SDL_Window *window) {
+    if (window == NULL) return NULL;
+    return (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+                                        SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+}
 
 /* The dialogs are the UTF-16 ones (GetOpenFileNameW, GetSaveFileNameW): the
  * text that goes in is UTF-8 and the path that comes back is UTF-8, so a
@@ -110,13 +113,16 @@ static int win_file_dialog(int save,
     WCHAR wdir[LV_UTF8_PATH_WIDE_MAX];
     WCHAR wpath[LV_UTF8_PATH_WIDE_MAX];
     BOOL chosen;
+    SDL_Window *window;
+    NativeDialogScope scope;
 
     if (!g_initialized) return PLATFORM_DIALOG_ERROR;
     if (out_path == NULL || out_size == 0) return PLATFORM_DIALOG_ERROR;
 
+    window = g_dialog_window ? g_dialog_window : nativeDialogFocusWindow();
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = NULL;  /* No parent window for now */
+    ofn.hwndOwner = dlg_owner(window);
     ofn.hInstance = NULL;
 
     ofn.lpstrFilter = build_filter_string(filter, sizeof(filter) / sizeof(filter[0]),
@@ -140,6 +146,7 @@ static int win_file_dialog(int save,
                          ? wtitle : NULL;
     ofn.lpstrDefExt = dlg_to_wide(default_ext, wext, sizeof(wext) / sizeof(wext[0]))
                           ? wext : NULL;
+    scope = nativeDialogBegin(window, save ? "save file" : "open file");
     if (save) {
         ofn.Flags = OFN_HIDEREADONLY | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
         chosen = GetSaveFileNameW(&ofn);
@@ -147,6 +154,7 @@ static int win_file_dialog(int save,
         ofn.Flags = OFN_HIDEREADONLY | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
         chosen = GetOpenFileNameW(&ofn);
     }
+    nativeDialogEnd(&scope);
     if (!chosen) {
         out_path[0] = '\0';
         return PLATFORM_DIALOG_CANCEL;
@@ -183,18 +191,27 @@ int lv_platform_dialog_save_file(const char* title,
                            out_path, out_size, initial_dir);
 }
 
+/* MessageBoxA owned by the viewer's window, looked after while it is up. */
+static int win_message_box(const char *title, const char *message, UINT type) {
+    SDL_Window *window = g_dialog_window ? g_dialog_window : nativeDialogFocusWindow();
+    NativeDialogScope scope = nativeDialogBegin(window, "message box");
+    int result = MessageBoxA(dlg_owner(window), message, title, type);
+    nativeDialogEnd(&scope);
+    return result;
+}
+
 int lv_platform_dialog_message(const char* title, const char* message) {
-    MessageBoxA(NULL, message, title, MB_OK | MB_ICONINFORMATION);
+    win_message_box(title, message, MB_OK | MB_ICONINFORMATION);
     return 1;
 }
 
 int lv_platform_dialog_error(const char* title, const char* message) {
-    MessageBoxA(NULL, message, title, MB_OK | MB_ICONERROR);
+    win_message_box(title, message, MB_OK | MB_ICONERROR);
     return 1;
 }
 
 int lv_platform_dialog_question(const char* title, const char* message) {
-    int result = MessageBoxA(NULL, message, title, MB_YESNO | MB_ICONQUESTION);
+    int result = win_message_box(title, message, MB_YESNO | MB_ICONQUESTION);
     if (result == IDYES) return 1;
     if (result == IDNO) return 0;
     return -1;
@@ -208,12 +225,19 @@ int lv_platform_dialog_question(const char* title, const char* message) {
 #include "../lv_shell_quote.h"
 
 /* Try to run a command via popen and read one line of output.
- * Returns 1 if a non-empty line was read, 0 otherwise. */
+ * Returns 1 if a non-empty line was read, 0 otherwise. The command is a
+ * dialog of its own (zenity, kdialog, osascript), looked after like the
+ * others while it is up. */
 static int run_popen_dialog(const char *cmd, char *out_path, size_t out_size) {
+    NativeDialogScope scope = nativeDialogBegin(g_dialog_window, "file dialog program");
     FILE *f = popen(cmd, "r");
-    if (!f) return 0;
+    if (!f) {
+        nativeDialogEnd(&scope);
+        return 0;
+    }
     char *r = fgets(out_path, (int)out_size, f);
     int status = pclose(f);
+    nativeDialogEnd(&scope);
     if (!r || status != 0) {
         out_path[0] = '\0';
         return 0;
@@ -409,7 +433,7 @@ static int sdl_open_file(const char *filter_name, const char *filter_ext,
         { filter_name, filter_ext },
         { NULL, NULL }
     };
-    SDL_ShowOpenFileDialog(open_file_callback, &state, g_dialog_window, filters, 1, NULL, false);
+    nativeDialogShowOpenFile(open_file_callback, &state, g_dialog_window, filters, 1, NULL, false);
     while (!state.done) {
         SDL_Event e;
         SDL_WaitEventTimeout(&e, 100);
@@ -424,7 +448,7 @@ static int sdl_save_file(const char *filter_name, const char *filter_ext,
         { filter_name, filter_ext },
         { NULL, NULL }
     };
-    SDL_ShowSaveFileDialog(save_file_callback, &state, g_dialog_window, filters, 1, NULL);
+    nativeDialogShowSaveFile(save_file_callback, &state, g_dialog_window, filters, 1, NULL);
     while (!state.done) {
         SDL_Event e;
         SDL_WaitEventTimeout(&e, 100);
@@ -522,12 +546,12 @@ int lv_platform_dialog_save_file(const char* title,
 }
 
 int lv_platform_dialog_message(const char* title, const char* message) {
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title, message, NULL);
+    nativeDialogShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title, message, g_dialog_window);
     return 1;
 }
 
 int lv_platform_dialog_error(const char* title, const char* message) {
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, message, NULL);
+    nativeDialogShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, message, g_dialog_window);
     return 1;
 }
 
@@ -537,12 +561,12 @@ int lv_platform_dialog_question(const char* title, const char* message) {
         { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "No"  },
     };
     const SDL_MessageBoxData data = {
-        SDL_MESSAGEBOX_INFORMATION, NULL,
+        SDL_MESSAGEBOX_INFORMATION, g_dialog_window,
         title, message,
         2, buttons, NULL
     };
     int button_id = -1;
-    SDL_ShowMessageBox(&data, &button_id);
+    nativeDialogShowMessageBox(&data, &button_id);
     return button_id;
 }
 

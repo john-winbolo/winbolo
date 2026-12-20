@@ -34,6 +34,7 @@
 #include <stdio.h>
 #include "backend.h"
 #include "sound.h"
+#include "../gui/sdl3/native_dialog.h"
 
 #define NUM_SOUNDS 24
 #define MAX_SOUND_SLOTS 8  /* Maximum simultaneous sounds */
@@ -354,8 +355,8 @@ bool lv_soundSetup(void) {
     /* Create mutex for sound slots */
     slotsMutex = SDL_CreateMutex();
     if (!slotsMutex) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, DIALOG_BOX_TITLE,
-                                 "Error creating mutex", NULL);
+        nativeDialogShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, DIALOG_BOX_TITLE,
+                                         "Error creating mutex", NULL);
         return FALSE;
     }
 
@@ -370,8 +371,8 @@ bool lv_soundSetup(void) {
     /* Open audio stream with callback for mixing */
     audioStream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &deviceSpec, mixAudioCallback, NULL);
     if (!audioStream) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, DIALOG_BOX_TITLE,
-                                 "Error opening audio device", NULL);
+        nativeDialogShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, DIALOG_BOX_TITLE,
+                                         "Error opening audio device", NULL);
         SDL_DestroyMutex(slotsMutex);
         slotsMutex = NULL;
         return FALSE;

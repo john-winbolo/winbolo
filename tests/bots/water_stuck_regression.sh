@@ -39,19 +39,28 @@ set -u
 MAX_REPEAT=5     # same-pos escape_water stuck events per bot before failing
 MAX_TOTAL=15     # total escape_water stuck events per bot before failing
 
+# Print a brain log: <name>.zst (a finished block; older builds wrote
+# <name>.gz) then <name>, whichever exist. A .zst log needs the zstd program.
+cat_log() {
+  if [ -f "$1.zst" ]; then zstd -dc --long=27 "$1.zst"; fi
+  if [ -f "$1.gz" ]; then gzip -dc "$1.gz"; fi
+  if [ -f "$1" ]; then cat "$1"; fi
+}
+
 analyze() {
   local session="$1"
   local fail=0
   local found_logs=0
   shopt -s nullglob
-  for f in "$session"/print2_bot*.log; do
+  local f
+  while IFS= read -r f; do
     found_logs=1
     local bot
     bot=$(basename "$f" .log)
     local total worst worst_pos
-    total=$(grep -c 'STUCK_BLOCK.*goal=escape_water' "$f" || true)
+    total=$(cat_log "$f" | grep -c 'STUCK_BLOCK.*goal=escape_water' || true)
     if [ "$total" -gt 0 ]; then
-      worst_line=$(grep 'STUCK_BLOCK' "$f" | grep 'goal=escape_water' \
+      worst_line=$(cat_log "$f" | grep 'STUCK_BLOCK' | grep 'goal=escape_water' \
         | sed -E 's/.*pos=\(([0-9]+,[0-9]+)\).*/\1/' \
         | sort | uniq -c | sort -rn | head -1)
       worst=$(echo "$worst_line" | awk '{print $1}')
@@ -64,7 +73,9 @@ analyze() {
       echo "  FAIL: bot pinned in water (worst_same_pos=$worst >= $MAX_REPEAT or total=$total >= $MAX_TOTAL)"
       fail=1
     fi
-  done
+  done < <(for g in "$session"/print2_bot*.log "$session"/print2_bot*.log.gz \
+                    "$session"/print2_bot*.log.zst; do
+             g="${g%.gz}"; echo "${g%.zst}"; done | sort -u)
   # A crashed brain idles too — count any crash report as a failure.
   for c in "$session"/brain_crash_*.log; do
     echo "FAIL: brain crash report present: $(basename "$c")"

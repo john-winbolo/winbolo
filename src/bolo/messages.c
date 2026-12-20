@@ -34,6 +34,7 @@
 #include "frontend.h"
 #include "util.h"
 #include "messages.h"
+#include "word_filter.h"
 
 /* Step one UTF-8 codepoint at *p, advancing *p past the bytes consumed.
  * Returns 0xFFFD on malformed sequences (and advances at least one byte so
@@ -161,6 +162,9 @@ static void encodeCellsToUtf8(const uint32_t *cells, size_t numCells,
   }
 }
 
+
+/* Room for the filtered copy of one line in messageAddItem. */
+#define MESSAGE_FILTER_BYTES 1024
 
 void messageCreate(MessageState *ms) {
   BYTE count;
@@ -456,6 +460,25 @@ void clientMessageAdd(MessageState *ms, messageType msgType, char *top, char *bo
 
 
 void messageAddItem(MessageState *ms, char *top, char *bottom) {
+  /* The offensive word filter. Every line the message window scrolls comes
+   * through here, so this is where a chat line and the sender's name above
+   * it are filtered. Only these copies change: the caller's strings, and
+   * the line a brain reads from its inbox, keep the words. A line too long
+   * for the copy is one the game built, never chat (PACKET_MAX_CHAT_MESSAGE
+   * is 128 bytes), and scrolls as given. */
+  char topShown[MESSAGE_FILTER_BYTES];
+  char bottomShown[MESSAGE_FILTER_BYTES];
+  if (wordFilterIsEnabled()) {
+    if (strlen(top) < sizeof(topShown)) {
+      wordFilterApply(top, topShown, sizeof(topShown));
+      top = topShown;
+    }
+    if (strlen(bottom) < sizeof(bottomShown)) {
+      wordFilterApply(bottom, bottomShown, sizeof(bottomShown));
+      bottom = bottomShown;
+    }
+  }
+
   /* Walk top and bottom in lockstep, but step by *visual columns* not
    * codepoints. A wide (full-width CJK) codepoint emits its leading
    * cell + a MESSAGE_CELL_CONT cell on its row's next iteration, so

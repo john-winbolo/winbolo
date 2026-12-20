@@ -55,6 +55,14 @@ int prefsFlush(void);
 
 bool prefsIsDirty(void);
 
+/* Holds the document's writes for a batch of sets: while a hold is open,
+ * prefsSetString changes the document and marks it dirty without writing
+ * the file. Releasing writes nothing either; the caller ends the batch
+ * with prefsFlush, the one write for all of it. Holds nest; prefsInit
+ * drops any left open. Debounced mode and merge-on-save already hold
+ * every write, so a hold changes nothing there. */
+void prefsHoldWrites(bool hold);
+
 /* Switch this process to debounced autosave: prefsSetString then only
  * marks the document dirty, and the caller must drive prefsPumpAutosave
  * (and prefsFlush at shutdown / before join). Default mode is immediate

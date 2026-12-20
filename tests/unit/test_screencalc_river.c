@@ -14,31 +14,19 @@
  * (L-shaped) piece instead of the end U piece.
  *
  * Rather than pin all 81 outputs — a change-detector that locks in the
- * table and explains nothing — this asserts the two properties a reader
- * cannot check by eye:
+ * table and explains nothing — this asserts the property a reader
+ * cannot check by eye: the four orthogonal neighbours are read only as
+ * "wet or bridged". RIVER, ROAD, DEEP_SEA and BOAT are interchangeable
+ * there. This is the contract the bug violated; it fails on the pre-fix
+ * chain.
  *
- *   1. The four orthogonal neighbours are read only as "wet or bridged".
- *      RIVER, ROAD, DEEP_SEA and BOAT are interchangeable there. This is
- *      the contract the bug violated; it fails on the pre-fix chain.
- *
- *   2. lv_screenCalcRiver (src/logviewer/screencalc.c) never disagrees
- *      with screenCalcRiver (src/bolo/screencalc.c). The two are
- *      hand-maintained character-for-character copies, and nothing else
- *      catches a fix applied to one and not the other.
- *
- * Both functions are already linked into this binary — screencalc.c via
- * bolo_static, src/logviewer/screencalc.c compiled directly — so this
- * needs no new build plumbing. The log-viewer prototype is declared here
- * instead of including lv_screencalc.h, which would pull lv_tilenum.h's
- * redefinitions of every tile number in on top of tilenum.h's.
+ * The game and the log viewer both call this one function
+ * (src/bolo/screencalc.c), so the tests cover what both draw.
  */
-#include "screencalc.h"   /* screenCalcRiver, plus global.h + tilenum.h */
+#include "global.h"       /* RIVER, ROAD, DEEP_SEA, BOAT, GRASS */
+#include "screencalc.h"   /* screenCalcRiver, plus tilenum.h */
 
 #include "test_harness.h"
-
-BYTE lv_screenCalcRiver(BYTE aboveLeft, BYTE above, BYTE aboveRight,
-                        BYTE left, BYTE right,
-                        BYTE belowLeft, BYTE below, BYTE belowRight);
 
 /* Every terrain value the function distinguishes: the four it treats as
  * wet-or-bridged, plus one dry square to stand for all the rest (the
@@ -175,50 +163,6 @@ int run_screencalc_river_arms_of_road_centred_cross(void) {
         UT_ASSERT_MSG(plain == cases[i].expect,
                       "%s with a river centre drew tile %u, expected %u",
                       cases[i].what, plain, cases[i].expect);
-    }
-
-    return 0;
-}
-
-/*
- * Property 2 — the log viewer's copy has not drifted.
- *
- * lv_screenCalcRiver is a hand-kept duplicate of screenCalcRiver. Sweep
- * every neighbourhood and require the two to agree everywhere, so a fix
- * (or a regression) landing in one file and not the other is caught here
- * rather than by someone noticing the replay renders differently from
- * the game.
- */
-int run_screencalc_river_copies_agree(void) {
-    for (int i0 = 0; i0 < TERRAIN_COUNT; i0++) {
-      for (int i1 = 0; i1 < TERRAIN_COUNT; i1++) {
-        for (int i2 = 0; i2 < TERRAIN_COUNT; i2++) {
-          for (int i3 = 0; i3 < TERRAIN_COUNT; i3++) {
-            for (int i4 = 0; i4 < TERRAIN_COUNT; i4++) {
-              for (int i5 = 0; i5 < TERRAIN_COUNT; i5++) {
-                for (int i6 = 0; i6 < TERRAIN_COUNT; i6++) {
-                  for (int i7 = 0; i7 < TERRAIN_COUNT; i7++) {
-                    const BYTE a = kTerrain[i0], b = kTerrain[i1];
-                    const BYTE c = kTerrain[i2], d = kTerrain[i3];
-                    const BYTE e = kTerrain[i4], f = kTerrain[i5];
-                    const BYTE g = kTerrain[i6], h = kTerrain[i7];
-
-                    const BYTE game   = screenCalcRiver(a, b, c, d, e, f, g, h);
-                    const BYTE viewer = lv_screenCalcRiver(a, b, c, d, e, f,
-                                                           g, h);
-                    UT_ASSERT_MSG(game == viewer,
-                                  "src/bolo and src/logviewer disagree at "
-                                  "(above=%u below=%u left=%u right=%u): "
-                                  "%u vs %u — the two copies of "
-                                  "screenCalcRiver have drifted apart",
-                                  b, g, d, e, game, viewer);
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
     }
 
     return 0;

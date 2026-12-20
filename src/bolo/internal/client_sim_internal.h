@@ -114,7 +114,7 @@ typedef struct ClientSpecRecordNode {
 } ClientSpecRecordNode;
 
 /* Per-connection spectator feed buffer. The bulk sink captures the one seed
- * blob (the delayed ring keyframe, raw — translated in a later slice) and the
+ * blob (the delayed ring keyframe, raw) and the
  * ordered forward records that follow it, both off CHANNEL_BULK; the spectator
  * session drains them via the clientSimSpectator* accessors. Empty (all NULL/0)
  * until a spectator connect populates it; freed on teardown. */
@@ -216,7 +216,7 @@ struct ClientSim {
     ShellSnapshot serverShellSnaps[MAX_SNAPSHOT_SHELLS];
     int         serverShellCount;
 
-    /* Client-side predicted shells (Phase 4 of client-prediction) */
+    /* Client-side predicted shells */
     PredictedShell predictedShells[MAX_PREDICTED_SHELLS];
     int         predictedShellCount;
 
@@ -235,6 +235,13 @@ struct ClientSim {
     /* Min-over-window RTT the transport stamps in each PONG; the snapshot
      * path anchors forward-projection to it rather than the display ping. */
     uint16_t    projectionPingMs;
+
+    /* The round trip a brain is told (info.ping_ms). A Bot Host sets it
+     * every think from its bot connection's measured ping (the smoothed
+     * value the ping display shows, bothost_main.c hostThinkJob); the
+     * in-server bot runner sets it under -brain-lag-ms. 0 everywhere else,
+     * and a 0 leaves info.ping_ms unset. */
+    uint16_t    brainPingMs;
 
     /* Forward offset added to every input tick this client produces. A
      * producer whose counter has fallen behind the server's consumption
@@ -355,6 +362,14 @@ struct ClientSim {
      * ClientSim (clientSimAlloc calloc's it). */
     PlayerBitMap pingMutedByMe;
 
+    /* Per-target chat mute (bit N set = player N's chat lines are dropped on
+     * arrival, in the lobby and in a game). Client-only: the server is never
+     * told, and still sends the lines. Set from the saved mute list by
+     * mute_session.c whenever a slot's player changes. specChatMutedByMe is
+     * the same for the spectator roster, bit N for spectatorSlots[N]. */
+    PlayerBitMap chatMutedByMe;
+    uint32_t     specChatMutedByMe;
+
     /* Client render backstop against a flood of pings from one sender: a
      * per-sender ring of the wall-clock ms at which a ping from that sender
      * was last DRAWN, newest overwriting oldest. The EVENT_PING arm counts the
@@ -436,6 +451,23 @@ struct ClientSim {
     /* Lobby state (client-side mirror of server lobby) */
     ClientLobbySlot  lobbySlots[16];    /* MAX_TANKS */
     ClientSpectatorSlot spectatorSlots[MAX_SPECTATORS]; /* spectator roster mirror */
+    ClientBotHostRow    botHostRows[CLIENT_BOT_HOST_ROWS]; /* Bot Host list mirror */
+    /* The last CTRL_BOT_TIMING: every bot's think timing for System Info,
+     * as the record's bytes (overrun_record.h). botTimingLen 0: none yet. */
+    uint16_t         botTimingLen;
+    uint8_t          botTimingBytes[OVERRUN_RECORD_MAX_BYTES];
+    /* CTRL_BOT_HOST_TICKET: the server lets this player's computer run
+     * bots for it. botHostTicketGen rises with each ticket, so the Bot Host
+     * inside the program sees a new one. */
+    bool             botHostTicketValid;
+    uint8_t          botHostTicketPlayer;
+    uint8_t          botHostTicket[BOT_HOST_TICKET_LEN];
+    char             botHostTicketBrain[BOT_HOST_BRAIN_NAME_LEN];
+    uint32_t         botHostTicketGen;
+    /* A bot connection of the Bot Host inside the program. It runs on the
+     * host's own thread and must never reach the front end: the screen,
+     * the sound and the dialogs belong to the player's own ClientSim. */
+    bool             noFrontEnd;
     int              countdownSeconds;  /* 0 = not counting down */
     bool             mapDownloadComplete; /* Gate for ready button */
     bool             inLobby;           /* TRUE if server is lobby-enabled */
@@ -458,6 +490,30 @@ struct ClientSim {
      * one where it decides who hears whom. */
     bool             scnVoiceEveryone;
     bool             voiceEveryoneInRound;
+    /* The server's pause state from the last CTRL_PAUSE_STATE, kept until
+     * the next one: SIM_PAUSE_FLAG_* on, and the SimPauseReason and the
+     * slot or SIM_PAUSE_WHO_* of the pause the event names. A new join
+     * clears them (transportUdpClientCreate), because the join sync of a
+     * server with nothing paused and no player pauses carries no event. */
+    uint8_t          serverPauseFlags;
+    uint8_t          serverPauseReason;
+    uint8_t          serverPauseWho;
+    /* The rest of the same event: a player's pause's seconds left and its
+     * countdown, the cooldown, the Pauses per player setting and each
+     * slot's pauses left, and the SDL_GetTicks time the event arrived, from
+     * which the accessors count the seconds down. Cleared with the three
+     * above. */
+    uint16_t         serverPauseTimeLeftSec;
+    uint8_t          serverPauseCountdownSec;
+    uint8_t          serverPauseCooldownSec;
+    uint8_t          serverPausesPerPlayer;
+    uint8_t          serverPausesLeft[MAX_TANKS];
+    uint64_t         serverPauseArrivedMs;
+    /* How many CTRL_PAUSE_STATE events have been applied on this
+     * connection. A spectator is sent the state again every 2 s while the
+     * game is paused, so a count that moves is the sign the server is still
+     * heard from (specDrainServerPause). Cleared with the three above. */
+    uint32_t         serverPauseEventCount;
     char             lobbyChatHistory[4096]; /* Lobby chat buffer with player names */
     char             lobbyTeamChatHistory[4096]; /* Team-only lobby chat buffer */
 
@@ -490,6 +546,23 @@ struct ClientSim {
                                      * lobby-settings event, false until the
                                      * first one lands, which plays every
                                      * sound centred */
+    bool             lobbyPillsStartHeated; /* the game will start each
+                                     * pillbox at the speed the map file
+                                     * gives it; raw mirror of the
+                                     * lobby-settings event */
+    uint8_t          lobbyHeatedPillCount; /* how many of the lobby map's
+                                     * pillboxes start faster than normal;
+                                     * raw mirror of the same event */
+    uint8_t          lobbyPausesPerPlayer; /* the Pauses per player setting
+                                     * from the same event, 0 to
+                                     * SIM_PAUSES_PER_PLAYER_MAX; 0 until
+                                     * the first one lands */
+    bool             serverBotSlotsHave; /* CTRL_SERVER_BOT_SLOTS came */
+    ClientServerBotSlots serverBotSlots;
+    int              lobbyHostBotCapacity; /* the server's host bot
+                                     * capacity from the lobby
+                                     * settings: 0..16, -1 no cap,
+                                     * -2 its CPU speed test runs */
     uint8_t          overviewWindow; /* OverviewWindow the server asked for */
     uint8_t          lineOfSight;     /* LineOfSightMode the server asked for */
     bool             lobbySmartPingsOff; /* the server refuses smart pings; raw
@@ -1115,6 +1188,16 @@ struct ClientSim {
      * clientSimTransportTicksServer. */
     bool      transportTicksServer;
 
+    /* Time spent inside the transport calls of client_net.c (the tick, the
+     * socket drain, input sends, command submits and voice), in
+     * nanoseconds since the ClientSim was created; read with
+     * clientSimNetGetBusyNs. netBusyDepth counts the timed calls open on
+     * the stack, so a timed call made from inside another (a reply sent
+     * while a packet is processed) is not counted twice. */
+    uint64_t  netBusyNs;
+    uint64_t  netBusyStartNs;
+    int       netBusyDepth;
+
     /* Spectator feed — populated by the UDP transport's bulk sink while
      * connected as a tankless spectator; drained by the spectator session.
      * Zeroed at create, freed on teardown (clientSimSpectatorFeedClear). */
@@ -1145,6 +1228,12 @@ struct ClientSim {
      * Preserved across clientSimCreate's memset alongside the
      * transport fields (connection-lifetime state). */
     struct ServerSim *boundServerSim;
+
+    /* A Bot Host bot's way out for what a hosted bot hands its ServerSim:
+     * the internal team message and the smart ping. NULL everywhere but on
+     * a Bot Host. Preserved across clientSimCreate's memset with the
+     * transport fields. */
+    const struct ClientSimBrainRelay *brainRelay;
 
     /* Unified rejection-reason buffer. Local connect failures write
      * directly here; UDP JOIN_REJECT mirrors its reason here too. The
@@ -1262,10 +1351,21 @@ BOLO_STATIC_ASSERT(offsetof(struct ClientSim, sim) == 0,
  * branch of CTRL_LOBBY_MAP_CHANGE reads the bound server through
  * clientSimGetBoundServerSim; clientSimConnectLocal{,Passive} record
  * the binding via clientSimSetBoundServerSim. clientSimSetConnectErrorReason
- * is the single writer used by both connect paths and (Phase 2) the UDP
+ * is the single writer used by both connect paths and the UDP
  * JOIN_REJECT handler. */
 void                    clientSimSetBoundServerSim(ClientSim *cs, struct ServerSim *sim);
 struct ServerSim       *clientSimGetBoundServerSim(const ClientSim *cs);
+
+/* What a brain on a Bot Host sends where an in-process bot would hand it to
+ * its bound ServerSim. Both are called on the thread running the think. */
+typedef struct ClientSimBrainRelay {
+    void  *ctx;
+    void (*internalMsg)(void *ctx, BYTE fromPlayer, const char *msg);
+    void (*ping)(void *ctx, BYTE fromPlayer, uint8_t kind,
+                 uint16_t worldX, uint16_t worldY);
+} ClientSimBrainRelay;
+void clientSimSetBrainRelay(ClientSim *cs, const ClientSimBrainRelay *relay);
+const ClientSimBrainRelay *clientSimGetBrainRelay(const ClientSim *cs);
 void                    clientSimSetConnectErrorReason(ClientSim *cs, const char *str);
 void                    clientSimSetConnectErrorId(ClientSim *cs, unsigned int id);
 /* Whether the JOIN carries JOIN_FLAG_ASK_REJOIN; see clientSimSetAskRejoin. */

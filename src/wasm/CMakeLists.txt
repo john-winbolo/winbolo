@@ -29,7 +29,16 @@ set(SRC_ROOT "${REPO_ROOT}/src")
 set(DATA_DIR "${REPO_ROOT}/data")
 
 include(${REPO_ROOT}/cmake/bolo_lib.cmake)
+include(${REPO_ROOT}/cmake/bolo_heights.cmake)
 include(${REPO_ROOT}/cmake/bolo_version.cmake)
+
+# The WebGPU test and developer modes: the test triangle (?gpu0), the test
+# scenes (?gpu1), Scene3dShot's pictures and the other ?gpu3d settings, and
+# the shader test (?shadertest=1, webshader.html). Off, none of their code,
+# data or page handling is built; the player's 3D view needs none of them.
+option(WINBOLO_WEB_GPU_TESTS
+       "Build the web client's WebGPU test pages and developer page parameters"
+       OFF)
 
 ###
 # Fetch dependencies (same versions as main build)
@@ -41,18 +50,18 @@ set(SDLTTF_VENDORED ON CACHE BOOL "" FORCE)
 include(FetchContent)
 FetchContent_Declare(sdl3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-    GIT_TAG        release-3.4.14
+    GIT_TAG        release-3.4.22
 )
 FetchContent_Declare(sdl3_ttf
     GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
-    GIT_TAG        release-3.2.0
+    GIT_TAG        release-3.2.2
 )
 # The same release the desktop and iOS builds pin (CMakeLists.txt). The
 # docking branch head moves, and a reconfigure that fetched a newer one
 # dropped names the shared ImGui code still uses.
 FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.92.9b-docking
+    GIT_TAG        v1.93.1-docking
     GIT_SHALLOW    TRUE
 )
 FetchContent_Declare(lua
@@ -61,25 +70,29 @@ FetchContent_Declare(lua
 )
 FetchContent_Declare(zlib
     GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG        v1.3.1
+    GIT_TAG        v1.4
 )
 FetchContent_Declare(cjson
     GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
-    GIT_TAG        v1.7.18
+    GIT_TAG        v1.7.19
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
 )
 FetchContent_Declare(opus
     GIT_REPOSITORY https://github.com/xiph/opus.git
-    GIT_TAG        v1.5.2
+    GIT_TAG        v1.6.1
     GIT_SHALLOW    TRUE
     SYSTEM
     EXCLUDE_FROM_ALL
 )
 
 # Disable all test/example targets from dependencies
-set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+# zlib 1.4 builds a shared library, its tests (which join ctest) and
+# install rules unless told not to; only zlibstatic is linked.
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
@@ -117,6 +130,31 @@ add_compile_options(-pthread)
 add_link_options(-pthread)
 
 FetchContent_MakeAvailable(sdl3 sdl3_ttf imgui lua zlib cjson opus)
+include(${REPO_ROOT}/cmake/bolo_zlib.cmake)
+bolo_zlib_use_configured_zconf()
+
+# zstd: bolo_static links libzstd_static (brain_record_io.c and brain_pack.c
+# include zstd.h). The same release and switches as the root CMakeLists.txt:
+# static only, no programs, no tests, no legacy formats, no worker threads.
+FetchContent_Declare(zstd
+    GIT_REPOSITORY https://github.com/facebook/zstd.git
+    GIT_TAG        v1.5.7
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  build/cmake
+    SYSTEM
+    EXCLUDE_FROM_ALL
+)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_PROGRAMS_LINK_SHARED OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(zstd)
+target_include_directories(libzstd_static SYSTEM INTERFACE "$<BUILD_INTERFACE:${zstd_SOURCE_DIR}/lib>")
 
 ###
 # nanosvg — header-only SVG parser/rasterizer (vendored)
@@ -213,6 +251,8 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/visibility_presets.c
     ${SRC_ROOT}/gui/scn_panel_prefs.c
     ${SRC_ROOT}/gui/sdl3/sdl3imgui.cpp
+    ${SRC_ROOT}/gui/sdl3/players_panel.cpp
+    ${SRC_ROOT}/gui/sdl3/dialogs/imgui_report_player.cpp
     ${SRC_ROOT}/gui/sdl3/imgui_steam_nav.cpp
     ${SRC_ROOT}/gui/sdl3/sdl3imgui_tablet.cpp
     # The scenario panel's display list and a scenario's map markers.
@@ -241,9 +281,17 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/sdl3/dialogs/imgui_lobby.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_assets.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_chat.cpp
+    ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_settings.cpp
+    ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_status.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_players.cpp
+    # lobby_players.cpp calls the Bot Host inside the client; the web client
+    # runs no bots, so it takes the stubs (bothost_embed.h).
+    ${SRC_ROOT}/bothost/bothost_embed_stub.c
+    # bothost_optout.c is the Max bots text the lobby reads and
+    # saves; it has no system calls, so every client compiles it.
+    ${SRC_ROOT}/bothost/bothost_optout.c
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_commands.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_recap.cpp
@@ -277,15 +325,22 @@ set(GUI_SOURCES
     # call into these. map_markers.c builds its disc from ring_band.c, which
     # this target already has.
     ${SRC_ROOT}/gui/sdl3/map_colours.c
+    ${SRC_ROOT}/gui/sdl3/window_colours.c
     ${SRC_ROOT}/gui/sdl3/map_markers.c
+    ${SRC_ROOT}/gui/sdl3/map_terrain.c
     ${SRC_ROOT}/gui/sdl3/sprite_positions.c
     ${SRC_ROOT}/gui/sdl3/tileloader.c
     ${SRC_ROOT}/gui/sdl3/skin_source.c
+    ${SRC_ROOT}/gui/sdl3/skin_scene3d.c
     ${SRC_ROOT}/gui/sdl3/gfx_settings.c
+    # The 3D quality and its Custom values in the preferences, read and
+    # written under the desktop's keys (view3d_prefs.inc).
+    ${SRC_ROOT}/gui/sdl3/view3d_detail.c
     ${SRC_ROOT}/gui/sdl3/sdl3draw.c
     ${SRC_ROOT}/gui/sdl3/newswire_slide.c
     ${SRC_ROOT}/gui/sdl3/sdl3draw_status.c
     ${SRC_ROOT}/gui/sdl3/tank_label.c
+    ${SRC_ROOT}/gui/sdl3/tank_label_live.c
     ${SRC_ROOT}/gui/sdl3/sdl_bmp.c
     ${SRC_ROOT}/gui/sdl3/input.c
     ${SRC_ROOT}/gui/sdl3/input_touch.c
@@ -347,10 +402,6 @@ set(LOGVIEWER_SOURCES
     ${SRC_ROOT}/logviewer/snapshot.c
     # Decode + screen assembly
     ${SRC_ROOT}/logviewer/screen.c
-    ${SRC_ROOT}/logviewer/screencalc.c
-    ${SRC_ROOT}/logviewer/screentank.c
-    ${SRC_ROOT}/logviewer/screenlgm.c
-    ${SRC_ROOT}/logviewer/screenbullet.c
     ${SRC_ROOT}/logviewer/spec_seed_load.c
     # The spectator seed and record routing lv_embed.c's embedded spectator
     # calls; nothing in the web client spectates, but lv_embed.c links it.
@@ -372,6 +423,9 @@ set(LOGVIEWER_SOURCES
     # that draw.c calls when LogViewerState::gameView is set — never in an
     # embed, which leaves it FALSE.
     ${SRC_ROOT}/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c, which this
+    # target already compiles for the game.
+    ${SRC_ROOT}/logviewer/lv_mapdraw.c
     ${SRC_ROOT}/logviewer/game_view_stubs.c
     # Platform drivers, wasm variants
     ${SRC_ROOT}/logviewer/wasm/clientmutex_wasm.c
@@ -398,6 +452,17 @@ set(WASM_SOURCES
     # finder polls for the reply each frame; wbn_serverlist.c parses it, with
     # its http.c fetch compiled out here.
     ${CMAKE_CURRENT_SOURCE_DIR}/finder_wasm.c
+    # The page's WebGPU device, SDL's GPU functions on WebGPU (sdl_gpu_web.h)
+    # and the page canvas they show on.
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_device.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/web_gpu_refusal.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_page.c
+    # The 3D view the player switches on in a game (web3d.c) and what is
+    # drawn over it (web3d_imgui.cpp), with its sources in SCENE3D_SOURCES
+    # below.
+    ${CMAKE_CURRENT_SOURCE_DIR}/web3d.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/web3d_imgui.cpp
     ${SRC_ROOT}/winbolonet/wbn_serverlist.c
     ${SRC_ROOT}/steam/steam_wrapper_stub.c
     ${SRC_ROOT}/common/sentry_integration.c
@@ -415,10 +480,22 @@ set(WASM_SOURCES
     # drift per platform).
     ${SRC_ROOT}/client_frontend/client_frontend_connect.c
     ${SRC_ROOT}/client_frontend/client_frontend_tick.c
+    ${SRC_ROOT}/client_frontend/client_frontend_cpu.c
+    # The System Info window's graphics card rows: none on the web.
+    ${SRC_ROOT}/gui/sdl3/gpu_usage.c
+    ${SRC_ROOT}/client_frontend/frame_pacing.c
+    ${SRC_ROOT}/client_frontend/client_frontend_pause.c
+    ${SRC_ROOT}/client_frontend/client_frontend_pause_control.c
     ${SRC_ROOT}/client_frontend/client_frontend_common.c
     # The single-player lobby seeding the practice start shares with the
     # desktop's single-player start.
     ${SRC_ROOT}/client_frontend/client_frontend_sp.c
+    # The saved mute list, kept in localStorage here, and its application
+    # to a game's players.
+    ${SRC_ROOT}/client_frontend/mute_list.c
+    ${SRC_ROOT}/client_frontend/mute_session.c
+    # The address of WinBolo.net's report form for a player.
+    ${SRC_ROOT}/client_frontend/report_link.c
     # Voice: the Opus wrappers and the client voice runtime, shared with the
     # desktop build. voice_wasm.c is this platform's half of voice_backend.h,
     # standing in for gui/sdl3/voice.c.
@@ -431,6 +508,75 @@ set(WASM_SOURCES
     ${SRC_ROOT}/gui/sdl3/voice_settings.c
 )
 
+# The 3D view: the files of the desktop's scene3d library (SCENE3D_SOURCES
+# in the top CMakeLists.txt, which this project cannot read, so they are
+# listed again here) except scene3d_marks.c, and two more at the end. They
+# take sdl_gpu_web.h ahead of everything, and the WGSL shaders in place of
+# the desktop's (SCENE3D_SHADERS_WGSL, scene3d_shaders_wgsl.inc).
+set(SCENE3D_DIR ${SRC_ROOT}/gui/sdl3/scene3d)
+set(SCENE3D_SOURCES
+    ${SCENE3D_DIR}/scene3d_gpu.c
+    ${SCENE3D_DIR}/scene3d_gpu_plain.c
+    ${SCENE3D_DIR}/scene3d_view.c
+    ${SCENE3D_DIR}/scene3d_view_snapshot.c
+    ${SCENE3D_DIR}/scene3d_mesh.c
+    ${SCENE3D_DIR}/scene3d_models.c
+    ${SCENE3D_DIR}/scene3d_ground.c
+    ${SCENE3D_DIR}/scene3d_entities.c
+    ${SCENE3D_DIR}/scene3d_camera.c
+    ${SCENE3D_DIR}/scene3d_inset.c
+    ${SCENE3D_DIR}/scene3d_compass.c
+    ${SCENE3D_DIR}/scene3d_handover.c
+    ${SCENE3D_DIR}/scene3d_overhead.c
+    ${SCENE3D_DIR}/scene3d_death_hold.c
+    ${SCENE3D_DIR}/scene3d_window.c
+    ${SCENE3D_DIR}/scene3d_freecam.c
+    ${SCENE3D_DIR}/scene3d_reveal.c
+    ${SCENE3D_DIR}/scene3d_flags.c
+    ${SCENE3D_DIR}/scene3d_swell.c
+    ${SCENE3D_DIR}/scene3d_tree_wind.c
+    ${SCENE3D_DIR}/scene3d_flood.c
+    ${SCENE3D_DIR}/scene3d_swamp.c
+    ${SCENE3D_DIR}/scene3d_settle.c
+    ${SCENE3D_DIR}/scene3d_overlay.c
+    ${SCENE3D_DIR}/scene3d_gltf.c
+    ${SCENE3D_DIR}/scene3d_skin.c
+    ${SCENE3D_DIR}/scene3d_skin_share.c
+    ${SCENE3D_DIR}/scene3d_look.c
+    ${SCENE3D_DIR}/scene3d_pieces.c
+    ${SCENE3D_DIR}/scene3d_chimney.c
+    ${SCENE3D_DIR}/scene3d_world_clock.c
+    ${SCENE3D_DIR}/scene3d_prep.c
+    ${SCENE3D_DIR}/scene3d_shared_table.c
+    ${SCENE3D_DIR}/scene3d_maker.c
+    ${SCENE3D_DIR}/scene3d_detail.c
+    ${SCENE3D_DIR}/scene3d_vram.c
+    ${SCENE3D_DIR}/scene3d_photo.c
+    # The skin's models for a view, as the desktop game's view has them.
+    ${SRC_ROOT}/gui/sdl3/scene3d_skin_host.c
+    # scene3d_gltf.c's writer, and Scene3dShot's pictures where it is built.
+    ${SRC_ROOT}/third_party/stb/stb_image_write_impl.c
+)
+
+# The WebGPU test and developer modes (WINBOLO_WEB_GPU_TESTS above):
+#   shadertest_wasm.c   the 3D view's shaders as GLSL ES 3.00 for the
+#                       page's shader test (?shadertest=1, js/webshader.js)
+#   webgpu_triangle.c   a test triangle under the game's canvas (?gpu0)
+#   webgpu_test.c       test scenes drawn with SDL's GPU functions (?gpu1),
+#                       with tests/sdl_gpu_web/gputest.c
+#   scene3d_shot.c      Scene3dShot, which draws a fixed scene for comparing
+#                       a picture with the desktop's (?gpu3d=shot:...;
+#                       web3d.c calls its main, renamed)
+set(WEB_GPU_TEST_SOURCES)
+if(WINBOLO_WEB_GPU_TESTS)
+    set(WEB_GPU_TEST_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/shadertest_wasm.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_triangle.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_test.c
+        ${REPO_ROOT}/tests/sdl_gpu_web/gputest.c
+        ${SRC_ROOT}/tools/scene3d_shot.c)
+endif()
+
 ###
 # Build the WASM executable
 #
@@ -442,6 +588,8 @@ add_executable(winbolo
     ${MAPEDITOR_SOURCES}
     ${LOGVIEWER_SOURCES}
     ${WASM_SOURCES}
+    ${SCENE3D_SOURCES}
+    ${WEB_GPU_TEST_SOURCES}
 )
 
 target_include_directories(winbolo PRIVATE
@@ -492,6 +640,68 @@ target_compile_definitions(winbolo PRIVATE
 )
 target_compile_options(winbolo PRIVATE -Werror=undef -fno-common -include sys/types.h)
 target_link_options(winbolo PRIVATE "LINKER:--allow-multiple-definition")
+if(WINBOLO_WEB_GPU_TESTS)
+    # The page parameters of the test and developer modes, read before the
+    # game starts and replaces the page's address.
+    target_compile_definitions(winbolo PRIVATE WINBOLO_WEB_GPU_TESTS=1)
+    target_link_options(winbolo PRIVATE
+        "SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/web_gpu_tests.js")
+    set_property(TARGET winbolo APPEND PROPERTY
+        LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/web_gpu_tests.js")
+endif()
+
+# WebGPU through Emscripten's emdawnwebgpu port (webgpu.h and its JS
+# library), which the SDK fetches into its cache on first use. Only the
+# files that include webgpu.h need its headers; the link takes its library.
+# A file that calls SDL's GPU functions takes sdl_gpu_web.h ahead of
+# everything else, which sends the calls to sdl_gpu_web.c.
+set(_webgpu_port "--use-port=emdawnwebgpu:cpp_bindings=false")
+set(_sdl_gpu_web "-include;${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.h")
+set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_device.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_triangle.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_page.c
+    PROPERTIES COMPILE_OPTIONS "${_webgpu_port}")
+set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_test.c
+    ${REPO_ROOT}/tests/sdl_gpu_web/gputest.c
+    PROPERTIES COMPILE_OPTIONS "${_webgpu_port};${_sdl_gpu_web}"
+               INCLUDE_DIRECTORIES "${REPO_ROOT}/tests/sdl_gpu_web")
+target_link_options(winbolo PRIVATE "${_webgpu_port}")
+set_source_files_properties(${SCENE3D_SOURCES}
+    PROPERTIES COMPILE_OPTIONS "${_webgpu_port};${_sdl_gpu_web}"
+               COMPILE_DEFINITIONS "SCENE3D_SHADERS_WGSL=1"
+               INCLUDE_DIRECTORIES "${SCENE3D_DIR};${CMAKE_CURRENT_SOURCE_DIR};${SRC_ROOT}/bolo/public;${SRC_ROOT}/third_party/stb")
+# gui_stubs_wasm.c's stbi_write_png fails every write on purpose (the map
+# chooser's thumbnails); Scene3dShot's pictures take the real one under a
+# name of its own.
+set_source_files_properties(${SRC_ROOT}/tools/scene3d_shot.c
+    PROPERTIES COMPILE_OPTIONS "${_webgpu_port};${_sdl_gpu_web}"
+               COMPILE_DEFINITIONS "SCENE3D_SHADERS_WGSL=1;main=scene3dShotMain;SDL_Quit=web3dShotQuit;stbi_write_png=web3dShotWritePng"
+               INCLUDE_DIRECTORIES "${SCENE3D_DIR};${CMAKE_CURRENT_SOURCE_DIR};${SRC_ROOT}/bolo/public;${SRC_ROOT}/third_party/stb")
+set_source_files_properties(${SRC_ROOT}/third_party/stb/stb_image_write_impl.c
+    PROPERTIES COMPILE_DEFINITIONS "stbi_write_png=web3dShotWritePng")
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/web3d.c
+    PROPERTIES COMPILE_OPTIONS "${_webgpu_port};${_sdl_gpu_web}"
+               INCLUDE_DIRECTORIES "${SCENE3D_DIR};${SRC_ROOT}/bolo/public")
+
+# The 3D view's GPU code compiled, unchanged, against sdl_gpu_web.h: a check
+# that it builds for the web. Not linked into the game, and built only when
+# asked for (make scene3d_gpu_web_check).
+add_library(scene3d_gpu_web_check OBJECT EXCLUDE_FROM_ALL
+    ${SRC_ROOT}/gui/sdl3/scene3d/scene3d_gpu.c
+    ${SRC_ROOT}/gui/sdl3/scene3d/scene3d_vram.c)
+target_include_directories(scene3d_gpu_web_check PRIVATE
+    $<TARGET_PROPERTY:winbolo,INCLUDE_DIRECTORIES>)
+target_compile_definitions(scene3d_gpu_web_check PRIVATE
+    $<TARGET_PROPERTY:winbolo,COMPILE_DEFINITIONS>)
+target_compile_options(scene3d_gpu_web_check PRIVATE
+    -Werror=undef -fno-common "SHELL:-include sys/types.h" ${_webgpu_port}
+    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/sdl_gpu_web.h")
+target_compile_definitions(scene3d_gpu_web_check PRIVATE SCENE3D_SHADERS_WGSL=1)
+target_include_directories(scene3d_gpu_web_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(scene3d_gpu_web_check PRIVATE SDL3::SDL3 cjson)
 
 # scenario_static ahead of server_sim_static: it calls the funnel and the
 # round-start registration, which the server library provides.
@@ -596,6 +806,20 @@ else()
     set(WASM_DATA_PRELOAD "SHELL:--preload-file ${DATA_DIR}@/data")
 endif()
 
+# The skins tools/skin-gen/build_shipped_skins.sh writes stay out of the page's
+# download. A folder's exact path strips the whole folder: the packager does
+# not go into a folder an --exclude-file names.
+foreach(_s clean classic-3d alien)
+    list(APPEND WASM_DATA_PRELOAD "SHELL:--exclude-file ${DATA_DIR}/skins/${_s}")
+endforeach()
+
+# The functions the page calls into: the shader test's four only where the
+# test is built (WINBOLO_WEB_GPU_TESTS).
+set(_wasm_exports "'_main','_malloc','_free','_wbWasmWheel','_wbWasmResetHeldKeys','_wbWasmGuestNameCheck'")
+if(WINBOLO_WEB_GPU_TESTS)
+    string(APPEND _wasm_exports ",'_wbWasmShaderTestCount','_wbWasmShaderTestName','_wbWasmShaderTestStage','_wbWasmShaderTestSource'")
+endif()
+
 # Preload data files into the virtual filesystem
 target_link_options(winbolo PRIVATE
     ${WASM_DATA_PRELOAD}
@@ -609,7 +833,7 @@ target_link_options(winbolo PRIVATE
     "SHELL:--preload-file ${REPO_ROOT}/AUTHORS.md@/data/AUTHORS.md"
     # _malloc/_free + the string/value helpers are used by prefs_bridge_wasm.c's
     # EM_ASYNC_JS fetch transport to hand response bodies back to C.
-    "SHELL:-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_wbWasmWheel','_wbWasmResetHeldKeys']"
+    "SHELL:-sEXPORTED_FUNCTIONS=[${_wasm_exports}]"
     "SHELL:-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','lengthBytesUTF8','stringToUTF8','UTF8ToString','setValue']"
     -sALLOW_MEMORY_GROWTH=1
     "-sINITIAL_MEMORY=67108864"
@@ -661,9 +885,13 @@ set_target_properties(winbolo PROPERTIES
 # from /js/relay.js, and the favicon, loading-screen logo and link-preview
 # image under /img. They keep their paths under web/, so the build directory
 # serves the same URLs the site does. One command per file, each depending
-# on its source, so editing one re-copies it on the next build.
+# on its source, so editing one re-copies it on the next build. The shader
+# test's page and scripts only where the test is built.
 set(WEB_FILES_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/web")
 set(_web_files js/relay.js img/favicon.png img/wb2-logo.png img/wb2-og.jpg)
+if(WINBOLO_WEB_GPU_TESTS)
+    list(APPEND _web_files js/webshader.js js/webshader_wgsl.js webshader.html)
+endif()
 set(_web_files_out)
 foreach(_w IN LISTS _web_files)
     get_filename_component(_w_dir "${CMAKE_CURRENT_BINARY_DIR}/${_w}" DIRECTORY)
@@ -677,6 +905,23 @@ foreach(_w IN LISTS _web_files)
         VERBATIM)
     list(APPEND _web_files_out "${CMAKE_CURRENT_BINARY_DIR}/${_w}")
 endforeach()
+# The shader test's shaders for webshader.html, which runs the test on its
+# own and may be opened as a file, so reads them from a script rather than
+# from the game. Made from the same scene3d_shaders_gles.inc the game has.
+# Neither the test page nor its scripts go in wasm-dist below.
+if(WINBOLO_WEB_GPU_TESTS AND Python3_FOUND)
+    set(_gles_inc "${SRC_ROOT}/gui/sdl3/scene3d/scene3d_shaders_gles.inc")
+    set(_gles_js "${CMAKE_CURRENT_BINARY_DIR}/js/webshader_sources.js")
+    add_custom_command(
+        OUTPUT ${_gles_js}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/js
+        COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/tools/build_scene3d_shaders.py
+                --gles-js ${_gles_js}
+        DEPENDS ${_gles_inc} ${REPO_ROOT}/tools/build_scene3d_shaders.py
+        COMMENT "Writing js/webshader_sources.js"
+        VERBATIM)
+    list(APPEND _web_files_out ${_gles_js})
+endif()
 add_custom_target(web_files DEPENDS ${_web_files_out})
 add_dependencies(winbolo web_files)
 

@@ -4,6 +4,69 @@ A skin replaces some or all of the game's artwork and sounds. You can replace
 one tile or every one of them — anything you leave out falls back to the
 built-in asset, so a skin that only recolours grass is a perfectly good skin.
 
+This guide covers what every skin needs, and the art of the 2D view. Models and
+everything else for the 3D view are in
+[Making a 3D skin for WinBolo](SKINS_3D.md).
+
+**Contents**
+
+- [2D, 3D or both](#2d-3d-or-both)
+- [Where skins live](#where-skins-live)
+- [A skin is a folder or a zip](#a-skin-is-a-folder-or-a-zip)
+- [The smallest possible skin](#the-smallest-possible-skin)
+- [skin.ini](#skinini)
+- [What you can replace](#what-you-can-replace): sprites, a whole sheet, the
+  background, the map and window palettes, sounds
+- [Sprite names and sizes](#sprite-names-and-sizes)
+- [Higher resolution art](#higher-resolution-art)
+- [SVG](#svg)
+- [Rotating skins](#rotating-skins)
+- [Sound names](#sound-names)
+- [Checking a skin](#checking-a-skin)
+- [Packaging a .wsf](#packaging-a-wsf)
+- [Publishing to the Steam Workshop](#publishing-to-the-steam-workshop)
+- [Which sprites move smoothly](#which-sprites-move-smoothly)
+- [What a skin cannot change](#what-a-skin-cannot-change)
+- [Troubleshooting](#troubleshooting)
+
+## 2D, 3D or both
+
+WinBolo has two views of the map: the 2D view, drawn with sprites, and the 3D
+view, drawn with models. A skin can change either or both. The game's Skin list
+shows which beside each skin's name:
+
+| Label | What the skin has | What the other view shows |
+|---|---|---|
+| **2D** | Sprites, a sheet or a background | The 3D view keeps its own built-in look |
+| **3D** | Files in its `3d/` folder, or 3D settings in `skin.ini` | The 2D view shows the classic sprites |
+| **2D + 3D** | Both | |
+
+A skin with only sounds, or only a name, has no label. A `[MapPalette]` or
+`[WindowPalette]` section alone does not make a skin "2D".
+
+You do not have to say which kind your skin is: the game works it out from the
+files and settings it finds.
+
+The 3D side of a skin has a guide of its own,
+[Making a 3D skin for WinBolo](SKINS_3D.md).
+
+### Skins to learn from
+
+These come with the game on Windows, macOS and Linux, in `data/skins` beside the
+program (inside the application on macOS). Open one, look at how it is laid out,
+and copy what you need:
+
+| Skin | What it has | Worth looking at for |
+|---|---|---|
+| Classic Greyscale | 2D | A full set of sprites at the classic size |
+| Miniature | 2D + 3D | Sprites at several resolutions, a full `[MapPalette]`, and a 3D look to match |
+| Clean | 2D | Sprites drawn as the built-in 3D look seen from above |
+| Classic 3D | 3D | A 3D skin with no sprites |
+| Alien | 2D + 3D | A different world in both views |
+
+The web client has only Miniature and Classic Greyscale, and the Android and
+iOS versions come with no skins.
+
 ## Where skins live
 
 Put skins in the `skins` folder under WinBolo's preferences directory:
@@ -14,7 +77,7 @@ Put skins in the `skins` folder under WinBolo's preferences directory:
 | macOS | `~/Library/Application Support/WinBolo/WinBolo/skins/` |
 | Linux | `~/.local/share/WinBolo/WinBolo/skins/` |
 
-The **Open skins folder** button in Settings → Display & Sound → Skin opens it
+The **Open skins folder** button on the **Skin** tab in Settings opens it
 and creates it the first time.
 
 Three other locations are also searched, in this order after the one above:
@@ -41,14 +104,20 @@ skins/mytheme/              skins/mytheme.wsf   (a zip; .zip works too)
     forest.png                  forest.png
     sounds/                     sounds/
         bubbles.wav                 bubbles.wav
+    3d/                         3d/
+        tank.glb                    tank.glb
 ```
 
 If everything inside the zip sits under a single top-level folder, that folder is
 stripped — so zipping the `mytheme` directory itself gives a working `.wsf`
 without repacking.
 
-Only the top level and the `sounds/` folder are read. Files in any other
-subfolder are ignored, so `sprites/grass.png` never matches `grass.png`.
+Only the top level and the `sounds/` and `3d/` folders are read: your sprites,
+background and `skin.ini` at the top level, sounds in `sounds/` (or at the top
+level), and the 3D view's files in `3d/` (see
+[Making a 3D skin](SKINS_3D.md#the-3d-folder)). Files in any other folder,
+including a folder inside `sounds/` or `3d/`, are ignored, so
+`sprites/grass.png` never matches `grass.png`.
 
 ## The smallest possible skin
 
@@ -67,7 +136,7 @@ Author=Your Name
 Notes=Grass reads as swamp. That's the whole skin.
 ```
 
-Pick it in Settings → Display & Sound → Skin. It applies immediately.
+Pick it in Settings, on the **Skin** tab. It applies immediately.
 
 ## skin.ini
 
@@ -86,9 +155,21 @@ WorkshopId=
 WorkshopAuthor=
 ```
 
-A second section, `[MapPalette]`, is described under
-[The map palette](#the-map-palette). Any other section is ignored, so a skin
-may carry its own without the game reading it.
+The game reads six more sections:
+
+| Section | What it sets | Where to read |
+|---|---|---|
+| `[MapPalette]` | The 2D map's flat colours when it is drawn small | [The map palette](#the-map-palette) |
+| `[WindowPalette]` | The bars, panels and text of the classic window | [The window palette](#the-window-palette) |
+| `[Scene3d]` | The 3D world: its look, colours, light, sky and water | [The world's settings](SKINS_3D.md#the-worlds-settings) |
+| `[Scene3dPalette]` | The 3D view's palette and its effects' colours | [The palette](SKINS_3D.md#the-palette) |
+| `[Scene3dBuildings]` | How the 3D view lays out buildings | [Building pieces](SKINS_3D.md#building-pieces) |
+| `[Scene3dCover]` | What grows on the 3D view's ground | [Ground cover](SKINS_3D.md#ground-cover) |
+
+Any other section is ignored, so a skin may carry its own without the game
+reading it. Put comments on a line of their own, starting with `;`. One after a
+value becomes part of the value: `InGameRotate=1` is right, and
+`Grass=#002806 ; dark` is not a colour the game can read.
 
 - **`MaxPixelDensity`** — the finest multiple your SVG art is meant to be drawn
   at. `0` or absent means unlimited, which is right for genuine vector art. Set
@@ -98,11 +179,11 @@ may carry its own without the game reading it.
 - **`InGameRotate`** — see [Rotating skins](#rotating-skins).
 - **`RecommendedFilter`** — which Texture filter setting suits your art:
   `nearest`, `linear` or `pixelart` (`pixel art` and `pixel-art` are accepted
-  too). The game only shows it. It appears under
-  your notes in the skin picker, and the entry you named is marked
-  "(recommended)" in the Texture filter dropdown. Nothing is applied or
-  preselected: the player's own Texture filter setting always wins, whatever
-  you put here. Leave it out if you have no preference.
+  too). The game only shows it. It appears under your notes in the skin picker,
+  and the entry you named is marked "(recommended)" in the Texture filter
+  dropdown. Nothing is applied or preselected: the player's own Texture filter
+  setting always wins, whatever you put here. Leave it out if you have no
+  preference.
 - **`WorkshopId`** — the Workshop item this skin was published as. Written by
   the game when you publish to Steam Workshop. Do not set it by hand.
 - **`WorkshopAuthor`** — the SteamID of whoever published that item. Written by
@@ -234,11 +315,11 @@ the lines you care about.
   it to blue is allowed, if confusing for anyone reading your file.
 
   Their built-in values are read off `tanks.bmp`, one per row, so a marker
-  drawn in one of them is the colour of the tank it stands for. **If you
-  repaint the tanks, set these to match**, or a player's marker and their tank
-  will be different colours. If you leave the tank art alone, leave these
-  alone. `TeamGrey` is the one to watch: grey is also the structural colour
-  every tank shares, so that row has no colour of its own to read.
+  drawn in one of them is the colour of the tank it stands for. A skin that
+  draws its own tanks gets its team tanks painted in these colours (see
+  [Tanks](#tanks)), so the markers and the tanks match whatever you set.
+  `TeamGrey` is the one to watch: grey is also the structural colour every
+  built-in tank shares, so that row has no colour of its own to read.
 - A pillbox draws the same whatever its health, and a square carrying a mine
   draws as the ground under it.
 
@@ -246,6 +327,58 @@ These colours are the map at a glance rather than the map in detail, so the
 built-in set keeps the ground dark and low contrast and lets the markers carry
 the eye. A set with loud ground will read as busy once pings, fog and markers
 are drawn over it.
+
+### The window palette
+
+Most of the classic window is your `background.bmp` and your sprites, but a
+few parts of its status column are drawn by the game in flat colours: the
+stock bars, the fill under the three status panels, and the numbers and the
+newswire text. A skin sets those in a `[WindowPalette]` section of
+`skin.ini`:
+
+```ini
+[WindowPalette]
+Bars=#00ff00
+BarBoxes=#000000
+Panels=#000000
+Text=#c8c8c8
+```
+
+Those are the built-in values, so that block changes nothing — copy it and edit
+the lines you care about.
+
+- **`Bars`** — the tank's four stock bars (shells, mines, armour, trees) and
+  the nearby base's three. The Log Viewer's Tank window draws its bars in it
+  too.
+- **`BarBoxes`** — the two boxes the bars stand in, where no bar covers them.
+- **`Panels`** — the three status panels (bases, pillboxes, tanks) under their
+  small pictures, the place left when a scenario takes a base or a pillbox
+  off the map, and the box behind the builder's indicator at the top right.
+  The small status pictures (`status_*`) are copied over this colour as they
+  are, without blending, so a clear pixel in one does not show the panel
+  through it: paint their background in the `Panels` colour.
+- **`Text`** — the kills and deaths numbers, both newswire lines, and the
+  pillbox and base numbers on the status panels when the player has them on.
+  The fonts stay WinBolo's own.
+
+The rules are those of [the map palette](#the-map-palette): every key is
+optional and stands on its own, `#rrggbb`, `rrggbb` and `0xrrggbb` are accepted
+in either case, key names are matched without regard to case, anything that is
+not exactly six hex digits leaves that key at its built-in colour, and
+`#000000` is black, not "unset".
+
+The full screen map's panels are cut from the same drawing, so `Panels` and
+`Text` follow the skin there too, inside frames the game draws in its own
+greys. The touch layout keeps its own bars, frames and backings; only its
+newswire and kills and deaths text take `Text`. The builder's indicator itself
+(the white ring and arrow, and the orange disc while he is dead), the captions
+drawn over the play area and the full screen map, and the menus and dialogs
+stay WinBolo's own.
+
+### 3D models, images and colours
+
+These go in a `3d/` folder and the `[Scene3d...]` sections of `skin.ini`: see
+[Making a 3D skin for WinBolo](SKINS_3D.md).
 
 ### Sounds
 
@@ -285,6 +418,20 @@ logged about it, so check your sizes against this table yourself.
 
 `grass`, `swamp`, `rubble`, `crater`, `crater_single`, `mine`, `shot_building`
 
+`crater_above`, `crater_aboveleft`, `crater_aboveright`, `crater_below`,
+`crater_bottomleft`, `crater_bottomright`, `crater_left`, `crater_right`,
+`crater_horizontal`, `crater_vertical`, `crater_edge_above`,
+`crater_edge_below`, `crater_edge_left`, `crater_edge_right`, `crater_middle`
+
+Neighbouring craters join into one patch, and these are its pieces, each
+named for the sides it opens onto (`crater_edge_above` sits on the top edge
+of a patch and is closed above only). A side opens onto another crater, a
+river, deep sea or a boat; every other terrain, road and bridges included,
+closes it. A crater with every side closed draws as `crater`. A skin that
+draws `crater` but not these pieces shows its `crater` on every crater
+square, and these pieces are never cut from a whole sheet: name them as
+files to draw them.
+
 `forest`, `forest_above`, `forest_aboveleft`, `forest_aboveright`,
 `forest_below`, `forest_bottomleft`, `forest_bottomright`, `forest_left`,
 `forest_right`, `forest_single`
@@ -316,6 +463,16 @@ turning clockwise:
 `tank_self_00`–`15`, `tank_good_00`–`15`, `tank_evil_00`–`15`,
 `tank_selfboat_00`–`15`, `tank_goodboat_00`–`15`, `tank_evilboat_00`–`15`
 
+The log viewer can show every team in its own colour, from the `Team*` colours
+below. With your tanks drawn, it makes each team's tank from yours: it takes
+`tank_good` and `tank_evil` at the same facing, treats the pixels where the two
+differ as the side colour, and paints those in the team's colour, keeping how
+light or dark each one is. Everything the two share stays as you drew it. So
+draw the ally and the enemy tank as the same tank with only the side colour
+changed: anything else that differs between them (a scratch on one, a
+different shadow) is painted in the team colour too. The boats are made the
+same way from `tank_goodboat` and `tank_evilboat`.
+
 ### Bases and pillboxes
 
 `base_good`, `base_evil`, `base_neutral`
@@ -323,6 +480,15 @@ turning clockwise:
 `pillbox_good_00`–`15` and `pillbox_evil_00`–`15` — these sixteen are **armour
 levels, not facings**, so they are never rotated. (`pillbox_evil15`, without the
 second underscore, is a legacy duplicate that also exists.)
+
+The log viewer's team colours make each team's pillboxes and bases from yours
+the way it makes the tanks: it takes `pillbox_good_NN` and `pillbox_evil_NN` at
+the same armour level (and `base_good` and `base_evil`), and paints the pixels
+where the two differ in the team's colour, keeping how light or dark each one
+is. The sixteen armour levels are shaded together, so a damaged pillbox drawn
+darker stays darker. Draw the good and the evil one as the same picture with
+only the side colour changed, as for the tanks. `base_neutral` is drawn as it
+is, and a pillbox nobody owns is painted in the viewer's Neutral colour.
 
 ### Shells, explosions and the little green man
 
@@ -531,6 +697,60 @@ Two players hear different variants of the same event. The choice is made on
 each machine as the sound plays rather than sent with the event, so both hear
 the same shot but not the same recording of it.
 
+## Checking a skin
+
+`SkinCheck` reads a skin the way the game does and says what the game will make
+of every file and setting, without starting the game. Build it with
+`cmake --build <build> --target SkinCheck`, then give it one or more skin
+folders or `.wsf` files:
+
+```
+SkinCheck [--json] [--strict] [--quiet] mytheme [other.wsf ...]
+```
+
+Each line is grouped by area (skin.ini, 2D art, craters, sounds, the 3D look,
+each 3D model, trees, gulls and ducks, building pieces, ground cover, ground
+and sky images, team colour, files never read) and starts with one word:
+
+- **SUPPLIED**: the game uses the skin's file or setting.
+- **MISSING**: the skin has none, so the game falls back to the built-in, and
+  the line says which.
+- **WARNING**: the game uses it, but changed: a value held to its range, a
+  sprite scaled to fit, a model with no gun part, no gulls or ducks at all.
+- **PROBLEM**: the game refuses or ignores it: an unknown key or section, a
+  value it cannot read, a model it cannot load, a file it never opens.
+- **NOTE**: a fact worth knowing, such as which gulls and ducks are drawn.
+
+`--quiet` prints only warnings and problems, `--json` prints the same facts as
+JSON, and `--strict` fails on warnings as well. The exit code is 0 when the
+game takes the skin as it is, 1 when it refuses or ignores part of it, and 2
+when the skin cannot be read at all. The checker only reads; it writes nothing
+and needs no network or graphics card.
+
+A skin with a misspelt key, a sheet sprite at the wrong size, a lone duck and
+a misspelt file name:
+
+```
+$ SkinCheck --quiet mytheme
+Skin: mytheme
+  "My Theme" by Your Name
+
+skin.ini
+  PROBLEM   [Scene3d] Lok: line 6: not a key the game knows (did you mean Look?); the line is ignored
+
+2D art
+  WARNING   grass.png: 32x32, but the sprite is 16x16: the game point-samples it to fit
+
+gulls and ducks
+  PROBLEM   3d/duck.glb: refused: no ducks are drawn: they need 3d/duck_sitting.glb as well, which the skin does not have
+  WARNING   rule: no gulls or ducks fly over this skin's water: give 3d/gull.glb, or 3d/duck.glb with 3d/duck_sitting.glb
+
+files never read
+  PROBLEM   forrest.png: never read: not a name the game looks for (did you mean forest.png?)
+
+Summary: full 3D (2D art and 3D files); 5 supplied, 370 fall back to the built-in, 2 warnings, 3 problems
+```
+
 ## Packaging a .wsf
 
 A `.wsf` is a zip with a different extension. From the folder containing your
@@ -554,17 +774,22 @@ skin in your own skins folder that loaded. The built-in art, Workshop skins and
 skins that failed to load cannot be published.
 
 The dialog's title defaults to `Name` and its description to `Notes` from
-`skin.ini`. The preview image is rendered from the skin's own art; you cannot
-supply your own. What is uploaded is a `.wsf`: a folder skin is zipped for you,
-and an existing `.wsf` is rebuilt with the `skin.ini` change below. In either
-case the archive entries are flattened to the top level (plus `sounds/`) and
-lowercased.
+`skin.ini`. The preview image is rendered from the skin's own 2D art (its
+tanks, a base, a pillbox and two terrain tiles); you cannot supply your own,
+and the 3D models are not in it. What is uploaded is a `.wsf`: a folder skin is
+zipped for you, with the files at its top level and in its `sounds/` and `3d/`
+folders and nothing else, and an existing `.wsf` is uploaded as it is. A file
+over 64 MB, and files past the 4,096th, are left out of a zip the game makes,
+as they are ignored in any zip it reads.
 
 After a successful publish the game writes `WorkshopId` and `WorkshopAuthor`
-into your `skin.ini`, so publishing again offers **Update the item this skin
-came from**. That option is preselected only when `WorkshopAuthor` matches the
-account you are signed in with; a copy of someone else's skin defaults to
-**Publish as a new item**.
+into your `skin.ini`. In a `.wsf` that means unpacking the archive and zipping
+it again: the files at its top level and in `sounds/` and `3d/` come through,
+their names lowercased, and a single folder wrapping everything is dropped.
+Publishing again then offers **Update the item this skin came from**. That
+option is preselected only when `WorkshopAuthor` matches the account you are
+signed in with; a copy of someone else's skin defaults to **Publish as a new
+item**.
 
 Subscribed Workshop skins appear in the same picker tagged Workshop. One that
 Steam has not finished downloading is listed greyed and cannot be picked until
@@ -605,15 +830,24 @@ your skin, and no artwork changes it.
 
 ## What a skin cannot change
 
-- Fonts, menu and dialog colours, and the lobby and settings interface.
+- Fonts, menu and dialog colours, and the lobby and settings interface. The
+  colour of the classic window's numbers and newswire text is the skin's (see
+  [The window palette](#the-window-palette)); the fonts are not.
+- The builder's indicator at the top right of the classic window: its white
+  ring and arrow, and the orange disc while he is dead.
+- The frames the touch layout and the full screen map draw round their
+  panels.
 - The map overview's own layers — its fog, grid and labels.
 - Anything about how the game plays. A skin is artwork and sound only.
+- In the 3D view, what is listed under
+  [What a 3D skin cannot change](SKINS_3D.md#what-a-3d-skin-cannot-change).
 
 ## Troubleshooting
 
 Skins are loaded when you pick one and when the game starts. If something looks
 wrong, the log records what was used. It is at `winbolo.log` in the same
-preferences folder as the `skins` directory.
+preferences folder as the `skins` directory. For the 3D view's files, see
+[When a file is refused](SKINS_3D.md#when-a-file-is-refused).
 
 ```
 tileLoaderBuildSheet: scale=2, sheet=992x352, tile detail=classic, loaded 0 SVG, 289 PNG, 2 BMP fallback sprites; skin=user:mytheme: 0 SVG, 12 PNG, 4 @Nx, 0 sheet sprites from a density 1 sheet, 0 slots filled by rotation
@@ -676,3 +910,10 @@ shows an error in the settings panel. At startup it is different: if the saved
 skin cannot be opened (a `.wsf` on an unmounted drive, or a Workshop item still
 downloading) the game uses the built-in art and says so only in the log. Your
 choice is kept, and it applies again as soon as the files are there.
+
+The Log Viewer opened on its own has no skin setting. It reads the skin and
+the Tile detail chosen in the game when it starts, so a change made in the game
+shows the next time the Log Viewer is opened. It finds a skin in the skins
+folder above by itself. A Steam Workshop skin, or one kept beside the game, it
+opens from where the game last loaded it, so the game has to have run once with
+that skin chosen. Until then the Log Viewer draws the built-in art.
