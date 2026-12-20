@@ -2550,8 +2550,8 @@
  * About dialog's Supporter line (STR_SUPPORTER_THANKS). No string names a
  * store: the same text ships in every build. STR_SUPPORTER_BUY_PRICE_FMT:
  * {string1} = the store's price. */
-#define STR_SUPPORTER_HEADING               4761
-#define STR_SUPPORTER_THANKS                4762
+#define STR_SUPPORTER_HEADING               4852
+#define STR_SUPPORTER_THANKS                4853
 #define STR_SUPPORTER_NOT_YET               4763
 #define STR_SUPPORTER_BUY                   4764
 #define STR_SUPPORTER_BUY_PRICE_FMT         4765
