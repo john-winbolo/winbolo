@@ -100,7 +100,7 @@ local function world(o)
 end
 local function info(shells, carried)
   return { player_number = ME, man_status = C.LGM_INTANK, inboat = false,
-           shells = shells or 40, carried_pills = carried or 0, players = {},
+           shells = shells or 40, carried_pills = carried or 0, players = {}, trees = 8,
            tankx = 100 * 256 + 128, tanky = 103 * 256 + 128, armour = 40 }
 end
 -- The cached scan (goals.eval_reposition_pill): candidates best score first.

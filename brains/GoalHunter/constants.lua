@@ -7927,6 +7927,20 @@ M.REPOS_PLACE_EXCLUDE_RADIUS            = 5    -- tiles: place_pill_strategic re
 -- lgm_busy reject still waits for the builder. No new numbers. KEEL / MAST:
 -- false.
 M.REPOS_APPROVAL_RESUME = true
+-- REPOS_NEED_TREES (bug fix, Andrew, 2026-12-20, HELM: "Both ideas seem
+-- good"): a reposition picks the pill up and places it again, and a place
+-- costs PILL_PLACE_TREE_COST trees. The old rule never checked trees, so a
+-- tank with 0-3 trees could win the pool, pass the vote, shoot its own pill
+-- down and pick it up, then hold it (off the board) until its builder came
+-- back with trees. On: the mover needs trees >= PILL_PLACE_TREE_COST
+-- (x2 while a REPOSITION_DOUBLE pair runs) to win the pool (reject
+-- "no_trees" in eval_reposition_pill), to open a vote or carry out an
+-- approval (reposition_vote can_carry_now), to pick a 2nd pill for a pair
+-- (double_pick "trees"); a running pair with too few trees is released
+-- ("no_trees"), so pill 1 is placed alone. A pill already shot dead or
+-- being picked up is not held by it. No new numbers. Arena
+-- refit_repos_trees_off / _on. KEEL / MAST: false.
+M.REPOS_NEED_TREES = true
 -- INF_GHOST_STAMP (bug fix, Andrew, 2026-12-12; same debug session, the
 -- swap of pills #11 + #1): a picked-up pill stops stamping influence at
 -- once, so the front line jumps back to the next pills and the place scan
@@ -14204,6 +14218,8 @@ M.PRESETS = {
     SHIELD_WALL_BEFORE_PAD = false,
     -- 2026-12-12: a goal interrupt during a held swap approval starts the cooldown; the approved row gets REJECT{cooldown} (old rule).
     REPOS_APPROVAL_RESUME = false,
+    -- 2026-12-20: a reposition did not check trees; the mover could pick up a pill it could not place (old rule).
+    REPOS_NEED_TREES = false,
     -- 2026-12-12: a picked-up own pill stops stamping influence at once; no ghost stamp at its old tile (old rule).
     INF_GHOST_STAMP = false,
     INF_GHOST_YIELD = false,
@@ -15306,6 +15322,7 @@ M.PRESETS.mast = {
   REFUEL_SHIELDED_PRICE             = false,  -- 2026-12-12: 2.2.1 had no base shield, so no shielded refuel price
   SHIELD_WALL_BEFORE_PAD            = false,  -- 2026-12-15: 2.2.1 had no base shield, so no wall before the base
   REPOS_APPROVAL_RESUME             = false,  -- 2026-12-12: 2.2.1 started the swap cooldown on any interrupt
+  REPOS_NEED_TREES                  = false,  -- 2026-12-20: 2.2.1: a reposition did not check the mover's trees
   INF_GHOST_STAMP                   = false,  -- 2026-12-12: 2.2.1 dropped a picked-up pill's influence at once
   INF_GHOST_YIELD                   = false,  -- 2026-12-12: 2.2.1 had no ghost to end
   BUILD_OFF_ALLY_FIRE_LINE          = false,  -- 2026-12-12: 2.2.1 built on a human ally's fire lane
