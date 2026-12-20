@@ -273,8 +273,8 @@ bool        skinSourceIs2dOnly(SkinSource *src);
  *   Which views the skin has anything for. 3D unless
  *   skinSourceIs2dOnly; 2D when it holds a sprite the tile
  *   sheet is built from (an .svg, a .png or an @Nx .png), a
- *   whole sheet or a background. By name alone: no image is
- *   read. A [MapPalette] or [WindowPalette] is not 2D art.
+ *   whole sheet, a gunsight or a background. Only the file
+ *   names are checked. Neither palette counts as 2D art.
  *   Worked out once per source and kept, so it can be asked
  *   every frame. NONE for NULL.
  *********************************************************/

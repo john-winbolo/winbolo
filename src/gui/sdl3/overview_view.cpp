@@ -65,6 +65,7 @@ extern "C" {
 #include "screenbullet.h"
 #include "../tiles.h"       /* MINE_X / MINE_Y, TILE_SIZE_X / TILE_SIZE_Y */
 #include "sprite_positions.h"
+#include "tileloader.h"       /* SKIN_CROSSHAIR_PX */
 #include "tilenum.h"
 #include "mapview.h"         /* MapViewCtx */
 #include "mapview_overlay.h" /* mapViewDrawOverlay — the whole entity layer */
@@ -102,10 +103,6 @@ extern "C" bool showBaseLabels;
 /* View pixels an arrow key moves the centre per frame. In pixels rather than
  * squares so the map slides at the same apparent speed at every zoom. */
 #define OVERVIEW_ARROW_STEP_PX 12.0f
-
-/* Side of the crosshair sprite in game pixels. One more than a tile, so it
- * straddles the aim point rather than sitting in a corner of it. */
-#define OVERVIEW_CROSSHAIR_PX 17
 
 /* Zoom at or above which tank names and the pill and base numbers are drawn.
  * Below it the labels are wider than the tanks are apart and the picture
@@ -891,7 +888,7 @@ static void overviewViewDrawEntities(OverviewView *v,
                        overviewSnapshotGunsight(snap, &ov.gsMapX, &ov.gsMapY,
                                                 &ov.gsPixelX, &ov.gsPixelY);
     ov.crosshairTex  = crosshair;
-    ov.crosshairPx   = OVERVIEW_CROSSHAIR_PX;
+    ov.crosshairPx   = SKIN_CROSSHAIR_PX;
 
     /* Tank names, through this view's own cache: the classic pass's textures
      * live on the main window's renderer and this view may be on the

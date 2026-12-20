@@ -2476,6 +2476,7 @@ static const UnitTestEntry s_tests[] = {
     { "skin_check_material_words",               run_skin_check_material_words               },
     { "skin_check_key_names",                    run_skin_check_key_names                    },
     { "skin_check_broken",                       run_skin_check_broken                       },
+    { "skin_crosshair",                          run_skin_crosshair                          },
     { "skin_check_birds_rule",                   run_skin_check_birds_rule                   },
     { "skin_scene3d_palette",                    run_skin_scene3d_palette                    },
     { "scene3d_palette_built_in",                run_scene3d_palette_built_in                },
