@@ -449,6 +449,13 @@ struct Scene3dView {
   bool            outlinedStale;
   unsigned        outlinedAtBuild;
   Scene3dGpuMesh *outlineMesh;
+  /* The Bubble camera's bubble drawn on the ground, a debug aid
+   * (scene3dViewSetCameraBubbleShown): whether it is asked for, its mesh,
+   * laid again every frame it shows, and how much is left of the flash of
+   * the last pop, in seconds. */
+  bool            bubbleShown;
+  Scene3dGpuMesh *bubbleMesh;
+  float           bubbleFlash;
   /* The marks the host has put on squares (scene3dViewSetSquareMarks),
    * marks[mx * 256 + my], whether any is set, and whether the lit map's blue
    * is still to be written from them. */
@@ -1109,6 +1116,7 @@ void scene3dViewDestroy(Scene3dView *v) {
       scene3dGpuMeshDestroy(v->gpu, v->hoverFaintMesh);
     }
     if (v->outlineMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->outlineMesh);
+    if (v->bubbleMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->bubbleMesh);
     if (v->gunsightMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->gunsightMesh);
     if (v->selfMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->selfMesh);
     viewDropBeams(v);
@@ -3750,6 +3758,66 @@ static void viewBuildOutlines(Scene3dView *v, const OverviewMap *om,
   }
 }
 
+/* The Bubble camera's bubble on the ground (scene3dViewSetCameraBubbleShown):
+ * how many pieces its circle is laid in, how wide its line and the dot at
+ * its middle are, and how long a pop's flash lasts, in seconds. */
+#define VIEW_BUBBLE_PIECES 64
+#define VIEW_BUBBLE_LINE   0.07f
+#define VIEW_BUBBLE_DOT    0.12f
+#define VIEW_BUBBLE_FLASH  0.4f
+
+/* Lays the bubble round the bubble's centre (cx, cz) on the ground in
+ * v->bubbleMesh: a circle of SCENE3D_CAM_BUBBLE_RADIUS and a dot at the
+ * middle, white while the tank is inside, orange while it pushes on the
+ * edge and red while a pop's flash lasts. Gives whether there is a mesh to
+ * draw. */
+static bool viewBuildBubble(Scene3dView *v, const uint8_t *heights,
+                            const Scene3dCamBubble *b, float dt) {
+  static const uint8_t inside[4] = {255, 255, 255, 190};
+  static const uint8_t pushing[4] = {255, 150, 30, 230};
+  static const uint8_t popped[4] = {255, 40, 40, 255};
+  const float r = SCENE3D_CAM_BUBBLE_RADIUS;
+  const float w = VIEW_BUBBLE_LINE;
+  const float lift = VIEW_MARKER_LIFT;
+  const uint8_t *colour;
+  if (b->popped) {
+    v->bubbleFlash = VIEW_BUBBLE_FLASH;
+  } else if (dt > 0.0f) {
+    v->bubbleFlash -= dt;
+    if (v->bubbleFlash < 0.0f) v->bubbleFlash = 0.0f;
+  }
+  colour = v->bubbleFlash > 0.0f ? popped : b->pushing ? pushing : inside;
+  scene3dMeshClear(&v->scratch);
+  for (int i = 0; i < VIEW_BUBBLE_PIECES; i++) {
+    const float a0 = 2.0f * 3.14159265f * (float)i / (float)VIEW_BUBBLE_PIECES;
+    const float a1 = 2.0f * 3.14159265f * (float)(i + 1) / (float)VIEW_BUBBLE_PIECES;
+    const float s0 = sinf(a0), c0 = cosf(a0), s1 = sinf(a1), c1 = cosf(a1);
+    /* Each piece a band from the circle inwards, the ground under each
+       corner. */
+    viewOutlineSide(v, &v->scratch, heights, lift, b->cx + s0 * r,
+                    b->cz - c0 * r, b->cx + s1 * r, b->cz - c1 * r,
+                    -sinf(0.5f * (a0 + a1)) * w, cosf(0.5f * (a0 + a1)) * w,
+                    colour);
+  }
+  {
+    /* The dot: a square on the ground at the middle. */
+    const float d = VIEW_BUBBLE_DOT;
+    const float y = scene3dGroundHeightAtIn(v->seen, heights, b->cx, b->cz) +
+                    lift;
+    float p0[3] = {b->cx - d, y, b->cz - d};
+    float p1[3] = {b->cx + d, y, b->cz - d};
+    float p2[3] = {b->cx + d, y, b->cz + d};
+    float p3[3] = {b->cx - d, y, b->cz + d};
+    scene3dMeshAddQuad(&v->scratch, p0, p1, p2, p3, NULL, colour);
+  }
+  if (v->bubbleMesh == NULL) {
+    v->bubbleMesh = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+  } else {
+    scene3dGpuMeshUpdate(v->gpu, v->bubbleMesh, &v->scratch);
+  }
+  return v->bubbleMesh != NULL;
+}
+
 static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
                            float y, float z) {
   Scene3dGpuDraw draw;
@@ -4344,6 +4412,16 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       viewBuildOutlines(v, om, heights);
       /* The outlines are laid in world space already. */
       viewDrawMarker(v, v->outlineMesh, 0.0f, 0.0f, 0.0f);
+    }
+    /* The Bubble camera's bubble, while it is the camera's way of facing:
+       it is laid in world space. */
+    if (v->bubbleShown && v->camera.bubble.valid &&
+        v->camera.headingMode == SCENE3D_CAM_HEADING_BUBBLE) {
+      if (viewBuildBubble(v, heights, &v->camera.bubble, dt)) {
+        viewDrawMarker(v, v->bubbleMesh, 0.0f, 0.0f, 0.0f);
+      }
+    } else {
+      v->bubbleFlash = 0.0f;
     }
   }
 
@@ -5327,6 +5405,12 @@ void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds) {
 void scene3dViewSetCameraHeadingMode(Scene3dView *v, int mode) {
   if (v != NULL) {
     scene3dCameraSetHeadingMode(&v->camera, mode);
+  }
+}
+
+void scene3dViewSetCameraBubbleShown(Scene3dView *v, bool shown) {
+  if (v != NULL) {
+    v->bubbleShown = shown;
   }
 }
 

@@ -5274,6 +5274,15 @@ static void view3dPanInput(ClientSim *cs, Scene3dView *view,
     }
     float dx = io.MouseDelta.x, dy = io.MouseDelta.y;
     if (inItem || (dx == 0.0f && dy == 0.0f)) return;
+    /* Only once the press has become a drag, as ImGui counts one, as for a
+       look round: a press of the wheel, and the hand's tremble in it, move
+       nothing. Any pan at all is a rig left standing, and a rig holds
+       Bubble off (scene3dCameraUpdate), so a pixel's slip under a wheel
+       press used to leave the camera turning with the aim unseen. */
+    if (!ImGui::IsMouseDragging(ImGuiMouseButton_Middle) ||
+        ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+        return;
+    }
     /* The ground points under the pointer a frame ago and now, in the last
        picture. */
     float toX = io.MousePos.x - rx, toY = io.MousePos.y - ry;

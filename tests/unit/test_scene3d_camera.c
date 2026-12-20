@@ -2168,3 +2168,95 @@ int run_scene3d_camera_rig_reset(void) {
     }
     return 0;
 }
+
+/* One frame of the camera as the game gives it (sdl3draw.c scene3dFrame,
+ * then scene3d_view.c viewMoveCamera): every setting put again, the aim the
+ * hull's heading plus the turret's, the pan's rig flag, the update, the
+ * zoom, and the pan's shift. */
+static void bubbleGameFrame(Scene3dCamera *cam, float x, float z, float hull,
+                            float turret, float dt, float pan) {
+    scene3dCameraSetSlide(cam, 0.38f);
+    scene3dCameraSetTopDown(cam, false);
+    scene3dCameraSetTopPitch(cam, 90.0f);
+    scene3dCameraSetTurnTime(cam, 0.0f);
+    scene3dCameraSetHeadingMode(cam, SCENE3D_CAM_HEADING_BUBBLE);
+    scene3dCameraSetOffTank(cam, false);
+    cam->item = false;
+    cam->fireFollowed = false;
+    cam->rigSet = pan != 0.0f;
+    scene3dCameraUpdate(cam, x, 0.0f, z, hull + turret, dt);
+    scene3dCameraZoom(cam, 2.0f);
+    if (pan != 0.0f) scene3dCameraShift(cam, pan, 0.0f, 0.0f);
+}
+
+/* Bubble through the game's whole camera path, at Andrew's settings (slide
+ * 0.38, turn time 0, a look let go stays): a tank turning on the spot, by
+ * its hull or by its turret alone (Hull Follows Travel), at uneven frame
+ * times, leaves the camera's facing and place as they were. A pan left
+ * standing, however small, holds Bubble off and the camera turns with the
+ * aim, as the setting's tip says; with the pan gone Bubble is back. */
+int run_scene3d_camera_bubble_game(void) {
+    static const float dts[] = { 1.0f / 60.0f, 1.0f / 144.0f, 1.0f / 30.0f,
+                                 0.0f, 1.0f / 75.0f };
+    const int nd = (int)(sizeof dts / sizeof dts[0]);
+    const float x = 80.5f, z = 90.5f;
+    Scene3dCamera cam;
+    float hull = degF(30.0f), turret = 0.0f, yaw0, f0x, f0z;
+    int i;
+
+    UT_ASSERT(scene3dCameraFollowWeight(0.38f) > 0.0f);
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1920.0f, 1080.0f);
+    scene3dCameraLookStay(&cam, true);
+    bubbleGameFrame(&cam, x, z, hull, turret, 0.0f, 0.0f);
+    for (i = 0; i < 30; i++) {
+        bubbleGameFrame(&cam, x, z, hull, turret, 1.0f / 60.0f, 0.0f);
+    }
+    UT_ASSERT(cam.bubble.valid);
+    yaw0 = cam.yaw;
+    f0x = cam.focus[0];
+    f0z = cam.focus[2];
+    UT_ASSERT(offAngle(yaw0, hull) < 1e-4f);
+
+    /* The hull turns on the spot, more than a whole turn. */
+    for (i = 0; i < 600; i++) {
+        const float dt = dts[i % nd];
+        hull = wrapPiF(hull + 2.0f * dt);
+        bubbleGameFrame(&cam, x, z, hull, turret, dt, 0.0f);
+        UT_ASSERT_MSG(cam.bubble.valid, "hull frame %d", i);
+        UT_ASSERT_MSG(offAngle(cam.yaw, yaw0) < 1e-4f,
+                      "hull frame %d yaw moved %f", i,
+                      (double)offAngle(cam.yaw, yaw0));
+    }
+    /* The turret alone, the hull still. */
+    for (i = 0; i < 300; i++) {
+        const float dt = dts[i % nd];
+        turret = wrapPiF(turret - 1.5f * dt);
+        bubbleGameFrame(&cam, x, z, hull, turret, dt, 0.0f);
+        UT_ASSERT_MSG(offAngle(cam.yaw, yaw0) < 1e-4f,
+                      "turret frame %d yaw moved %f", i,
+                      (double)offAngle(cam.yaw, yaw0));
+    }
+    UT_ASSERT(fabsf(cam.focus[0] - f0x) < 1e-3f);
+    UT_ASSERT(fabsf(cam.focus[2] - f0z) < 1e-3f);
+    UT_ASSERT(!cam.bubble.pushing && !cam.bubble.popped);
+
+    /* A pan of a few hundredths of a square, as one pixel of a middle
+       button press makes: the camera turns with the aim. */
+    for (i = 0; i < 120; i++) {
+        hull = wrapPiF(hull + 2.0f / 60.0f);
+        bubbleGameFrame(&cam, x, z, hull, turret, 1.0f / 60.0f, 0.03f);
+    }
+    UT_ASSERT(!cam.bubble.valid);
+    UT_ASSERT(offAngle(cam.yaw, hull + turret) < 1e-3f);
+    /* The pan gone: Bubble again, and still through a turn. */
+    bubbleGameFrame(&cam, x, z, hull, turret, 1.0f / 60.0f, 0.0f);
+    UT_ASSERT(cam.bubble.valid);
+    yaw0 = cam.yaw;
+    for (i = 0; i < 120; i++) {
+        hull = wrapPiF(hull + 2.0f / 60.0f);
+        bubbleGameFrame(&cam, x, z, hull, turret, 1.0f / 60.0f, 0.0f);
+    }
+    UT_ASSERT(offAngle(cam.yaw, yaw0) < 1e-4f);
+    return 0;
+}

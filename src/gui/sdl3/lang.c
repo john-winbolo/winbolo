@@ -3833,6 +3833,8 @@ static const LangEntry langTable[] = {
     {4846, "Right drag: turn the camera; wheel: zoom"},
     {4847, "{string1}, {string2}: tilt; arrows: move; {string3}, Home: back"},
     {4848, "{string1}, {string2}: tilt; scroll keys: move; {string3}, Home: back"},
+    {4849, "Show camera bubble"},
+    {4850, "Draws the Bubble camera's bubble on the ground: a circle round its middle, with a dot there. It turns orange while your tank pushes on its edge and flashes red when the tank punches through and the camera swings round. Nothing shows while a look round or a move of the camera is left standing, since the bubble waits until Home or the follow key brings the camera back."},
     {4724, "This tool works in the flat view: press {string1} to go back to it"},
     {4725, "This tool works in the flat view"},
     {4726, "The 3D view needs the GPU renderer."},

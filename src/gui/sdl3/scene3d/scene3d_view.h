@@ -734,6 +734,11 @@ void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds);
 /* How the chase camera picks its facing from the aim: a
  * Scene3dCamHeadingMode (scene3dCameraSetHeadingMode). */
 void scene3dViewSetCameraHeadingMode(Scene3dView *v, int mode);
+/* A debug aid: while the camera faces by Bubble, its bubble drawn on the
+ * ground, a circle of SCENE3D_CAM_BUBBLE_RADIUS round its centre with a dot
+ * there, orange while the tank pushes on its edge and flashing red when it
+ * pops. Off unless set. */
+void scene3dViewSetCameraBubbleShown(Scene3dView *v, bool shown);
 
 /* Drops the tracks, scorch marks, wrecks and other effects remembered from
  * earlier frames and keeps the ground: for a jump in time, where what is

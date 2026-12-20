@@ -2513,6 +2513,19 @@ static void view3dCameraSection() {
         }
         settingsRowTip(headingTip);
     }
+    {
+        /* A debug aid for Bubble, greyed under any other heading. */
+        const char *bubbleTip = langGetText(STR_DLG3D_SHOW_BUBBLE_TIP);
+        ImGui::BeginDisabled(gameFrontView3dCamHeading !=
+                             VIEW3D_CAM_HEADING_BUBBLE);
+        bool showBubble = (bool)gameFrontView3dShowBubble;
+        if (settingsRowCheckbox(langGetText(STR_DLG3D_SHOW_BUBBLE),
+                                &showBubble, bubbleTip)) {
+            gameFrontView3dShowBubble = showBubble;
+            gameFrontSaveCurrentPrefs();
+        }
+        ImGui::EndDisabled();
+    }
     const char *turnTip = langGetText(STR_DLG3D_TURN_TIP);
     float turnTime = gameFrontView3dTurnTime;
     /* Greys out, name and all, under any camera heading but Follow Aim,
