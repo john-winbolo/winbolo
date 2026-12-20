@@ -303,6 +303,24 @@ int run_scene3d_base_square_pad(void) {
     return 0;
 }
 
+/* Whether any part of `m` lies over or under the middle of its square. */
+static bool coversMiddle(const Scene3dMesh *m) {
+    uint32_t t;
+    for (t = 0; t + 2 < m->indexCount; t += 3) {
+        const float *a = m->verts[m->indices[t]].pos;
+        const float *b = m->verts[m->indices[t + 1]].pos;
+        const float *c = m->verts[m->indices[t + 2]].pos;
+        float ab = a[0] * b[2] - a[2] * b[0];
+        float bc = b[0] * c[2] - b[2] * c[0];
+        float ca = c[0] * a[2] - c[2] * a[0];
+        if ((ab > 0.0f && bc > 0.0f && ca > 0.0f) ||
+            (ab < 0.0f && bc < 0.0f && ca < 0.0f)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int run_scene3d_models(void) {
     static const uint8_t team[4] = { 40, 90, 200, 255 };
     Scene3dMesh m;
@@ -310,6 +328,18 @@ int run_scene3d_models(void) {
     int kind, param;
 
     scene3dMeshInit(&m);
+
+    /* The boarding's top hides a wall from above and leaves a pillbox to be
+     * seen. The middle is a little off the line two triangles share. */
+    for (param = 0; param < 2; param++) {
+        uint32_t v;
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dModelScaffold(
+            &m, SCENE3D_SCAFFOLD_TOP | (param ? SCENE3D_SCAFFOLD_SMALL : 0)));
+        for (v = 0; v < m.vertCount; v++) m.verts[v].pos[0] += 0.01f;
+        UT_ASSERT(coversMiddle(&m) == (param == 0));
+    }
+    scene3dMeshClear(&m);
 
     /* Every model, at every argument that changes its shape: something is
      * built, it is the right way out, and it fits the square it stands on,
