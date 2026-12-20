@@ -81,6 +81,10 @@ typedef struct {
     int      squaresY;      /* and down */
     uint64_t palette;       /* the map colours in the simplified view; 0 in
                                the sprite view, which draws none of them */
+    uintptr_t heights;      /* the recording's ground heights, 0 for a flat
+                               map: their shading follows the map square */
+    int      heightsAtX;    /* with heights, the map square the view starts */
+    int      heightsAtY;    /* at; 0 without */
 } LvTerrainPicture;
 
 static inline bool lvTerrainPictureSame(const LvTerrainPicture *a,
@@ -91,7 +95,10 @@ static inline bool lvTerrainPictureSame(const LvTerrainPicture *a,
            a->simple == b->simple &&
            a->squaresX == b->squaresX &&
            a->squaresY == b->squaresY &&
-           a->palette == b->palette;
+           a->palette == b->palette &&
+           a->heights == b->heights &&
+           a->heightsAtX == b->heightsAtX &&
+           a->heightsAtY == b->heightsAtY;
 }
 
 /* Whether every square is drawn again: the texture's contents were lost

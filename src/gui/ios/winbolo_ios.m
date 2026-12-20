@@ -675,12 +675,13 @@ ios_game_start:
         clientFrontCpuEnd();
 
         /* The touch layout's overlay is drawn by sdl3ImguiPumpAndRender; the
-           desktop layout has none. */
+           desktop layout has none. The interface is drawing too, and present
+           is timed as the wait on the graphics card
+           (clientFrontCpuPresent). */
+        clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
         sdl3ImguiPumpAndRender(cs);
-        {
-            SDL_Renderer *ren = sdl3DrawGetRenderer();
-            if (ren) SDL_RenderPresent(ren);
-        }
+        clientFrontCpuEnd();
+        clientFrontCpuPresent(sdl3DrawGetRenderer());
         clientFrontPollScenarioPlayer();  /* tutorial finished; language, input */
 
         /* Cap to 60 FPS */
@@ -1218,7 +1219,6 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
         showCursor = buildCursorResolveReticle(cs, showCursor, cursorX, cursorY,
                                                &cursorX, &cursorY, &cursorFaint);
         sdl3DrawSetCursorFaint(cursorFaint);
-        sdl3DrawSetNetFailed(clientSimGetNetStatus(cs) == netFailed);
         sdl3DrawMainScreen(cs, value, mineView, tks, gs, sBullet, lgms,
                            NULL, showPillLabels, showBaseLabels,
                            srtDelay, isPillView, edgeX, edgeY,

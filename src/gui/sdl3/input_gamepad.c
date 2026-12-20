@@ -59,6 +59,7 @@ static bool s_buildCursorToggleEdge = false;
 static bool s_viewPlayersEdge   = false;
 static bool s_buildCancelEdge   = false;
 static bool s_tankViewEdge      = false;
+static bool s_view3dToggleEdge  = false;
 /* The direct ping whose button just went down (a PING_KIND_*), or -1. One
    slot: a pad cannot press two of them in a frame in any way worth
    answering, and the newest press is the one the player meant. */
@@ -175,6 +176,9 @@ static const char *kActionNames[GP_ACT_COUNT] = {
   "ping_attack",
   "ping_on_my_way",
   "ping_bot_command",
+  "view3d_slide_up",
+  "view3d_slide_down",
+  "view3d_toggle",
 };
 
 const char *inputGamepadActionName(GamepadAction a) {
@@ -317,6 +321,7 @@ static void fireEdgeForAction(GamepadAction a) {
     case GP_ACT_VIEW_PLAYERS:       s_viewPlayersEdge      = true; break;
     case GP_ACT_BUILD_CANCEL:        s_buildCancelEdge       = true; break;
     case GP_ACT_TANK_VIEW:           s_tankViewEdge          = true; break;
+    case GP_ACT_VIEW3D_TOGGLE:       s_view3dToggleEdge      = true; break;
     default: break;
   }
 }
@@ -374,6 +379,7 @@ void inputGamepadInit(void) {
   s_viewPlayersEdge   = false;
   s_buildCancelEdge   = false;
   s_tankViewEdge      = false;
+  s_view3dToggleEdge  = false;
   s_pingDirectEdgeKind = -1;
   s_activeDisconnectedEdge = false;
   s_triggerWasPressed[0] = false;
@@ -582,6 +588,54 @@ bool inputGamepadActivityDetected(void) {
    gate on inputGamepadIsConnected and degrade gracefully). */
 SDL_Gamepad *inputGamepadGetActiveHandle(void) {
   return s_activeGamepad;
+}
+
+/* A stick past its deadzone, scaled so the deadzone's edge is 0 and full
+   reach 1; nothing inside it. */
+static void photoStick(float x, float y, float *outX, float *outY) {
+  float dist = sqrtf(x * x + y * y);
+  *outX = 0.0f;
+  *outY = 0.0f;
+  if (dist < SCROLL_DEADZONE) return;
+  float reach = (dist - SCROLL_DEADZONE) / (SCROLL_MAX_REACH - SCROLL_DEADZONE);
+  if (reach > 1.0f) reach = 1.0f;
+  *outX = x / dist * reach;
+  *outY = y / dist * reach;
+}
+
+bool inputGamepadReadPhoto(GamepadPhoto *out) {
+  if (out == NULL) return false;
+  memset(out, 0, sizeof *out);
+  float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
+  if (path_a_active()) {
+    steam_input_get_analog_action(SI_ANALOG_TANK_MOVE, &lx, &ly);
+    steam_input_get_analog_action(SI_ANALOG_MAP_SCROLL, &rx, &ry);
+    out->save  = steam_input_is_action_pressed(SI_ACTION_FIRE);
+    out->leave = steam_input_is_action_pressed(SI_ACTION_PAUSE);
+  } else if (s_activeGamepad != NULL) {
+    SDL_Gamepad *g = s_activeGamepad;
+    lx = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX) * AXIS_NORM;
+    ly = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY) * AXIS_NORM;
+    rx = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX) * AXIS_NORM;
+    ry = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY) * AXIS_NORM;
+    float lt = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) * AXIS_NORM;
+    float rt = (float)SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) * AXIS_NORM;
+    out->lt = lt > 0.1f ? (lt > 1.0f ? 1.0f : lt) : 0.0f;
+    out->rt = rt > 0.1f ? (rt > 1.0f ? 1.0f : rt) : 0.0f;
+    out->save  = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_SOUTH);
+    out->home  = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_NORTH);
+    out->leave = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_EAST) ||
+                 SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_START);
+    out->raise = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    out->lower = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    out->fast  = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    out->help  = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_BACK);
+  } else {
+    return false;
+  }
+  photoStick(lx, ly, &out->lx, &out->ly);
+  photoStick(rx, ry, &out->rx, &out->ry);
+  return true;
 }
 
 /* Path B only.  Path A's controller is an ESteamInputType and is not
@@ -889,6 +943,46 @@ bool inputGamepadIsTankViewEdge(void) {
 
   bool v = s_tankViewEdge;
   s_tankViewEdge = false;
+  return v;
+}
+
+int inputGamepadGetView3dSlide(void) {
+  /* Steam Input owns the pad on a Steam launch and has no action for this. */
+  if (path_a_active() || !s_activeGamepad) return 0;
+  bool up = actionIsHeld(GP_ACT_VIEW3D_SLIDE_UP);
+  bool down = actionIsHeld(GP_ACT_VIEW3D_SLIDE_DOWN);
+  if (up == down) return 0;
+  return up ? 1 : -1;
+}
+
+bool inputGamepadEventIsView3dToggle(const SDL_Event *e) {
+  /* Each trigger's state as these events last left it, kept apart from the
+     game's own so neither reads an edge the other has seen. */
+  static bool s_triggerDown[2] = { false, false };
+  if (!e) return false;
+  seedBindingsIfNeeded();
+  const GamepadActionBindings *ab = &s_bindings.b[GP_ACT_VIEW3D_TOGGLE];
+  if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+    return (ab->pri.kind == GP_BIND_BUTTON && ab->pri.code == e->gbutton.button) ||
+           (ab->sec.kind == GP_BIND_BUTTON && ab->sec.code == e->gbutton.button);
+  }
+  if (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION &&
+      (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ||
+       e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+    int slot = (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) ? 0 : 1;
+    bool nowDown = (float)e->gaxis.value * AXIS_NORM > TRIGGER_THRESHOLD;
+    bool wasDown = s_triggerDown[slot];
+    s_triggerDown[slot] = nowDown;
+    if (!nowDown || wasDown) return false;
+    return (ab->pri.kind == GP_BIND_TRIGGER && ab->pri.code == (int)e->gaxis.axis) ||
+           (ab->sec.kind == GP_BIND_TRIGGER && ab->sec.code == (int)e->gaxis.axis);
+  }
+  return false;
+}
+
+bool inputGamepadIsView3dToggleEdge(void) {
+  bool v = s_view3dToggleEdge;
+  s_view3dToggleEdge = false;
   return v;
 }
 

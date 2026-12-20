@@ -114,8 +114,10 @@
 -- The compass is the panel. A script cannot draw on the edge of the game view,
 -- so the square over the view is a compass rose instead: the needle points at
 -- whatever is holding the prize — the tank, the man walking it out, or the
--- ground it is lying on — and every player is sent their own, because the
--- bearing is worked out from where that player is standing.
+-- ground it is lying on. The panel is sent the prize's place and each
+-- player's game turns the rose and the needle to its own view and points the
+-- needle from that player's tank, so the needle follows the player as they
+-- drive. Every player is still sent their own, for the distance under it.
 --
 -- A bot cannot read a compass, so it is told instead: every bot but the holder
 -- is sent after the prize, and every bot is tuned for the part it has. The
@@ -173,7 +175,7 @@ local DEEP_WATER_SECONDS  = 10   -- how long the holder may carry the prize
 
 local MINE_EVERY        = 30    -- seconds between a tank's mines
 local BASE_DOWN_SECONDS = 30    -- how long a used base stays off the map
-local REFRESH_SECONDS   = 0.2   -- how often each player's compass is redrawn
+local REFRESH_SECONDS   = 0.2   -- how often each player's panel is worked out
 local SCORE_LABEL       = "HELD"
 local AIM_REFRESH       = 8     -- seconds before a bot is told the same order again
 local CHANGE_AFTER      = 4     -- seconds a bot keeps an order before it is changed
@@ -315,7 +317,6 @@ local CARRY_SPEED_OTHER = 100 - CARRY_PENALTY_OTHER
 -- The panel square is 128 units on a side, origin top left. The compass fills
 -- the middle of it, the round's clock sits above and the scores below.
 local CX, CY, RADIUS = 64, 50, 24
-local NORTH_Y        = 14       -- the "N" above the rose
 local STATUS_Y       = 78       -- what is holding the prize, and how far off
 local BOARD_Y        = 90       -- the first score row
 local BOARD_STEP     = 9        -- small text is eight units tall
@@ -516,22 +517,10 @@ local function scoring_team(p)
   return (t > 0) and t or nil
 end
 
--- The rose, built once. It never moves and it is the same for everybody, so it
--- is sixteen lines worked out at load and copied into each player's list.
-local RING = {}
-do
-  local SEGMENTS = 16
-  local px, py
-  for i = 0, SEGMENTS do
-    local a = (i / SEGMENTS) * 2 * math.pi
-    local x = CX + RADIUS * math.sin(a)
-    local y = CY - RADIUS * math.cos(a)
-    if i > 0 then
-      RING[#RING + 1] = { "line", whole(px), whole(py), whole(x), whole(y),
-                          "grey_dark" }
-    end
-    px, py = x, y
-  end
+-- A place in squares as the world units a needle_to points at, held to the
+-- map.
+local function world(squares)
+  return math.max(0, math.min(65535, whole(squares * 256)))
 end
 
 -- Where the prize is, in map squares, and what has it. A carried pillbox keeps
@@ -859,18 +848,17 @@ local function watch_the_water(what, carrier)
   end
 end
 
--- One player's compass. The needle is the vector from that player's tank to
--- the prize, normalised to the rose's radius, so no angle is ever worked out
--- and nothing here needs a two-argument arctangent — which LuaJIT and PUC-Lua
--- spell differently and this file would rather not choose between.
+-- One player's compass. The needle is a needle_to on the prize's place: the
+-- player's game points it from their own tank each frame and turns it with
+-- their view, and draws none when the tank is on the prize.
 --
 -- me is that player's tank, which refresh has already read. rows_key is the
--- scores as one line of text. The panel is only sent when the needle's tip,
--- the status line, the holder or the scores differ from what this seat was
--- last sent.
+-- scores as one line of text. The panel is only sent when the square the
+-- prize is on, the status line, the holder or the scores differ from what
+-- this seat was last sent.
 local function compass(p, me, tx, ty, what, colour, carrier, rows, rows_key)
   local status, status_colour = "NO PRIZE", "grey"
-  local ux, uy, tipx, tipy = nil, nil, nil, nil
+  local aim = false
   if carrier == p then
     status, status_colour = "YOURS - RUN", "yellow"
     if what == "BUILT" then
@@ -895,16 +883,13 @@ local function compass(p, me, tx, ty, what, colour, carrier, rows, rows_key)
       label = "IN " .. who .. " TANK"
     end
     status = string.format("%s %d", label, math.floor(len + 0.5))
-    if len >= 0.5 then
-      ux, uy = dx / len, dy / len
-      tipx, tipy = CX + RADIUS * ux, CY + RADIUS * uy
-    end
+    aim = true
   end
 
   local key = string.format("%s %s %s %s %s %s %s", tostring(carrier),
                             tostring(holder),
-                            tipx and whole(tipx) or "-",
-                            tipy and whole(tipy) or "-", status_colour, status,
+                            aim and math.floor(tx) or "-",
+                            aim and math.floor(ty) or "-", status_colour, status,
                             rows_key)
   if drawn[p] == key then
     return
@@ -914,28 +899,15 @@ local function compass(p, me, tx, ty, what, colour, carrier, rows, rows_key)
   local list = { { "timer", CX, 1, "yellow", "normal", "centre", "down",
                    ends_at } }
   local n = #list
-  for i = 1, #RING do
-    n = n + 1
-    list[n] = RING[i]
-  end
   n = n + 1
-  list[n] = { "text", CX, NORTH_Y, "grey", "small", "centre", "N" }
+  list[n] = { "rose", CX, CY, RADIUS, "grey_dark", "grey" }
 
   if carrier == p then
     n = n + 1
     list[n] = { "rect", CX - 6, CY - 6, 12, 12, "yellow", true }
-  elseif tipx ~= nil then
-    local backx, backy = tipx - 8 * ux, tipy - 8 * uy
-    -- The head, off a perpendicular of the same unit vector.
-    local px, py = -uy * 4, ux * 4
+  elseif aim then
     n = n + 1
-    list[n] = { "line", CX, CY, whole(tipx), whole(tipy), colour }
-    n = n + 1
-    list[n] = { "line", whole(tipx), whole(tipy), whole(backx + px),
-                whole(backy + py), colour }
-    n = n + 1
-    list[n] = { "line", whole(tipx), whole(tipy), whole(backx - px),
-                whole(backy - py), colour }
+    list[n] = { "needle_to", CX, CY, RADIUS, colour, world(tx), world(ty) }
   end
   n = n + 1
   list[n] = { "text", CX, STATUS_Y, status_colour, "small", "centre", status }
@@ -3942,7 +3914,7 @@ scenario = {
                 math.floor(ROUND_SECONDS / 60)),
   api         = 1,
   author      = "WinBolo",
-  updated     = "2026-10-02T10:09Z",
+  updated     = "2026-12-05T10:07Z",
   kind        = "scenario",
   game        = "open",
 

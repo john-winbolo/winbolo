@@ -503,10 +503,8 @@
 #define STR_DLGLOBBY_BOTHOSTS_INTRO 4723
 /* The Bot Hosts group's first line: the bots all places may run */
 #define STR_DLGLOBBY_BOTHOSTS_TOTAL_FMT 4760
-/* The Bot Host inside this client: the lobby line under the Bot Host rows
- * ({number} = bots it runs now, {number2} = bots it can run), and the
- * newswire line when the count changes ({number} = bots it runs now) */
-#define STR_DLGLOBBY_CLIENT_BOTHOST_FMT     3600
+/* The Bot Host inside this client: the newswire line when the count of
+ * bots it runs changes ({number} = bots it runs now) */
 #define STR_CLIENT_BOTHOST_NEWS_FMT         3601
 /* The Server max bots line of the lobby's Bot Hosts group: its label, the
  * mouse-over when -botcapacity sets it, the value with no cap, the value
@@ -968,6 +966,14 @@
 #define STR_DLGLOBBY_REEL_SPAWN_SAVE_FAILED  2913
 #define STR_DLGLOBBY_REEL_SPAWN_START_FAILED 2914
 #define STR_DLGLOBBY_REEL_SPAWN_STARTED      2916
+/* The lobby replay's view switch and automatic camera button. */
+#define STR_DLGLOBBY_REEL_VIEW_3D            4800
+#define STR_DLGLOBBY_REEL_VIEW_2D            4801
+#define STR_DLGLOBBY_REEL_VIEW_3D_TIP        4802
+#define STR_DLGLOBBY_REEL_VIEW_2D_TIP        4803
+#define STR_DLGLOBBY_REEL_AUTO_CAM           4804
+#define STR_DLGLOBBY_REEL_AUTO_CAM_TIP       3952
+#define STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP    3953
 
 /* SetName dialog additions */
 #define STR_DLGSETNAME_WINTITLE             757
@@ -1769,6 +1775,10 @@
 #define STR_DLGSETTINGS_NET_HELP            1206
 #define STR_DLGSETTINGS_USE_UPNP            1207
 #define STR_DLGSETTINGS_USE_NATTRAV         1208
+/* Settings window — the short names of the two above for the name column;
+   the full sentences above are their tooltips */
+#define STR_DLGSETTINGS_USE_UPNP_SHORT      4492
+#define STR_DLGSETTINGS_USE_NATTRAV_SHORT   4493
 
 /* Player-name validation. */
 #define STR_NAME_INVALID_EMPTY              1209
@@ -1860,6 +1870,9 @@
 
 /* Settings → Network: WinBolo.net news auto-show toggle. */
 #define STR_DLGSETTINGS_NEWS_AUTOSHOW       1261
+/* Its short name for the Settings window's name column; the sentence above
+   is its tooltip */
+#define STR_DLGSETTINGS_NEWS_AUTOSHOW_SHORT 4494
 
 /* News popup + welcome News button strings. */
 #define STR_DLGWELCOME_NEWS                 1262
@@ -2275,6 +2288,9 @@
 #define STR_DLGSETTINGS_VOICE_NOTTRANSMITTING   2041
 #define STR_DLGSETTINGS_VOICE_VOLUME            2042
 #define STR_DLGSETTINGS_VOICE_TANKICONS         2052
+/* Its short name for the Settings window's name column; the sentence above
+   is its tooltip */
+#define STR_DLGSETTINGS_VOICE_TANKICONS_SHORT   4495
 #define STR_DLGSETTINGS_VOICE_ECHOCANCEL        2053
 #define STR_DLGSETTINGS_VOICE_MICTEST_RECORDING 2054
 #define STR_DLGSETTINGS_VOICE_MICTEST_PLAYING   2055
@@ -3141,6 +3157,9 @@
 #define STR_DLGSETTINGS_MAPVIEW             2227
 #define STR_DLGSETTINGS_SIMPLEZOOM          2228
 #define STR_DLGSETTINGS_SIMPLEZOOM_TIP      2229
+/* The short name of the first for the Settings window's name column; the
+   sentence is the start of its tooltip */
+#define STR_DLGSETTINGS_SIMPLEZOOM_SHORT    4496
 #define STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW 2230
 #define STR_DLGSETTINGS_SIMPLEZOOM_OVERVIEW_TIP 2231
 
@@ -3470,25 +3489,10 @@
  * rule's own name is not translated — it is what a manifest, a script and an
  * operator line all spell — so there is no id for it here.
  *
- * The numbers run in six stretches rather than one. The first eleven rules
- * had 2334 to 2344, which the fog style strings took as well; moving these
- * eleven to the end was the smaller change of the two. Fifty-three more are
- * the rules the table gained after the middle stretch was numbered, and the
- * next pair are the pillmassage rules, which start again past the map
- * editor's scenario strings because everything up to them was taken.
- * The pill shell cap pair, pill_base_defend_shape and then the Mac Bolo
- * shell push pair came after all of those and took the next free numbers,
- * at the end of the file, and tank_deep_sea_safe took the next free one
- * after those. tank_hit_sets_off_mines took the next free one at the end of
- * the file after that, and man_dead_pill_terrain_speed took the next free one
- * at the end of the file after that. lgm_blast_shape took 3478. The Log
- * Viewer's strings took 3470, 3471 and 3480 to 3484 since, and the lobby's
- * IPv6 reachability text took 3429, so 3430 to
- * 3469, 3472 to 3477 and 3479 are left free. pill_start_from_map took 4004,
- * the next free one at the end of the file. The
- * order of the block is SIM_RULE_LIST's throughout, which is the order that
- * matters, and a hole in the numbers costs nothing: langTable is searched by
- * id rather than indexed by it. */
+ * The numbers are not one run: a rule takes whatever id is free when its
+ * text is added. The order of the block is SIM_RULE_LIST's throughout, which
+ * is the order that matters, and a hole or a jump in the numbers costs
+ * nothing: langTable is searched by id rather than indexed by it. */
 #define STR_RULE_DESC_tank_reload_ticks          2539
 #define STR_RULE_DESC_tank_full_shells           2540
 #define STR_RULE_DESC_tank_full_mines            2541
@@ -3648,6 +3652,16 @@
 #define STR_RULE_DESC_man_dead_pill_terrain_speed 3428
 #define STR_RULE_DESC_lgm_blast_shape            3478
 #define STR_RULE_DESC_pill_start_from_map        4004
+/* The three ground height rules, which only a build with WINBOLO_HEIGHTS
+ * has. Their English text is the row each has in lang.c, under the same
+ * switch. tools/dump_lang_en.py leaves what is under the switch out of
+ * data/lang/en.txt and lang_names.inc, so no language file names them and a
+ * build without the rules is never handed a name it does not know. */
+#ifdef WINBOLO_HEIGHTS
+#define STR_RULE_DESC_height_slope_speed         3955
+#define STR_RULE_DESC_height_step_block          3956
+#define STR_RULE_DESC_height_sight               3957
+#endif
 
 /* Rule range wording */
 
@@ -3775,6 +3789,9 @@
  * and scenarios, and its tooltip. */
 #define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS     2652
 #define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_TIP 2653
+/* Its short name for the Settings window's name column; the sentence is the
+ * start of its tooltip */
+#define STR_DLGSETTINGS_HOSTING_SHARESCRIPTS_SHORT 4497
 
 /* The Mods chooser's Save a copy arrow on a row only the server holds: its
  * tooltip, the three reasons it is greyed (a spectator, a server that does
@@ -3888,6 +3905,47 @@
 #define STR_DLGSYSINFO_MEM_RUBBLE                2795
 #define STR_DLGSYSINFO_MEM_SWAMP                 2796
 #define STR_DLGSYSINFO_MEM_GRASS                 2797
+
+/* System Info panel — the Graphics card block. Bare nouns as the Memory
+ * block's are. The 3D view's own count of the video memory it asked for,
+ * its tooltip, and the kinds it is made of. */
+#define STR_DLGSYSINFO_GPU                       4498
+#define STR_DLGSYSINFO_VRAM3D                    4499
+#define STR_DLGSYSINFO_VRAM3D_TIP                4500
+#define STR_DLGSYSINFO_VRAM_GROUND               4501
+#define STR_DLGSYSINFO_VRAM_MODELS               4502
+#define STR_DLGSYSINFO_VRAM_SKIN                 4503
+#define STR_DLGSYSINFO_VRAM_SHADOW               4504
+#define STR_DLGSYSINFO_VRAM_TARGETS              4505
+#define STR_DLGSYSINFO_VRAM_EFFECTS              4506
+#define STR_DLGSYSINFO_VRAM_UPLOADS              4507
+#define STR_DLGSYSINFO_VRAM_OTHER                4508
+/* The 3D benchmark's column of the most video memory the 3D view asked for
+ * during a run. */
+#define STR_BENCH3D_COL_VRAM                     4509
+/* The CPU Usage block's row of the time spent drawing a frame, and the
+ * Graphics card block's time spent waiting on the card, with their
+ * tooltips. */
+#define STR_DLGSYSINFO_DRAWING                   4510
+#define STR_DLGSYSINFO_DRAWING_TIP               4511
+#define STR_DLGSYSINFO_GPU_WAIT                  4512
+#define STR_DLGSYSINFO_GPU_WAIT_TIP              4513
+/* The Graphics card block's figures from the operating system
+ * (gpu_usage.h), each with its tooltip, and the card they are for. */
+#define STR_DLGSYSINFO_GPU_USE                   4514
+#define STR_DLGSYSINFO_GPU_USE_TIP               4515
+#define STR_DLGSYSINFO_GPU_BUSY                  4516
+#define STR_DLGSYSINFO_GPU_BUSY_TIP              4517
+#define STR_DLGSYSINFO_GPU_LOCAL                 4518
+#define STR_DLGSYSINFO_GPU_LOCAL_TIP             4519
+#define STR_DLGSYSINFO_GPU_SHARED                4520
+#define STR_DLGSYSINFO_GPU_SHARED_TIP            4521
+#define STR_DLGSYSINFO_GPU_BUDGET                4522
+#define STR_DLGSYSINFO_GPU_CARDMEM               4523
+#define STR_DLGSYSINFO_GPU_CARDMEM_TIP           4524
+#define STR_DLGSYSINFO_GPU_CARD                  4525
+#define STR_DLGSYSINFO_GPU_CARD_TIP              4526
+#define STR_DLGSYSINFO_GPU_CARD_GUESS            4527
 
 /* The Scenario Text window: the status line and the announcement a
  * scenario or mod shows, in a window the player moves and resizes. 2905 to
@@ -4229,6 +4287,321 @@
  * of parts. */
 #define STR_LV_SLOW_TICK_PART_SEP                4002
 #define STR_LV_SLOW_TICK_PARTS_END               4003
+/* The switch in the corner of a map preview between the flat map and the
+ * map in 3D, its tooltips, the reset button shown in 3D, and why the switch
+ * cannot be used. */
+#define STR_MAPPREVIEW_TO_3D_TIP                 4438
+#define STR_MAPPREVIEW_TO_2D_TIP                 4439
+/* The Settings window's 3D preview of a skin (settings_skin_turntable.cpp). */
+#define STR_DLGSKIN_TURNTABLE_TIP                4345
+#define STR_DLGSKIN_TURNTABLE_2D_NOTE            4346
+/* Beside each skin in the Skin tab's and the 3D tab's pickers: which views
+ * the skin has art or models for. */
+#define STR_DLGSKIN_HAS_2D                       4615
+#define STR_DLGSKIN_HAS_3D                       4616
+#define STR_DLGSKIN_HAS_2D_3D                    4617
+#define STR_MAPPREVIEW_RESET                     4342
+#define STR_MAPPREVIEW_RESET_TIP                 4343
+#define STR_MAPPREVIEW_3D_NEXT_START             4344
+#define STR_MAPPREVIEW_3D_NEVER                  4356
+#define STR_DLGSETTINGS_3D_TANK_FLAGS            4805
+#define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4806
+#define STR_DLGSETTINGS_3D_WIND                  4353
+#define STR_DLGSETTINGS_3D_WIND_TIP              4354
+/* The Settings dialog's Skin tab, which holds the skin picker and the
+ * settings for how the skin's art is drawn. */
+#define STR_DLGSETTINGS_TAB_SKIN                 4355
+/* The Settings dialog's tab for the 3D view, and the headings its settings are
+ * grouped under below the quality and the skin. */
+#define STR_DLGSETTINGS_TAB_3D                   4807
+#define STR_DLGSETTINGS_3D_VIEW                  4808
+#define STR_DLGSETTINGS_3D_CAMERA                4809
+#define STR_DLGSETTINGS_3D_MARKERS               4810
+#define STR_DLGSETTINGS_3D_SKY                   4811
+/* The 3D Renderer tab's Benchmark section: its headings, choices and
+ * buttons, the line shown over a run, the results' columns and header, and
+ * why a run has no figures. */
+#define STR_BENCH3D_HEADING                      4812
+#define STR_BENCH3D_INTRO                        4059
+#define STR_BENCH3D_RESOLUTION                   4357
+#define STR_BENCH3D_SKIN                         4358
+#define STR_BENCH3D_QUALITY                      4359
+#define STR_BENCH3D_RES_WINDOW                   4360
+#define STR_BENCH3D_Q_LOW                        4361
+#define STR_BENCH3D_Q_MEDIUM                     4362
+#define STR_BENCH3D_Q_HIGH                       4363
+#define STR_BENCH3D_Q_ULTRA                      4364
+#define STR_BENCH3D_QUICK                        4365
+#define STR_BENCH3D_FULL                         4366
+#define STR_BENCH3D_COUNT_ONE                    4367
+#define STR_BENCH3D_COUNT_MANY                   4368
+#define STR_BENCH3D_MINUTE_ONE                   4369
+#define STR_BENCH3D_MINUTES                      4370
+#define STR_BENCH3D_RUN                          4371
+#define STR_BENCH3D_WHY_IN_GAME                  4372
+#define STR_BENCH3D_WHY_IN_LOBBY                 4627
+#define STR_BENCH3D_WHY_NO_3D                    4373
+#define STR_BENCH3D_WHY_RESTART                  4374
+#define STR_BENCH3D_WHY_NOTHING                  4375
+#define STR_BENCH3D_WHY_TOO_MANY                 4376
+#define STR_BENCH3D_RUN_LINE                     4377
+#define STR_BENCH3D_SECONDS_LEFT                 4378
+#define STR_BENCH3D_GETTING_READY                4379
+#define STR_BENCH3D_STOP_HINT                    4380
+#define STR_BENCH3D_COL_AVG                      4381
+#define STR_BENCH3D_COL_LOW                      4382
+#define STR_BENCH3D_COL_MIN                      4383
+#define STR_BENCH3D_COL_MAX                      4384
+#define STR_BENCH3D_COL_MEDIAN                   4385
+#define STR_BENCH3D_COL_CPU                      4386
+#define STR_BENCH3D_COL_WAIT                     4387
+#define STR_BENCH3D_COL_TRIANGLES                4388
+#define STR_BENCH3D_COL_DRAWS                    4389
+#define STR_BENCH3D_COL_READY                    4390
+#define STR_BENCH3D_COL_ERROR                    4391
+#define STR_BENCH3D_TABLE_TIP                    4392
+#define STR_BENCH3D_COPY                         4393
+#define STR_BENCH3D_SAVE                         4394
+#define STR_BENCH3D_COPIED                       4395
+#define STR_BENCH3D_SAVED                        4396
+#define STR_BENCH3D_SAVE_FAILED                  4397
+#define STR_BENCH3D_STOPPED_NOTE                 4398
+#define STR_BENCH3D_TITLE                        4399
+#define STR_BENCH3D_H_GPU                        4400
+#define STR_BENCH3D_H_OS                         4401
+#define STR_BENCH3D_H_BUILD                      4402
+#define STR_BENCH3D_H_SCENE                      4403
+#define STR_BENCH3D_H_LENGTH                     4404
+#define STR_BENCH3D_H_DATE                       4405
+#define STR_BENCH3D_STATIC_SCENE                 4406
+#define STR_BENCH3D_LENGTH_TEXT                  4407
+#define STR_BENCH3D_ERR_STOPPED                  4408
+#define STR_BENCH3D_ERR_SKIN                     4409
+#define STR_BENCH3D_ERR_MAP                      4410
+#define STR_BENCH3D_ERR_VIEW                     4411
+#define STR_BENCH3D_ERR_NOT_READY                4412
+#define STR_BENCH3D_ERR_NO_PICTURE               4413
+/* The Display tab's Window group: windowed or full screen, which kind of full
+ * screen, the resolution for the kind that has one, why it cannot be chosen
+ * where it cannot, the Apply button, and the box that asks whether to keep a
+ * new display mode. */
+#define STR_DISPLAYMODE_HEADING                  4414
+#define STR_DISPLAYMODE_MODE                     4415
+#define STR_DISPLAYMODE_WINDOWED                 4416
+#define STR_DISPLAYMODE_DESKTOP                  4417
+#define STR_DISPLAYMODE_RESOLUTION               4418
+#define STR_DISPLAYMODE_MODE_TIP                 4419
+#define STR_DISPLAYMODE_RES_LABEL                4420
+#define STR_DISPLAYMODE_DESKTOP_MARK             4421
+#define STR_DISPLAYMODE_APPLY                    4422
+#define STR_DISPLAYMODE_NOTE_WINDOWED            4423
+#define STR_DISPLAYMODE_NOTE_DESKTOP             4424
+#define STR_DISPLAYMODE_NOTE_MONITOR             4425
+#define STR_DISPLAYMODE_NOTE_SCALED              4426
+#define STR_DISPLAYMODE_WHY_NO_MODES             4427
+#define STR_DISPLAYMODE_WHY_FIXED                4428
+#define STR_DISPLAYMODE_WHY_GAMESCOPE            4429
+#define STR_DISPLAYMODE_WHY_MAC                  4430
+#define STR_DISPLAYMODE_KEEP_TITLE               4431
+#define STR_DISPLAYMODE_KEEP_TEXT                4432
+#define STR_DISPLAYMODE_KEEP                     4433
+#define STR_DISPLAYMODE_REVERT                   4434
+/* The 3D Renderer tab's Benchmark row: the button that opens the
+ * benchmark's window, and the line beside it saying what it does. */
+#define STR_BENCH3D_OPEN                         4435
+#define STR_BENCH3D_OPEN_NOTE                    4436
+/* The Benchmark window's line over its results: the last run with figures,
+ * {number}x{number2} its size, {string1}, {string2} and {string3} its
+ * average, min and max frame rates as the table shows them. */
+#define STR_BENCH3D_LAST_RUN                     4437
+/* The 3D view's loading screen, shown while the view is made for the first
+ * time in a run: its heading, and the step under way under it. */
+#define STR_VIEW3D_PREP_TITLE                    4323
+#define STR_VIEW3D_PREP_PIPELINES                4324
+#define STR_VIEW3D_PREP_MODELS                   4325
+#define STR_VIEW3D_PREP_IMAGES                   4326
+#define STR_VIEW3D_PREP_GROUND                   4327
+/* The web client's 3D view on the game's message line: the heading its
+ * lines go under, the line when the game's server keeps the view from its
+ * players, the lines when the view cannot be had ({string1} the reason the
+ * browser or the graphics device gave), and the line when the graphics
+ * device is lost while the view is drawn ({string1} its reason). */
+#define STR_VIEW3D_WEB_HEADING                   4556
+#define STR_VIEW3D_WEB_SERVER_REFUSES            4557
+#define STR_VIEW3D_WEB_UNAVAILABLE               4558
+#define STR_VIEW3D_WEB_NOT_MADE                  4559
+#define STR_VIEW3D_WEB_NO_SHADERS                4560
+#define STR_VIEW3D_WEB_NO_PIPELINES              4561
+#define STR_VIEW3D_WEB_DEVICE_LOST               4562
+/* The 3D Renderer tab's Quality: the Custom choice, the Quality
+ * details group with each value's name, tooltip and levels, the notes beside
+ * them, the tank motion setting, and the benchmark's Custom quality: its
+ * tick's tooltip and the title of its values under the results. Then a
+ * run's quality with the samples a pixel it drew with ({string1} the
+ * quality, {number} the samples), and why the anti-aliasing in use is less
+ * than asked ({number} asked, {number2} in use). */
+#define STR_DLG3D_Q_CUSTOM                       4440
+#define STR_DLG3D_QUALITY_TIP                    4441
+#define STR_DLG3D_DETAILS                        4442
+#define STR_DLG3D_DETAILS_NOTE                   4443
+#define STR_DLG3D_D_AA                           4444
+#define STR_DLG3D_D_POST                         4445
+#define STR_DLG3D_D_SHADOWS                      4446
+#define STR_DLG3D_D_BLOOM                        4447
+#define STR_DLG3D_D_CORNERS                      4448
+#define STR_DLG3D_D_TREES                        4449
+#define STR_DLG3D_D_WATER                        4450
+#define STR_DLG3D_D_LIGHTING                     4451
+#define STR_DLG3D_D_EFFECTS                      4452
+#define STR_DLG3D_D_PILL_SMOKE                   4453
+#define STR_DLG3D_D_AMBIENT                      4454
+#define STR_DLG3D_D_AA_TIP                       4455
+#define STR_DLG3D_D_POST_TIP                     4456
+#define STR_DLG3D_D_SHADOWS_TIP                  4457
+#define STR_DLG3D_D_BLOOM_TIP                    4458
+#define STR_DLG3D_D_CORNERS_TIP                  4459
+#define STR_DLG3D_D_TREES_TIP                    4460
+#define STR_DLG3D_D_WATER_TIP                    4461
+#define STR_DLG3D_D_LIGHTING_TIP                 4462
+#define STR_DLG3D_D_EFFECTS_TIP                  4463
+#define STR_DLG3D_D_PILL_SMOKE_TIP               4464
+#define STR_DLG3D_D_AMBIENT_TIP                  4465
+#define STR_DLG3D_LEVEL_OFF                      4466
+#define STR_DLG3D_LEVEL_ON                       4467
+#define STR_DLG3D_LEVEL_LOW                      4468
+#define STR_DLG3D_LEVEL_MEDIUM                   4469
+#define STR_DLG3D_LEVEL_HIGH                     4470
+#define STR_DLG3D_LEVEL_BASIC                    4471
+#define STR_DLG3D_LEVEL_DETAILED                 4472
+#define STR_DLG3D_LEVEL_FLAT                     4473
+#define STR_DLG3D_LEVEL_SWELL                    4474
+#define STR_DLG3D_LEVEL_FULL                     4475
+#define STR_DLG3D_LEVEL_NONE                     4476
+#define STR_DLG3D_LEVEL_PUFFS                    4477
+#define STR_DLG3D_LEVEL_COLUMN                   4478
+#define STR_DLG3D_LEVEL_SAMPLES                  4479
+#define STR_DLG3D_AA_UNSUPPORTED                 4480
+#define STR_DLG3D_AA_REMAKE_NOTE                 4481
+#define STR_DLG3D_NEEDS_POST                     4482
+#define STR_DLG3D_TANK_MOTION                    4483
+#define STR_DLG3D_TANK_MOTION_TIP                4484
+#define STR_DLG3D_SHAKE_TIP                      4485
+#define STR_DLG3D_NEEDS_EFFECTS                  4486
+#define STR_DLG3D_FOCUS_NEEDS                    4487
+/* The values a skin recommends for the 3D view: the row's label, its
+   button, its tip, which is the first words, what the skin names and then the
+   rest, and, of what it names, the dimming. */
+#define STR_DLG3D_SKIN_VALUES                    4620
+#define STR_DLG3D_SKIN_VALUES_USE                4621
+#define STR_DLG3D_SKIN_VALUES_TIP                4622
+#define STR_DLG3D_SKIN_VALUES_DIM                4623
+#define STR_DLG3D_SKIN_VALUES_NAMED              4624
+#define STR_BENCH3D_Q_CUSTOM_TIP                 4488
+#define STR_BENCH3D_CUSTOM_VALUES                4489
+#define STR_BENCH3D_Q_SAMPLES                    4490
+#define STR_DLG3D_AA_FALLS                       4491
+
+/* The automatic 3D quality check (auto_quality.h): the button beside the
+ * quality on the 3D tab and its tooltips; the question asked before every
+ * check (title, body, the line for a single player game, the line naming
+ * the Settings tab ({string1} the tab's name), the line for Custom, the
+ * Yes and No buttons ({string1} the quality kept) and the first-time
+ * offer's line under them); the two lines over its runs ({number} the run
+ * and {number2} the most there can be); the box saying what it came to
+ * (the title with {string1} the level set, the body with {string1} the
+ * level and {number} the frames a second, the title when nothing changed,
+ * the bodies for stopped and failed with {string1} the quality kept, and
+ * the Put it back button); and the last check's lines. {string1} is a
+ * quality's name unless said otherwise. */
+#define STR_AUTOQ_BUTTON                         4528
+#define STR_AUTOQ_BUTTON_TIP                     4529
+#define STR_AUTOQ_WHY_NETWORK                    4530
+#define STR_AUTOQ_CUSTOM_WARN                    4531
+#define STR_AUTOQ_RUN                            4532
+#define STR_AUTOQ_NOT_NOW                        4533
+#define STR_AUTOQ_PROMPT_TITLE                   4534
+#define STR_AUTOQ_PROMPT                         4535
+#define STR_AUTOQ_PROMPT_LATER                   4536
+#define STR_AUTOQ_RUN_LINE                       4537
+#define STR_AUTOQ_SET                            4538
+#define STR_AUTOQ_STOPPED                        4539
+#define STR_AUTOQ_FAILED                         4540
+#define STR_AUTOQ_LAST                           4541
+#define STR_AUTOQ_SYSINFO                        4542
+#define STR_AUTOQ_SYSINFO_VALUE                  4543
+#define STR_AUTOQ_SYSINFO_NONE                   4544
+#define STR_AUTOQ_WHY_NO_3D                      4545
+#define STR_AUTOQ_PAUSE_LINE                     4347
+#define STR_AUTOQ_CHANGE_LINE                    4348
+#define STR_AUTOQ_RUN_COUNT                      4349
+#define STR_AUTOQ_SET_TITLE                      4350
+#define STR_AUTOQ_UNCHANGED_TITLE                4351
+#define STR_AUTOQ_PUT_BACK                       4352
+
+/* The frame-time graph: a strip over the game with a bar for each of the
+ * last few seconds' frames. SHOW is its tick box in the System Info window
+ * and SHOW_TIP the box's tooltip ({string1} the key that turns it on and
+ * off); KEY its row in Key Setup; FIGURES the line under the strip ({string1}
+ * the last frame's milliseconds, {string2} the slowest frame's, {string3}
+ * the 1% low in frames a second); DRAWING and WAITING name the two parts of
+ * a bar; COLUMN heads the small graph in a row of the benchmark's results
+ * and COLUMN_TIP is its tooltip ({string1} the run's slowest frame in
+ * milliseconds). */
+#define STR_FRAMEGRAPH_SHOW                      4546
+#define STR_FRAMEGRAPH_SHOW_TIP                  4547
+#define STR_FRAMEGRAPH_KEY                       4548
+#define STR_FRAMEGRAPH_FIGURES                   4549
+#define STR_FRAMEGRAPH_DRAWING                   4550
+#define STR_FRAMEGRAPH_WAITING                   4551
+#define STR_FRAMEGRAPH_COLUMN                    4552
+#define STR_FRAMEGRAPH_COLUMN_TIP                4553
+/* The 3D view's photo mode: its name in the View menu and the pause menu,
+ * its Key Setup row, the help line along the bottom of the picture (with
+ * the keyboard, {string1} and {string2} the tilt keys and {string3} the key
+ * that leaves; with a controller; and the two for the form that leaves the
+ * camera with the tank), the line after a picture is saved or could not be
+ * ({string1} the file), the line while one is still being saved, why it
+ * cannot be had now, and the Log Viewer's help line. */
+#define STR_PHOTO_MODE                           4554
+#define STR_PHOTO_KEYSETUP                       4555
+#define STR_PHOTO_HELP_KEYS                      4625
+#define STR_PHOTO_HELP_PAD                       4626
+#define STR_PHOTO_HELP_STILL                     4313
+#define STR_PHOTO_HELP_STILL_PAD                 4314
+#define STR_PHOTO_SAVED                          4315
+#define STR_PHOTO_SAVE_FAILED                    4316
+#define STR_PHOTO_SAVE_BUSY                      4317
+#define STR_PHOTO_WHY_NO_GAME                    4318
+#define STR_PHOTO_WHY_NO_3D                      4319
+#define STR_PHOTO_WHY_NO_TANK                    4320
+#define STR_PHOTO_WHY_NETWORK                    4321
+#define STR_PHOTO_LV_HELP                        4322
+/* What the Benchmark window's runs play: the two choices and their
+ * tooltips ({string1} in the second is the scene's map), the line that says
+ * what the recorded game's runs do, and in the results the line for what was
+ * played ({string1} the recording's name, {string2} and {string3} the seconds
+ * of it a run measures from and to), the line for how long a run of it is
+ * ({string1} Quick or Full, {number} and {number2} the frames of the warm-up
+ * and of the measured part, {number3} the ms of the game a frame moves on),
+ * the two lines for runs that drew the fixed scene because the recorded game
+ * could not be played ({string1} the scene's map and {string2} why in the
+ * first, {string1} why in the second) with the three whys, what was played
+ * after the last run's figures ({string1} one of the two choices), and the
+ * name of a recording whose description gives none. */
+#define STR_BENCH3D_SRC_RECORDING                4328
+#define STR_BENCH3D_SRC_SCENE                    4329
+#define STR_BENCH3D_SRC_RECORDING_TIP            4330
+#define STR_BENCH3D_SRC_SCENE_TIP                4331
+#define STR_BENCH3D_INTRO_REC                    4332
+#define STR_BENCH3D_REC_SCENE                    4333
+#define STR_BENCH3D_REC_LENGTH_TEXT              4334
+#define STR_BENCH3D_FALLBACK_SCENE               4335
+#define STR_BENCH3D_FALLBACK_NOTE                4336
+#define STR_BENCH3D_REC_WHY_MISSING              4337
+#define STR_BENCH3D_REC_WHY_UNREADABLE           4338
+#define STR_BENCH3D_REC_WHY_BUSY                 4339
+#define STR_BENCH3D_LAST_RUN_PLAYED              4340
+#define STR_BENCH3D_REC_UNNAMED                  4341
 /* The slot floor of a bot slots box (botHostPlaceSlotFloor): the line on
  * a value that may not be picked now, when the other places have no room
  * or room for only some ({number} = bots it runs, {number2} = the lowest
@@ -4295,6 +4668,197 @@
 #define STR_LV_RESUME_GAME_TIME_LIMIT            4034
 #define STR_LV_RESUME_GAME_PAUSER_LEFT           4035
 
+/* The 3D view in a game */
+/* The game's 3D view: the notes that it needs a restart ({string1} none),
+ * the Log Viewer's line for a picture it could not save ({string1} the
+ * file's path, which may be long), the menus' items for the 3D view (Save
+ * Picture is the Log Viewer's alone, Top-Down the game's), and the note on
+ * the view's keys at the top of the view the first time it comes up. In the
+ * note {string1}, {string2} and {string3} are the names of bound keys (the
+ * 3D view key, the zoom key, the top-down key, the two tilt keys or the
+ * follow key) and "(no key)" stands for a key that is not bound. The short
+ * lines are used where the long ones do not fit. */
+#define STR_VIEW3D_TURN_ON_RESTART               4628
+#define STR_VIEW3D_NEXT_LAUNCH                   4629
+#define STR_VIEW3D_PICTURE_NOT_SAVED             4631
+#define STR_MENU_VIEW3D                          4632
+#define STR_MENU_VIEW3D_PICTURE                  4633
+#define STR_MENU_VIEW3D_TOP_DOWN                 4831
+#define STR_VIEW3D_HINT_NO_KEY                   4634
+#define STR_VIEW3D_HINT_SHORT_LEAVE              4635
+#define STR_VIEW3D_HINT_LEAVE                    4642
+#define STR_VIEW3D_HINT_SHORT_STRAIGHT           4829
+#define STR_VIEW3D_HINT_STRAIGHT                 4830
+#define STR_VIEW3D_HINT_MOUSE                    4841
+#define STR_VIEW3D_HINT_MOUSE_WHEEL              4842
+#define STR_VIEW3D_HINT_KEYS_ARROWS              4843
+#define STR_VIEW3D_HINT_KEYS_SCROLL              4844
+#define STR_VIEW3D_HINT_SHORT_MOUSE              4845
+#define STR_VIEW3D_HINT_SHORT_MOUSE_WHEEL        4846
+#define STR_VIEW3D_HINT_SHORT_KEYS_ARROWS        4847
+#define STR_VIEW3D_HINT_SHORT_KEYS_SCROLL        4848
+
+/* The 3D view's keys and controls */
+/* Key Setup's rows for the 3D view's keys and the controller's rows for
+ * its actions, and the note over the lobby's replay when a GIF of it is
+ * made from the 2D view. */
+#define STR_DLGKEYSETUP_VIEW3D                   4649
+#define STR_DLGKEYSETUP_VIEW3D_UP                4650
+#define STR_DLGKEYSETUP_VIEW3D_DOWN              4651
+#define STR_DLGKEYSETUP_VIEW3D_STRAIGHT_DOWN     4828
+#define STR_GP_ACTION_VIEW3D_UP                  4652
+#define STR_GP_ACTION_VIEW3D_DOWN                4653
+#define STR_DLGLOBBY_REEL_GIF_2D                 4654
+
+/* Display mode refresh rate */
+/* A screen mode's refresh rate in the Display mode list, after its size:
+ * {string1} is the rate, such as 144 or 59.94. */
+#define STR_DISPLAYMODE_RATE                     4655
+
+/* Settings 3D tab */
+/* Settings, 3D tab: the quality picker's label, the switch for the 3D
+ * view and its tooltip in two parts ({string1} the 3D view key, {string2}
+ * and {string3} the keys that move the camera towards straight above and
+ * towards behind the tank; in the second part {string1} is the follow key
+ * and {string2} the straight down key), the note when it needs a restart,
+ * and the rows of the View, Camera, Markers and Sky sections with their
+ * tooltips. Follow Aim and Bubble are
+ * the camera heading's two choices, named in its tooltip too. */
+#define STR_DLG3D_QUALITY                        4656
+#define STR_DLG3D_ENABLE                         4657
+#define STR_DLG3D_ENABLE_TIP_1                   4658
+#define STR_DLG3D_ENABLE_TIP_2                   4659
+#define STR_DLG3D_RESTART                        4660
+#define STR_DLG3D_TILES                          4661
+#define STR_DLG3D_TILES_TIP                      4662
+#define STR_DLG3D_GRID                           4663
+#define STR_DLG3D_GRID_TIP                       4664
+#define STR_DLG3D_INSET_SIZE                     4667
+#define STR_DLG3D_INSET_SIZE_TIP                 4668
+#define STR_DLG3D_OPENS                          4669
+#define STR_DLG3D_OPENS_LEFT                     4670
+#define STR_DLG3D_OPENS_BEHIND                   4671
+#define STR_DLG3D_OPENS_ABOVE                    4672
+#define STR_DLG3D_HEADING                        4675
+#define STR_DLG3D_HEADING_TIP                    4676
+#define STR_DLG3D_HEADING_FOLLOW                 4677
+#define STR_DLG3D_HEADING_BUBBLE                 4678
+#define STR_DLG3D_TURN                           4679
+#define STR_DLG3D_TURN_TIP                       4680
+#define STR_DLG3D_TOP_ANGLE                      4681
+#define STR_DLG3D_TOP_ANGLE_TIP                  4682
+#define STR_DLG3D_SHAKE                          4683
+#define STR_DLG3D_HUD_ARMOUR                     4684
+#define STR_DLG3D_HUD_BUILDER                    4685
+#define STR_DLG3D_HUD_BASE_STOCK                 4686
+#define STR_DLG3D_HUD_BASE_STOCK_TIP             4687
+#define STR_DLG3D_HUD_PILL_ARMOUR                4688
+#define STR_DLG3D_HUD_PILL_ARMOUR_TIP            4689
+#define STR_DLG3D_HUD_BASE_BEAMS                 4690
+#define STR_DLG3D_HUD_BASE_BEAMS_TIP             4691
+#define STR_DLG3D_CLOUDS                         4692
+#define STR_DLG3D_CLOUDS_TIP                     4693
+#define STR_DLG3D_CLOUDS_OVERHEAD                4694
+#define STR_DLG3D_CLOUDS_OVERHEAD_TIP            4695
+#define STR_DLG3D_TANK_SMOKE                     4696
+#define STR_DLG3D_TANK_SMOKE_TIP                 4697
+
+/* Settings 3D tab: sight and focus */
+/* Settings, 3D tab: the section for ground out of sight and focus blur,
+ * the focus blur's five kinds, and the parts of the line that lists the
+ * values a skin recommends, after STR_DLG3D_SKIN_VALUES_DIM ({number} a
+ * percentage, {string1} one of the focus blur's kinds). */
+#define STR_DLG3D_SIGHT_HEADING                  4698
+#define STR_DLG3D_SIGHT_DIM                      4699
+#define STR_DLG3D_SIGHT_DIM_TIP                  4813
+#define STR_DLG3D_SIGHT_BLUR                     4814
+#define STR_DLG3D_SIGHT_BLUR_TIP                 4815
+#define STR_DLG3D_SIGHT_LINE                     4816
+#define STR_DLG3D_SIGHT_LINE_TIP                 4817
+#define STR_DLG3D_FOCUS                          4818
+#define STR_DLG3D_FOCUS_TIP                      4819
+#define STR_DLG3D_FOCUS_TOP_BOTTOM               4820
+#define STR_DLG3D_FOCUS_DISTANCE                 4821
+#define STR_DLG3D_FOCUS_BAND                     4822
+#define STR_DLG3D_FOCUS_CLOSE                    4823
+#define STR_DLG3D_FOCUS_STRENGTH                 4824
+#define STR_DLG3D_FOCUS_STRENGTH_TIP             4825
+#define STR_DLG3D_SKIN_VALUES_BLUR               4826
+#define STR_DLG3D_SKIN_VALUES_FOCUS              4827
+#define STR_DLG3D_SKIN_VALUES_STRENGTH           4832
+
+/* Log Viewer 3D view */
+/* The Log Viewer's 3D view: its View menu items and the tooltip of the
+ * smoke item, the line after a picture is saved ({number} and {number2} its
+ * width and height in pixels, {string1} the file's path, which may be long),
+ * and the 3D view button's tooltip ({string1} the 3D view key) with the
+ * mouse and keys it takes, one to a line. */
+#define STR_LV_VIEW3D_FOLLOW                     4833
+#define STR_LV_VIEW3D_QUALITY                    4834
+#define STR_LV_VIEW3D_SMOKE                      4835
+#define STR_LV_VIEW3D_SMOKE_TIP                  4836
+#define STR_LV_VIEW3D_PICTURE_TWICE              4837
+#define STR_LV_VIEW3D_PICTURE_SAVED              4838
+#define STR_LV_VIEW3D_TIP_KEY                    4839
+#define STR_LV_VIEW3D_TIP_HELP                   4840
+
+/* Map editor 3D preview */
+/* The map editor's 3D preview: what a tool for the flat view says there
+ * ({string1} the 3D view key), why the preview cannot be had, its View menu
+ * item, the height under the pointer in the status bar ({number}), and what
+ * a build without ground heights says of a map that has them. The error
+ * when a map's heights are too uneven to save names the Smooth brush. */
+#define STR_MAPEDIT_FLAT_ONLY_KEY                4724
+#define STR_MAPEDIT_FLAT_ONLY                    4725
+#define STR_MAPEDIT_VIEW3D_NEEDS_GPU             4726
+#define STR_MAPEDIT_VIEW3D_NO_GPU                4727
+#define STR_MAPEDIT_VIEW3D_FAILED                4728
+#define STR_MAPEDIT_MENU_VIEW3D                  4729
+#define STR_MAPEDIT_STATUS_HEIGHT                4730
+#define STR_MAPEDIT_HEIGHTS_CARRIED              4731
+#define STR_MAPEDIT_HEIGHTS_UNEVEN               4732
+
+/* Web 3D view reasons */
+/* Why the web client's 3D view cannot be had, each the {string1} of
+ * STR_VIEW3D_WEB_UNAVAILABLE ("The 3D view is not available: ..."), and
+ * how its device was lost, each the {string1} of STR_VIEW3D_WEB_DEVICE_LOST
+ * (in brackets after "the graphics device was lost"). The browser's own
+ * words go to the console only. */
+#define STR_VIEW3D_WEB_WHY_NO_WEBGPU             4733
+#define STR_VIEW3D_WEB_WHY_NO_INSTANCE           4734
+#define STR_VIEW3D_WEB_WHY_NO_ADAPTER            4735
+#define STR_VIEW3D_WEB_WHY_REFUSED               4736
+#define STR_VIEW3D_WEB_WHY_NO_CANVAS             4737
+#define STR_VIEW3D_WEB_WHY_LOST                  4738
+#define STR_VIEW3D_WEB_WHY_NO_FLOAT_FILTER       4739
+#define STR_VIEW3D_WEB_WHY_OTHER                 4740
+#define STR_VIEW3D_WEB_LOST_BROWSER              4741
+#define STR_VIEW3D_WEB_LOST_FRAMES               4742
+
+/* Ground heights in the map editor */
+/* The map editor's ground height tools and the map maker's hills, which
+ * only a build with WINBOLO_HEIGHTS has: the View menu item, the Height
+ * brushes with their tooltips, the Hills slider and its tooltip, and the
+ * map chooser's name of a generated map with hills ({string1} the map's
+ * name, {number} its hills). As with the height rules above, what is under
+ * the switch is left out of data/lang/en.txt and lang_names.inc, and its
+ * English is the row in lang.c under the same switch. */
+#ifdef WINBOLO_HEIGHTS
+#define STR_MAPEDIT_MENU_HEIGHTS_ONLY            4743
+#define STR_MAPEDIT_HEIGHT                       4744
+#define STR_MAPEDIT_HEIGHT_RAISE                 4745
+#define STR_MAPEDIT_HEIGHT_RAISE_TIP             4746
+#define STR_MAPEDIT_HEIGHT_LOWER                 4747
+#define STR_MAPEDIT_HEIGHT_LOWER_TIP             4748
+#define STR_MAPEDIT_HEIGHT_SMOOTH                4749
+#define STR_MAPEDIT_HEIGHT_SMOOTH_TIP            4750
+#define STR_MAPEDIT_HEIGHT_FLATTEN               4751
+#define STR_MAPEDIT_HEIGHT_FLATTEN_TIP           4752
+#define STR_MAPGEN_HILLS                         4753
+#define STR_MAPGEN_HILLS_TIP                     4754
+#define STR_MAPCHOOSER_HILLS                     4755
+#endif
+
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler
  * ------------------------------------------------------- */
@@ -4344,6 +4908,15 @@ char *langGetText(langid id);
  * buffers; the pointer remains valid until the calling thread makes
  * LANG_FMT_RING_BUFFERS more calls (currently 4). */
 const char *langGetTextFmt(langid id, const MessageArgs *args);
+
+/* text (a translated line) with every {string1} in it changed to value,
+ * into out (outLen bytes, always ended with a NUL), for a value longer than
+ * a MessageArgs string holds, such as a file's path. Text that does not fit
+ * is cut on a whole UTF-8 character. A NULL value is read as "". To fill
+ * other placeholders too, expand them first with langGetTextFmt, giving
+ * "{string1}" itself as its string1, and pass the result here. */
+void langFillString1(const char *text, const char *value, char *out,
+                     size_t outLen);
 
 /* The lines of the note that shows the server's pause (CTRL_PAUSE_STATE),
  * from its SIM_PAUSE_FLAG_* flags and its SimPauseReason. The game line comes

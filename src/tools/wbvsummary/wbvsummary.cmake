@@ -86,6 +86,8 @@ function(wbvsummary_add_sources target repo_root)
     target_link_libraries(${target} PRIVATE minizip cjson)
     if(UNIX)
         target_link_libraries(${target} PRIVATE m)
+    elseif(WIN32)
+        target_link_libraries(${target} PRIVATE ws2_32)
     endif()
     if(WIN32)
         # src/logviewer/screen.c calls ntohs and ntohl

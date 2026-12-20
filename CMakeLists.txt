@@ -19,6 +19,7 @@ endif()
 project(winbolo C)
 
 include(${CMAKE_SOURCE_DIR}/cmake/bolo_lib.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/bolo_heights.cmake)
 
 # Enable Objective-C for macOS pinch-to-zoom support (not iOS)
 if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -47,17 +48,17 @@ endif()
 
 include(cmake/bolo_version.cmake)
 
-# The commit hash and build date go only on the two files that print them.
+# The commit hash and build date go only on the files that print them.
 # Both values are read at configure time, and every edit to this file
-# reconfigures, so as target-wide defines they changed the compile command of
-# every source in every target that carried them (about 1,000 files, the 570
-# of WinBoloUnitTests among them) and MSBuild recompiled the lot after nearly
-# any commit. Here a new hash or date recompiles these two files and nothing
-# else. Every target that compiles them is defined in this file, which is the
+# reconfigures. As target-wide defines they would change the compile command
+# of every source in those targets, and MSBuild would recompile them all after
+# nearly any commit. Here a new hash or date recompiles only the files listed
+# below. Every target that compiles them is defined in this file, which is the
 # scope a source file property has.
 set_source_files_properties(
     src/gui/sdl3/dialogs/imgui_about.cpp
     src/logviewer/imgui/imgui_dialogs.cpp
+    src/gui/sdl3/dialogs/imgui_bench3d.cpp
     PROPERTIES COMPILE_DEFINITIONS
     "WINBOLO_GIT_HASH=\"${WINBOLO_GIT_HASH}\";WINBOLO_BUILD_DATE=\"${WINBOLO_BUILD_DATE}\";WINBOLO_BUILD_YEAR=\"${WINBOLO_BUILD_YEAR}\""
 )
@@ -243,6 +244,22 @@ endif()
 
 # Fetch SDL first (needed by everything)
 FetchContent_MakeAvailable(sdl3)
+
+# SDL's Direct3D 12 GPU backend writes past its descriptor heaps when a draw's
+# descriptors straddle the end of one (crash in the GPU driver under
+# SDL_DrawGPUIndexedPrimitives). Patched here, at every configure, rather than
+# as a PATCH_COMMAND, which runs only when the source is first fetched. See
+# the script for the details.
+execute_process(
+    COMMAND ${CMAKE_COMMAND} -P
+            ${CMAKE_SOURCE_DIR}/cmake/patches/sdl3_d3d12_descriptor_overflow.cmake
+    WORKING_DIRECTORY ${sdl3_SOURCE_DIR}
+    RESULT_VARIABLE _sdl3_patch_result)
+if(NOT _sdl3_patch_result EQUAL 0)
+    message(FATAL_ERROR "SDL3: the Direct3D 12 descriptor heap patch failed")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/cmake/patches/sdl3_d3d12_descriptor_overflow.cmake)
 
 # Lua backend for the bot brains.
 #   Default: LuaJIT (Lua 5.1) on every platform that can build it — LuaJIT source
@@ -1063,13 +1080,13 @@ option(WINBOLO_BOTHOST_OFFICIAL_ONLY
 option(WINBOLO_BOTHOST_ALLOW_FULL_MAP
     "Bot Hosts (also a player's built-in host) take bots that see the whole map" ON)
 
-# The lobby line and newswire message that say how many of the server's bots
-# this computer runs (the Bot Host inside each client, bothost_embed.h).
-# ON hides both; the host itself still runs.
+# The newswire message that says how many of the server's bots this computer
+# runs (the Bot Host inside each client, bothost_embed.h). ON hides it; the
+# host itself still runs.
 option(WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
-    "Hide the lobby line and newswire message of the client's own Bot Host" OFF)
-# The whole Bot Hosts list in the lobby: every host's row, its slot box and
-# this computer's "runs bots" line. ON hides it; the Max bots setting in
+    "Hide the newswire message of the client's own Bot Host" OFF)
+# The whole Bot Hosts list in the lobby: every host's row and its slot
+# box. ON hides it; the Max bots setting in
 # Settings stays (0 runs no Bot Host on this computer), and System Info
 # still shows each bot's host.
 option(WINBOLO_HIDE_LOBBY_BOT_HOSTS
@@ -1310,11 +1327,13 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/mapview.c
     src/gui/sdl3/mapview_overlay.c
     src/gui/sdl3/map_colours.c
+    src/gui/sdl3/window_colours.c
     src/gui/sdl3/map_markers.c
     src/gui/sdl3/map_terrain.c
     src/gui/sdl3/sprite_positions.c
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
+    src/gui/sdl3/skin_scene3d.c
     src/gui/sdl3/gfx_settings.c
     src/gui/sdl3/gfx_prefs.c
     src/gui/sdl3/sdl_bmp.c
@@ -1412,6 +1431,8 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     src/gui/sdl3/cursor.c
     src/gui/ios/imgui_ios.cpp
     src/gui/sdl3/gamefront.c
+    # The System Info window's graphics card rows: none on iOS.
+    src/gui/sdl3/gpu_usage.c
     # The lobby and gamefront.c call the Bot Host inside the client; iOS
     # runs no bots, so it takes the stubs (bothost_embed.h).
     src/bothost/bothost_embed_stub.c
@@ -1984,6 +2005,33 @@ if(WB_VOICEDEBUG)
     add_compile_definitions(WB_VOICEDEBUG=1)
 endif()
 
+# Debug and automation environment switches (WINBOLO_DEBUG_* except
+# WINBOLO_DEBUG_SKIN3D, which is for skin authors and is always read;
+# WINBOLO_EDITOR_SCRIPT, WINBOLO_FRAME_DUMP), read through
+# src/common/debug_switches.h. Left empty, Debug and RelWithDebInfo builds
+# have them and Release and MinSizeRel builds do not; with a multi-config
+# generator that is decided per configuration. ON or OFF sets it for every
+# configuration.
+set(WINBOLO_DEBUG_SWITCHES "" CACHE STRING
+    "Read the debug environment switches: ON, OFF, or empty for Debug and RelWithDebInfo only")
+set_property(CACHE WINBOLO_DEBUG_SWITCHES PROPERTY STRINGS "" "ON" "OFF")
+if(WINBOLO_DEBUG_SWITCHES STREQUAL "")
+    add_compile_definitions(
+        $<$<CONFIG:Debug,RelWithDebInfo>:WINBOLO_DEBUG_SWITCHES>)
+    if(CMAKE_CONFIGURATION_TYPES)
+        message(STATUS "Debug switches: in the Debug and RelWithDebInfo configurations")
+    elseif(CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo)$")
+        message(STATUS "Debug switches: ON (${CMAKE_BUILD_TYPE})")
+    else()
+        message(STATUS "Debug switches: OFF (${CMAKE_BUILD_TYPE})")
+    endif()
+elseif(WINBOLO_DEBUG_SWITCHES)
+    add_compile_definitions(WINBOLO_DEBUG_SWITCHES)
+    message(STATUS "Debug switches: ON")
+else()
+    message(STATUS "Debug switches: OFF")
+endif()
+
 # Fuzzing: libFuzzer targets over the wire parsers and the server packet
 # dispatcher. Linux + Clang only. This is a DEDICATED
 # build config, not mixed with a normal build: when ON, the whole build is
@@ -2336,6 +2384,11 @@ set(CLIENT_SOURCES
     src/gui/sdl3/scenario_marker.c
     src/gui/sdl3/cursor.c src/gui/sdl3/flags.c src/gui/sdl3/dns_lookups.c
     src/gui/sdl3/winbolo.c src/gui/sdl3/gamefront.c
+    # The System Info window's graphics card figures from the operating
+    # system: the reading thread, and each system's own way of asking
+    # (each file builds to nothing elsewhere).
+    src/gui/sdl3/gpu_usage.c src/gui/sdl3/gpu_usage_win.c
+    src/gui/sdl3/gpu_usage_linux.c src/gui/sdl3/gpu_fdinfo.c
     # The Frame rate setting applied to the game's renderer: vsync on or off
     # and the wait between frames. Desktop game only.
     src/gui/sdl3/frame_limit.c
@@ -2380,13 +2433,20 @@ set(CLIENT_SOURCES
     # The Workshop section of the Settings dialog, which opens that window
     # for mods, scenarios and scenario maps. Desktop only, the same way.
     src/gui/sdl3/dialogs/imgui_settings_workshop.cpp
+    # The Settings dialog's Window group (windowed, full screen, or full
+    # screen at a chosen resolution) and the kind of full screen set on the
+    # game's window. Desktop only: imgui_settings.cpp, sdl3imgui.cpp and
+    # gamefront.c leave their calls into these out on iOS, Android and wasm.
+    src/gui/sdl3/display_mode.c
+    src/gui/sdl3/display_mode_window.c
+    src/gui/sdl3/dialogs/imgui_display_mode.cpp
     # Smart-ping pie menu and the markers for pings that have arrived.
     src/gui/sdl3/ping_overlay.cpp
     src/gui/sdl3/ping_icons.c
     src/gui/sdl3/ping_marker.c
     src/gui/sdl3/ring_band.c
     src/gui/sdl3/minimap_render.c
-    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/tank_label_live.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
+    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_scene3d.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/window_colours.c src/gui/sdl3/tank_label.c src/gui/sdl3/tank_label_live.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
     # Real bodies for the spectator_input.h seam: the embedded LogViewer's
     # spectatorRun reads the controller through it for overview pan/zoom. Reads
     # the singleton gamepad input_gamepad.c owns. The standalone LogViewer links
@@ -2418,7 +2478,7 @@ set(CLIENT_SOURCES
     src/mapeditor/mapeditor_wbn_open.cpp
     src/third_party/stb/stb_image_write_impl.c
     # GIF encoder for the recap's clip export. Client only — no other target
-    # exports clips, and the LogViewer already omits stb_image_write_impl.c.
+    # exports clips.
     src/third_party/msf_gif/msf_gif_impl.c
     # The clip GIF's length rules and the GIF gallery's metadata files
     # (tested by test_clip_gif_core.c), and the gallery's clipboard copy.
@@ -2627,9 +2687,11 @@ if(WIN32)
         src/res/winbolo.rc
     )
     set_target_properties(WinBolo PROPERTIES WIN32_EXECUTABLE TRUE)
+    # pdh: the GPU Engine performance counters, and dxgi: the video memory
+    # query, both for the System Info window's graphics card rows.
     # userenv: bothost_child_win.c (the AppContainer profile calls).
     target_link_libraries(WinBolo PRIVATE ws2_32 winmm user32 comctl32 dbghelp
-                          userenv)
+                          pdh dxgi userenv)
     target_compile_options(WinBolo PRIVATE -fcommon)
     if(MSVC)
         target_link_options(WinBolo PRIVATE "/SUBSYSTEM:WINDOWS,10.0" "/MANIFEST:NO")
@@ -3102,6 +3164,8 @@ winbolo_copy_brains(WinBoloDS "$<TARGET_FILE_DIR:WinBoloDS>/Brains")
 # ---------------------------------------------------------------------------
 
 file(GLOB LOGVIEWER_SOURCES src/logviewer/*.c src/common/*.c)
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND LOGVIEWER_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3272,6 +3336,7 @@ add_executable(LogViewer
     src/gui/sdl3/sprite_positions.c
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
+    src/gui/sdl3/skin_scene3d.c
     src/gui/sdl3/gfx_settings.c
     # The skin and Tile Detail the game chose, which main.c reads.
     src/gui/sdl3/gfx_prefs.c
@@ -3280,6 +3345,9 @@ add_executable(LogViewer
     # and ring_band.c, all of which this target already has.
     src/gui/sdl3/map_colours.c
     src/gui/sdl3/map_markers.c
+    # The status column's colours, which sdl3draw_status.c draws the bars,
+    # the panel fills and the numbers in. Plain SDL and skin_source.c.
+    src/gui/sdl3/window_colours.c
     src/gui/ui_mode.c
     src/steam/steam_wrapper_stub.c
 )
@@ -3424,6 +3492,8 @@ list(APPEND HEADLESS_SOURCES ${HEADLESS_BSD_SOURCES})
 # common/ utilities
 file(GLOB HEADLESS_COMMON_SOURCES src/common/*.c)
 list(APPEND HEADLESS_SOURCES ${HEADLESS_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND HEADLESS_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER HEADLESS_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3562,6 +3632,8 @@ if(NOT WIN32)
     list(FILTER BOTHOST_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
 
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND BOTHOST_SOURCES src/client_frontend/frame_pacing.c)
 add_executable(WinBoloBotHost ${BOTHOST_SOURCES})
 target_sources(WinBoloBotHost PRIVATE src/steam/steam_wrapper_stub.c)
 if(WINBOLO_BOTHOST_OFFICIAL_ONLY)
@@ -3621,7 +3693,10 @@ target_link_libraries(WinBoloBotHost PRIVATE
     SDL3::SDL3 minizip lua_static CURL::libcurl cjson utf8proc cpu_speed_test)
 
 target_sources(WinBoloBotHost PRIVATE src/common/sentry_integration.c)
-if(HAVE_SENTRY)
+# No crash reporting in the Windows Bot Host: with Sentry linked in,
+# Bitdefender quarantines WinBoloBotHost.exe as Gen:Variant.Tedy (a
+# heuristic match), and the builds without it are left alone.
+if(HAVE_SENTRY AND NOT WIN32)
     target_compile_definitions(WinBoloBotHost PRIVATE HAVE_SENTRY=1)
     if(SENTRY_DSN)
         target_compile_definitions(WinBoloBotHost PRIVATE SENTRY_DSN="${SENTRY_DSN}")
@@ -3671,6 +3746,8 @@ list(APPEND GYM_SOURCES ${GYM_BSD_SOURCES})
 # common/ utilities
 file(GLOB GYM_COMMON_SOURCES src/common/*.c)
 list(APPEND GYM_SOURCES ${GYM_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND GYM_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER GYM_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3782,6 +3859,160 @@ if(WIN32)
 endif()
 
 # ---------------------------------------------------------------------------
+# scene3d — the 3D view. scene3d_gpu.c is its drawer on the SDL3 GPU API and
+# includes no sim header; the shaders it loads are committed as
+# scene3d_shaders.inc (tools/build_scene3d_shaders.py regenerates them), so
+# no shader compiler is needed here. Scene3dShot draws a built-in scene with
+# no window and writes a PNG:
+#   Scene3dShot --out shot.png --eye 4,7,13 --target 4,0,4
+#   Scene3dShot --selftest
+# ---------------------------------------------------------------------------
+# The half with no GPU in it: mesh helpers, the ground and model builders,
+# entity placements and the camera. Plain C over src/bolo/public headers and
+# the C library, so the unit tests compile these files directly.
+set(WINBOLO_SCENE3D_SOURCES
+    src/gui/sdl3/scene3d/scene3d_mesh.c
+    src/gui/sdl3/scene3d/scene3d_models.c
+    src/gui/sdl3/scene3d/scene3d_ground.c
+    src/gui/sdl3/scene3d/scene3d_entities.c
+    src/gui/sdl3/scene3d/scene3d_camera.c
+    src/gui/sdl3/scene3d/scene3d_inset.c
+    src/gui/sdl3/scene3d/scene3d_compass.c
+    src/gui/sdl3/scene3d/scene3d_handover.c
+    src/gui/sdl3/scene3d/scene3d_overhead.c
+    src/gui/sdl3/scene3d/scene3d_death_hold.c
+    src/gui/sdl3/scene3d/scene3d_marks.c
+    src/gui/sdl3/scene3d/scene3d_freecam.c
+    src/gui/sdl3/scene3d/scene3d_window.c
+    src/gui/sdl3/scene3d/scene3d_reveal.c
+    src/gui/sdl3/scene3d/scene3d_flags.c
+    src/gui/sdl3/scene3d/scene3d_swell.c
+    src/gui/sdl3/scene3d/scene3d_tree_wind.c
+    src/gui/sdl3/scene3d/scene3d_flood.c
+    src/gui/sdl3/scene3d/scene3d_swamp.c
+    src/gui/sdl3/scene3d/scene3d_settle.c
+    src/gui/sdl3/scene3d/scene3d_overlay.c
+    src/gui/sdl3/scene3d/scene3d_gltf.c
+    src/gui/sdl3/scene3d/scene3d_skin.c
+    src/gui/sdl3/scene3d/scene3d_skin_share.c
+    src/gui/sdl3/scene3d/scene3d_look.c
+    src/gui/sdl3/scene3d/scene3d_pieces.c
+    src/gui/sdl3/scene3d/scene3d_chimney.c
+    src/gui/sdl3/scene3d/scene3d_world_clock.c
+    src/gui/sdl3/scene3d/scene3d_prep.c
+    src/gui/sdl3/scene3d/scene3d_shared_table.c
+    # A thing made on a thread of its own for the window's thread, and
+    # what becomes of it when it is given up before it is made.
+    src/gui/sdl3/scene3d/scene3d_maker.c
+    src/gui/sdl3/scene3d/scene3d_detail.c
+    # The drawer's choices that need no GPU: where its small uploads go, the
+    # images a quality needs and when its device is lost.
+    src/gui/sdl3/scene3d/scene3d_gpu_plain.c
+    # The count of the video memory the 3D view asks for; its make and
+    # release calls go to SDL, the rest is plain arithmetic.
+    src/gui/sdl3/scene3d/scene3d_vram.c
+    src/gui/sdl3/scene3d/scene3d_photo.c
+)
+# scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
+# the model table and the camera, and turns an overview snapshot into a
+# texture. The client and the Log Viewer both draw through it.
+set(SCENE3D_SOURCES
+    src/gui/sdl3/scene3d/scene3d_gpu.c
+    src/gui/sdl3/scene3d/scene3d_view.c
+    src/gui/sdl3/scene3d/scene3d_view_snapshot.c
+    ${WINBOLO_SCENE3D_SOURCES})
+# Desktop only. This is already the desktop half of the file (the iOS targets
+# are in the other), and the web and Android builds have CMake roots of their
+# own; the test below is for a configure of this file with either toolchain.
+if(NOT EMSCRIPTEN AND NOT ANDROID)
+add_library(scene3d STATIC ${SCENE3D_SOURCES})
+# The glTF reader (scene3d_gltf.c) parses its JSON chunk with cJSON and
+# decodes a model's image with stb_image. PUBLIC, since Scene3dShot compiles
+# WINBOLO_SCENE3D_SOURCES again itself. Its writer encodes an image with
+# stb_image_write, whose impl TU each client adds for itself.
+target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d
+                           ${cjson_SOURCE_DIR}
+                           PRIVATE src/gui/sdl3)
+bolo_apply_include_rules(scene3d gui)
+target_link_libraries(scene3d PUBLIC SDL3::SDL3 cjson stb_image)
+if(TARGET WinBolo)
+    target_link_libraries(WinBolo PRIVATE scene3d)
+    target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
+    # The menu's background game drawn through the same view.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/bg_game3d.c)
+    # The 3D quality: the four levels or Custom, and Custom's values in the
+    # preferences.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/view3d_detail.c)
+    # A map preview's 3D picture (map_preview_view.cpp), its camera and the
+    # one 2D/3D choice every preview shares.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/map_preview_3d.c
+                   src/gui/sdl3/map_preview_build.c
+                   src/gui/sdl3/map_preview_cam.c
+                   src/gui/sdl3/map_preview_mode.c
+                   src/gui/sdl3/map_preview_starts.c)
+    # Each host's view takes its models from the active skin's model files.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/scene3d_skin_host.c)
+    # The Settings window's 3D turntable of the skin highlighted in its Skin
+    # row: the views, made on a thread of their own, and the row's widget.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/skin_turntable_plan.c
+                   src/gui/sdl3/skin_turntable_3d.c
+                   src/gui/sdl3/dialogs/settings_skin_turntable.cpp)
+    # The benchmark opened from the foot of the Settings dialog's 3D tab: its
+    # runs, which play the recorded game in data/benchmark through the
+    # embedded Log Viewer or draw a fixed scene through a map preview's 3D
+    # picture, its row and its window.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/bench3d.c
+                   src/gui/sdl3/bench3d_play.c
+                   src/gui/sdl3/bench3d_rec.c
+                   src/gui/sdl3/bench3d_run.c
+                   src/gui/sdl3/dialogs/imgui_bench3d.cpp)
+    # The automatic 3D quality check: short runs of the benchmark that
+    # choose the quality for the machine, its rules and its buttons and boxes.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/auto_quality.c
+                   src/gui/sdl3/dialogs/imgui_autoq.cpp)
+    # The frame-time graph over the game and in the benchmark: the ring of
+    # frame times and its figures, and its drawing.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/frame_graph.c
+                   src/gui/sdl3/dialogs/imgui_frame_graph.cpp)
+    target_compile_definitions(WinBolo PRIVATE WINBOLO_FRAME_GRAPH=1)
+    # "Watch a Log" is the viewer's own host (logviewer.c) run in the game's
+    # window, so it draws a recording through the view as the standalone
+    # viewer does.
+    target_sources(WinBolo PRIVATE src/logviewer/game_view3d.c)
+    target_compile_definitions(WinBolo PRIVATE LV_SCENE3D=1)
+    # The map editor opened from the welcome screen has the standalone
+    # editor's 3D preview (src/mapeditor/mapeditor_view3d.c), drawn on the
+    # game's own renderer. mapeditor.c hands it the pillboxes and bases as
+    # plain lists, so it sees public headers only.
+    target_sources(WinBolo PRIVATE src/mapeditor/mapeditor_view3d.c
+                   src/mapeditor/mapeditor_cam3d.c)
+    target_compile_definitions(WinBolo PRIVATE MAPEDITOR_VIEW3D=1)
+endif()
+# The standalone Log Viewer draws a recording through the same view
+# (src/logviewer/game_view3d.c). LV_SCENE3D marks the viewer code that calls
+# it; the client's embedded copy of the viewer ("Watch a Log", above) is
+# built with it too.
+if(TARGET LogViewer)
+    target_link_libraries(LogViewer PRIVATE scene3d)
+    # view3d_setting_prefs.c: the game's 3D View setting and its key, read
+    # from the preferences file, so F3 (or the key Key Setup gave it) and
+    # the view the viewer opens in are the game's.
+    target_sources(LogViewer PRIVATE src/gui/sdl3/scene3d_skin_host.c
+                   src/gui/sdl3/view3d_setting_prefs.c
+                   src/third_party/stb/stb_image_write_impl.c)
+    target_compile_definitions(LogViewer PRIVATE LV_SCENE3D=1)
+endif()
+add_executable(Scene3dShot
+    src/tools/scene3d_shot.c
+    src/third_party/stb/stb_image_write_impl.c)
+target_link_libraries(Scene3dShot PRIVATE scene3d nanosvg ${MATH_LIB})
+add_custom_command(TARGET Scene3dShot POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_SOURCE_DIR}/data/tile.bmp
+        $<TARGET_FILE_DIR:Scene3dShot>/data/tile.bmp)
+endif() # NOT EMSCRIPTEN AND NOT ANDROID
+
+# ---------------------------------------------------------------------------
 # BrainTest (standalone brain debug viewer with overlays)
 # ---------------------------------------------------------------------------
 
@@ -3789,7 +4020,7 @@ set(BRAINTEST_SOURCES
     src/bolo/transport_udp_client.c
     src/gui/sdl3/clientmutex.c src/gui/sdl3/luabrainshandler.c
     src/gui/sdl3/lang.c
-    src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_scene3d.c src/gui/sdl3/gfx_settings.c
     # map_terrain.c draws the ground of a map view; map_colours.c and
     # map_markers.c are the flat colours and marker shapes it draws when a
     # square is too small for its sprite, and ring_band.c is what a pillbox
@@ -3831,6 +4062,8 @@ list(APPEND BRAINTEST_SOURCES ${BRAINTEST_BSD_SOURCES})
 # common/ utilities
 file(GLOB BRAINTEST_COMMON_SOURCES src/common/*.c)
 list(APPEND BRAINTEST_SOURCES ${BRAINTEST_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND BRAINTEST_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER BRAINTEST_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -3970,7 +4203,7 @@ set(MAPEDITOR_SOURCES
     src/gui/sdl3/lang.c
     src/gui/sdl3/sim_rules_phrase.c
     src/gui/sdl3/gamefront_stubs.c
-    src/gui/sdl3/mapview.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/mapview.c src/gui/sdl3/map_terrain.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_scene3d.c src/gui/sdl3/gfx_settings.c
     src/server/server_stubs.c
     src/mapeditor/mapeditor.c src/mapeditor/mapeditor_imgui.cpp src/mapeditor/mapgen_imgui.cpp src/mapeditor/mapeditor_undo.c src/mapeditor/mapeditor_validate.c src/mapeditor/mapeditor_symmetry.c src/mapeditor/mapeditor_text.c src/mapeditor/mapeditor_fonts.c src/mapeditor/mapeditor_stats.c src/mapeditor/mapeditor_image.c src/mapeditor/mapeditor_stamp.c src/mapeditor/mapeditor_export.c
     # The scenario panel: the script buffer and the file handling in C, the
@@ -4011,6 +4244,8 @@ list(APPEND MAPEDITOR_SOURCES ${MAPEDITOR_BSD_SOURCES})
 
 file(GLOB MAPEDITOR_COMMON_SOURCES src/common/*.c)
 list(APPEND MAPEDITOR_SOURCES ${MAPEDITOR_COMMON_SOURCES})
+# frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+list(APPEND MAPEDITOR_SOURCES src/client_frontend/frame_pacing.c)
 if(NOT WIN32)
     list(FILTER MAPEDITOR_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
 endif()
@@ -4037,6 +4272,21 @@ target_include_directories(MapEditor PRIVATE
     src/third_party/ImGuiColorTextEdit
 )
 bolo_apply_include_rules(MapEditor mapeditor)
+# The editor's 3D preview of the map being edited
+# (src/mapeditor/mapeditor_view3d.c). MAPEDITOR_VIEW3D marks the editor code
+# that calls it. The client's embedded copy of the editor has it too (see the
+# scene3d library above); the iOS build's does not.
+if(TARGET scene3d)
+    # view3d_setting_prefs.c: the game's 3D View setting and its key, as
+    # for the LogViewer above.
+    target_sources(MapEditor PRIVATE src/mapeditor/mapeditor_view3d.c
+                   src/mapeditor/mapeditor_cam3d.c
+                   src/gui/sdl3/view3d_detail.c
+                   src/gui/sdl3/scene3d_skin_host.c
+                   src/gui/sdl3/view3d_setting_prefs.c)
+    target_link_libraries(MapEditor PRIVATE scene3d)
+    target_compile_definitions(MapEditor PRIVATE MAPEDITOR_VIEW3D=1)
+endif()
 
 if(WIN32)
     target_sources(MapEditor PRIVATE src/res/mapeditor.rc)
@@ -4237,6 +4487,7 @@ if(UNIX AND NOT APPLE AND CMAKE_STRIP)
     set(DIST_STRIP_CMD
         COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:WinBolo>"
         COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:WinBoloDS>"
+        COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:WinBoloBotHost>"
         COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:LogViewer>"
         COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:MapEditor>"
         COMMAND "${CMAKE_STRIP}" "${DIST_DIR}/$<TARGET_FILE_NAME:BrainTest>")
@@ -4247,7 +4498,7 @@ if(UNIX AND NOT APPLE AND CMAKE_STRIP)
 endif()
 
 add_custom_target(dist
-    DEPENDS WinBolo WinBoloDS LogViewer MapEditor BrainTest
+    DEPENDS WinBolo WinBoloDS WinBoloBotHost LogViewer MapEditor BrainTest
     COMMENT "Creating distribution zip ${DIST_ZIP}"
 
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${DIST_DIR}"
@@ -4257,6 +4508,9 @@ add_custom_target(dist
     # Binaries
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinBolo>"   "${DIST_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinBoloDS>" "${DIST_DIR}/"
+    # The game's built-in Bot Host and WinBoloDS both start WinBoloBotHost
+    # from their own folder.
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:WinBoloBotHost>" "${DIST_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:LogViewer>" "${DIST_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:MapEditor>" "${DIST_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:BrainTest>" "${DIST_DIR}/"
@@ -4537,6 +4791,17 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_prefs_merge.c
     src/common/prefs_doc.c
     src/common/prefs.c
+    # The 3D View setting and its key as the LogViewer and MapEditor read them.
+    tests/unit/test_view3d_setting.c
+    src/gui/sdl3/view3d_setting_prefs.c
+    # The 3D quality's values for each level and Custom, and Custom in the
+    # preferences, with the file they test.
+    tests/unit/test_view3d_detail.c
+    src/gui/sdl3/view3d_detail.c
+    # The web client's record of work the browser turned away, plain C with
+    # nothing of WebGPU in it.
+    tests/unit/test_web_gpu_refusal.c
+    src/wasm/web_gpu_refusal.c
     tests/unit/test_join_running_phase.c
     tests/unit/test_lobby_control_variants.c
     tests/unit/test_command_codec_roundtrip.c
@@ -4653,6 +4918,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # list, the refusal each malformed list gets, the caps at their edges,
     # and a decoded list written back out and parsed again.
     tests/unit/test_scenario_panel.c
+    # The panel's rose, needle and needle_to: their bytes, refusals, and the
+    # bearing and view-turning arithmetic the client draws them with.
+    tests/unit/test_scenario_panel_arrow.c
     # The tablet UI's scenario panel square: its side and corner on a phone,
     # a tablet, and views too small for the full side.
     tests/unit/test_scenario_panel_slot.c
@@ -5034,8 +5302,16 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The CPU Usage rows of the System Info panel: the percentages of a
     # sample and the time a slice keeps once the slices inside it are out.
     tests/unit/test_client_frontend_cpu.c
+    # The System Info panel's graphics card figures from the system: the
+    # Linux fdinfo reader on sample text, its use figure, and which rows show.
+    src/gui/sdl3/gpu_usage.c src/gui/sdl3/gpu_usage_win.c
+    src/gui/sdl3/gpu_usage_linux.c src/gui/sdl3/gpu_fdinfo.c
+    tests/unit/test_gpu_usage.c
     # The Frame rate setting's rules: the pref strings, vsync or the pacer.
     tests/unit/test_frame_pacing.c
+    # The fallback wait of the desktop menu, dialog and tool loops.
+    src/common/frame_fallback.c
+    tests/unit/test_frame_fallback.c
     tests/unit/test_client_frontend_pause.c
     tests/unit/test_client_pause_control.c
     tests/unit/test_await_join.c
@@ -5221,6 +5497,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_mapview_sprite_scale.c
     tests/unit/test_mapview_overlay.c
     tests/unit/test_map_colours.c
+    tests/unit/test_window_colours.c
     tests/unit/test_map_markers.c
     tests/unit/test_map_terrain.c
     tests/unit/test_mapview_tiles.c
@@ -5507,6 +5784,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # top), and the off-screen edge marker on all four borders and at a
     # corner. No SDL window, no game.
     tests/unit/test_ping.c
+    tests/unit/test_scenario_marker_ground.c
     # The CMD_PING arm in server_command_dispatch.c: its state and range
     # gates, the per-player rate limit, the GameEvent it builds, and the
     # team-only delivery predicate both snapshot filters share.
@@ -5581,6 +5859,18 @@ set(WINBOLO_UNITTESTS_SOURCES
     # man_dead_pill_terrain_speed: the builder's speed on the square of a
     # dead pillbox.
     tests/unit/test_man_dead_pill_speed.c
+    # status_base_pick: the base whose stock the status panel and the 3D
+    # view's stock bars show (test_status_base.c).
+    tests/unit/test_status_base.c
+    # The map editor's undo stack and symmetry operations, plain C over the
+    # map struct, so they compile in here as they stand. The ground heights
+    # cases (test_mapeditor_height.c, with WINBOLO_HEIGHTS) and the case for a
+    # build without them (test_heights_off.c) both use them.
+    src/mapeditor/mapeditor_undo.c
+    src/mapeditor/mapeditor_symmetry.c
+    # The brush stamp, the tools the 3D preview takes clicks for and what it
+    # marks on the ground, header-only.
+    tests/unit/test_mapeditor_brush.c
     # lgm_helicopter_speed: the parachute flies the rule's own speed on
     # every heading, and the rule takes a fraction.
     tests/unit/test_lgm_parachute_speed.c
@@ -5600,11 +5890,26 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_map_chooser_scenario_filter.c
     # The background game's map name test (tutorials never picked), header-only.
     tests/unit/test_bg_map_pick.c
+    # When a scenario popup may open (the first look at the map), header-only.
+    tests/unit/test_popup_first_look.c
     # Skin asset reads: a directory, a flat zip and a zip wrapped in one
     # top-level folder must resolve the same relative names to the same
     # bytes.
     tests/unit/test_skin_source.c
+    # A skin's look of the 3D view's world: the palette, the named materials
+    # and the view's blurs a skin may choose.
+    tests/unit/test_skin_scene3d_look.c
+    # A skin's buildings: its [Scene3dBuildings] rules and its building
+    # pieces, read by the skin and taken by the ground.
+    tests/unit/test_scene3d_pieces.c
+    # A skin's ground cover: its [Scene3dCover] ways and its cover pieces,
+    # taken by the ground, and the built-in cover built as pieces.
+    tests/unit/test_scene3d_cover.c
+    # The rest of a skin's world: its sky, its trees and its effects'
+    # colours.
+    tests/unit/test_scene3d_world_look.c
     src/gui/sdl3/skin_source.c
+    src/gui/sdl3/skin_scene3d.c
     src/gui/sdl3/gfx_settings.c
     # The skin and Tile Detail read out of WinBolo.json.
     tests/unit/test_gfx_prefs.c
@@ -5613,6 +5918,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Needs the tile loader itself, which no other unit test pulls in.
     tests/unit/test_skin_density.c
     src/gui/sdl3/tileloader.c
+    # Crater tile lookup over all sixteen neighbour patterns and the sprite
+    # slots the pieces draw from, and the Log Viewer's map giving the same
+    # pieces.
+    tests/unit/test_screencalc_crater.c
+    tests/unit/test_lv_crater_pieces.c
     # The colour left under the built sheet's transparency, and the bleed
     # that takes it out. Runs on the real data/svg art beside the binary.
     tests/unit/test_sheet_bleed.c
@@ -5625,6 +5935,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Name arithmetic only: no audio device, and it opens no file.
     tests/unit/test_sound_variants.c
     src/gui/sdl3/sound_variants.c
+    # The skin checker (tools/skin_check_core.c, which SkinCheck is built
+    # from): its names held to the game's, and its verdicts on skins with
+    # known faults.
+    tests/unit/test_skin_check.c
+    tools/skin_check_core.c
     # One slot's samples scaled by its left and right gains into the mix
     # accumulator, including a slot that resumes partway through a frame.
     # Integer arithmetic only: no audio device.
@@ -5702,6 +6017,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # target already builds for its own tests — and its functions are a tile
     # number in and a colour out. test_map_colours.c drives it directly.
     src/gui/sdl3/map_colours.c
+    # window_colours.c on the same footing: SDL3 for the colour type and
+    # skin_source.h for a skin's [WindowPalette]. test_window_colours.c
+    # drives it directly.
+    src/gui/sdl3/window_colours.c
     # map_markers.c draws over those colours with plain SDL and ring_band.c,
     # which this target already has. test_map_markers.c asks it how far the
     # tank triangle reaches; nothing here draws one.
@@ -5782,6 +6101,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_lv_shell_owner.c
     # The lag view's early blast toggle (test_lv_early_blast.c).
     tests/unit/test_lv_early_blast.c
+    # The 3D view's tanks turning between recorded directions (test_lv_turn_track.c).
+    tests/unit/test_lv_turn_track.c
     # The Server Check of the hit boxes (test_lv_server_check.c).
     tests/unit/test_lv_server_check.c
     # Log viewer snapshot index: time lookups and a ten-day log's worth of
@@ -5790,6 +6111,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Log viewer load results pinned on the committed .wbv fixtures
     # (test_lv_load_walk.c).
     tests/unit/test_lv_load_walk.c
+    # The Log Viewer's 3D view feed works its squares out again only when
+    # they change (test_lv_scene_feed.c).
+    tests/unit/test_lv_scene_feed.c
     # Log viewer events panel list: replays after a seek back and pinned
     # lines (test_lv_event_list.c).
     tests/unit/test_lv_event_list.c
@@ -5799,6 +6123,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The focus outline's key rule: the first Enter, Space or arrow with the
     # outline hidden only shows it (test_nav_outline.cpp).
     tests/unit/test_nav_outline.cpp
+    # The Settings window's rows: one x and width for every control, the
+    # name ticking its box, the narrow stacked form and the up/down order
+    # (test_settings_rows.cpp, header-only imgui_settings_rows.h).
+    tests/unit/test_settings_rows.cpp
     # The Controller Disconnected box and the tutorial message come back after
     # another popup took their place (test_popup_reshow.cpp).
     tests/unit/test_popup_reshow.cpp
@@ -5869,6 +6197,13 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Which icon a slot of the viewer's HUD panel shows, how its three grids
     # are laid out, and its colour sums (lv_hud.h, header only).
     tests/unit/test_lv_hud.c
+    # The viewer's tanks in a skin's own art: which pixels take a team's
+    # colour (lv_tank_recolour.h, header only).
+    tests/unit/test_lv_tank_recolour.c
+    # The viewer's pillboxes and bases in a skin's own art: which columns
+    # are the skin's and how a row of them is painted (lv_item_recolour.h,
+    # header only).
+    tests/unit/test_lv_item_recolour.c
     # The table of the viewer's Overview panel: which team's row a pillbox
     # or a base is counted in (lv_overview.h, header only).
     tests/unit/test_lv_overview.c
@@ -5936,6 +6271,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # everything that is not deep sea, and the zoom it is shown at
     # (lv_first_view.h, header only).
     tests/unit/test_lv_first_view.c
+    # The lobby replay's view switch and who has its camera
+    # (lobby_reel_view.h, header only).
+    tests/unit/test_lobby_reel_view.c
     # The schedule of the animation of the viewer's Rewind and Fast Forward:
     # how many steps, the log time of each and which is due when
     # (lv_jump_anim.h, header only).
@@ -6058,10 +6396,145 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp
     # The recap clip GIF rules, for test_clip_gif_core.c.
     src/gui/sdl3/dialogs/clip_gif_core.c
+    # The 3D view's files with no GPU in them (WINBOLO_SCENE3D_SOURCES, set
+    # beside the scene3d library) and their tests.
+    ${WINBOLO_SCENE3D_SOURCES}
+    # The glTF writer's image (scene3d_gltf.c) is a PNG from stb_image_write.
+    src/third_party/stb/stb_image_write_impl.c
+    tests/unit/test_scene3d_mesh.c
+    tests/unit/test_scene3d_ground.c
+    tests/unit/test_scene3d_ground_builder.c
+    tests/unit/test_scene3d_camera.c
+    tests/unit/test_scene3d_handover.c
+    tests/unit/test_scene3d_overhead.c
+    tests/unit/test_scene3d_death_hold.c
+    tests/unit/test_scene3d_marks.c
+    tests/unit/test_scene3d_nothing_seen.c
+    tests/unit/test_scene3d_prep.c
+    tests/unit/test_scene3d_shared_table.c
+    tests/unit/test_scene3d_maker.c
+    tests/unit/test_scene3d_jpeg_scans.c
+    tests/unit/test_scene3d_freecam.c
+    tests/unit/test_scene3d_window.c
+    tests/unit/test_scene3d_photo.c
+    # A map preview's 3D camera and its 2D/3D choice, with the files they
+    # test.
+    tests/unit/test_map_preview_cam.c
+    src/gui/sdl3/map_preview_cam.c
+    # How fast a preview builds a new map's ground with only the menu round
+    # it, with the file it tests.
+    tests/unit/test_map_preview_build.c
+    src/gui/sdl3/map_preview_build.c
+    # The 3D benchmark's runs, figures, camera path, results text and
+    # window's opening and closing, with the file they test.
+    tests/unit/test_bench3d.c
+    src/gui/sdl3/bench3d.c
+    # The automatic 3D quality check's rules: which level is measured next
+    # and chosen, when its first offer is made, and the last check in the
+    # preferences, with the file they test.
+    tests/unit/test_auto_quality.c
+    src/gui/sdl3/auto_quality.c
+    tests/unit/test_frame_graph.c
+    src/gui/sdl3/frame_graph.c
+    # The recorded game the benchmark plays: its description, the frames of
+    # a run, the camera, what is played when it cannot be read, and two
+    # passes over it through the viewer's reader, with the file they test.
+    tests/unit/test_bench3d_play.c
+    src/gui/sdl3/bench3d_play.c
+    # The game window's full screen kind, the parts with no window: the
+    # display mode list, its labels, the fall back at start, the prefs keys
+    # and the Keep box's countdown, with the file they test.
+    tests/unit/test_display_mode.c
+    src/gui/sdl3/display_mode.c
+    # The system's own dialogs over a full screen window: the decisions in
+    # the header the dialogs go through (src/gui/sdl3/native_dialog.h).
+    tests/unit/test_native_dialog.c
+    # The map editor's 3D view's camera, with the file it tests.
+    tests/unit/test_mapeditor_cam3d.c
+    src/mapeditor/mapeditor_cam3d.c
+    src/gui/sdl3/map_preview_mode.c
+    # The tanks a map preview stands on the starts, and when its switch
+    # shows the 3D picture being made.
+    tests/unit/test_map_preview_starts.c
+    src/gui/sdl3/map_preview_starts.c
+    # The Settings window's skin turntable: which skin it shows and how, its
+    # scene, and when it makes, draws and lets go of its views.
+    tests/unit/test_skin_turntable.c
+    src/gui/sdl3/skin_turntable_plan.c
+    tests/unit/test_scene3d_pill_fire.c
+    tests/unit/test_scene3d_entities.c
+    tests/unit/test_scene3d_tank_halves.c
+    tests/unit/test_scene3d_swamp.c
+    tests/unit/test_scene3d_ground_events.c
+    tests/unit/test_scene3d_inset.c
+    tests/unit/test_scene3d_label_reach.c
+    tests/unit/test_scene3d_chunk_reach.c
+    tests/unit/test_scene3d_reveal.c
+    tests/unit/test_scene3d_flags.c
+    tests/unit/test_scene3d_tank_flag.c
+    tests/unit/test_scene3d_swell.c
+    tests/unit/test_scene3d_tree_wind.c
+    tests/unit/test_scene3d_road_mines.c
+    tests/unit/test_scene3d_mine_cross.c
+    tests/unit/test_scene3d_flood.c
+    tests/unit/test_scene3d_ground_last.c
+    tests/unit/test_scene3d_water_rings.c
+    tests/unit/test_scene3d_alive_craters.c
+    tests/unit/test_scene3d_alive_splashes.c
+    tests/unit/test_scene3d_alive_road.c
+    tests/unit/test_scene3d_overlay.c
+    tests/unit/test_scene3d_gltf.c
+    tests/unit/test_scene3d_skin.c
+    tests/unit/test_scene3d_skin_trees.c
+    tests/unit/test_scene3d_skin_share.c
+    tests/unit/test_scene3d_look.c
+    tests/unit/test_scene3d_surfaces.c
+    tests/unit/test_scene3d_ground_look.c
+    tests/unit/test_scene3d_sky.c
+    tests/unit/test_scene3d_chimney.c
+    tests/unit/test_scene3d_pause.c
+    tests/unit/test_scene3d_hull.c
+    tests/unit/test_scene3d_lean.c
+    tests/unit/test_scene3d_settle.c
+    tests/unit/test_scene3d_vram.c
+    tests/unit/test_scene3d_gpu_plain.c
 )
 
 if(WB_NETDEBUG)
     list(APPEND WINBOLO_UNITTESTS_SOURCES tests/unit/test_netdebug_rig.c)
+endif()
+
+# The ground heights cases build only with WINBOLO_HEIGHTS; a build without
+# it has one file of its own, for what it does with a map that has heights.
+if(WINBOLO_HEIGHTS)
+    list(APPEND WINBOLO_UNITTESTS_SOURCES
+        # Ground heights: the map array, the file chunk, the compressed map
+        # and the readers.
+        tests/unit/test_map_height.c
+        # height_slope_speed and height_step_block.
+        tests/unit/test_height_rules.c
+        # Heights from the lobby: the seed string and the lobby's map changes.
+        tests/unit/test_height_lobby.c
+        # The shading, contours and cliff marks of src/gui/sdl3/height_shade.h.
+        tests/unit/test_height_shade.c
+        # height_sight: line of sight over the ground.
+        tests/unit/test_height_sight.c
+        # The heights member of a recording, written and read back.
+        tests/unit/test_height_recording.c
+        # The generator's hills: ramps off every hilltop, and symmetry.
+        tests/unit/test_height_mapgen.c
+        # Heights too close to noise to send, and the bytes that tell two
+        # maps apart.
+        tests/unit/test_height_limits.c
+        tests/unit/test_height_net.c
+        # Ground heights in the map editor's undo, mirror and rotate.
+        tests/unit/test_mapeditor_height.c
+    )
+else()
+    list(APPEND WINBOLO_UNITTESTS_SOURCES
+        # A map with heights read as flat, and kept whole by the Map Editor.
+        tests/unit/test_heights_off.c
+    )
 endif()
 
 add_executable(WinBoloUnitTests ${WINBOLO_UNITTESTS_SOURCES})
@@ -6145,6 +6618,9 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     WB_WBV_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/wbv"
     # Committed map fixtures: old copies of shipped maps with bad data.
     WB_MAP_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/maps"
+    # Committed mod fixtures: the Height Rules mod the ground height cases
+    # attach, which is not one of the mods that ship in data/mods.
+    WB_MODS_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/mods"
     # Committed skin fixture directory: the parity test opens
     # <dir>/basic and zips it into the working directory at run time.
     WB_SKINS_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/skins"
@@ -6154,6 +6630,8 @@ target_compile_definitions(WinBoloUnitTests PRIVATE
     # The shipped maps and their scripts: the Survival lobby-round case
     # starts a round on data/maps/Survival.map with the script beside it.
     WB_DATA_MAPS_DIR="${CMAKE_SOURCE_DIR}/data/maps"
+    # The 3D benchmark's recorded game and its description, as shipped.
+    WB_BENCH_DATA_DIR="${CMAKE_SOURCE_DIR}/data/benchmark"
     # Test-only maps that are not shipped: RespawnLoadoutTest keeps its
     # script beside it here, where the map finds it as a shipped map does.
     WB_SCENARIO_TEST_MAPS_DIR="${CMAKE_SOURCE_DIR}/tests/scenario/maps"
@@ -6193,6 +6671,8 @@ add_custom_command(TARGET WinBoloUnitTests POST_BUILD
 target_include_directories(WinBoloUnitTests PRIVATE
     src/gui/sdl3
     src/gui/sdl3/dialogs
+    # skin_check.h, for test_skin_check.c.
+    tools
     # gamefront.h / brainsHandler.h / clientmutex.h for the shared
     # client-frontend cores compiled into this target.
     src/gui
@@ -6241,8 +6721,8 @@ target_link_libraries(WinBoloUnitTests PRIVATE
 if(WIN32)
     # psapi: test_brainrec_split.c compiles the brainrec_split tool.
     # userenv: bothost_child_win.c (the AppContainer profile calls).
-    target_link_libraries(WinBoloUnitTests PRIVATE ws2_32 winmm user32 psapi
-                          userenv)
+    target_link_libraries(WinBoloUnitTests PRIVATE ws2_32 winmm user32 pdh dxgi
+                          psapi userenv)
     target_compile_options(WinBoloUnitTests PRIVATE -fcommon)
     # 8 MB stack, matching the Linux default.
     #
@@ -6288,6 +6768,7 @@ set(_unit_test_names
     sp_frame_queue_keeps_departed_player_gone
     prefs_document_roundtrip
     prefs_keys_roundtrip
+    prefs_view3d_roundtrip
     prefs_doc_roundtrip
     prefs_doc_defaults
     prefs_doc_special_chars
@@ -6308,6 +6789,7 @@ set(_unit_test_names
     prefs_api_defaults
     prefs_api_corrupt_backup
     prefs_api_debounce
+    prefs_api_hold_writes
     prefs_api_shutdown_flush
     prefs_api_upload_excludes_local
     prefs_api_sync_dirty
@@ -6322,6 +6804,19 @@ set(_unit_test_names
     prefs_merge_idle_no_write
     prefs_merge_missing_retry
     prefs_merge_adopt_keeps_local
+    view3d_setting_prefs_value
+    view3d_setting_prefs_key
+    view3d_detail_presets
+    view3d_detail_of_quality
+    view3d_detail_ground_pace
+    web_gpu_refusal
+    view3d_detail_prefs
+    view3d_detail_custom_pick
+    view3d_detail_focus_drawn
+    view3d_detail_bench_custom
+    view3d_detail_samples
+    view3d_detail_wind_prefs
+    view3d_detail_wind_not_custom
     join_running_phase_not_lobby
     lobby_settings_codec_and_apply
     lobby_settings_scenario_apply
@@ -7099,6 +7594,14 @@ set(_unit_test_names
     lv_early_blast_same_place
     lv_early_blast_many_players
     lv_early_blast_watch_miss
+    lv_turn_track_add
+    lv_turn_track_crossings
+    lv_turn_track_settle
+    lv_turn_track_wrap
+    lv_turn_track_turn_back
+    lv_turn_track_respawn
+    lv_turn_track_seek
+    lv_turn_track_chase
     lv_lag_view_rename
     lv_overrun_read
     log_roundtrip_slow_tick
@@ -7243,6 +7746,11 @@ set(_unit_test_names
     nav_outline_first_home_end_shows
     nav_outline_first_page_keys_shows
     nav_outline_destroyed_context_forgets_focus
+    settings_rows_controls_line_up
+    settings_rows_name_click_toggles
+    settings_rows_narrow_stacks
+    settings_rows_nav_order
+    settings_rows_group
     controller_disconnect_reshows_after_popup
     controller_disconnect_reconnect_while_replaced
     controller_disconnect_reconnect_as_replaced
@@ -7291,6 +7799,8 @@ set(_unit_test_names
     lv_snapshot_index_lookup
     lv_snapshot_index_ten_days
     lv_load_walk_fixtures
+    lv_scene_feed_still
+    lv_scene_feed_changes
     lv_logged_name_from_join_event
     lv_game_settings_from_walk
     lv_game_settings_absent
@@ -7665,6 +8175,8 @@ set(_unit_test_names
     overview_freeze_no_leak
     overview_pill_capture
     overview_reset
+    overview_pill_under
+    overview_pill_under_cleared
     overview_decay_mirror
     overview_decay_view_exit
     overview_policy_baseline
@@ -7701,6 +8213,7 @@ set(_unit_test_names
     overview_snapshot_isolation
     overview_snapshot_filter
     overview_snapshot_generation
+    overview_snapshot_own_fireball
     overview_snapshot_removed_item_has_no_label
     overview_snapshot_corner_keeps_self
     overview_snapshot_fogged_pill_keeps_number
@@ -7720,6 +8233,7 @@ set(_unit_test_names
     map_colours_markers
     map_colours_palette_key
     map_colours_team
+    window_colours_skin
     map_markers_tank_reach
     map_terrain_sprite
     map_terrain_simple
@@ -7900,6 +8414,11 @@ set(_unit_test_names
     man_dead_pill_walk_across_water
     man_dead_pill_lifted_waits_for_tank
     man_dead_pill_brain_walk
+    mapedit_brush_footprint
+    mapedit_brush_3d_tools
+    mapedit_view3d_selection
+    mapedit_view3d_pending
+    mapedit_view3d_region_edge
     lgm_parachute_speed_same_on_every_heading
     lgm_parachute_speed_takes_a_fraction
     lgm_parachute_wide_step_lands
@@ -8160,11 +8679,13 @@ set(_unit_test_names
     ping_binding_direct
     ping_binding_format
     ping_pie_slices
+    ping_surface_choice
     ping_edge_sides
     ping_edge_corner
     ping_edge_size_from_distance
     ping_edge_name_anchor
     ping_rect_inset
+    scenario_marker_ground_place
     ping_event_wire
     ping_sound_fallback
     ping_name_truncate
@@ -8206,6 +8727,10 @@ set(_unit_test_names
     dialog_quit
     screencalc_river_road_counts_as_water
     screencalc_river_arms_of_road_centred_cross
+    screencalc_crater_patterns
+    screencalc_crater_neighbour_kinds
+    lv_crater_pieces_match_game
+    screencalc_crater_sprites
     screen_lists_tank_look
     screen_lists_tank_name_cut
     screen_lists_lgm_slot
@@ -8265,6 +8790,7 @@ set(_unit_test_names
     tutorial_maps_shipped_path
     tutorial_maps_popup_pauses
     tutorial_maps_script_has_popup
+    tutorial_popup_first_look
     scenario_host_popup_nil_outside_tutorials
     scenario_host_popup_in_tutorial
     scenario_validate_popup_tutorial_only
@@ -8444,6 +8970,20 @@ set(_unit_test_names
     gfx_prefs_skin_path
     skin_workshop_id_roundtrip
     skin_map_palette
+    skin_scene3d_keys
+    skin_scene3d_values
+    skin_scene3d_zip
+    skin_scene3d_points
+    skin_check_material_words
+    skin_check_key_names
+    skin_check_broken
+    skin_check_birds_rule
+    skin_scene3d_palette
+    scene3d_palette_built_in
+    skin_scene3d_materials
+    skin_source_3d_round_trip
+    skin_source_3d_hostile
+    skin_source_content
     skin_density_scan
     sheet_bleed_edges
     sheet_no_key_under_alpha
@@ -8545,11 +9085,26 @@ set(_unit_test_names
     client_frontend_cpu_figures
     client_frontend_cpu_exclusive
     client_frontend_cpu_window
+    client_frontend_cpu_wait
+    client_frontend_cpu_wait_slice
+    gpu_fdinfo_parse
+    gpu_fdinfo_usage
+    gpu_fdinfo_sum
+    gpu_usage_rows
+    gpu_usage_engine_match
+    gpu_usage_source_none
+    gpu_usage_linux_samples
     frame_pacing_pref_parse
     frame_pacing_plan
     frame_pacing_deadline
     frame_pacing_vsync_broken
     frame_pacing_bg_every_n
+    frame_fallback_vsync_untouched
+    frame_fallback_short_run
+    frame_fallback_retest
+    frame_fallback_hidden
+    frame_fallback_free_when_shown
+    frame_fallback_rates
     cmd_stdin_player_pause_ops
     loopback_player_pause_two_clients
     loopback_player_pause_survives_time_limit
@@ -9121,6 +9676,8 @@ set(_unit_test_names
     scenario_lua_panel_words_and_numbers
     scenario_lua_panel_refusals
     scenario_lua_panel_large_size
+    scenario_lua_panel_arrows
+    scenario_lua_panel_arrow_refusals
     scenario_lua_presentation_targets
     scenario_lua_score_and_announce
     scenario_lua_announce_position
@@ -9429,6 +9986,8 @@ set(_unit_test_names
     scenario_panel_roundtrip
     scenario_panel_large_size
     scenario_panel_timer_text
+    scenario_panel_arrow_codec
+    scenario_panel_arrow_maths
     scenario_announce_remaining
     scenario_announce_position
     scenario_text_fit
@@ -9509,6 +10068,8 @@ set(_unit_test_names
     lv_team_sprite_sums
     lv_team_colour_lookup
     lv_neutral_pill_grey
+    lv_tank_recolour_sums
+    lv_item_recolour_sums
     lv_overview_sums
     lv_overview_bots
     lv_overview_row_layout
@@ -9584,6 +10145,10 @@ set(_unit_test_names
     lv_first_view_box
     lv_first_view_zoom
     lv_first_view_place
+    lobby_reel_view_choice
+    lobby_reel_camera_used
+    lobby_reel_camera_owner
+    lobby_reel_view_switch_keeps_camera
     lv_event_jump_keeps_place_in_view
     lv_event_seek_exact
     lv_event_jump_view
@@ -9695,7 +10260,440 @@ set(_unit_test_names
     workshop_map_dir_absent
     workshop_use_local_rel_path
     workshop_use_local
+    # The 3D view's files with no GPU in them.
+    scene3d_mesh_primitives
+    scene3d_mesh_limits
+    scene3d_base_square_pad
+    scene3d_models
+    scene3d_gltf_write
+    scene3d_gltf_read_round_trip
+    scene3d_gltf_read_team_colour
+    scene3d_gltf_read_no_tag
+    scene3d_gltf_read_blender
+    scene3d_gltf_read_refuse
+    scene3d_gltf_size_check
+    scene3d_gltf_image_round_trip
+    scene3d_gltf_image_uv_outside
+    scene3d_gltf_image_transform
+    scene3d_gltf_image_refuse
+    scene3d_gltf_image_team
+    scene3d_gltf_track_advance
+    scene3d_gltf_size_effects
+    scene3d_gltf_alpha_modes
+    scene3d_gltf_maps_round_trip
+    scene3d_gltf_maps_refuse
+    scene3d_skin_models
+    scene3d_skin_built_in
+    scene3d_skin_refused
+    scene3d_skin_pill_stages
+    scene3d_skin_lean
+    scene3d_skin_tank_boat
+    scene3d_skin_turret_tank_only
+    scene3d_skin_boat_deck
+    scene3d_skin_drop
+    scene3d_skin_byte_cap
+    scene3d_skin_warm
+    scene3d_skin_image_shared
+    scene3d_skin_ground_images
+    scene3d_skin_mesh_cache
+    scene3d_skin_explosion_stages
+    scene3d_skin_effects_sample
+    scene3d_skin_image_same_id
+    scene3d_skin_image_maps
+    scene3d_skin_bird
+    scene3d_skin_bird_refused
+    scene3d_skin_bird_wings
+    scene3d_skin_water_birds
+    scene3d_skin_water_birds_hidden
+    scene3d_skin_holds_3d
+    scene3d_skin_trees_sample
+    scene3d_skin_trees_forms
+    scene3d_skin_trees_wrap
+    scene3d_skin_trees_missing
+    scene3d_skin_trees_limits
+    scene3d_skin_trees_anchors
+    scene3d_skin_trees_images
+    scene3d_skin_trees_image_alpha
+    scene3d_skin_trees_classes
+    scene3d_skin_trees_settle
+    scene3d_ground_tree_fill
+    scene3d_skin_share_keys
+    scene3d_skin_share_kept
+    scene3d_skin_share_brief
+    skin_turntable_targets
+    skin_turntable_pieces
+    skin_turntable_fast_scroll
+    skin_turntable_unseen
+    skin_turntable_shadow_side
+    scene3d_skin_provider_drop
+    skin_scene3d_buildings
+    scene3d_pieces_skin
+    scene3d_pieces_tris_limit
+    scene3d_ground_pieces
+    scene3d_ground_rules
+    scene3d_chimney_share
+    scene3d_chimney_steady
+    scene3d_chimney_cap
+    scene3d_chimney_look
+    skin_scene3d_chimney_smoke
+    scene3d_blast_light_levels
+    scene3d_blast_light_pick
+    scene3d_blast_light_fades
+    scene3d_track_marks_life
+    scene3d_track_marks_last
+    scene3d_track_marks_cap
+    scene3d_marks_mesh_most
+    scene3d_shore_band_looks
+    scene3d_shore_band_ground
+    scene3d_world_clock_pause
+    scene3d_world_clock_replay
+    scene3d_hull_follows_travel
+    scene3d_hull_per_model
+    scene3d_hull_builtin_turrets
+    scene3d_hull_turret_mark
+    scene3d_hull_steady_turn
+    scene3d_hull_tap
+    scene3d_gltf_turret_node
+    scene3d_gltf_turret_material
+    scene3d_gltf_turret_none
+    scene3d_gltf_turret_round_trip
+    scene3d_world_clock_wrap
+    scene3d_photo_kind
+    scene3d_photo_pause
+    scene3d_photo_limits
+    scene3d_photo_step
+    scene3d_photo_put_back
+    scene3d_photo_file_name
+    scene3d_photo_no_orders
+    scene3d_photo_still
+    scene3d_pause_effects
+    scene3d_pause_no_gap
+    scene3d_pause_ambient
+    scene3d_lean_flat
+    scene3d_lean_crater_rim
+    scene3d_lean_crater_roll
+    scene3d_lean_trench
+    scene3d_lean_not_here
+    scene3d_lean_gun
+    scene3d_lean_muzzle
+    scene3d_lean_pause
+    scene3d_lean_pivot
+    scene3d_settle_fit
+    scene3d_settle_ease
+    scene3d_settle_tops
+    scene3d_settle_rubble_tops
+    scene3d_settle_clear
+    scene3d_settle_swamp
+    scene3d_settle_rings
+    scene3d_settle_swamp_rings
+    scene3d_settle_rubble
+    scene3d_ground_chimney_smoke
+    scene3d_vram_texture_bytes
+    scene3d_vram_formats
+    scene3d_vram_balance
+    scene3d_vram_targets
+    scene3d_gpu_upload_stage
+    scene3d_gpu_quality_needs
+    scene3d_gpu_half_stages
+    scene3d_gpu_lost_count
+    scene3d_piece_parts
+    scene3d_ground_capture
+    skin_scene3d_cover
+    scene3d_ground_cover
+    scene3d_ground_marsh
+    scene3d_cover_capture
+    skin_scene3d_world
+    scene3d_effects_palette
+    scene3d_ground_world
+    scene3d_ground_tiles
+    scene3d_ground_bridge_posts
+    scene3d_ground_pill_under
+    scene3d_ground_counts
+    scene3d_ground_winding
+    scene3d_ground_remembered
+    scene3d_ground_dirty
+    scene3d_ground_dirty_rect
+    scene3d_ground_dirty_wall_run
+    scene3d_ground_builder
+    scene3d_ground_builder_threads
+    scene3d_ground_heights
+    scene3d_ground_overlap
+    scene3d_camera_matrices
+    scene3d_camera_project
+    scene3d_camera_pick
+    scene3d_camera_rig
+    scene3d_camera_off_tank
+    scene3d_camera_choices
+    scene3d_camera_bubble
+    scene3d_camera_rig_hold
+    scene3d_camera_rig_drive
+    scene3d_camera_rig_reset
+    scene3d_entities_heading
+    scene3d_entities_lists
+    scene3d_wreck_halves
+    scene3d_wreck_split
+    scene3d_tank_halves_follow
+    scene3d_tank_halves_clock_wrap
+    scene3d_tank_halves_step
+    scene3d_camera_fire_follow
+    scene3d_entities_motion
+    scene3d_entities_false
+    scene3d_entities_building
+    scene3d_entities_aerial
+    scene3d_entities_points
+    scene3d_entities_birds
+    scene3d_entities_ambient
+    scene3d_entities_water_birds_hidden
+    scene3d_entities_palette_per_state
+    scene3d_swamp_pool_values
+    scene3d_swamp_bubbles
+    scene3d_swamp_bubbles_any_square
+    scene3d_swamp_bubble_rate
+    scene3d_entities_smoke
+    scene3d_entities_own_smoke
+    scene3d_entities_own_smoke_aim
+    scene3d_entities_landing
+    scene3d_entities_hover_landing
+    scene3d_entities_pill_knock
+    scene3d_entities_mine_laid
+    scene3d_entities_pill_pickup
+    scene3d_entities_pill_pickup_colour
+    scene3d_entities_trees_grow
+    scene3d_pill_fire_pairing
+    scene3d_pill_fire_hit
+    scene3d_pill_fire_limits
+    scene3d_inset_size
+    scene3d_inset_wedge
+    scene3d_label_reach
+    scene3d_chunk_reach
+    scene3d_compass
+    scene3d_handover
+    scene3d_overhead
+    scene3d_death_hold
+    scene3d_marks_build_square
+    scene3d_marks_notice
+    scene3d_marks_respawn
+    scene3d_marks_ground_ring
+    scene3d_marks_item_border
+    scene3d_marks_voice_glyph
+    scene3d_view_nothing_seen
+    scene3d_prep_weights
+    scene3d_prep_steps
+    scene3d_prep_not_shown
+    scene3d_prep_cancel
+    scene3d_prep_ground
+    scene3d_prep_presentation
+    scene3d_prep_bar
+    scene3d_prep_want
+    scene3d_prep_slow
+    scene3d_shared_table_one_build
+    scene3d_shared_table_claim_first
+    scene3d_shared_table_dropped
+    scene3d_shared_table_failed
+    scene3d_shared_table_kept
+    scene3d_shared_table_lost
+    scene3d_maker_take
+    scene3d_maker_give_up_running
+    scene3d_maker_give_up_done
+    scene3d_maker_limit
+    scene3d_maker_wait_all
+    scene3d_jpeg_scans_ordinary
+    scene3d_jpeg_scans_too_many
+    scene3d_jpeg_scans_truncated
+    scene3d_freecam
+    scene3d_window
+    map_preview_cam_fit
+    map_preview_cam_reset
+    map_preview_cam_drag_no_zoom
+    map_preview_build_budget
+    map_preview_build_threads
+    bench3d_stats
+    bench3d_plan
+    bench3d_path
+    bench3d_text
+    bench3d_grouped
+    bench3d_popup
+    bench3d_check_length
+    auto_quality_choice
+    auto_quality_paced
+    auto_quality_never_custom
+    auto_quality_never_saved
+    auto_quality_offer
+    auto_quality_last
+    auto_quality_ask
+    auto_quality_put_back
+    auto_quality_wanted_by_frame_rate
+    frame_graph_ring
+    frame_graph_stats
+    frame_graph_scale
+    frame_graph_spark
+    frame_graph_key
+    bench3d_play_parse
+    bench3d_play_defaults
+    bench3d_play_span
+    bench3d_play_clock
+    bench3d_play_camera
+    bench3d_play_source
+    bench3d_play_shipped
+    bench3d_play_unreadable
+    bench3d_play_same_events
+    display_mode_fold
+    display_mode_label
+    display_mode_start_kind
+    display_mode_prefs
+    display_mode_keep_box
+    display_mode_synced_choice
+    native_dialog_hold
+    native_dialog_after_close
+    native_dialog_hint
+    mapedit_cam3d_tilt
+    mapedit_cam3d_zoom
+    mapedit_cam3d_keys
+    map_preview_mode_prefs
+    map_preview_start_tanks
+    map_preview_loading_spinner
+    map_preview_edge_mines
+    map_preview_label_place
+    scene3d_reveal_settles
+    scene3d_reveal_rates
+    scene3d_reveal_spread
+    scene3d_reveal_waits
+    scene3d_reveal_texels
+    scene3d_overlay_chunks
+    scene3d_overlay_apply
+    scene3d_overlay_marks
+    scene3d_reveal_front
+    scene3d_flags_timing
+    scene3d_flags_changes
+    scene3d_flags_again
+    scene3d_flags_drop
+    scene3d_flags_dead
+    scene3d_flags_kept
+    scene3d_models_tank_flag
+    scene3d_entities_tank_flag
+    scene3d_models_tank_picture
+    scene3d_swell_water
+    scene3d_swell_limits
+    scene3d_swell_pose
+    scene3d_swell_mark
+    scene3d_swell_ultra_only
+    scene3d_swell_mine
+    scene3d_ground_road_mines
+    scene3d_ground_mine_cross
+    scene3d_swell_mark_sea
+    scene3d_swell_sea_of
+    scene3d_swell_sea_marks
+    scene3d_tree_wind_moves
+    scene3d_tree_wind_rests
+    scene3d_tree_wind_limits
+    scene3d_tree_wind_neighbours
+    scene3d_tree_wind_wrap
+    scene3d_flood_local
+    scene3d_flood_sides
+    scene3d_flood_times
+    scene3d_flood_resume
+    scene3d_entities_crater_floods
+    scene3d_entities_water_rings
+    scene3d_alive_crater_smoke
+    scene3d_alive_splashes
+    scene3d_alive_road_settle
+    scene3d_ground_flood_chunks
+    scene3d_ground_flood_threads
+    scene3d_ground_flood_owns
+    scene3d_ground_flood_lifts
+    scene3d_ground_flood_copies
+    scene3d_ground_crater_joins
+    scene3d_ground_flood_fresh
+    scene3d_ground_last_threads
+    scene3d_ground_palette_threads
+    scene3d_flood_wide
+    scene3d_entities_flood_many
+    scene3d_entities_road_source
+    scene3d_entities_road_patterns
+    scene3d_ground_wall_foot
+    scene3d_ground_lit_by_drawer
+    scene3d_ground_images_place
+    scene3d_ground_images_none
+    scene3d_look_built_in_sea
+    scene3d_look_frame
+    scene3d_look_points
+    scene3d_ground_colours_same
+    scene3d_ground_colours_skin
+    scene3d_ground_surface_names
+    skin_scene3d_repeats
+    scene3d_ground_surfaces_none
+    scene3d_ground_surfaces_marks
+    scene3d_ground_surfaces_some
+    scene3d_skin_ground_fit
+    scene3d_skin_ground_read
+    scene3d_skin_swamp_water
+    scene3d_sky_keys
+    scene3d_sky_look
+    scene3d_sky_marks
+    scene3d_sky_images
+    scene3d_sky_blackout
+    status_base_pick
 )
+# The ground heights cases, which only a build with WINBOLO_HEIGHTS has, and
+# the cases only a build without it has. Both lists are named here whichever
+# the build is, so unit_test_names_match below knows every name test_main.c
+# spells; only the list this build compiles goes to CTest.
+set(_unit_test_names_heights
+    map_height_chunk_round_trip
+    map_height_chunk_beside_scenario
+    map_height_absent_reads_flat
+    map_height_blob_round_trip
+    map_height_local_join
+    map_height_udp_join
+    map_height_mapgen
+    map_height_fixture
+    height_rules_classic_inert
+    height_rule_slope_speed
+    height_rule_step_block
+    height_rule_builder
+    height_rule_pathfinder
+    height_rule_reaches_client
+    height_seed_round_trip
+    height_lobby_random_map
+    height_lobby_map_file
+    height_lobby_map_upload
+    height_rules_mod_round
+    height_map_unsendable_refused
+    height_map_identity
+    height_lobby_file_then_flat_random
+    height_shade_light
+    height_shade_edges
+    height_shade_pixel
+    height_sight_rules
+    height_sight_flat
+    height_sight_ridge
+    height_sight_valley
+    height_sight_plateau
+    height_round_change_udp
+    height_round_change_udp_lossy
+    height_hill_prediction_udp
+    height_recording_hilly
+    height_recording_flat
+    height_mapgen_no_shut_in
+    height_mapgen_symmetric
+    mapedit_height_undo
+    mapedit_height_flat
+    mapedit_height_mirror
+    mapedit_height_rotate
+    mapedit_height_brushes
+    mapedit_height_regenerate
+)
+set(_unit_test_names_no_heights
+    heights_off_map_reads_flat
+    heights_off_wire_reads_flat
+    heights_off_seed_reads_flat
+    heights_off_editor_keeps_heights
+)
+if(WINBOLO_HEIGHTS)
+    list(APPEND _unit_test_names ${_unit_test_names_heights})
+else()
+    list(APPEND _unit_test_names ${_unit_test_names_no_heights})
+endif()
 # wire_corpus_capture is intentionally omitted: it runs a loopback session to
 # regenerate fixtures and is invoked on demand via
 # `WinBoloUnitTests --test wire_corpus_capture`, not under CTest.
@@ -9711,10 +10709,222 @@ set(_unit_test_names
 # committed tests/fixtures/wbv/*.summary.json and *.tracks.json files that
 # wbvsummary_goldens compares against.
 
+# Writes the 3D view's models and a sample piece of map as OBJ files and as
+# pictures from a software rasteriser, for looking at the meshes with no GPU.
+# Built on request only: cmake --build <dir> --target Scene3dDump.
+add_executable(Scene3dDump EXCLUDE_FROM_ALL
+    tools/scene3d_dump.c ${WINBOLO_SCENE3D_SOURCES}
+    src/third_party/stb/stb_image_write_impl.c)
+target_include_directories(Scene3dDump PRIVATE src/gui/sdl3
+                           ${cjson_SOURCE_DIR})
+bolo_apply_include_rules(Scene3dDump gui)
+target_link_libraries(Scene3dDump PRIVATE cjson stb_image SDL3::SDL3)
+if(UNIX)
+    target_link_libraries(Scene3dDump PRIVATE m)
+endif()
+# Writes the 3D view's built-in models as glTF binary files laid out as a
+# sample skin folder, with no GPU and no window:
+#   Scene3dExport [--all] <output directory>
+# or the miniature look's buildings as a skin's building pieces and its
+# ground cover as cover pieces, which is how data/skins/miniature/3d is made:
+#   Scene3dExport --pieces <output directory>
+# Built on request only: cmake --build <dir> --target Scene3dExport.
+add_executable(Scene3dExport EXCLUDE_FROM_ALL
+    src/tools/scene3d_export.c ${WINBOLO_SCENE3D_SOURCES}
+    src/third_party/stb/stb_image_write_impl.c)
+target_include_directories(Scene3dExport PRIVATE src/gui/sdl3
+                           ${cjson_SOURCE_DIR})
+bolo_apply_include_rules(Scene3dExport gui)
+# The ground builder in the 3D view's sources uses SDL's threads.
+target_link_libraries(Scene3dExport PRIVATE cjson stb_image SDL3::SDL3)
+if(UNIX)
+    target_link_libraries(Scene3dExport PRIVATE m)
+endif()
+# Reports what a skin supplies, what falls back to the built-in and what the
+# game refuses or never reads, through the game's own skin code (the skin
+# index and skin.ini parser, the 2D sheet builder and the 3D view's skin),
+# with no GPU and no window:
+#   SkinCheck <skin folder or .wsf/.zip>... [--json] [--strict] [--quiet]
+# Built on request only: cmake --build <dir> --target SkinCheck.
+set(WINBOLO_SKIN_CHECK_SOURCES
+    tools/skin_check_core.c
+    src/gui/sdl3/skin_source.c
+    src/gui/sdl3/skin_scene3d.c
+    src/gui/sdl3/tileloader.c
+    src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/sound_variants.c
+    src/steam/steam_wrapper_stub.c)
+add_executable(SkinCheck EXCLUDE_FROM_ALL
+    tools/skin_check.c ${WINBOLO_SKIN_CHECK_SOURCES}
+    ${WINBOLO_SCENE3D_SOURCES}
+    src/third_party/stb/stb_image_write_impl.c)
+target_include_directories(SkinCheck PRIVATE src/gui/sdl3
+                           tools ${cjson_SOURCE_DIR})
+bolo_apply_include_rules(SkinCheck gui)
+target_link_libraries(SkinCheck PRIVATE cjson stb_image nanosvg minizip
+                      SDL3::SDL3)
+if(UNIX)
+    target_link_libraries(SkinCheck PRIVATE m)
+endif()
+set_flat_output(SkinCheck "${CMAKE_BINARY_DIR}")
+add_custom_command(TARGET SkinCheck POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:SDL3::SDL3>"
+            "$<TARGET_FILE_DIR:SkinCheck>"
+    COMMENT "Copying SDL3 shared library to SkinCheck output directory")
+# The checker keeps its own copy of the sound names, which sound.c keeps in a
+# static table: the two must name the same files in the same order.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/sdl3/sound.c"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tools/skin_check_core.c")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/sdl3/sound.c"
+     _sound_c_names REGEX "^[ \t]*\"[a-z_]+\\.wav\",")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tools/skin_check_core.c"
+     _skin_check_sound_names REGEX "^[ \t]*\"[a-z_]+\\.wav\",")
+string(REGEX REPLACE "[ \t]*\"([a-z_]+\\.wav)\",[^;]*" "\\1" _sound_c_names
+       "${_sound_c_names}")
+string(REGEX REPLACE "[ \t]*\"([a-z_]+\\.wav)\",[^;]*" "\\1"
+       _skin_check_sound_names "${_skin_check_sound_names}")
+if(NOT _sound_c_names STREQUAL _skin_check_sound_names)
+    message(FATAL_ERROR
+        "tools/skin_check_core.c's sound names are not sound.c's soundFiles[]:\n"
+        "  sound.c:      ${_sound_c_names}\n"
+        "  skin_check:   ${_skin_check_sound_names}")
+endif()
+# Scene3dShot also draws a piece of map through the builders above, with
+# tiles picked by the game's own neighbour rules, and reads a skin folder's
+# [Scene3d] colours (--skin) with skin_scene3d.c.
+# Its --skin is read as the game reads a skin, through the skin host and the
+# skin reader (a folder, a .wsf or a .zip), which have no Steam Workshop
+# here.
+target_sources(Scene3dShot PRIVATE
+    ${WINBOLO_SCENE3D_SOURCES}
+    src/bolo/screencalc.c
+    src/gui/sdl3/sprite_positions.c
+    src/gui/sdl3/skin_scene3d.c
+    src/gui/sdl3/skin_source.c
+    src/gui/sdl3/scene3d_skin_host.c
+    src/steam/steam_wrapper_stub.c)
+target_link_libraries(Scene3dShot PRIVATE minizip)
+target_include_directories(Scene3dShot PRIVATE src/gui/sdl3)
+bolo_apply_include_rules(Scene3dShot gui)
+
+# The skin generators in tools/skin-gen (tools/skin-gen/README.md says what
+# each makes and how to run it). Off unless configured with
+# -DWINBOLO_BUILD_SKIN_GEN=ON, so a normal build and the packages do not have
+# them. The programs go in <build>/skin-gen; SkinGen builds them all:
+#   SkinGenMiniature      mini_shot and hoods (the Miniature skin's sprites)
+#   SkinGenClean          clean_skin (the Clean skin)
+#   SkinGenClassicBlocky2 classic_blocky (the Classic (blocky) 2 skin)
+#   SkinGenClassicSmooth  classic_smooth (the Classic (smooth) skin)
+#   SkinGenClassic3d      classic_3d (the Classic 3D skin)
+#   SkinGenAlien          alien_skin (the Alien skin)
+#   SkinGenTileTest       tile_test, which lays a test map out of a skin's
+#                         2D sprites
+# They write files with POSIX calls, so they are built on Linux and macOS.
+# No target here runs one. The skins they make that ship with the game are
+# files in data/skins: tools/skin-gen/build_shipped_skins.sh writes Clean,
+# Classic 3D and Alien again, and tools/skin-gen/miniature/build_skin.sh the
+# Miniature skin's sprites.
+option(WINBOLO_BUILD_SKIN_GEN "Build the skin generators in tools/skin-gen" OFF)
+if(WINBOLO_BUILD_SKIN_GEN AND WIN32)
+    message(WARNING "WINBOLO_BUILD_SKIN_GEN: the skin generators are built on Linux and macOS only")
+elseif(WINBOLO_BUILD_SKIN_GEN AND TARGET Scene3dShot)
+    set(_skin_gen_dir ${CMAKE_BINARY_DIR}/skin-gen)
+    set(_skin_gen_includes src/third_party/stb src/gui/sdl3/scene3d
+        src/gui/sdl3)
+    # Draws a scene with no window, as Scene3dShot does, but through the
+    # ground and model builders and the drawer directly rather than the
+    # game's 3D view, with four more options for pictures taken straight
+    # down (tools/skin-gen/miniature/mini_shot.c).
+    add_executable(SkinGenMiniShot
+        tools/skin-gen/miniature/mini_shot.c
+        src/third_party/stb/stb_image_write_impl.c
+        ${WINBOLO_SCENE3D_SOURCES}
+        src/bolo/screencalc.c
+        src/gui/sdl3/sprite_positions.c
+        src/gui/sdl3/skin_scene3d.c)
+    target_include_directories(SkinGenMiniShot PRIVATE src/tools
+                               src/gui/sdl3)
+    target_link_libraries(SkinGenMiniShot PRIVATE scene3d nanosvg ${MATH_LIB})
+    # mini_shot reads data/tile.bmp from the folder it runs in.
+    add_custom_command(TARGET SkinGenMiniShot POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_SOURCE_DIR}/data/tile.bmp ${_skin_gen_dir}/data/tile.bmp)
+    add_executable(SkinGenHoods
+        tools/skin-gen/miniature/hoods.c
+        src/bolo/screencalc.c)
+    add_executable(SkinGenClean
+        tools/skin-gen/clean/clean_skin.c
+        src/third_party/stb/stb_image_write_impl.c
+        src/bolo/screencalc.c)
+    add_executable(SkinGenClassicBlocky2
+        tools/skin-gen/classic-blocky-2/classic_blocky.c
+        src/third_party/stb/stb_image_write_impl.c
+        src/bolo/screencalc.c)
+    add_executable(SkinGenClassicSmooth
+        tools/skin-gen/classic-smooth/classic_smooth.c
+        src/third_party/stb/stb_image_write_impl.c)
+    # The Classic 3D generator.
+    add_executable(SkinGenClassic3d
+        tools/skin-gen/classic-3d/classic_3d.c
+        src/third_party/stb/stb_image_write_impl.c
+        src/bolo/screencalc.c)
+    # alien_skin.c includes the rest of tools/skin-gen/alien/*.c itself.
+    add_executable(SkinGenAlien
+        tools/skin-gen/alien/alien_skin.c
+        src/third_party/stb/stb_image_write_impl.c
+        src/bolo/screencalc.c)
+    foreach(_t SkinGenClean SkinGenClassicBlocky2 SkinGenClassicSmooth
+            SkinGenClassic3d SkinGenAlien)
+        target_include_directories(${_t} PRIVATE ${_skin_gen_includes})
+        target_link_libraries(${_t} PRIVATE scene3d ${MATH_LIB})
+    endforeach()
+    add_executable(SkinGenTileTest
+        tools/skin-gen/common/tile_test.c
+        src/third_party/stb/stb_image_write_impl.c
+        src/bolo/screencalc.c)
+    target_include_directories(SkinGenTileTest PRIVATE ${_skin_gen_includes})
+    target_link_libraries(SkinGenTileTest PRIVATE stb_image ${MATH_LIB})
+    # The build tree's own RPATH, so they find SDL3 where it was built. The
+    # sim's public headers only, as for the game's own drawing code.
+    foreach(_t SkinGenMiniShot SkinGenHoods SkinGenClean
+            SkinGenClassicBlocky2 SkinGenClassicSmooth
+            SkinGenClassic3d SkinGenAlien SkinGenTileTest)
+        bolo_apply_include_rules(${_t} gui)
+        set_target_properties(${_t} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${_skin_gen_dir}
+            BUILD_WITH_INSTALL_RPATH FALSE)
+    endforeach()
+    # The generators keep helpers that some skins do not use, and build
+    # file names in fixed-size buffers.
+    foreach(_t SkinGenClean SkinGenClassicBlocky2 SkinGenClassicSmooth
+            SkinGenClassic3d SkinGenAlien SkinGenTileTest
+            SkinGenHoods)
+        target_compile_options(${_t} PRIVATE -Wno-unused-function
+                               -Wno-format-truncation)
+    endforeach()
+    set_target_properties(SkinGenMiniShot PROPERTIES OUTPUT_NAME mini_shot)
+    set_target_properties(SkinGenHoods PROPERTIES OUTPUT_NAME hoods)
+    set_target_properties(SkinGenClean PROPERTIES OUTPUT_NAME clean_skin)
+    set_target_properties(SkinGenClassicBlocky2 PROPERTIES
+                          OUTPUT_NAME classic_blocky)
+    set_target_properties(SkinGenClassicSmooth PROPERTIES
+                          OUTPUT_NAME classic_smooth)
+    set_target_properties(SkinGenClassic3d PROPERTIES
+                          OUTPUT_NAME classic_3d)
+    set_target_properties(SkinGenAlien PROPERTIES OUTPUT_NAME alien_skin)
+    set_target_properties(SkinGenTileTest PROPERTIES OUTPUT_NAME tile_test)
+    add_custom_target(SkinGenMiniature DEPENDS SkinGenMiniShot SkinGenHoods)
+    add_custom_target(SkinGen DEPENDS SkinGenMiniature SkinGenClean
+                      SkinGenClassicBlocky2 SkinGenClassicSmooth
+                      SkinGenClassic3d SkinGenAlien SkinGenTileTest)
+endif()
+
 # unit_test_names_match: every test registered in tests/unit/test_main.c
 # must be in _unit_test_names, so CTest runs it. Left out on purpose: the
 # fixture writers above (test_main.c s_fixtureWriters) and the netdebug_*
-# tests, which the WB_NETDEBUG block further down registers. A test that is
+# tests, which the WB_NETDEBUG block further down registers, and whichever of
+# the two ground heights lists this build does not compile. A test that is
 # missing stops the configure with its name. The match ends at the comma
 # after the name, so a registration wrapped onto two lines is read too.
 set(_unit_test_on_demand
@@ -9735,6 +10945,8 @@ foreach(_line IN LISTS _unit_test_main_lines)
            _unit_test_main_name "${_line}")
     if(NOT _unit_test_main_name IN_LIST _unit_test_names
        AND NOT _unit_test_main_name IN_LIST _unit_test_on_demand
+       AND NOT _unit_test_main_name IN_LIST _unit_test_names_heights
+       AND NOT _unit_test_main_name IN_LIST _unit_test_names_no_heights
        AND NOT _unit_test_main_name MATCHES "^netdebug_")
         list(APPEND _unit_test_missing ${_unit_test_main_name})
     endif()
@@ -9754,6 +10966,12 @@ foreach(_name IN LISTS _unit_test_names)
                          TIMEOUT 60
                          FIXTURES_REQUIRED warm_binaries)
 endforeach()
+# These write the same script files in the working directory, so they take
+# turns.
+set_tests_properties(unit.scenario_host_popup_nil_outside_tutorials
+                     unit.scenario_host_popup_in_tutorial
+                     unit.scenario_host_popup_unsafe_unreachable
+                     PROPERTIES RESOURCE_LOCK scnhost_popup_files)
 # A 4 MiB package over the loopback bulk channel is a few thousand pumps of
 # at least a millisecond each; give it room on a loaded machine.
 set_tests_properties(unit.loopback_script_upload_at_cap PROPERTIES TIMEOUT 180)
@@ -10282,6 +11500,26 @@ if(WB_FUZZ)
              COMMAND $<TARGET_FILE:fuzz_tutorial_tokens> -runs=0
                      ${WB_FUZZ_CORPUS_DIR}/tutorial_tokens ${WB_FUZZ_CRASH_DIR})
     set_tests_properties(fuzz.tutorial_tokens PROPERTIES TIMEOUT 120)
+
+    # The 3D view's glTF reader: a skin's .glb, which comes from Steam
+    # Workshop, through the container, the JSON chunk (cJSON) and every
+    # accessor, buffer view and node it names. Pure, no context; links the
+    # 3D view's files with no GPU in them, as Scene3dExport does.
+    add_executable(fuzz_gltf_read
+        tests/fuzz/fuzz_gltf_read.c
+        ${WINBOLO_SCENE3D_SOURCES}
+        src/third_party/stb/stb_image_write_impl.c)
+    target_include_directories(fuzz_gltf_read PRIVATE
+        src/gui/sdl3 ${cjson_SOURCE_DIR})
+    bolo_apply_include_rules(fuzz_gltf_read gui)
+    target_link_libraries(fuzz_gltf_read PRIVATE cjson stb_image SDL3::SDL3
+                          ${MATH_LIB})
+    target_link_options(fuzz_gltf_read PRIVATE -fsanitize=fuzzer)
+    set_flat_output(fuzz_gltf_read "${CMAKE_BINARY_DIR}")
+    add_test(NAME fuzz.gltf_read
+             COMMAND $<TARGET_FILE:fuzz_gltf_read> -runs=0
+                     ${WB_FUZZ_CORPUS_DIR}/gltf_read ${WB_FUZZ_CRASH_DIR})
+    set_tests_properties(fuzz.gltf_read PROPERTIES TIMEOUT 120)
 
     # Tier 1 — the bulk-transfer receive state machine (bulkParseStreamHeader +
     # bulkReceiverFeed), reassembling map download / resync / upload / preview

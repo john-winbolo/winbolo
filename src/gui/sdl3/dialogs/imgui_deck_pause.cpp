@@ -140,6 +140,14 @@ void deckPauseRender(struct ClientSim *cs) {
                 ImGui::CloseCurrentPopup();
                 s_open = false;
             }
+            /* The 3D view's photo mode, where the game has it now. It comes
+               up once this menu has gone. */
+            if (sdl3ImguiPhotoModeOffered() &&
+                pauseButton(NULL, langGetText(STR_PHOTO_MODE), btnSize)) {
+                sdl3ImguiPhotoModeEnter();
+                ImGui::CloseCurrentPopup();
+                s_open = false;
+            }
             if (pauseButton(NULL, langGetText(STR_MENU_LEAVE_GAME), btnSize)) {
                 windowNewGame();
                 ImGui::CloseCurrentPopup();

@@ -96,7 +96,7 @@ int run_map_colours_terrain(void) {
         { "river",    RIVER_END1,      RIVER_CORN4   },
         { "deep sea", DEEP_SEA_SOLID,  DEEP_SEA_SIDE4 },
         { "forest",   FOREST_SINGLE,   FOREST_RIGHT  },
-        { "crater",   CRATER_SINGLE,   CRATER_RIGHT  },
+        { "crater",   CRATER_SINGLE,   CRATER_MIDDLE },
         { "boat",     BOAT_0,          BOAT_8        },
     };
 

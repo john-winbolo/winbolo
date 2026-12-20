@@ -46,6 +46,7 @@
 
 #include "global.h"
 #include "../gui/sdl3/mapview.h"
+#include "../gui/sdl3/height_shade.h"
 #include "../gui/sdl3/map_terrain.h"  /* mapTerrainDraw -- the ground */
 #include "../gui/sdl3/sdl3draw_status.h"
 #include "../gui/sdl3/sdl_bmp.h"
@@ -187,6 +188,9 @@ extern BYTE lv_screenGetYOffset(void);
  * than snapping by tiles. The dead-zone autoscroll and arrow-key pan
  * both update this via lv_screenPanToTotalPixels. */
 extern void lv_screenGetSubOffset(int *x, int *y);
+extern void lv_screenGetOffsets(BYTE *x, BYTE *y);
+/* The recording's ground heights, or NULL for a flat map (blocks.h). */
+extern const uint8_t *lv_blocksGetHeights(void);
 
 /* The stock of the base the game shows for the tank in slot: the same base
  * as the Tank panel's near base (screen.c). FALSE and zeros when none is
@@ -944,6 +948,17 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
                    MAIN_BACK_BUFFER_SIZE_Y - 1,
                    (float)(originX - tileW - edgeX),
                    (float)(originY - tileH - edgeY), (float)tileW);
+  }
+
+  /* Hill shading, contours and cliff edges, as the game draws them over its
+   * own classic view. Nothing for a recording with no heights. */
+  {
+    HeightShade hs = { lv_blocksGetHeights(), 0, NULL, 0 };
+    BYTE bufferLeft = 0, bufferTop = 0;
+    lv_screenGetOffsets(&bufferLeft, &bufferTop);
+    heightShadeDrawBuffer(renderer, &hs, bufferLeft, bufferTop,
+                          MAIN_BACK_BUFFER_SIZE_X, MAIN_BACK_BUFFER_SIZE_Y,
+                          originX, originY, tileW, tileH, edgeX, edgeY);
   }
 
   /* Smart pings: on the ground, under everything that moves. Inside the

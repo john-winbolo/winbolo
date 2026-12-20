@@ -38,7 +38,7 @@
 #include "server_sim_join.h"        /* serverSimAssignLobbyStartOnJoin — start reconcile after a map change */
 #include "server_sim_scenario.h"    /* serverSimScenarioListDir — what the public scenario enumeration copies from */
 #include "bolo_rand.h"              /* bolo_rand_below — the rotation's random pick */
-#include "bolo_map_validate.h"      /* boloMapBodyLength — where the preview's read stops */
+#include "bolo_map_validate.h"      /* boloMapIdentityBytes — the part of a map file a client is sent */
 #include "client_sim.h"             /* clientSimGetGameSim — the in-process client map reload */
 #include "client_sim_internal.h"    /* LOBBY_SCENARIO_LIST_MAX — the listing a -mod name is found in */
 #include "../../common/md5.h"       /* the compressed-map hash the preview paths compare */
@@ -95,6 +95,8 @@ bool serverSimRandomMapRegenerate(ServerSim *sim) {
     sim->sim.pb->numPills = 0;
     sim->sim.bs->numBases = 0;
     sim->sim.ss->numStarts = 0;
+    /* The map before this one may have had hills; a flat config raises none. */
+    mapClearHeights(&sim->sim.mp);
     mapGenRun(sim->sim.mp, sim->sim.bs, sim->sim.pb, sim->sim.ss, &cfg);
 
     /* Run generated objects through the same init path as file-loaded maps */
@@ -1211,6 +1213,8 @@ static bool serverSimApplyRandomMapConfig(ServerSim *sim,
     sim->sim.pb->numPills  = 0;
     sim->sim.bs->numBases  = 0;
     sim->sim.ss->numStarts = 0;
+    /* The map before this one may have had hills; a flat config raises none. */
+    mapClearHeights(&sim->sim.mp);
     mapGenRun(sim->sim.mp, sim->sim.bs, sim->sim.pb, sim->sim.ss, cfg);
 
     {
@@ -2516,13 +2520,17 @@ bool serverSimReadMapFile(ServerSim *sim, const char *relPath,
        the over-cap file, which only ever got this far because its front
        might have been a map: with no map in it there is nothing to trim it
        to, so it is refused, as an over-cap file always has been. */
-    size_t bodyLen = 0;
-    if (boloMapBodyLength(buf, got, &bodyLen)) {
-        if (bodyLen < got) {
-            uint8_t *trimmed = (uint8_t *)realloc(buf, bodyLen);
-            if (trimmed != NULL) buf = trimmed;
-        }
-        got = bodyLen;
+    /* The map's ground heights are part of the map, not a chunk beside it:
+       they are kept, straight after the body, so a preview shows the hills
+       and the "server already has this map" check tells a hilly map from its
+       flat copy. boloMapIdentityBytes is the one place that says what those
+       bytes are, and the client hashes the same ones. */
+    unsigned char *identity = NULL;
+    size_t identityLen = 0;
+    if (boloMapIdentityBytes(buf, got, &identity, &identityLen)) {
+        free(buf);
+        buf = identity;
+        got = identityLen;
     } else if (overCap) {
         free(buf);
         return false;

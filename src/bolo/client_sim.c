@@ -4487,6 +4487,10 @@ void clientSimSetAutoScrollOverride(ClientSim *cs, bool value) {
   cs->scroll.autoScrollOverRide = value;
 }
 
+void clientSimSetScrollSuspended(ClientSim *cs, bool suspended) {
+  scrollSetSuspended(&cs->scroll, suspended);
+}
+
 bool clientSimGetMyTankMapPos(ClientSim *cs, BYTE *mapX, BYTE *mapY) {
   if (!clientSimIsMyTankAlive(cs)) return false;
   if (mapX) *mapX = tankGetMX(&MY_TANK(cs));
@@ -4500,6 +4504,13 @@ bool clientSimGetMyTankMapPosF(ClientSim *cs, float *mapX, float *mapY) {
   tankGetWorld(&MY_TANK(cs), &wx, &wy);
   if (mapX) *mapX = (float)wx / (float)(1 << TANK_SHIFT_MAPSIZE);
   if (mapY) *mapY = (float)wy / (float)(1 << TANK_SHIFT_MAPSIZE);
+  return true;
+}
+
+bool clientSimGetMyLgmMapPosF(ClientSim *cs, float *mapX, float *mapY) {
+  if (!cs || MY_LGM(cs) == NULL || !lgmIsOut(&MY_LGM(cs))) return false;
+  if (mapX) *mapX = (float)lgmGetWX(&MY_LGM(cs)) / (float)(1 << TANK_SHIFT_MAPSIZE);
+  if (mapY) *mapY = (float)lgmGetWY(&MY_LGM(cs)) / (float)(1 << TANK_SHIFT_MAPSIZE);
   return true;
 }
 
@@ -4554,7 +4565,8 @@ void clientSimBuildShellList(ClientSim *cs, screenBullets *sb,
         spy = (BYTE)conv;
         sframe = (BYTE)(utilGetDir((TURNTYPE)ss->angle) + SHELL_START_EXPLODE + 1);
         screenBulletsAddItem(sb, (BYTE)(smx - originX), (BYTE)(smy - originY),
-                             spx, spy, sframe, swx, swy);
+                             spx, spy, sframe, swx, swy,
+                             utilGetFineDir((TURNTYPE)ss->angle));
       }
     }
   } else {
@@ -4581,7 +4593,8 @@ void clientSimBuildShellList(ClientSim *cs, screenBullets *sb,
         spy = (BYTE)conv;
         sframe = (BYTE)(utilGetDir((TURNTYPE)ps->angle) + SHELL_START_EXPLODE + 1);
         screenBulletsAddItem(sb, (BYTE)(smx - originX), (BYTE)(smy - originY),
-                             spx, spy, sframe, (BYTE)sx, (BYTE)sy);
+                             spx, spy, sframe, (BYTE)sx, (BYTE)sy,
+                             utilGetFineDir((TURNTYPE)ps->angle));
       }
     }
   }
@@ -4609,7 +4622,8 @@ void clientSimBuildShellList(ClientSim *cs, screenBullets *sb,
       ppy = (BYTE)conv;
       pframe = (BYTE)(utilGetDir(ps->angle) + SHELL_START_EXPLODE + 1);
       screenBulletsAddItem(sb, (BYTE)(pmx - originX), (BYTE)(pmy - originY),
-                           ppx, ppy, pframe, (BYTE)ps->x, (BYTE)ps->y);
+                           ppx, ppy, pframe, (BYTE)ps->x, (BYTE)ps->y,
+                           utilGetFineDir(ps->angle));
     }
   }
 }
@@ -4680,6 +4694,14 @@ bool clientSimGetGunsightPos(ClientSim *cs, BYTE *mapX, BYTE *mapY,
   return true;
 }
 
+bool clientSimGetShotEnd(ClientSim *cs, BYTE *mapX, BYTE *mapY,
+                         BYTE *pixelX, BYTE *pixelY) {
+  if (!cs || MY_TANK(cs) == NULL) return false;
+  if (!clientSimIsMyTankAlive(cs)) return false;
+  tankGetGunsight(&cs->sim, &MY_TANK(cs), mapX, mapY, pixelX, pixelY);
+  return true;
+}
+
 /* --- The map overview's render snapshot --- */
 
 struct OverviewSnapshot {
@@ -4694,6 +4716,17 @@ struct OverviewSnapshot {
   bool          mapValid;
   bool          haveMap;
 
+  /* The ground heights, copied whenever they differ from the sim's. They
+   * belong to the map and not to the memory, so the memory's generation
+   * does not cover them: a map installed over another can leave it where it
+   * was. hasHeights is false for a flat map, which the reader answers with
+   * NULL. */
+  BYTE          heights[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+  bool          hasHeights;
+  /* The game's height_step_block when the copy was taken, for a drawer that
+   * marks the steps a tank cannot cross. */
+  int           heightStepBlock;
+
   /* The per-frame lists, already through the live-square filter. The two
    * linked lists are emptied and rebuilt on every fill. */
   screenTanks   tks;
@@ -4706,6 +4739,12 @@ struct OverviewSnapshot {
   float         tankX;
   float         tankY;
   bool          blackout;
+
+  /* The player's own fireball, while it flies after their tank has died: its
+   * middle in squares, to the 256th of a square the sim keeps it at. */
+  bool          ownFireValid;
+  float         ownFireX;
+  float         ownFireY;
 
   bool          gunsightValid;
   BYTE          gsMX;
@@ -4817,6 +4856,7 @@ static void overviewViewFilterEntities(const OverviewMap *om, BYTE me,
     if (!overviewSquareIsLive(om, mx, my)) continue;
     screenLgmGetSubPixel(allLgms, count, &wx, &wy);
     screenLgmAddItem(outLgms, mx, my, px, py, frame, wx, wy);
+    if (screenLgmIsOwn(allLgms, count)) screenLgmSetLastOwn(outLgms);
   }
 
   /* Shells, shell explosions and tank explosions share one list and one
@@ -4827,8 +4867,43 @@ static void overviewViewFilterEntities(const OverviewMap *om, BYTE me,
     screenBulletsGetItem(allSb, bullet, &mx, &my, &px, &py, &frame);
     if (!overviewSquareIsLive(om, mx, my)) continue;
     screenBulletsGetSubPixel(allSb, bullet, &wx, &wy);
-    screenBulletsAddItem(outSb, mx, my, px, py, frame, wx, wy);
+    screenBulletsAddItem(outSb, mx, my, px, py, frame, wx, wy,
+                         screenBulletsGetAngle(allSb, bullet));
   }
+}
+
+/* The player's own fireball: where it is, and, where the square it is on is
+ * not live, its entry in the snapshot's list all the same. The view the
+ * player watches follows it, as the classic view centres on it, so it is
+ * never left out of the picture that follows it. The entry is made as
+ * tkExplosionCalcScreenBullets makes it. Only while the player's own tank is
+ * dead: no other fireball is theirs. Nothing here goes back to the sim. */
+static void overviewSnapshotTakeOwnFire(ClientSim *cs, OverviewSnapshot *s) {
+  tkExplosion q;
+  WORLD conv;
+  BYTE mx, my, px, py;
+
+  if (s->tankAlive) return;
+  for (q = clientSimGetGameSim(cs)->tankExplosions; q != NULL; q = q->next) {
+    if (q->creator == s->myPlayerNum) break;
+  }
+  if (q == NULL) return;
+  s->ownFireValid = true;
+  s->ownFireX = (float)q->x / (float)(1 << TANK_SHIFT_MAPSIZE);
+  s->ownFireY = (float)q->y / (float)(1 << TANK_SHIFT_MAPSIZE);
+  mx = (BYTE)(q->x >> TANK_SHIFT_MAPSIZE);
+  my = (BYTE)(q->y >> TANK_SHIFT_MAPSIZE);
+  if (overviewSquareIsLive(&s->map, mx, my)) return;
+  conv = q->x;
+  conv <<= TANK_SHIFT_MAPSIZE;
+  conv >>= TANK_SHIFT_PIXELSIZE;
+  px = (BYTE)conv;
+  conv = q->y;
+  conv <<= TANK_SHIFT_MAPSIZE;
+  conv >>= TANK_SHIFT_PIXELSIZE;
+  py = (BYTE)conv;
+  screenBulletsAddItem(&s->sb, mx, my, px, py, TANK_EXPLOSION_FRAME,
+                       (BYTE)q->x, (BYTE)q->y, 0);
 }
 
 OverviewSnapshot *overviewSnapshotCreate(void) {
@@ -4869,6 +4944,9 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
   s->tankX         = 0.0f;
   s->tankY         = 0.0f;
   s->blackout      = false;
+  s->ownFireValid  = false;
+  s->ownFireX      = 0.0f;
+  s->ownFireY      = 0.0f;
   s->gunsightValid = false;
   s->gsMX = s->gsMY = s->gsPX = s->gsPY = 0;
   s->inItemView    = false;
@@ -4883,7 +4961,29 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
   s->pingCount     = 0;
   memset(s->scnMarkers, 0, sizeof(s->scnMarkers));
   s->haveMap       = (cs != NULL);
-  if (cs == NULL) return;
+  if (cs == NULL) {
+    s->hasHeights = false;
+    return;
+  }
+
+  /* The heights. One compare of 64 KB a fill, and a copy and a scan only on
+   * the fill after a map with different heights went in. */
+  s->heightStepBlock = clientSimGetHeightStepBlock(cs);
+#ifndef WINBOLO_HEIGHTS
+  /* Every map is flat in this build: there is nothing to compare or copy. */
+  s->hasHeights = false;
+#else
+  {
+    const uint8_t *live = clientSimGetMapHeights(cs);
+
+    if (live == NULL) {
+      s->hasHeights = false;
+    } else if (!s->mapValid || memcmp(s->heights, live, sizeof(s->heights)) != 0) {
+      memcpy(s->heights, live, sizeof(s->heights));
+      s->hasHeights = clientSimMapHasHeights(cs);
+    }
+  }
+#endif
 
   /* The pings, on the clock the drawer ages them against. Sampled here rather
    * than in the render so the ring — written from the network thread — is
@@ -4958,6 +5058,7 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
       l->number = (BYTE)(pillsGetViewPillNum(&gs->pb, item.x, item.y,
                                              TRUE, FALSE) - 1);
       l->isBase = false;
+      l->dead   = false;
     }
     n = basesGetNumBases(&gs->bs);
     for (i = 1; i <= n && s->itemLabelCount < MAX_PILLS + MAX_BASES; i++) {
@@ -4973,6 +5074,8 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
       l->mapY   = item.y;
       l->number = (BYTE)(basesGetBaseNum(&gs->bs, item.x, item.y) - 1);
       l->isBase = true;
+      l->dead   = item.owner != NEUTRAL &&
+                  basesGetStatusNum(gs, i) == baseDead;
     }
   }
 
@@ -4985,6 +5088,7 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
   overviewViewFilterEntities(&s->map, s->myPlayerNum, s->tankAlive, &allTks,
                              &allLgms, &allSb, &s->tks, &s->lgms, &s->sb,
                              &s->selfDrawn);
+  overviewSnapshotTakeOwnFire(cs, s);
   screenBulletsDestroy(&allSb);
   screenLgmDestroy(&allLgms);
   screenTanksDestroy(&allTks);
@@ -4993,6 +5097,15 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
 const OverviewMap *overviewSnapshotMap(const OverviewSnapshot *s) {
   if (s == NULL || !s->haveMap) return NULL;
   return &s->map;
+}
+
+const uint8_t *overviewSnapshotHeights(const OverviewSnapshot *s) {
+  if (s == NULL || !s->haveMap || !s->hasHeights) return NULL;
+  return s->heights;
+}
+
+int overviewSnapshotHeightStepBlock(const OverviewSnapshot *s) {
+  return s != NULL ? s->heightStepBlock : 0;
 }
 
 const screenTanks *overviewSnapshotTanks(const OverviewSnapshot *s) {
@@ -5029,6 +5142,14 @@ bool overviewSnapshotTankPos(const OverviewSnapshot *s, float *mapX,
 
 bool overviewSnapshotBlackout(const OverviewSnapshot *s) {
   return s ? s->blackout : false;
+}
+
+bool overviewSnapshotOwnFireball(const OverviewSnapshot *s, float *mapX,
+                                 float *mapY) {
+  if (s == NULL || !s->ownFireValid) return false;
+  if (mapX) *mapX = s->ownFireX;
+  if (mapY) *mapY = s->ownFireY;
+  return true;
 }
 
 bool overviewSnapshotGunsight(const OverviewSnapshot *s, BYTE *mapX,
@@ -5109,6 +5230,18 @@ void clientSimShowMessages(ClientSim *cs, BYTE msgType, bool isShown) {
 
 void clientSimNetStatusMessage(ClientSim *cs, char *messageStr) {
   clientMessageAdd(clientSimGetMessages(cs), networkStatus, (char *) "Network Status", messageStr);
+}
+
+void clientSimAssistantMessage(ClientSim *cs, const char *top,
+                               const char *bottom) {
+  char heading[256];
+  char line[256];
+  if (cs == NULL || top == NULL || bottom == NULL) {
+    return;
+  }
+  SDL_strlcpy(heading, top, sizeof(heading));
+  SDL_strlcpy(line, bottom, sizeof(line));
+  clientMessageAdd(clientSimGetMessages(cs), assistantMessage, heading, line);
 }
 
 void clientSimNewswireText(ClientSim *cs, const char *text) {
@@ -5500,6 +5633,65 @@ BYTE clientSimGetMapTerrain(const ClientSim *cs, BYTE x, BYTE y) {
   return mapGetPos(&clientSimGetGameSim((ClientSim *)cs)->mp, x, y);
 }
 
+/* The map a height reader works on, or NULL when there is none to read. */
+static map *clientSimHeightMap(const ClientSim *cs) {
+  GameSim *gs;
+
+  if (cs == NULL) return NULL;
+  gs = clientSimGetGameSim((ClientSim *)cs);
+  if (gs == NULL || gs->mp == NULL) return NULL;
+  return &gs->mp;
+}
+
+BYTE clientSimGetMapHeight(const ClientSim *cs, BYTE x, BYTE y) {
+  map *mp = clientSimHeightMap(cs);
+
+  return mp != NULL ? mapGetHeight(mp, x, y) : 0;
+}
+
+bool clientSimMapHasHeights(const ClientSim *cs) {
+#ifdef WINBOLO_HEIGHTS
+  map *mp = clientSimHeightMap(cs);
+
+  return mp != NULL && mapHasHeights(mp) == TRUE;
+#else
+  /* Every map is flat in this build. */
+  (void)cs;
+  return false;
+#endif
+}
+
+const uint8_t *clientSimGetMapHeights(const ClientSim *cs) {
+  map *mp = clientSimHeightMap(cs);
+
+  return mp != NULL ? mapGetHeights(mp) : NULL;
+}
+
+int clientSimGetHeightSlopeSpeed(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return (int) SIM_RULES_HEIGHT_SLOPE_SPEED(&clientSimGetGameSim((ClientSim *)cs)->rules);
+}
+
+int clientSimGetHeightStepBlock(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return (int) SIM_RULES_HEIGHT_STEP_BLOCK(&clientSimGetGameSim((ClientSim *)cs)->rules);
+}
+
+bool clientSimGetHeightSight(const ClientSim *cs) {
+  if (cs == NULL) return false;
+  return SIM_RULES_HEIGHT_SIGHT(&clientSimGetGameSim((ClientSim *)cs)->rules) != 0;
+}
+
+bool clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out, size_t cap) {
+  map *mp = clientSimHeightMap(cs);
+
+  if (mp == NULL || out == NULL || cap < (size_t)CLIENT_SIM_HEIGHT_BYTES) {
+    return false;
+  }
+  memcpy(out, mapGetHeights(mp), CLIENT_SIM_HEIGHT_BYTES);
+  return true;
+}
+
 bool clientSimMapIsMine(const ClientSim *cs, BYTE x, BYTE y) {
   return mapIsMine(&clientSimGetGameSim((ClientSim *)cs)->mp, x, y);
 }
@@ -5577,6 +5769,19 @@ bool clientSimGetBaseStats(ClientSim *cs, BYTE i,
   if (!basesIsActive(&gs->bs, i)) return false;
   basesGetStats(&gs->bs, i, shells, mines, armour);
   return true;
+}
+
+BYTE clientSimGetStatusBase(ClientSim *cs) {
+  WORLD wx = 0, wy = 0;
+  GameSim *gs;
+  BYTE b;
+  if (cs == NULL || MY_TANK(cs) == NULL) return 0;
+  gs = clientSimGetGameSim(cs);
+  /* The same pick client_ui_events.c makes each tick for the status panel. */
+  tankGetWorld(&MY_TANK(cs), &wx, &wy);
+  b = basesGetClosest(gs, wx, wy);
+  if (b == 0 || b > basesGetNumBases(&gs->bs)) return 0;
+  return b;
 }
 
 bool clientSimGetStart(ClientSim *cs, BYTE i,

@@ -174,7 +174,7 @@ int run_sim_rules_codec_roundtrip(void) {
                   CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC);
         UT_ASSERT(shortOut.u.simRules.lgm_blast_shape ==
                   CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC);
-        UT_ASSERT(!dec(buf, CTRL_SIM_RULES_EXT3_BODY_LEN + 1, &shortOut));
+        UT_ASSERT(!dec(buf, CTRL_SIM_RULES_EXT4_BODY_LEN + 1, &shortOut));
         UT_ASSERT_MSG(!dec(buf, 0, &shortOut),
                       "the decoder accepted an empty body");
     }
@@ -287,6 +287,7 @@ int run_sim_rules_codec_roundtrip(void) {
     {
         ControlEvent shape, shapeOut;
         size_t       shapeLen = 0;
+        const size_t shapeBody = CTRL_SIM_RULES_EXT2_BODY_LEN + 1;
 
         srFillCounted(&shape);
         shape.u.simRules.building_life   = CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC;
@@ -323,7 +324,7 @@ int run_sim_rules_codec_roundtrip(void) {
         shape.u.simRules.building_life   = 255;
         shape.u.simRules.lgm_blast_shape = 1;
         UT_ASSERT(enc(&shape, NULL, buf, sizeof(buf), &shapeLen) == ENCODE_OK);
-        UT_ASSERT(shapeLen == CTRL_SIM_RULES_EXT3_BODY_LEN);
+        UT_ASSERT(shapeLen == shapeBody);
         memset(&shapeOut, 0xAB, sizeof(shapeOut));
         UT_ASSERT(dec(buf, shapeLen, &shapeOut));
         UT_ASSERT(shapeOut.u.simRules.lgm_blast_shape == 1);

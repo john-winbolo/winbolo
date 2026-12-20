@@ -46,6 +46,7 @@ extern "C" {
 #include "../blocks.h"
 #include "../clientmutex.h"
 #include "../tiles.h"
+#include "../game_view3d.h"
 }
 
 /* The size the GIF button's picture is made at. */
@@ -69,6 +70,9 @@ typedef struct LvGifState {
      * nothing, so the capture stops. */
     int         targetW        = 0;
     int         targetH        = 0;
+    /* The capture is of the 3D scene, which was on when it started: its
+     * frames are the scene drawn again for each (lv_view3dCaptureFrame). */
+    bool        scene3d        = false;
     /* Whether the sounds played before the capture, to put back after it. */
     bool        restoreSound   = false;
 
@@ -235,6 +239,10 @@ static int lvGifTexelScale(void *user) {
  * before the map has been drawn. */
 static float lvGifScale(void *user) {
     float src[4], dst[4], pxScale = 1.0f;
+    /* The 3D scene is drawn at the window's own pixels. */
+    if (lv_view3dHasInput()) {
+        return 1.0f;
+    }
     if (!lv_drawGetMapBlit(src, dst, &pxScale) || src[2] <= 0.0f) {
         return 1.0f;
     }
@@ -246,6 +254,10 @@ static void lvGifDrawNames(void *user, SDL_Renderer *renderer,
                            const SDL_FRect *src, const SDL_FRect *dst) {
     (void)user;
     (void)renderer;
+    /* The 3D scene's names are drawn with the panels, not into the scene. */
+    if (s_gif.scene3d) {
+        return;
+    }
     lv_drawTankLabelsOver(LV_TANK_LABELS_EXPORT, src, dst);
 }
 
@@ -260,6 +272,22 @@ static bool lvGifAdvance(void *user, bool *ended) {
         return false;
     }
     int texW = 0, texH = 0;
+    if (s_gif.scene3d) {
+        /* The log moves on and the scene is drawn again into its copy. */
+        lv_clientMutexWaitFor();
+        for (int i = 0; i < CLIP_GIF_TICKS_PER_FRAME; i++) {
+            lv_screenLogTick();
+        }
+        bool playing3d = g_lv->isPlaying ? true : false;
+        lv_clientMutexRelease();
+        if (!lv_view3dCaptureSize(&texW, &texH) || texW != s_gif.targetW ||
+            texH != s_gif.targetH ||
+            lv_view3dCaptureFrame((float)CLIP_GIF_TICKS_PER_FRAME * 0.02f) == NULL) {
+            return false;
+        }
+        *ended = !playing3d;
+        return true;
+    }
     lv_clientMutexWaitFor();
     for (int i = 0; i < CLIP_GIF_TICKS_PER_FRAME; i++) {
         lv_screenLogTick();
@@ -283,7 +311,10 @@ static bool lvGifTarget(void *user, SDL_Renderer **renderer,
         return false;
     }
     *renderer = g_lv->renderer;
-    *texture  = lv_drawGetGameTexture();
+    /* The copy the last advance drew; a frame of it now when there has been
+     * none yet. */
+    *texture  = s_gif.scene3d ? lv_view3dCaptureFrame(0.0f)
+                              : lv_drawGetGameTexture();
     return *texture != NULL;
 }
 
@@ -303,8 +334,7 @@ static const ClipGifReplay s_lvReplay = {
 static bool lvGifMapView(ClipGifRect *slice, ClipGifBox *view, int *blitX,
                          int *blitY) {
     float src[4], dst[4], pxScale = 1.0f;
-    if (g_lv == NULL || !g_lv->isLoaded || g_lv->gameView ||
-        !lv_drawGetMapBlit(src, dst, &pxScale)) {
+    if (g_lv == NULL || !g_lv->isLoaded || g_lv->gameView) {
         return false;
     }
     /* lv_drawGetMapBlit gives the slice in render-target pixels. */
@@ -317,6 +347,29 @@ static bool lvGifMapView(ClipGifRect *slice, ClipGifBox *view, int *blitX,
     }
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
     lvHostMapArea(&ax, &ay, &aw, &ah);
+    {
+        /* The 3D scene: all of it shows, over the map's part of the window. */
+        int sceneW = 0, sceneH = 0;
+        if (lv_view3dHasInput()) {
+            if (!lv_view3dCaptureSize(&sceneW, &sceneH)) {
+                return false;
+            }
+            slice->x = 0;
+            slice->y = 0;
+            slice->w = sceneW;
+            slice->h = sceneH;
+            view->x0 = ax;
+            view->y0 = ay;
+            view->x1 = ax + aw;
+            view->y1 = ay + ah;
+            if (blitX != NULL) *blitX = 0;
+            if (blitY != NULL) *blitY = 0;
+            return true;
+        }
+    }
+    if (!lv_drawGetMapBlit(src, dst, &pxScale)) {
+        return false;
+    }
     const ClipGifBox s = { src[0], src[1], src[0] + src[2], src[1] + src[3] };
     const ClipGifBox d = { dst[0], dst[1], dst[0] + dst[2], dst[1] + dst[3] };
     const ClipGifBox a = { ax, ay, ax + aw, ay + ah };
@@ -357,6 +410,18 @@ static bool lvGifStartView(void *user, ClipGifRect *out, int *texW,
                            int *texH) {
     const LvGifShown *was = (const LvGifShown *)user;
     int srcX = 0, srcY = 0;
+    if (s_gif.scene3d) {
+        if (!lv_view3dCaptureSize(texW, texH)) {
+            return false;
+        }
+        s_gif.targetW = *texW;
+        s_gif.targetH = *texH;
+        out->x = 0;
+        out->y = 0;
+        out->w = *texW;
+        out->h = *texH;
+        return lv_view3dCaptureFrame(0.0f) != NULL;
+    }
     lv_clientMutexWaitFor();
     lv_screenUpdate(redraw);
     lv_screenGetSubOffset(&srcX, &srcY);
@@ -398,6 +463,7 @@ static void lvGifStart(void) {
     }
     LvGifShown was = { false, { 0, 0, 0, 0 }, 0, 0 };
     ClipGifBox view = { 0.0f, 0.0f, 0.0f, 0.0f };
+    s_gif.scene3d = lv_view3dHasInput();
     was.have = lvGifMapView(&was.shown, &view, &was.blitX, &was.blitY);
 
     ClipGifStartFrom from = {};
@@ -446,6 +512,16 @@ bool lv_clip_gif_tools_shown(void) {
 
 bool lv_clip_gif_can_make(void) {
     return lv_clip_gif_can_toggle_mode() && !g_lv->gameView;
+}
+
+void lv_clip_gif_debug_make(void) {
+    if (!lv_clip_gif_can_toggle_mode()) {
+        return;
+    }
+    if (!s_gif.mode.on) {
+        lv_clip_gif_toggle_mode();
+    }
+    lvGifStart();
 }
 
 bool lv_clip_gif_active(void) {

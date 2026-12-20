@@ -378,6 +378,20 @@ void mapViewInit(void) {
   mapViewPosY[CRATER_LEFT] = CRATER_LEFT_Y;
   mapViewPosX[CRATER_RIGHT] = CRATER_RIGHT_X;
   mapViewPosY[CRATER_RIGHT] = CRATER_RIGHT_Y;
+  mapViewPosX[CRATER_HORZ] = CRATER_HORZ_X;
+  mapViewPosY[CRATER_HORZ] = CRATER_HORZ_Y;
+  mapViewPosX[CRATER_VERT] = CRATER_VERT_X;
+  mapViewPosY[CRATER_VERT] = CRATER_VERT_Y;
+  mapViewPosX[CRATER_EDGE_ABOVE] = CRATER_EDGE_ABOVE_X;
+  mapViewPosY[CRATER_EDGE_ABOVE] = CRATER_EDGE_ABOVE_Y;
+  mapViewPosX[CRATER_EDGE_BELOW] = CRATER_EDGE_BELOW_X;
+  mapViewPosY[CRATER_EDGE_BELOW] = CRATER_EDGE_BELOW_Y;
+  mapViewPosX[CRATER_EDGE_LEFT] = CRATER_EDGE_LEFT_X;
+  mapViewPosY[CRATER_EDGE_LEFT] = CRATER_EDGE_LEFT_Y;
+  mapViewPosX[CRATER_EDGE_RIGHT] = CRATER_EDGE_RIGHT_X;
+  mapViewPosY[CRATER_EDGE_RIGHT] = CRATER_EDGE_RIGHT_Y;
+  mapViewPosX[CRATER_MIDDLE] = CRATER_MIDDLE_X;
+  mapViewPosY[CRATER_MIDDLE] = CRATER_MIDDLE_Y;
 
   mapViewPosX[RUBBLE] = RUBBLE_X;
   mapViewPosY[RUBBLE] = RUBBLE_Y;
@@ -614,4 +628,112 @@ void mapViewCameraAxis(int centerW, const float *preciseCenterW, int viewLen,
 bool mapViewSquareInMap(int mx, int my) {
   /* 256 = MAP_ARRAY_SIZE; types.h is not included here (see the .h) */
   return mx >= 0 && mx < 256 && my >= 0 && my < 256;
+}
+
+/* Where a tank frame (TANK_SELF_0 to TANK_EVILBOAT_0 + 15, tilenum.h) is on
+   the 1x sheet: its top left. False for any other frame. */
+bool spritePositionTankFrame(int frame, int *srcX, int *srcY) {
+  int x, y;
+  switch (frame) {
+    case TANK_SELF_0:      x=TANK_SELF_0_X;      y=TANK_SELF_0_Y;      break;
+    case TANK_SELF_0+1:    x=TANK_SELF_1_X;      y=TANK_SELF_1_Y;      break;
+    case TANK_SELF_0+2:    x=TANK_SELF_2_X;      y=TANK_SELF_2_Y;      break;
+    case TANK_SELF_0+3:    x=TANK_SELF_3_X;      y=TANK_SELF_3_Y;      break;
+    case TANK_SELF_0+4:    x=TANK_SELF_4_X;      y=TANK_SELF_4_Y;      break;
+    case TANK_SELF_0+5:    x=TANK_SELF_5_X;      y=TANK_SELF_5_Y;      break;
+    case TANK_SELF_0+6:    x=TANK_SELF_6_X;      y=TANK_SELF_6_Y;      break;
+    case TANK_SELF_0+7:    x=TANK_SELF_7_X;      y=TANK_SELF_7_Y;      break;
+    case TANK_SELF_0+8:    x=TANK_SELF_8_X;      y=TANK_SELF_8_Y;      break;
+    case TANK_SELF_0+9:    x=TANK_SELF_9_X;      y=TANK_SELF_9_Y;      break;
+    case TANK_SELF_0+10:   x=TANK_SELF_10_X;     y=TANK_SELF_10_Y;     break;
+    case TANK_SELF_0+11:   x=TANK_SELF_11_X;     y=TANK_SELF_11_Y;     break;
+    case TANK_SELF_0+12:   x=TANK_SELF_12_X;     y=TANK_SELF_12_Y;     break;
+    case TANK_SELF_0+13:   x=TANK_SELF_13_X;     y=TANK_SELF_13_Y;     break;
+    case TANK_SELF_0+14:   x=TANK_SELF_14_X;     y=TANK_SELF_14_Y;     break;
+    case TANK_SELF_0+15:   x=TANK_SELF_15_X;     y=TANK_SELF_15_Y;     break;
+    case TANK_SELFBOAT_0:  x=TANK_SELFBOAT_0_X;  y=TANK_SELFBOAT_0_Y;  break;
+    case TANK_SELFBOAT_0+1:x=TANK_SELFBOAT_1_X;  y=TANK_SELFBOAT_1_Y;  break;
+    case TANK_SELFBOAT_0+2:x=TANK_SELFBOAT_2_X;  y=TANK_SELFBOAT_2_Y;  break;
+    case TANK_SELFBOAT_0+3:x=TANK_SELFBOAT_3_X;  y=TANK_SELFBOAT_3_Y;  break;
+    case TANK_SELFBOAT_0+4:x=TANK_SELFBOAT_4_X;  y=TANK_SELFBOAT_4_Y;  break;
+    case TANK_SELFBOAT_0+5:x=TANK_SELFBOAT_5_X;  y=TANK_SELFBOAT_5_Y;  break;
+    case TANK_SELFBOAT_0+6:x=TANK_SELFBOAT_6_X;  y=TANK_SELFBOAT_6_Y;  break;
+    case TANK_SELFBOAT_0+7:x=TANK_SELFBOAT_7_X;  y=TANK_SELFBOAT_7_Y;  break;
+    case TANK_SELFBOAT_0+8:x=TANK_SELFBOAT_8_X;  y=TANK_SELFBOAT_8_Y;  break;
+    case TANK_SELFBOAT_0+9:x=TANK_SELFBOAT_9_X;  y=TANK_SELFBOAT_9_Y;  break;
+    case TANK_SELFBOAT_0+10:x=TANK_SELFBOAT_10_X;y=TANK_SELFBOAT_10_Y; break;
+    case TANK_SELFBOAT_0+11:x=TANK_SELFBOAT_11_X;y=TANK_SELFBOAT_11_Y; break;
+    case TANK_SELFBOAT_0+12:x=TANK_SELFBOAT_12_X;y=TANK_SELFBOAT_12_Y; break;
+    case TANK_SELFBOAT_0+13:x=TANK_SELFBOAT_13_X;y=TANK_SELFBOAT_13_Y; break;
+    case TANK_SELFBOAT_0+14:x=TANK_SELFBOAT_14_X;y=TANK_SELFBOAT_14_Y; break;
+    case TANK_SELFBOAT_0+15:x=TANK_SELFBOAT_15_X;y=TANK_SELFBOAT_15_Y; break;
+    case TANK_GOOD_0:      x=TANK_GOOD_0_X;      y=TANK_GOOD_0_Y;      break;
+    case TANK_GOOD_0+1:    x=TANK_GOOD_1_X;      y=TANK_GOOD_1_Y;      break;
+    case TANK_GOOD_0+2:    x=TANK_GOOD_2_X;      y=TANK_GOOD_2_Y;      break;
+    case TANK_GOOD_0+3:    x=TANK_GOOD_3_X;      y=TANK_GOOD_3_Y;      break;
+    case TANK_GOOD_0+4:    x=TANK_GOOD_4_X;      y=TANK_GOOD_4_Y;      break;
+    case TANK_GOOD_0+5:    x=TANK_GOOD_5_X;      y=TANK_GOOD_5_Y;      break;
+    case TANK_GOOD_0+6:    x=TANK_GOOD_6_X;      y=TANK_GOOD_6_Y;      break;
+    case TANK_GOOD_0+7:    x=TANK_GOOD_7_X;      y=TANK_GOOD_7_Y;      break;
+    case TANK_GOOD_0+8:    x=TANK_GOOD_8_X;      y=TANK_GOOD_8_Y;      break;
+    case TANK_GOOD_0+9:    x=TANK_GOOD_9_X;      y=TANK_GOOD_9_Y;      break;
+    case TANK_GOOD_0+10:   x=TANK_GOOD_10_X;     y=TANK_GOOD_10_Y;     break;
+    case TANK_GOOD_0+11:   x=TANK_GOOD_11_X;     y=TANK_GOOD_11_Y;     break;
+    case TANK_GOOD_0+12:   x=TANK_GOOD_12_X;     y=TANK_GOOD_12_Y;     break;
+    case TANK_GOOD_0+13:   x=TANK_GOOD_13_X;     y=TANK_GOOD_13_Y;     break;
+    case TANK_GOOD_0+14:   x=TANK_GOOD_14_X;     y=TANK_GOOD_14_Y;     break;
+    case TANK_GOOD_0+15:   x=TANK_GOOD_15_X;     y=TANK_GOOD_15_Y;     break;
+    case TANK_GOODBOAT_0:  x=TANK_GOODBOAT_0_X;  y=TANK_GOODBOAT_0_Y;  break;
+    case TANK_GOODBOAT_0+1:x=TANK_GOODBOAT_1_X;  y=TANK_GOODBOAT_1_Y;  break;
+    case TANK_GOODBOAT_0+2:x=TANK_GOODBOAT_2_X;  y=TANK_GOODBOAT_2_Y;  break;
+    case TANK_GOODBOAT_0+3:x=TANK_GOODBOAT_3_X;  y=TANK_GOODBOAT_3_Y;  break;
+    case TANK_GOODBOAT_0+4:x=TANK_GOODBOAT_4_X;  y=TANK_GOODBOAT_4_Y;  break;
+    case TANK_GOODBOAT_0+5:x=TANK_GOODBOAT_5_X;  y=TANK_GOODBOAT_5_Y;  break;
+    case TANK_GOODBOAT_0+6:x=TANK_GOODBOAT_6_X;  y=TANK_GOODBOAT_6_Y;  break;
+    case TANK_GOODBOAT_0+7:x=TANK_GOODBOAT_7_X;  y=TANK_GOODBOAT_7_Y;  break;
+    case TANK_GOODBOAT_0+8:x=TANK_GOODBOAT_8_X;  y=TANK_GOODBOAT_8_Y;  break;
+    case TANK_GOODBOAT_0+9:x=TANK_GOODBOAT_9_X;  y=TANK_GOODBOAT_9_Y;  break;
+    case TANK_GOODBOAT_0+10:x=TANK_GOODBOAT_10_X;y=TANK_GOODBOAT_10_Y; break;
+    case TANK_GOODBOAT_0+11:x=TANK_GOODBOAT_11_X;y=TANK_GOODBOAT_11_Y; break;
+    case TANK_GOODBOAT_0+12:x=TANK_GOODBOAT_12_X;y=TANK_GOODBOAT_12_Y; break;
+    case TANK_GOODBOAT_0+13:x=TANK_GOODBOAT_13_X;y=TANK_GOODBOAT_13_Y; break;
+    case TANK_GOODBOAT_0+14:x=TANK_GOODBOAT_14_X;y=TANK_GOODBOAT_14_Y; break;
+    case TANK_GOODBOAT_0+15:x=TANK_GOODBOAT_15_X;y=TANK_GOODBOAT_15_Y; break;
+    case TANK_EVIL_0:      x=TANK_EVIL_0_X;      y=TANK_EVIL_0_Y;      break;
+    case TANK_EVIL_0+1:    x=TANK_EVIL_1_X;      y=TANK_EVIL_1_Y;      break;
+    case TANK_EVIL_0+2:    x=TANK_EVIL_2_X;      y=TANK_EVIL_2_Y;      break;
+    case TANK_EVIL_0+3:    x=TANK_EVIL_3_X;      y=TANK_EVIL_3_Y;      break;
+    case TANK_EVIL_0+4:    x=TANK_EVIL_4_X;      y=TANK_EVIL_4_Y;      break;
+    case TANK_EVIL_0+5:    x=TANK_EVIL_5_X;      y=TANK_EVIL_5_Y;      break;
+    case TANK_EVIL_0+6:    x=TANK_EVIL_6_X;      y=TANK_EVIL_6_Y;      break;
+    case TANK_EVIL_0+7:    x=TANK_EVIL_7_X;      y=TANK_EVIL_7_Y;      break;
+    case TANK_EVIL_0+8:    x=TANK_EVIL_8_X;      y=TANK_EVIL_8_Y;      break;
+    case TANK_EVIL_0+9:    x=TANK_EVIL_9_X;      y=TANK_EVIL_9_Y;      break;
+    case TANK_EVIL_0+10:   x=TANK_EVIL_10_X;     y=TANK_EVIL_10_Y;     break;
+    case TANK_EVIL_0+11:   x=TANK_EVIL_11_X;     y=TANK_EVIL_11_Y;     break;
+    case TANK_EVIL_0+12:   x=TANK_EVIL_12_X;     y=TANK_EVIL_12_Y;     break;
+    case TANK_EVIL_0+13:   x=TANK_EVIL_13_X;     y=TANK_EVIL_13_Y;     break;
+    case TANK_EVIL_0+14:   x=TANK_EVIL_14_X;     y=TANK_EVIL_14_Y;     break;
+    case TANK_EVIL_0+15:   x=TANK_EVIL_15_X;     y=TANK_EVIL_15_Y;     break;
+    case TANK_EVILBOAT_0:  x=TANK_EVILBOAT_0_X;  y=TANK_EVILBOAT_0_Y;  break;
+    case TANK_EVILBOAT_0+1:x=TANK_EVILBOAT_1_X;  y=TANK_EVILBOAT_1_Y;  break;
+    case TANK_EVILBOAT_0+2:x=TANK_EVILBOAT_2_X;  y=TANK_EVILBOAT_2_Y;  break;
+    case TANK_EVILBOAT_0+3:x=TANK_EVILBOAT_3_X;  y=TANK_EVILBOAT_3_Y;  break;
+    case TANK_EVILBOAT_0+4:x=TANK_EVILBOAT_4_X;  y=TANK_EVILBOAT_4_Y;  break;
+    case TANK_EVILBOAT_0+5:x=TANK_EVILBOAT_5_X;  y=TANK_EVILBOAT_5_Y;  break;
+    case TANK_EVILBOAT_0+6:x=TANK_EVILBOAT_6_X;  y=TANK_EVILBOAT_6_Y;  break;
+    case TANK_EVILBOAT_0+7:x=TANK_EVILBOAT_7_X;  y=TANK_EVILBOAT_7_Y;  break;
+    case TANK_EVILBOAT_0+8:x=TANK_EVILBOAT_8_X;  y=TANK_EVILBOAT_8_Y;  break;
+    case TANK_EVILBOAT_0+9:x=TANK_EVILBOAT_9_X;  y=TANK_EVILBOAT_9_Y;  break;
+    case TANK_EVILBOAT_0+10:x=TANK_EVILBOAT_10_X;y=TANK_EVILBOAT_10_Y; break;
+    case TANK_EVILBOAT_0+11:x=TANK_EVILBOAT_11_X;y=TANK_EVILBOAT_11_Y; break;
+    case TANK_EVILBOAT_0+12:x=TANK_EVILBOAT_12_X;y=TANK_EVILBOAT_12_Y; break;
+    case TANK_EVILBOAT_0+13:x=TANK_EVILBOAT_13_X;y=TANK_EVILBOAT_13_Y; break;
+    case TANK_EVILBOAT_0+14:x=TANK_EVILBOAT_14_X;y=TANK_EVILBOAT_14_Y; break;
+    case TANK_EVILBOAT_0+15:x=TANK_EVILBOAT_15_X;y=TANK_EVILBOAT_15_Y; break;
+    default: return false;
+  }
+  if (srcX) *srcX = x;
+  if (srcY) *srcY = y;
+  return true;
 }

@@ -52,6 +52,8 @@ typedef struct MLBrainInstance MLBrainInstance;
 BrainPathfinder *brainPathfinderCreate(void);
 void             brainPathfinderDestroy(BrainPathfinder *pf);
 void             brainPathfinderSetMap(BrainPathfinder *pf, const BYTE *map);
+void             brainPathfinderSetHeights(BrainPathfinder *pf,
+                                           const BYTE *heights, int stepBlock);
 void             brainPathfinderDijkstraPreheat(BrainPathfinder *pf);
 
 /* ---- World-sim lifecycle (brain_worldsim.c) ---- */

@@ -3682,6 +3682,24 @@ bool serverSimGetStartInfo(ServerSim *sim, BYTE i, ServerSimStartInfo *out);
  * nothing when cap is under SERVER_SIM_TERRAIN_BYTES. */
 bool serverSimGetMapTerrainBuffer(const ServerSim *sim, BYTE *out, size_t cap);
 
+/* --- Ground heights ---
+ * One byte a square, in MAP_HEIGHT_PER_WALL units (types.h): 8 is the height
+ * of one wall, 0 the flat ground of a map with no heights.
+ *
+ * serverSimGetMapHeight   - one square; 0 for a NULL sim.
+ * serverSimMapHasHeights  - whether any square is above 0. Walks the array.
+ * serverSimCopyMapHeights - the whole array into out. NOT the layout the
+ *                           terrain buffer above has: this is the layout
+ *                           every height array uses, the client's and the
+ *                           overview snapshot's included, which is
+ *                           out[(x * MAP_ARRAY_SIZE) + y] for the square at
+ *                           (x, y). False, copying nothing, for a NULL sim or
+ *                           out or a cap under SERVER_SIM_HEIGHT_BYTES. */
+#define SERVER_SIM_HEIGHT_BYTES (MAP_ARRAY_SIZE * MAP_ARRAY_SIZE)
+BYTE serverSimGetMapHeight(const ServerSim *sim, BYTE x, BYTE y);
+bool serverSimMapHasHeights(const ServerSim *sim);
+bool serverSimCopyMapHeights(const ServerSim *sim, BYTE *out, size_t cap);
+
 /* --- Live-sim render-state readers ---
  * Copy-out snapshots of moving objects (tanks, shells, explosions,
  * LGMs, tank-explosion debris) for map renderers. Callers iterate
@@ -3692,12 +3710,9 @@ typedef struct TankRenderInfo {
     WORLD world_x;
     WORLD world_y;
     BYTE  dir;       /* 0-15, already converted from TURNTYPE */
-    /* The full 0-255 facing dir was quantised from. No reader yet: it is
-       here so the menu background's tank draw (mapViewRenderCentered) can
-       take the same draw-time rotation path the live game has behind
-       WB_SKIN_DRAWTIME_ROTATION, which reads its angle off the screen tank
-       list via screenTanksGetSubPixel. Filled by serverSimGetTankRender
-       either way. */
+    /* The full 0-255 facing dir was quantised from. The menu background's
+       3D view turns its tanks by it (bg_game3d.c). The flat one
+       (mapViewRenderCentered) does not read it. */
     TURNTYPE angle;
     bool  on_boat;
     bool  alive;     /* false when slot is empty or tank is in death-wait */

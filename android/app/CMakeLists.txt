@@ -15,6 +15,7 @@ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size
 set(PROJ_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 include(${PROJ_ROOT}/cmake/bolo_lib.cmake)
+include(${PROJ_ROOT}/cmake/bolo_heights.cmake)
 include(${PROJ_ROOT}/cmake/bolo_luajit.cmake)
 
 # ---------------------------------------------------------------------------
@@ -516,6 +517,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/map_stars.cpp
     ${PROJ_ROOT}/src/gui/sdl3/wb_theme.cpp
     ${PROJ_ROOT}/src/gui/sdl3/map_colours.c
+    ${PROJ_ROOT}/src/gui/sdl3/window_colours.c
     ${PROJ_ROOT}/src/gui/sdl3/map_markers.c
     ${PROJ_ROOT}/src/gui/sdl3/map_terrain.c
     ${PROJ_ROOT}/src/gui/sdl3/minimap_render.c
@@ -536,6 +538,8 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/client_frontend/client_frontend_connect.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_tick.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_cpu.c
+    # The System Info window's graphics card rows: none on Android.
+    ${PROJ_ROOT}/src/gui/sdl3/gpu_usage.c
     ${PROJ_ROOT}/src/client_frontend/frame_pacing.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_pause.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_pause_control.c
@@ -555,6 +559,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/tank_label_live.c
     ${PROJ_ROOT}/src/gui/sdl3/tileloader.c
     ${PROJ_ROOT}/src/gui/sdl3/skin_source.c
+    ${PROJ_ROOT}/src/gui/sdl3/skin_scene3d.c
     ${PROJ_ROOT}/src/gui/sdl3/gfx_settings.c
     ${PROJ_ROOT}/src/gui/sdl3/gfx_prefs.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl_bmp.c

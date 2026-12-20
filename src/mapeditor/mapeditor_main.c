@@ -32,6 +32,8 @@
 #include "mapeditor.h"
 #include "../third_party/stb/stb_image.h"
 #include "../gui/sdl3/sdl3draw.h"  /* sdl3DrawGetWindow / GetTilesGeneration */
+#include "../gui/sdl3/gpu_renderer.h"
+#include "../gui/sdl3/native_dialog.h"   /* nativeDialogWatchWindows */
 #if defined(MAPEDITOR_WBN_OPEN) && !defined(__EMSCRIPTEN__)
 #include "../winbolonet/http.h"    /* httpCreate / httpDestroy */
 #include "mapeditor_wbn_open.h"    /* meWbnOpenSetAvailable */
@@ -148,11 +150,24 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     s_window = window;
+    /* Log the window's focus, minimise and full screen changes. */
+    nativeDialogWatchWindows();
 
     mapEditorSetWindowIcon(window);
 
-    /* Create renderer with vsync */
-    SDL_Renderer *renderer = SDL_CreateRenderer(window, NULL);
+    /* Create renderer with vsync: SDL's GPU 2D renderer, which is what the
+     * 3D preview draws through, in a build that has the preview or when
+     * WINBOLO_GPU_RENDERER=1 asks for it, and SDL's own choice when
+     * WINBOLO_GPU_RENDERER=0 refuses it or when that fails. */
+    bool gpuFellBack = false;
+    bool gpuWanted = gpuRendererEnvWanted();
+#ifdef MAPEDITOR_VIEW3D
+    if (!gpuRendererEnvRefused()) gpuWanted = true;
+#endif
+    SDL_Renderer *renderer = gpuRendererCreate(window, gpuWanted, NULL, &gpuFellBack);
+    if (gpuFellBack) {
+        WB_LOG_WARN(WB_LOG_CAT_GUI, "GPU renderer not available; the 3D preview is off");
+    }
     if (!renderer) {
         fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
         SDL_DestroyWindow(window);

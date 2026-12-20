@@ -18,6 +18,9 @@ typedef struct InputGateState {
     bool allianceNotificationVisible;  /* transient — never suspends           */
     bool voteVisible;                  /* transient — never suspends           */
     bool appHasFocus;                  /* OS window has input focus            */
+    bool photoMode;                    /* the 3D view's photo mode has every
+                                          key, button and stick: no tank, no
+                                          builder, no gunsight              */
 } InputGateState;
 
 /* Returns true when the in-game readers should bail to TNONE.
@@ -29,6 +32,7 @@ static inline bool gameInputSuspended(const InputGateState *s) {
     if (s->textInputActive)   return true;
     if (s->blockingModalOpen) return true;
     if (s->menuOpen)          return true;
+    if (s->photoMode)         return true;
     return false;
 }
 

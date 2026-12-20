@@ -160,11 +160,14 @@ BYTE screenCalcForest(BYTE aboveLeft, BYTE above, BYTE aboveRight, BYTE left, BY
 *CREATION DATE: 30/01/02
 *LAST MODIFIED: 30/01/02
 *PURPOSE:
-*  Returns the forest type of a square
+*  Returns the crater tile of a square: the piece that
+*  opens onto each side holding another crater, river,
+*  deep sea or a boat, or the plain CRATER tile when no
+*  side does
 *
 *ARGUMENTS:
-*  aboveLeft  - The square above left 
-*  above      - The square above 
+*  aboveLeft  - The square above left
+*  above      - The square above
 *  aboveRight - The square above right
 *  left       - The square left
 *  right      - The square right

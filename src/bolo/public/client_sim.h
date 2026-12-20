@@ -2017,6 +2017,11 @@ bool         clientSimTankScroll(ClientSim *cs);
 void         clientSimCenterTank(ClientSim *cs);
 void         clientSimSetAutoScroll(ClientSim *cs, bool isAuto);
 void         clientSimSetAutoScrollOverride(ClientSim *cs, bool value);
+/* While suspended the window is not moved to follow the tank by any scroll
+   mechanism: a view that places the window itself (the 3D view) is the only
+   thing moving it. Ending the suspension puts the manual hold back as it was
+   when it began and drops any slide or look towards a threat under way. */
+void         clientSimSetScrollSuspended(ClientSim *cs, bool suspended);
 /* Scroll-method selector. Values match ScrollMechanism (0 = winbolo v1 manual,
    1 = winbolo v1 autoscroll, 2 = enhanced, 3 = andrew enhanced). Exposed as
    int so GUI callers needn't include the internal scroll header. Process-global. */
@@ -2057,6 +2062,10 @@ bool         clientSimGetMyTankMapPos(ClientSim *cs, BYTE *mapX, BYTE *mapY);
  * BYTE version; the map overview's follow camera glides on this where the
  * whole-square read would step a square at a time. */
 bool         clientSimGetMyTankMapPosF(ClientSim *cs, float *mapX, float *mapY);
+/* The local player's builder while it is out of the tank, on foot or under
+   its parachute, in map squares and fractions of one. False, with nothing
+   written, while it is in the tank or there is none. */
+bool         clientSimGetMyLgmMapPosF(ClientSim *cs, float *mapX, float *mapY);
 
 /* Where inside its square the local tank is standing, in world units across
  * the square - the fraction the F version returns, as the whole number it is
@@ -2075,6 +2084,14 @@ bool         clientSimGetGunsightTile(ClientSim *cs, BYTE *mapX, BYTE *mapY);
    dead tank. */
 bool         clientSimGetGunsightPos(ClientSim *cs, BYTE *mapX, BYTE *mapY,
                                      BYTE *pixelX, BYTE *pixelY);
+
+/* Where the local tank's shell would land, as clientSimGetGunsightPos reports
+   it but whether or not the player has the sight hidden: the far end of the
+   line of fire, for a caller that keeps its marks off that line. False, with
+   nothing written, when there is no tank or it is dead and waiting to
+   respawn. */
+bool         clientSimGetShotEnd(ClientSim *cs, BYTE *mapX, BYTE *mapY,
+                                 BYTE *pixelX, BYTE *pixelY);
 
 /* False when the local player has no tank, or has one that is dead and
    waiting to respawn. The overview uses this to stop a dead tank's position
@@ -2110,6 +2127,9 @@ typedef struct OverviewItemLabel {
   BYTE mapY;
   BYTE number;   /* the value drawn, already decremented as the views do */
   bool isBase;
+  bool dead;     /* a base someone holds whose armour is down to the level
+                    it can be taken at: the cross the base status shows.
+                    False for a pillbox and for a base nobody holds */
 } OverviewItemLabel;
 
 OverviewSnapshot *overviewSnapshotCreate(void);
@@ -2121,6 +2141,17 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s);
 
 /* Readers for the render. Each takes a NULL snapshot as nothing to draw. */
 const OverviewMap   *overviewSnapshotMap(const OverviewSnapshot *s);
+/* The ground heights as they stood when the map copy above was taken:
+   MAP_ARRAY_SIZE x MAP_ARRAY_SIZE bytes in MAP_HEIGHT_PER_WALL units, indexed
+   the way OverviewMap.tile is, heights[(x * MAP_ARRAY_SIZE) + y]. NULL when
+   the map is flat, and for a NULL snapshot or one filled from no sim, so a
+   drawer can skip its height work on one test. The whole map's heights are
+   here whatever the player has seen: they come with the map file, as the
+   terrain the memory is seeded from does. */
+const uint8_t       *overviewSnapshotHeights(const OverviewSnapshot *s);
+/* The height_step_block rule as it stood at the same fill: the tallest step
+   a tank can cross, 0 with the rule off or for a NULL snapshot. */
+int                  overviewSnapshotHeightStepBlock(const OverviewSnapshot *s);
 const screenTanks   *overviewSnapshotTanks(const OverviewSnapshot *s);
 const screenLgm     *overviewSnapshotLgms(const OverviewSnapshot *s);
 const screenBullets *overviewSnapshotBullets(const OverviewSnapshot *s);
@@ -2135,6 +2166,12 @@ bool    overviewSnapshotTankAlive(const OverviewSnapshot *s);
 bool    overviewSnapshotTankPos(const OverviewSnapshot *s, float *mapX,
                                 float *mapY);
 bool    overviewSnapshotBlackout(const OverviewSnapshot *s);
+/* The player's own fireball while it flies after their tank has died: its
+   middle in squares, as exact as the sim has it. False, with nothing
+   written, while there is none. Its entry is in overviewSnapshotBullets
+   even where the square it is on is not live. */
+bool    overviewSnapshotOwnFireball(const OverviewSnapshot *s, float *mapX,
+                                    float *mapY);
 /* The gunsight as clientSimGetGunsightPos reported it: false, with nothing
    written, when it declined. */
 bool    overviewSnapshotGunsight(const OverviewSnapshot *s, BYTE *mapX,
@@ -2172,6 +2209,12 @@ const ClientScnMarker *overviewSnapshotScnMarkers(const OverviewSnapshot *s);
 
 void         clientSimShowMessages(ClientSim *cs, BYTE msgType, bool isShown);
 void         clientSimNetStatusMessage(ClientSim *cs, char *messageStr);
+/* Puts a line on this client's own message line as the assistant's, under
+ * the heading top (a repeat of the last heading shows none), shown or hidden
+ * with the assistant's messages. Nothing is sent to the server. Both strings
+ * are copied; a longer one is cut at 255 bytes. */
+void         clientSimAssistantMessage(ClientSim *cs, const char *top,
+                                       const char *bottom);
 /* A newswire line from this program itself (top line "WinBolo"). */
 void         clientSimNewswireText(ClientSim *cs, const char *text);
 
@@ -2223,6 +2266,41 @@ BYTE         clientSimGetBaseNumPos(ClientSim *cs, BYTE mx, BYTE my);
  * broadcast); these report counts and per-position state from the
  * live ClientSim. */
 BYTE         clientSimGetMapTerrain(const ClientSim *cs, BYTE x, BYTE y);
+
+/* --- Ground heights ---
+ * One byte a square, in MAP_HEIGHT_PER_WALL units (types.h): 8 is the height
+ * of one wall, 0 the flat ground of a map with no heights. A tank has no
+ * height of its own; it stands at the height of the square under it.
+ *
+ * Every whole-array reader here uses one layout, the one OverviewMap.tile
+ * has: heights[(x * MAP_ARRAY_SIZE) + y] is the square at (x, y).
+ *
+ * clientSimGetMapHeight       - one square; 0 for a NULL sim.
+ * clientSimMapHasHeights      - whether any square is above 0. Walks the
+ *                               array; ask once per map, not per frame.
+ * clientSimGetMapHeights      - the sim's own array, CLIENT_SIM_HEIGHT_BYTES
+ *                               long. Valid only while the caller holds the
+ *                               client mutex; NULL for a NULL sim or one with
+ *                               no map.
+ * clientSimCopyMapHeights     - the same bytes copied into out, for a caller
+ *                               that draws with the mutex released. False,
+ *                               copying nothing, for a NULL sim or out, or a
+ *                               cap under CLIENT_SIM_HEIGHT_BYTES.
+ * A 3D view that already holds an OverviewSnapshot reads
+ * overviewSnapshotHeights instead and needs none of these. */
+#define CLIENT_SIM_HEIGHT_BYTES (MAP_ARRAY_SIZE * MAP_ARRAY_SIZE)
+BYTE           clientSimGetMapHeight(const ClientSim *cs, BYTE x, BYTE y);
+bool           clientSimMapHasHeights(const ClientSim *cs);
+const uint8_t *clientSimGetMapHeights(const ClientSim *cs);
+bool           clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out,
+                                       size_t cap);
+/* The two height rules this client's game is running on: the percent of
+ * speed a unit of climb costs, and the tallest step a tank can cross. 0 for
+ * either is the rule off, and what a NULL sim answers. */
+int            clientSimGetHeightSlopeSpeed(const ClientSim *cs);
+int            clientSimGetHeightStepBlock(const ClientSim *cs);
+/* Whether the height_sight rule is on in this client's game. */
+bool           clientSimGetHeightSight(const ClientSim *cs);
 bool         clientSimMapIsMine(const ClientSim *cs, BYTE x, BYTE y);
 bool         clientSimPillExistsAt(const ClientSim *cs, BYTE x, BYTE y);
 BYTE         clientSimPillGetScreenHealthAt(ClientSim *cs, BYTE x, BYTE y);
@@ -2244,6 +2322,11 @@ bool         clientSimGetBase(ClientSim *cs, BYTE i,
                               BYTE *x, BYTE *y, BYTE *owner);
 bool         clientSimGetBaseStats(ClientSim *cs, BYTE i,
                                    BYTE *shells, BYTE *mines, BYTE *armour);
+/* The base whose stock the status panel's base bars show: the nearest
+   neutral or allied base nearer the player's own tank than the
+   base_status_range rule allows. 0 when no base is that near or there is no
+   tank. */
+BYTE         clientSimGetStatusBase(ClientSim *cs);
 bool         clientSimGetStart(ClientSim *cs, BYTE i,
                                BYTE *x, BYTE *y, BYTE *dir);
 

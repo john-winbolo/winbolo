@@ -1114,6 +1114,8 @@ static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
    * via cpf.rebuild_edge_costs() — same map pointer set each tick. */
   if (inst->pathfinder) {
     brainPathfinderSetMap(inst->pathfinder, inst->bInfo.theWorld);
+    brainPathfinderSetHeights(inst->pathfinder, clientSimGetMapHeights(cs),
+                              clientSimGetHeightStepBlock(cs));
   }
   /* Seed math.random BEFORE brain.open runs. This ordering is the whole
    * point: GoalHunter draws replan_offset inside open (init.lua), and that
@@ -1178,6 +1180,9 @@ bool luaBrainInstanceTick(LuaBrainInstance *inst) {
   inst->worldPtr = inst->bInfo.theWorld;
   if (inst->pathfinder) {
     brainPathfinderSetMap(inst->pathfinder, inst->bInfo.theWorld);
+    brainPathfinderSetHeights(inst->pathfinder,
+                              clientSimGetMapHeights(inst->cs),
+                              clientSimGetHeightStepBlock(inst->cs));
   }
   if (inst->worldsim) {
     brainWorldSimSetMap(inst->worldsim, inst->bInfo.theWorld);

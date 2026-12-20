@@ -853,6 +853,11 @@ void printArgs() {
   fprintf(stderr, "-randommapsize <N> - Side in tiles of the square of land a random map\n");
   fprintf(stderr, "                uses, from 24 to 215, or 0 for the whole map (the default).\n");
   fprintf(stderr, "                Only with -randommap.\n");
+#ifdef WINBOLO_HEIGHTS
+  fprintf(stderr, "-randommaphills <N> - Raise hills on a random map: 0 for flat ground (the\n");
+  fprintf(stderr, "                default), 1 to 10 for lower or taller hills. Only with\n");
+  fprintf(stderr, "                -randommap.\n");
+#endif
   fprintf(stderr, "-moddir <Dir> - Directory of mods and scenarios this server offers on their\n");
   fprintf(stderr, "                own, independently of any map: .scenario packages and loose\n");
   fprintf(stderr, "                .lua scripts. Read on top of the mods that ship with the\n");
@@ -2331,6 +2336,16 @@ int main(int argc, char **argv) {
     exit(1);
   }
 
+#ifndef WINBOLO_HEIGHTS
+  /* This build has no ground heights, so it has no hills to raise. Said
+     here rather than left unread, which would start a flat map without a
+     word. */
+  if (argExist(argc, argv, "randommaphills") == TRUE) {
+    fprintf(stderr, "Error: -randommaphills is not in this build, which has no ground heights\n");
+    exit(1);
+  }
+#endif
+
   /* The bot pool options. A bad value is a mistake in the command line,
      and a server that started without its pool would look as if it worked,
      so it does not start. The key is never printed. */
@@ -2626,6 +2641,25 @@ int main(int argc, char **argv) {
       cfg.size = randomMapSize;
       mapGenClampConfig(&cfg);
     }
+
+#ifdef WINBOLO_HEIGHTS
+    /* -randommaphills raises hills on the generated map */
+    if (argExist(argc, argv, "randommaphills") == TRUE) {
+      int hillsArg = findArg(argc, argv, "randommaphills");
+      const char *text = hillsArg != ARG_NOT_FOUND ? argv[hillsArg] : "";
+      char *end = NULL;
+      long v = strtol(text, &end, 10);
+      if (end == text || *end != '\0' || v < 0 || v > MAPGEN_HILLS_MAX) {
+        fprintf(stderr, "Error: -randommaphills must be from 0 to %d, not '%s'\n",
+                MAPGEN_HILLS_MAX, text);
+#ifdef USING_SDL
+        SDL_Quit();
+#endif
+        return 1;
+      }
+      cfg.hills = (int)v;
+    }
+#endif
 
     /* Generate a random seed if none was provided */
     if (!hasFixedSeed) {

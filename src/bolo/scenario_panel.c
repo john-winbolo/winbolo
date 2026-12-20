@@ -36,6 +36,7 @@
  *  is untrusted: it is written by a scenario script and arrives over
  *  the wire, so every bound is checked here rather than assumed.
  *********************************************************/
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -46,7 +47,7 @@
 
 /* Operand bytes each primitive carries after its opcode byte. text is
  * the variable one: this is its fixed part, and its len bytes follow. */
-static const uint8_t kPanelOperandBytes[SCN_PANEL_OP_TIMER + 1] = {
+static const uint8_t kPanelOperandBytes[SCN_PANEL_OP_LAST + 1] = {
     0,   /* 0 is not a primitive */
     6,   /* rect:   x, y, w, h, colour, fill */
     5,   /* line:   x0, y0, x1, y1, colour */
@@ -54,7 +55,10 @@ static const uint8_t kPanelOperandBytes[SCN_PANEL_OP_TIMER + 1] = {
     6,   /* name:   x, y, colour, size, align, slot */
     3,   /* sprite: x, y, tile */
     9,   /* bar:    x, y, w, h, colour, value, max */
-    10   /* timer:  x, y, colour, size, align, mode, tick */
+    10,  /* timer:  x, y, colour, size, align, mode, tick */
+    5,   /* rose:   x, y, r, colour, north */
+    5,   /* needle: x, y, r, colour, bearing */
+    8    /* needle_to: x, y, r, colour, wx, wy */
 };
 
 /* Multi-byte operands are big-endian, the way log.h writes its records. */
@@ -171,6 +175,19 @@ static ScnPanelResult panelItemCheck(const ScnPanelItem *item) {
         if (item->u.timer.align > SCN_PANEL_ALIGN_RIGHT) return SCN_PANEL_ERR_RANGE;
         if (item->u.timer.mode > SCN_PANEL_TIMER_UP)     return SCN_PANEL_ERR_RANGE;
         return SCN_PANEL_OK;
+    case SCN_PANEL_OP_ROSE:
+        if (item->u.rose.colour >= SCN_PANEL_COLOURS) return SCN_PANEL_ERR_RANGE;
+        if (item->u.rose.north >= SCN_PANEL_COLOURS)  return SCN_PANEL_ERR_RANGE;
+        return SCN_PANEL_OK;
+    case SCN_PANEL_OP_NEEDLE:
+        /* Every byte is a bearing, so only the colour has a range. */
+        if (item->u.needle.colour >= SCN_PANEL_COLOURS) return SCN_PANEL_ERR_RANGE;
+        return SCN_PANEL_OK;
+    case SCN_PANEL_OP_NEEDLE_TO:
+        /* Every 16-bit value is a place in the world, so only the colour
+           has a range. */
+        if (item->u.needleTo.colour >= SCN_PANEL_COLOURS) return SCN_PANEL_ERR_RANGE;
+        return SCN_PANEL_OK;
     default:
         return SCN_PANEL_ERR_OPCODE;
     }
@@ -179,7 +196,7 @@ static ScnPanelResult panelItemCheck(const ScnPanelItem *item) {
 /* Bytes one decoded primitive occupies on the wire, 0 for an opcode
  * that is not a primitive. */
 static uint16_t panelItemBytes(const ScnPanelItem *item) {
-    if (item->op < SCN_PANEL_OP_RECT || item->op > SCN_PANEL_OP_TIMER) {
+    if (item->op < SCN_PANEL_OP_RECT || item->op > SCN_PANEL_OP_LAST) {
         return 0;
     }
     if (item->op == SCN_PANEL_OP_TEXT) {
@@ -204,7 +221,7 @@ static ScnPanelResult panelItemParse(const uint8_t *bytes, uint16_t len,
     uint16_t avail;
     uint16_t need;
 
-    if (op < SCN_PANEL_OP_RECT || op > SCN_PANEL_OP_TIMER) {
+    if (op < SCN_PANEL_OP_RECT || op > SCN_PANEL_OP_LAST) {
         return SCN_PANEL_ERR_OPCODE;
     }
     avail = (uint16_t)(len - at - 1);   /* bytes after the opcode */
@@ -284,6 +301,28 @@ static ScnPanelResult panelItemParse(const uint8_t *bytes, uint16_t len,
         item->u.timer.align  = p[4];
         item->u.timer.mode   = p[5];
         item->u.timer.tick   = panelReadU32(p + 6);
+        break;
+    case SCN_PANEL_OP_ROSE:
+        item->u.rose.x      = p[0];
+        item->u.rose.y      = p[1];
+        item->u.rose.r      = p[2];
+        item->u.rose.colour = p[3];
+        item->u.rose.north  = p[4];
+        break;
+    case SCN_PANEL_OP_NEEDLE:
+        item->u.needle.x       = p[0];
+        item->u.needle.y       = p[1];
+        item->u.needle.r       = p[2];
+        item->u.needle.colour  = p[3];
+        item->u.needle.bearing = p[4];
+        break;
+    case SCN_PANEL_OP_NEEDLE_TO:
+        item->u.needleTo.x      = p[0];
+        item->u.needleTo.y      = p[1];
+        item->u.needleTo.r      = p[2];
+        item->u.needleTo.colour = p[3];
+        item->u.needleTo.wx     = panelReadU16(p + 4);
+        item->u.needleTo.wy     = panelReadU16(p + 6);
         break;
     default:
         return SCN_PANEL_ERR_OPCODE;   /* unreachable: the opcode was bounded above */
@@ -488,6 +527,28 @@ uint16_t scnPanelWrite(const ScnPanelList *list, uint8_t *bytes, uint16_t cap) {
             p[5] = item->u.timer.mode;
             panelWriteU32(p + 6, item->u.timer.tick);
             break;
+        case SCN_PANEL_OP_ROSE:
+            p[0] = item->u.rose.x;
+            p[1] = item->u.rose.y;
+            p[2] = item->u.rose.r;
+            p[3] = item->u.rose.colour;
+            p[4] = item->u.rose.north;
+            break;
+        case SCN_PANEL_OP_NEEDLE:
+            p[0] = item->u.needle.x;
+            p[1] = item->u.needle.y;
+            p[2] = item->u.needle.r;
+            p[3] = item->u.needle.colour;
+            p[4] = item->u.needle.bearing;
+            break;
+        case SCN_PANEL_OP_NEEDLE_TO:
+            p[0] = item->u.needleTo.x;
+            p[1] = item->u.needleTo.y;
+            p[2] = item->u.needleTo.r;
+            p[3] = item->u.needleTo.colour;
+            panelWriteU16(p + 4, item->u.needleTo.wx);
+            panelWriteU16(p + 6, item->u.needleTo.wy);
+            break;
         default:
             return 0;   /* unreachable: panelItemBytes answered 0 for these */
         }
@@ -506,4 +567,19 @@ uint16_t scnPanelWrite(const ScnPanelList *list, uint8_t *bytes, uint16_t cap) {
     }
 
     return off;
+}
+
+int scnPanelBearingOf(double dx, double dy, uint8_t *out) {
+    double turns;
+    long   step;
+
+    if (out == NULL || (dx == 0.0 && dy == 0.0) || dx != dx || dy != dy) {
+        return 0;
+    }
+    /* Clockwise from north with y running south: east is +dx, north -dy. */
+    turns = atan2(dx, -dy) / (2.0 * 3.14159265358979323846);
+    step  = lround(turns * (double)SCN_PANEL_BEARING_STEPS);
+    *out  = (uint8_t)(((step % SCN_PANEL_BEARING_STEPS) +
+                       SCN_PANEL_BEARING_STEPS) % SCN_PANEL_BEARING_STEPS);
+    return 1;
 }

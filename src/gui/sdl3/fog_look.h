@@ -19,7 +19,7 @@
  * Name:          fog_look.h
  * Purpose:       What fog over unseen ground looks like.
  *
- *   The two views that draw the world draw the fog their
+ *   The two flat views of the world draw the fog their
  *   own way — the classic view washes over the tiles it has
  *   just put down, the full screen map blends a mask texture
  *   over the whole terrain — but they have to agree on the

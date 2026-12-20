@@ -10,8 +10,8 @@
 /* A chosen rate at or above this share of the refresh rate is paced by
  * vsync: 60 on a 59.94 or 50 Hz display is one frame per refresh. */
 #define FRAME_PACING_VSYNC_SHARE 0.95
-/* Frames shorter on average than this share of a refresh period mean vsync
- * is not holding them back. */
+/* A frame shorter than this share of a refresh period was not held back by
+ * vsync; frames this short on average mean vsync is not holding them. */
 #define FRAME_PACING_BROKEN_SHARE 0.6
 
 /* The rate in frames per second a choice asks for; 0 for the choices that
@@ -48,10 +48,14 @@ const char *frameLimitToPref(FrameLimit limit) {
   }
 }
 
+bool framePacingRefreshKnown(double reportedHz) {
+  /* Written so that NaN, which compares false with everything, gives
+   * false. */
+  return reportedHz >= FRAME_PACING_MIN_HZ;
+}
+
 double framePacingRefreshHz(double reportedHz) {
-  /* Written so that NaN, which compares false with everything, also gives
-   * the default. */
-  if (!(reportedHz >= FRAME_PACING_MIN_HZ)) return FRAME_PACING_DEFAULT_HZ;
+  if (!framePacingRefreshKnown(reportedHz)) return FRAME_PACING_DEFAULT_HZ;
   return reportedHz;
 }
 
@@ -84,9 +88,13 @@ uint64_t framePacingNextDeadline(uint64_t prevNs, uint64_t nowNs,
   return next;
 }
 
-bool framePacingVsyncBroken(uint64_t avgFrameNs, uint64_t refreshNs) {
+bool framePacingFrameShort(uint64_t frameNs, uint64_t refreshNs) {
   if (refreshNs == 0) return false;
-  return (double)avgFrameNs < FRAME_PACING_BROKEN_SHARE * (double)refreshNs;
+  return (double)frameNs < FRAME_PACING_BROKEN_SHARE * (double)refreshNs;
+}
+
+bool framePacingVsyncBroken(uint64_t avgFrameNs, uint64_t refreshNs) {
+  return framePacingFrameShort(avgFrameNs, refreshNs);
 }
 
 bool framePacingVsyncRetry(bool coveredNow, bool *wasCovered) {

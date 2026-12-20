@@ -646,7 +646,7 @@ void logStop() {
       }
       /* Third member: the scripts the round ran, as the scenario host
        * described them at round boot. Only a round that ran scripts has
-       * any text, so a plain round's archive stays log.dat and the track. */
+       * any text, so any other round's archive has no such member. */
       size_t slen = 0;
       const char *stext = serverSimGetScenarioRecordText(logSsim, &slen);
       if (stext != NULL && slen > 0) {
@@ -667,6 +667,26 @@ void logStop() {
          * would clear it for, records none. */
         serverSimSetScenarioRecordText(logSsim, NULL, 0);
       }
+      /* Fourth member: the ground heights of the map the round was played
+       * on, for the viewer to shade the replay with. Heights do not change
+       * during a round, so the ones the sim holds now are the ones it
+       * started with. A flat map writes none. */
+#ifdef WINBOLO_HEIGHTS
+      if (serverSimMapHasHeights(logSsim)) {
+        BYTE *heights = (BYTE *)malloc(LOG_HEIGHTS_MEMBER_LEN);
+        zip_fileinfo hi;
+        memset(&hi, 0, sizeof hi);
+        if (heights != NULL &&
+            serverSimCopyMapHeights(logSsim, heights, LOG_HEIGHTS_MEMBER_LEN) &&
+            zipOpenNewFileInZip(logFile, LOG_HEIGHTS_MEMBER, &hi,
+                                NULL, 0, NULL, 0, "",
+                                Z_DEFLATED, Z_DEFAULT_COMPRESSION) == Z_OK) {
+          zipWriteInFileInZip(logFile, heights, LOG_HEIGHTS_MEMBER_LEN);
+          zipCloseFileInZip(logFile);
+        }
+        free(heights);
+      }
+#endif
     }
     zipClose(logFile, "WinBolo Log File");
   }

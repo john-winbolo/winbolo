@@ -370,6 +370,14 @@ static void rotateRGBA(const unsigned char *src, unsigned char *dst,
     }
 }
 
+/* The crater pieces: crater_single and every piece craters join with. Their
+ * slots on the built-in sheet hold filler, not crater art, and so does any
+ * whole sheet made from it, so a skin's whole sheet is never cut for them;
+ * only a file the skin names after the piece is. */
+static bool isCraterPieceSprite(const char *name) {
+    return SDL_strncmp(name, "crater_", 7) == 0;
+}
+
 /* Index of a sprite in gTileMap[] by name, -1 when there is none.  The
  * sixteen frames of one group are neither adjacent nor in order in the
  * table, so every frame is found by name rather than by offset. */
@@ -1018,8 +1026,14 @@ static SDL_Surface *loadSkinSheet(struct SkinSource *skin, int *outDensity) {
     return NULL;
 }
 
-SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
-                                     int mode) {
+/* TileLoaderOrigin spells its size out, as the header declares it before
+   SKIN_DENSITY_MAX_SPRITES. */
+SDL_COMPILE_TIME_ASSERT(tile_loader_origin_size,
+                        sizeof(((TileLoaderOrigin *)0)->fromSkin) ==
+                            SKIN_DENSITY_MAX_SPRITES);
+
+static SDL_Surface *buildSheet(struct SkinSource *skin, int tileSize, int mode,
+                               TileLoaderOrigin *origin) {
 #if WB_SKIN_DRAWTIME_ROTATION
     /* The fill pass at the end records the slots it turns.  Drop whatever a
        previous build left first: this one may be for a different skin, a
@@ -1205,7 +1219,7 @@ SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
                 }
             }
 
-            if (!loaded &&
+            if (!loaded && !isCraterPieceSprite(e->name) &&
                 blitSheetSprite(sheet, skinSheet, e, scale, skinSheetDensity)) {
                 loaded = true;
                 skinSheetCount++;
@@ -1215,6 +1229,7 @@ SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
         /* Everything above this point is the skin's own art; everything below
            is the built-in chain. */
         skinSupplied[i] = loaded;
+        if (origin && i < SKIN_DENSITY_MAX_SPRITES) origin->fromSkin[i] = loaded;
 
         /* Try SVG first — rasterized at scaled size. */
         SDL_snprintf(pathBuf, sizeof(pathBuf), "%sdata/svg/%s.svg", basePath, e->name);
@@ -1237,6 +1252,25 @@ SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
         /* Fall back to BMP — data/skin.bmp is always drawn at 1x. */
         if (!loaded && blitSheetSprite(sheet, bmp, e, scale, 1)) {
             bmpCount++;
+        }
+    }
+
+    /* A skin that draws its own crater but not the pieces craters join with
+       keeps that crater on every crater square, rather than mixing its
+       crater with the built-in pieces. */
+    int craterIdx = tileMapIndexOf("crater");
+    if (craterIdx >= 0 && skinSupplied[craterIdx] && tmpBuf) {
+        const TileMapEntry *c = &gTileMap[craterIdx];
+        int cw = c->width * scale;
+        int ch = c->height * scale;
+        readSheetRGBA(sheet, c->sheetX * scale, c->sheetY * scale, cw, ch,
+                      tmpBuf);
+        for (int i = 0; gTileMap[i].name != NULL; i++) {
+            const TileMapEntry *e = &gTileMap[i];
+            if (!isCraterPieceSprite(e->name) || skinSupplied[i]) continue;
+            if (e->width != c->width || e->height != c->height) continue;
+            blitRGBA(sheet, e->sheetX * scale, e->sheetY * scale, cw, ch,
+                     tmpBuf);
         }
     }
 
@@ -1316,6 +1350,7 @@ SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
 #if WB_SKIN_DRAWTIME_ROTATION
                 noteRotatedSlot(m, base);
 #endif
+                if (origin) origin->fromSkin[idx] = true;
                 rotatedCount++;
             }
         }
@@ -1361,9 +1396,34 @@ SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
     return sheet;
 }
 
+SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
+                                     int mode) {
+    return buildSheet(skin, tileSize, mode, NULL);
+}
+
 SDL_Surface *tileLoaderBuildSheet(int tileSize) {
     return tileLoaderBuildSheetFor(skinGetActiveSource(), tileSize,
                                    (int)gfxGetTileDetail());
+}
+
+SDL_Surface *tileLoaderBuildSheetWithOrigin(int tileSize, TileLoaderOrigin *origin) {
+    if (origin) SDL_memset(origin, 0, sizeof(*origin));
+    return buildSheet(skinGetActiveSource(), tileSize, (int)gfxGetTileDetail(),
+                      origin);
+}
+
+SDL_Surface *tileLoaderBuildSheetForWithOrigin(struct SkinSource *skin,
+                                               int tileSize, int mode,
+                                               TileLoaderOrigin *origin) {
+    if (origin) SDL_memset(origin, 0, sizeof(*origin));
+    return buildSheet(skin, tileSize, mode, origin);
+}
+
+bool tileLoaderOriginFromSkin(const TileLoaderOrigin *origin, const char *name) {
+    int i;
+    if (origin == NULL) return false;
+    i = tileMapIndexOf(name);
+    return i >= 0 && i < SKIN_DENSITY_MAX_SPRITES && origin->fromSkin[i];
 }
 
 /* ------------------------------------------------------------------ */

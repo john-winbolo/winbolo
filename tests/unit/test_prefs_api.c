@@ -23,6 +23,7 @@ int run_prefs_api_roundtrip(void)      { return 0; }
 int run_prefs_api_defaults(void)       { return 0; }
 int run_prefs_api_corrupt_backup(void) { return 0; }
 int run_prefs_api_debounce(void)       { return 0; }
+int run_prefs_api_hold_writes(void)    { return 0; }
 int run_prefs_api_shutdown_flush(void) { return 0; }
 int run_prefs_api_upload_excludes_local(void) { return 0; }
 int run_prefs_api_sync_dirty(void)            { return 0; }
@@ -184,6 +185,63 @@ int run_prefs_api_debounce(void) {
     prefsGetString("SETTINGS", "Player Name", "<default>", buf, sizeof(buf));
     UT_ASSERT_MSG(strcmp(buf, "Me") == 0,
                   "debounced value did not persist to disk: '%s'", buf);
+    prefsShutdown();
+
+    cleanup(jsonPath);
+    return 0;
+}
+
+/* -------------------------------------------------------------------- */
+
+/* A hold keeps every set of a batch off the file; the flush after it writes
+ * them all at once. Holds nest, and the inner release writes nothing. */
+int run_prefs_api_hold_writes(void) {
+    char jsonPath[1024];
+    char buf[128];
+    UT_ASSERT(utScratchPath(jsonPath, sizeof(jsonPath), "prefs.json"));
+    cleanup(jsonPath);
+
+    prefsInit(jsonPath);
+    UT_ASSERT(prefsSetString("WINDOW", "Before", "1"));
+    UT_ASSERT_MSG(!prefsIsDirty(), "a set with no hold should write at once");
+
+    prefsHoldWrites(true);
+    prefsHoldWrites(true);
+    UT_ASSERT(prefsSetString("WINDOW", "First", "a"));
+    UT_ASSERT(prefsSetString("WINDOW", "Second", "b"));
+    UT_ASSERT_MSG(prefsIsDirty(), "a held set should leave the document dirty");
+    prefsHoldWrites(false);
+    UT_ASSERT(prefsSetString("WINDOW", "Third", "c"));
+    UT_ASSERT_MSG(prefsIsDirty(), "a set under the outer hold should not write");
+    prefsHoldWrites(false);
+    UT_ASSERT_MSG(prefsIsDirty(), "releasing the hold should not write");
+
+    /* Nothing of the batch is on the file yet. */
+    {
+        FILE *fp = fopen(jsonPath, "rb");
+        char text[4096];
+        size_t n = 0;
+        UT_ASSERT(fp != NULL);
+        n = fread(text, 1, sizeof(text) - 1, fp);
+        fclose(fp);
+        text[n] = '\0';
+        UT_ASSERT_MSG(strstr(text, "Before") != NULL, "the set before the hold is on the file");
+        UT_ASSERT_MSG(strstr(text, "First") == NULL, "a held set reached the file");
+    }
+
+    UT_ASSERT(prefsFlush());
+    UT_ASSERT_MSG(!prefsIsDirty(), "the flush should write the batch");
+    UT_ASSERT(prefsSetString("WINDOW", "After", "d"));
+    UT_ASSERT_MSG(!prefsIsDirty(), "with the hold released a set writes at once");
+
+    prefsShutdown();
+    prefsInit(jsonPath);
+    prefsGetString("WINDOW", "Second", "", buf, sizeof(buf));
+    UT_ASSERT_MSG(strcmp(buf, "b") == 0, "held value did not persist: '%s'", buf);
+    prefsGetString("WINDOW", "Third", "", buf, sizeof(buf));
+    UT_ASSERT_MSG(strcmp(buf, "c") == 0, "held value did not persist: '%s'", buf);
+    prefsGetString("WINDOW", "After", "", buf, sizeof(buf));
+    UT_ASSERT_MSG(strcmp(buf, "d") == 0, "value after the hold did not persist: '%s'", buf);
     prefsShutdown();
 
     cleanup(jsonPath);

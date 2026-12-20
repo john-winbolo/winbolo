@@ -50,10 +50,12 @@
 #endif
 
 #include "../../common/wb_log.h"
+#include "../../common/debug_switches.h"
 #ifdef WINBOLO_CPU_SPEED_TEST
 #include "cpu_speed_capacity.h"  /* cpuSpeedApplyStoredToBrains */
 #endif
 #include "../../winbolonet/winbolonet_core.h"
+#include "native_dialog.h"
 #include "bolo_rand.h"
 #include "platform_net.h"
 #include "client_render.h"
@@ -251,6 +253,24 @@ void windowTutorialPause(ClientSim *cs, bool active);
 void windowControllerLostPause(ClientSim *cs, bool active);
 void windowUserPause(ClientSim *cs, bool active);
 void windowSettingsPause(ClientSim *cs, bool active);
+#if defined(WINBOLO_SCENE3D)
+/* The automatic 3D quality check (dialogs/imgui_autoq.h). */
+bool imguiAutoQualityActive(void);
+bool imguiAutoQualityGameShell(SDL_Window *window, SDL_Renderer *renderer);
+#if defined(WINBOLO_FRAME_GRAPH)
+#include "frame_graph.h"
+/* The frame-time graph's clock in the game's loop: when the frame before
+   ended, and how long this one has spent waiting so far (in present, and in
+   the Frame rate setting's wait after it). A few clock reads and stores a
+   frame, whether the graph is shown or not, so it has its history when it
+   is turned on. s_graphSliceNs is the time the frame's wait spent on the
+   game tick and the voice work between its slices (windowFrameWaitSlice),
+   which is taken off the wait. */
+static Uint64 s_graphFrameNs = 0;
+static Uint64 s_graphWaitNs = 0;
+static Uint64 s_graphSliceNs = 0;
+#endif
+#endif
 static void windowSaveMapPoll(ClientSim *cs);
 int winboloCC(void);
 
@@ -499,6 +519,20 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  /* A check for machines with nobody at them: WINBOLO_DEBUG_AUTOSTART opens
+   * single player the way -spmap does, and the lobby then starts the game
+   * itself. Its value is a map file, or 1 for the map single player would
+   * open on anyway. */
+  {
+    const char *autoStart = debugSwitchGet("WINBOLO_DEBUG_AUTOSTART");
+    if (autoStart != NULL && autoStart[0] != '\0') {
+      if (SDL_strcmp(autoStart, "1") != 0) {
+        cmdLine = autoStart;
+      }
+      spMapStart = TRUE;
+    }
+  }
+
   sentryInit("WinBolo", argc, argv);
 
   /* Print a symbolized C stack trace on a fatal native exception. Installed
@@ -622,6 +656,11 @@ int main(int argc, char *argv[]) {
   if (spMapStart) {
     gameFrontRequestTransition(openSetup);
   }
+  /* WINBOLO_DEBUG_SETTINGS3D, for machines with nobody at them: the same way
+     to the Settings dialog, which then opens on its 3D tab. */
+  if (debugSwitchGet("WINBOLO_DEBUG_SETTINGS3D") != NULL) {
+    gameFrontRequestTransition(openSettings);
+  }
 
   if (gameFrontStart(cmdLine, &keys, FALSE, &cs) == FALSE) {
     clientMutexDestroy();
@@ -640,15 +679,16 @@ int main(int argc, char *argv[]) {
    * loop, on the game's renderer. When the Frame rate setting has turned vsync
    * off, that loop has nothing to wait on and would use a whole CPU core, so
    * every dialog loop calls this wait after its present. Set once for the
-   * life of the process: the wait does nothing outside a game and nothing
-   * while vsync is in force. */
+   * life of the process: outside a game and while vsync is in force it makes
+   * only the fallback wait (frame_fallback.h), which waits only when the
+   * present did not. */
   sdl3ImguiSetDialogFrameWait(frameLimitDialogFrameEnd);
 
   /* The Log Viewer and the live spectator, when the game runs them, draw on
    * the game's renderer in loops of their own and call this wait after each
    * present, so they follow the Frame rate setting. Set once for the life of
-   * the process: the wait does nothing unless gamefront.c has entered the
-   * setting around a viewer session, and nothing while vsync is in force.
+   * the process: unless gamefront.c has entered the setting around a viewer
+   * session, and while vsync is in force, it makes only the fallback wait.
    * Declared here by hand, as logviewer.h has it: that header cannot be
    * included in this file, because the viewer's headers and src/bolo's
    * define the same names. */
@@ -861,6 +901,12 @@ int main(int argc, char *argv[]) {
       sdl3ImguiNewGame(cs);
       /* The System Info panel's CPU rows start from this game view. */
       clientFrontCpuReset(cs, serverLifecycleGetBusyNs());
+#if defined(WINBOLO_FRAME_GRAPH)
+      /* And the frame-time graph: the lobby's frames are not the game's. */
+      frameGraphClear(frameGraphGame());
+      s_graphFrameNs = 0;
+      s_graphWaitNs = 0;
+#endif
       /* The Frame rate setting applies from here until the loop ends. */
       frameLimitEnter((FrameLimit)frameRate);
 
@@ -869,6 +915,30 @@ int main(int argc, char *argv[]) {
            whether or not the game is paused, so the rows keep showing what
            this loop spends. */
         clientFrontCpuSample(serverLifecycleGetBusyNs());
+#if defined(WINBOLO_SCENE3D)
+        /* The automatic 3D quality check started in this game has the
+           window to itself for its runs, about ten seconds in all, as the
+           benchmark has the Settings dialog's. It is only started in a single
+           player game, which the Settings panel's pause holds from the
+           question asked before the check until the box saying what it came
+           to is closed (imguiAutoQualityHoldsGame): the client and the hosted
+           server stop, and the tick called here returns at once. */
+        if (imguiAutoQualityActive()) {
+          if (SDL_GetAtomicInt(&needsGameTick)) {
+            SDL_SetAtomicInt(&needsGameTick, 0);
+            windowRunGameTick(cs);
+          }
+          if (imguiAutoQualityGameShell(sdl3DrawGetWindow(),
+                                        sdl3DrawGetRenderer())) {
+#if defined(WINBOLO_FRAME_GRAPH)
+            /* The check's frames are not the game's. */
+            s_graphFrameNs = 0;
+            s_graphWaitNs = 0;
+#endif
+            continue;
+          }
+        }
+#endif
         sdl3ImguiProcessEvents(cs);
         steam_run_callbacks();
         workshopSyncPoll();
@@ -956,6 +1026,12 @@ int main(int argc, char *argv[]) {
           clientFrontPollScenarioPlayer();
           windowSaveMapPoll(cs);
           (void)frameLimitHiddenWait(windowFrameWaitSlice, cs);
+#if defined(WINBOLO_FRAME_GRAPH)
+          /* No frame was drawn: the frame-time graph starts again from the
+             first frame drawn after the window is shown. */
+          s_graphFrameNs = 0;
+          s_graphWaitNs = 0;
+#endif
           if (finishedLoop) {
             done = TRUE;
           }
@@ -973,9 +1049,33 @@ int main(int argc, char *argv[]) {
           Uint64 drawStart = SDL_GetPerformanceCounter();
           clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
           clientMutexWaitFor();
+          /* The 3D view's world stands still while the game is paused: any
+             of the player's own pauses (the pause key, the pad's menu,
+             Settings in a single player game, a tutorial message, a lost
+             controller, the save dialog, the Steam overlay, the window in
+             the background), or the server's pause of a network game,
+             which a player's pause of one is too. The server pausing only
+             its AI players leaves the world moving. */
+          sdl3DrawSetScene3dPaused(
+              clientFrontAnyPause() ||
+              (cs != NULL && clientSimIsRunning(cs) &&
+               (clientSimGetServerPauseFlags(cs) & SIM_PAUSE_FLAG_GAME) != 0));
           if (finishedLoop == FALSE) {
-            clientFrontRenderPrepare(cs, tick);
-            clientRenderFrame(cs, redraw);
+#if defined(WINBOLO_SCENE3D)
+            if (sdl3ImguiView3dAboutToOpen(cs)) {
+              /* A game that opens in the 3D view: its first picture is
+                 black, not the classic view's. */
+              SDL_Renderer *ren = sdl3DrawGetRenderer();
+              if (ren) {
+                SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+                SDL_RenderClear(ren);
+              }
+            } else
+#endif
+            {
+              clientFrontRenderPrepare(cs, tick);
+              clientRenderFrame(cs, redraw);
+            }
           }
           clientMutexRelease();
           /* The panels the frame did not repaint are drawn now, once. If
@@ -985,11 +1085,11 @@ int main(int argc, char *argv[]) {
           /* The in-window map overview draws from the snapshot the frame
              above filled, now that the lock is off. */
           sdl3DrawFlushOverviewInWindow();
-          clientFrontCpuEnd();
-          /* Render the ImGui overlay. The present below is left out of the
-             Bot Host's frame time: with vsync it waits, and a wait is not
-             work. */
+          /* Render the ImGui overlay: the interface is drawing too. The
+             present below is left out of the Bot Host's frame time: with
+             vsync it waits, and a wait is not work. */
           sdl3ImguiPumpAndRender(cs);
+          clientFrontCpuEnd();
           frameWorkCount += SDL_GetPerformanceCounter() - drawStart;
           botHostEmbedSetClientFrameMs(
               (double)frameWorkCount * 1000.0 /
@@ -997,10 +1097,19 @@ int main(int argc, char *argv[]) {
           frameWorkCount = 0;
         }
 
-        /* Present the frame */
+        /* Present the frame. It is timed as the wait on the graphics card
+           (clientFrontCpuPresent). */
         {
           SDL_Renderer *ren = sdl3DrawGetRenderer();
-          if (ren) SDL_RenderPresent(ren);
+          sdl3DrawDebugFrameDump();
+          sdl3ImguiDebugShots(cs);
+#if defined(WINBOLO_FRAME_GRAPH)
+          Uint64 presentNs = SDL_GetTicksNS();
+          clientFrontCpuPresent(ren);
+          s_graphWaitNs += SDL_GetTicksNS() - presentNs;
+#else
+          clientFrontCpuPresent(ren);
+#endif
         }
         clientFrontPollScenarioPlayer();  /* tutorial finished; language, input */
         /* Pick up a native save-map dialog the player has answered. The
@@ -1027,7 +1136,57 @@ int main(int argc, char *argv[]) {
            game back in the lobby. The return value is not needed: the next
            statement tests finishedLoop, and the lobby test at the top of
            the loop runs before anything is drawn. */
+#if defined(WINBOLO_FRAME_GRAPH)
+        {
+          /* The frame-time graph counts the wait as waiting, less the tick
+             and voice work run between its slices, which is the game's work
+             and not waiting. */
+          Uint64 waitNs = SDL_GetTicksNS();
+          s_graphSliceNs = 0;
+          (void)frameLimitFrameEnd(windowFrameWaitSlice, cs);
+          Uint64 spentNs = SDL_GetTicksNS() - waitNs;
+          s_graphWaitNs +=
+              spentNs > s_graphSliceNs ? spentNs - s_graphSliceNs : 0;
+        }
+#else
         (void)frameLimitFrameEnd(windowFrameWaitSlice, cs);
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+        /* The frame ends here for the graph: from the last frame's end to
+           this one's, and the part of it spent waiting. */
+        {
+          Uint64 endNs = SDL_GetTicksNS();
+          if (s_graphFrameNs != 0) {
+            frameGraphAdd(frameGraphGame(),
+                          (float)(endNs - s_graphFrameNs) / 1.0e6f,
+                          (float)s_graphWaitNs / 1.0e6f);
+          }
+          s_graphFrameNs = endNs;
+          s_graphWaitNs = 0;
+        }
+#endif
+
+        /* While the 3D view is prepared, each frame's length and the game
+           ticks it ran, as a debug line: the 2D game stays playable through
+           it, and this is how that is checked. */
+        {
+          static Uint64 prepFrameNs = 0;
+          static time_t prepTicks = 0;
+          Uint64 nowNs = SDL_GetTicksNS();
+          if (sdl3DrawScene3dPreparing()) {
+            if (prepFrameNs != 0) {
+              SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                           "3D view: a frame while the view is prepared: "
+                           "%.1f ms, %d game ticks",
+                           (double)(nowNs - prepFrameNs) / 1.0e6,
+                           (int)(ticks - prepTicks));
+            }
+            prepFrameNs = nowNs;
+            prepTicks = ticks;
+          } else {
+            prepFrameNs = 0;
+          }
+        }
 
         if (finishedLoop) {
           done = TRUE;
@@ -1279,7 +1438,15 @@ static bool windowFrameWaitSlice(void *ctx) {
   if (finishedLoop) {
     return true;
   }
+#if defined(WINBOLO_FRAME_GRAPH)
+  {
+    Uint64 startNs = SDL_GetTicksNS();
+    windowTickAndVoice(cs);
+    s_graphSliceNs += SDL_GetTicksNS() - startNs;
+  }
+#else
   windowTickAndVoice(cs);
+#endif
   return finishedLoop || clientFrontInLobbyPhase(cs);
 }
 
@@ -2096,8 +2263,8 @@ void windowSaveMap(ClientSim *cs) {
   SDL_SetAtomicInt(&saveMapState.done, 0);
 
   windowSaveDialogPause(cs, TRUE);
-  SDL_ShowSaveFileDialog(saveMapCallback, &saveMapState, sdl3DrawGetWindow(),
-                         filters, 1, NULL);
+  nativeDialogShowSaveFile(saveMapCallback, &saveMapState, sdl3DrawGetWindow(),
+                           filters, 1, NULL);
 }
 
 void windowButtonAdd(int keyCode) {
@@ -2131,8 +2298,9 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
     /* None of the classic pointer plumbing applies while the overview owns
      * the window: the 15x15 cell mapping corresponds to nothing on screen,
      * and the overview drives the shared build cursor from absolute map
-     * coordinates of its own. */
-    if (!sdl3DrawIsOverviewInWindow()) {
+     * coordinates of its own. The 3D view over the classic play field is the
+     * same: it picks the square under the pointer from its own picture. */
+    if (!sdl3DrawIsOverviewInWindow() && !sdl3DrawIsScene3dInClassic()) {
       /* Carry the mouse pointer along with the map as the view scrolls, so it
        * stays over the square it was on (and so over the build selection)
        * and a click or a nudge of the mouse doesn't jump the selection to
@@ -2195,7 +2363,6 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
     }
     sdl3DrawSetCursorFaint(cursorFaint);
 
-    sdl3DrawSetNetFailed(clientSimGetNetStatus(cs) == netFailed);
     sdl3DrawMainScreen(cs, value, mineView, tks, gs, sBullet, lgms,
                        NULL, showPillLabels, showBaseLabels,
                        srtDelay, isPillView, edgeX, edgeY,
@@ -2211,6 +2378,9 @@ void frontEndUpdateTankStatusBars(ClientSim *cs, BYTE shells, BYTE mines, BYTE a
   clientSimGetTankFullStats(cs, &fullShells, &fullMines, &fullArmour, &fullTrees);
   sdl3DrawStatusTankBars(0, 0, shells, mines, armour, trees,
                          fullShells, fullMines, fullArmour, fullTrees);
+  /* The same armour, for the smoke from the player's own tank in the 3D
+     view. */
+  sdl3DrawSetOwnArmour(armour, fullArmour);
   clientFrontCpuEnd();
 }
 

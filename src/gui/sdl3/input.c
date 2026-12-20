@@ -45,6 +45,8 @@
 #include "input_gamepad.h"
 #include "input_source.h"
 #include "build_cursor.h"
+#include "client_net.h"     /* clientSimNetSendPing — the debug ping */
+#include "input_packet.h"   /* PING_KIND_STANDARD */
 #include "sdl3imgui.h"
 #include "sdl3draw.h"
 #include "../ui_mode.h"
@@ -52,16 +54,17 @@
 #if defined(WINBOLO_VOICE)
 #include "../voice.h"
 #endif
+#include "../../common/debug_switches.h"
 
 extern bool smoothScrollingEnabled;
 
-/* Smooth-scroll speed: game pixels advanced per scroll tick.
-   Tile = 16 game pixels, game runs at 20 ticks/sec, so:
-     px=4  →  5 tiles/sec
-     px=6  →  7.5 tiles/sec  (default)
-     px=8  → 10 tiles/sec
-     px=12 → 15 tiles/sec
-   Adjust to taste. */
+/* Smooth-scroll speed: game pixels advanced per key poll.
+   Tile = 16 game pixels, and the keys are polled every GAME_TICK_LENGTH
+   (10 ms, 100 times a second), so:
+     px=4  → 25 tiles/sec
+     px=6  → 37.5 tiles/sec  (default)
+     px=8  → 50 tiles/sec
+   Adjust to taste. inputScrollKeySquaresPerSecond works it out. */
 static int smoothScrollSpeedPx = 6;
 
 /* Sub-tile pixel accumulators for smooth scrolling (in zoomed pixels,
@@ -165,18 +168,36 @@ void inputSwallowKeyUntilRelease(int scancode) {
    latch the manual-scroll override, so the player drops back to a view sitting
    somewhere they never scrolled it to. The item views are unaffected: they
    take the keys before either map sees them, and stepping between items is
-   still what they do there. The gamepad stick is unaffected too — it drives
-   the build cursor as well, and neither of those has moved.
+   still what they do there. The gamepad stick is unaffected too: it drives
+   the build cursor as well as the classic view's scroll.
 
    Only under an overview window whose live block is centred on the tank, where
    the classic view can sit anywhere without changing the picture. A window
    placed from that view is the other way about: dragging the hidden
    view off the tank is exactly what the player wants the keys to do, so they
    go back to the classic scroll, latching the manual override until autoscroll
-   takes the block back. */
+   takes the block back.
+
+   The 3D view has them under either window, in the full screen frame or in
+   the classic window's play field: they move its camera (view3dMoveCamera),
+   and the window is placed round the tank by the 3D view itself, which would
+   put back any move the classic scroll made. All but where its picture is
+   kept to the classic view's squares (sdl3DrawIsScene3dWindowed): there the
+   classic scroll places the window and the picture with it, and the keys
+   are the classic scroll's, as they are for the classic view.
+
+   With the 3D view's straight down key on, the 3D view is the 2D view of
+   its place drawn in 3D, and the keys go where they go for that 2D view: to
+   the classic scroll in the classic window, and in the full screen layout to
+   the full screen map on the terms above. */
 static bool overviewOwnsScrollKeys(ClientSim *cs) {
-  return sdl3DrawIsOverviewInWindow() &&
-         !clientSimOverviewWindowFollowsView(cs);
+  if (sdl3DrawIsScene3dWindowed()) return false;
+  if (sdl3DrawIsScene3dStraightDown()) {
+    return !sdl3DrawIsScene3dInClassic() && sdl3DrawIsOverviewInWindow() &&
+           !clientSimOverviewWindowFollowsView(cs);
+  }
+  return sdl3DrawIsScene3d() ||
+         (sdl3DrawIsOverviewInWindow() && !clientSimOverviewWindowFollowsView(cs));
 }
 
 /*********************************************************
@@ -468,6 +489,17 @@ static int smoothScrollGetStepPx(void) {
   return stepZoomed;
 }
 
+/* The keys are polled once a GAME_TICK_LENGTH, on the keys and the game
+   halves of the frontend's tick alike (clientFrontRunTickStep). */
+float inputScrollKeySquaresPerSecond(void) {
+  const float polls = 1000.0f / (float)GAME_TICK_LENGTH;
+  if (!smoothScrollingEnabled) {
+    return polls / (float)INPUT_SCROLL_WAIT_TIME;
+  }
+  /* The step and the square are both in zoomed pixels, so the zoom goes out. */
+  return polls * (float)smoothScrollSpeedPx / (float)TILE_SIZE_X;
+}
+
 /*********************************************************
 *NAME:          smoothScrollTick
 *PURPOSE:
@@ -628,6 +660,155 @@ static void buildCursorEnd(ClientSim *cs, bool execute, bool momentary) {
   buildCursorExit();
 }
 
+#if defined(WINBOLO_DEBUG_SWITCHES)
+/* A check for machines with nobody at them. WINBOLO_DEBUG_KEYS is a list of
+ * "from-to:letters" items separated by commas, the times in seconds since
+ * the game took its first key sample: A accelerate, D decelerate, L left,
+ * R right, F fire, M lay a mine, G gunsight further, g gunsight nearer. "0-4:A,4-5.5:AL,6-20:F" drives for four
+ * seconds, turns left while driving, then fires. While it is set the keyboard
+ * does not move the tank. */
+static Uint64 s_debugKeysStart = 0;
+
+static const char *debugKeysText(void) {
+  static const char *text = NULL;
+  static bool read = false;
+  if (!read) {
+    read = true;
+    text = debugSwitchGet("WINBOLO_DEBUG_KEYS");
+    if (text != NULL && text[0] == '\0') text = NULL;
+  }
+  return text;
+}
+
+/* WINBOLO_DEBUG_DO's text (see debugKeysActions), read once. */
+static const char *debugDoText(void) {
+  static const char *text = NULL;
+  static bool read = false;
+  if (!read) {
+    read = true;
+    text = debugSwitchGet("WINBOLO_DEBUG_DO");
+  }
+  return text;
+}
+
+static bool debugKeysOn(void) {
+  return debugKeysText() != NULL || debugDoText() != NULL;
+}
+
+/* The scripted keys and actions drive the tank only in a single player
+   game: in a network game they do nothing and the keyboard drives it. */
+static bool debugKeysAllowed(const ClientSim *cs) {
+  return cs != NULL && clientSimIsSinglePlayer(cs);
+}
+
+/* The player's game, for the fire and mine keys, which are not handed it
+   (gamefront.c). */
+extern ClientSim *humanSim;
+
+static double debugKeysSeconds(void) {
+  if (s_debugKeysStart == 0) s_debugKeysStart = SDL_GetTicks();
+  return (double)(SDL_GetTicks() - s_debugKeysStart) / 1000.0;
+}
+
+static bool debugKeysHeld(char letter) {
+  const char *p = debugKeysText();
+  double now;
+  if (p == NULL) return false;
+  now = debugKeysSeconds();
+  while (*p != '\0') {
+    double from = 0.0, to = 0.0;
+    const char *colon = SDL_strchr(p, ':');
+    const char *end = SDL_strchr(p, ',');
+    if (colon == NULL) break;
+    if (end == NULL) end = p + SDL_strlen(p);
+    if (SDL_sscanf(p, "%lf-%lf", &from, &to) == 2 && now >= from && now < to) {
+      const char *c;
+      for (c = colon + 1; c < end; c++) {
+        if (*c == letter) return true;
+      }
+    }
+    p = (*end == ',') ? end + 1 : end;
+  }
+  return false;
+}
+
+/* WINBOLO_DEBUG_DO is a list of "time:what" items separated by semicolons, each
+ * done once when the game is that many seconds old: "road@x,y", "wall@x,y",
+ * "mine@x,y", "pill@x,y" and "trees@x,y" send the builder to that map square;
+ * "pillview", "baseview" and "allyview" enter that item view and "tankview"
+ * leaves it; "ping@x,y" sends a standard smart ping at that square. Once a
+ * second it also prints where the tank is, which is how the squares for a
+ * script are found. */
+static void debugKeysActions(ClientSim *cs) {
+  const char *text = debugDoText();
+  static double lastDone = -1.0, lastPrint = -10.0;
+  double now = debugKeysSeconds();
+  const char *p;
+  if (now - lastPrint >= 1.0) {
+    BYTE tx = 0, ty = 0;
+    lastPrint = now;
+    if (clientSimGetMyTankMapPos(cs, &tx, &ty)) {
+      fprintf(stderr, "debug keys: %.1f s tank at %d,%d heading %d%s\n", now,
+              (int)tx, (int)ty, (int)clientSimGetTank256Dir(cs),
+              clientSimTankIsDead(cs) ? " dead" : "");
+    }
+  }
+  for (p = text; p != NULL && *p != '\0';) {
+    double at = 0.0;
+    char what[32];
+    int mx = 0, my = 0;
+    const char *end = SDL_strchr(p, ';');
+    if (end == NULL) end = p + SDL_strlen(p);
+    what[0] = '\0';
+    if (SDL_sscanf(p, "%lf:%31[a-z]@%d,%d", &at, what, &mx, &my) >= 2 &&
+        at > lastDone && at <= now) {
+      buildSelect bs = BsTrees;
+      bool build = true;
+      if (SDL_strcmp(what, "road") == 0) bs = BsRoad;
+      else if (SDL_strcmp(what, "wall") == 0) bs = BsBuilding;
+      else if (SDL_strcmp(what, "mine") == 0) bs = BsMine;
+      else if (SDL_strcmp(what, "pill") == 0) bs = BsPillbox;
+      else if (SDL_strcmp(what, "trees") == 0) bs = BsTrees;
+      else build = false;
+      fprintf(stderr, "debug keys: %.1f s doing %s\n", now, what);
+      if (build) {
+        clientMutexWaitFor();
+        clientSimManMoveToMap(cs, (BYTE)mx, (BYTE)my, bs);
+        clientMutexRelease();
+      } else if (SDL_strcmp(what, "pillview") == 0 ||
+                 SDL_strcmp(what, "baseview") == 0 ||
+                 SDL_strcmp(what, "allyview") == 0) {
+        /* As the view keys do: nothing where the game's policy for that
+           view is Off. */
+        ViewCategory category = what[0] == 'p' ? viewCategoryPill
+                              : what[0] == 'b' ? viewCategoryBase
+                                               : viewCategoryAlly;
+        if (clientSimGetViewPolicy(cs, category) == viewPolicyOff) {
+          fprintf(stderr, "debug keys: %s is off in this game\n", what);
+        } else if (what[0] == 'p') {
+          clientSimPillView(cs, 0, 0);
+        } else if (what[0] == 'b') {
+          clientSimBaseView(cs, 0, 0);
+        } else {
+          clientSimAllyView(cs, 0, 0);
+        }
+      } else if (SDL_strcmp(what, "tankview") == 0) {
+        clientSimTankView(cs);
+      } else if (SDL_strcmp(what, "ping") == 0 && mx >= 0 && mx < 256 &&
+                 my >= 0 && my < 256) {
+        /* A standard smart ping on the middle of that square, sent as the
+           pie menu sends one. */
+        clientSimNetSendPing(cs, PING_KIND_STANDARD,
+                             (uint16_t)(mx * 256 + 128),
+                             (uint16_t)(my * 256 + 128));
+      }
+    }
+    p = (*end == ';') ? end + 1 : end;
+  }
+  lastDone = now;
+}
+#endif /* WINBOLO_DEBUG_SWITCHES */
+
 /*********************************************************
 *NAME:          inputGetKeys
 *PURPOSE:
@@ -642,6 +823,53 @@ tankButton inputGetKeys(ClientSim *cs, keyItems *setKeys, bool isMenu) {
   static BYTE gunsightKeyCount = 0;
   tankButton tb;
   buildSelect curSelect;
+
+  /* A check for machines with nobody at them: WINBOLO_DEBUG_DRIVE=1 holds
+     the accelerator down, so the pictures WINBOLO_DEBUG_SHOTS writes show a
+     tank that is moving. WINBOLO_DEBUG_KEYS holds keys down by the clock
+     instead (see debugKeysHeld). Neither acts in a network game. */
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  {
+    static int debugDrive = -1;
+    if (debugDrive < 0) {
+      const char *drive = debugSwitchGet("WINBOLO_DEBUG_DRIVE");
+      debugDrive = (drive != NULL && SDL_strcmp(drive, "1") == 0) ? 1 : 0;
+    }
+    if (debugDrive == 1 && isMenu != TRUE && debugKeysAllowed(cs)) {
+      return TACCEL;
+    }
+    if (isMenu != TRUE && debugKeysOn() && debugKeysAllowed(cs)) {
+      bool fwd = debugKeysHeld('A'), back = debugKeysHeld('D');
+      bool left = debugKeysHeld('L'), right = debugKeysHeld('R');
+      debugKeysActions(cs);
+      /* G lengthens the gunsight's range and g shortens it, a step at the
+         rate the keys give. */
+      {
+        static BYTE debugSightCount = 0;
+        if (++debugSightCount >= INPUT_GUNSIGHT_WAIT_TIME) {
+          if (debugKeysHeld('G')) {
+            lastGunsightAdj = 1;
+            debugSightCount = 0;
+          } else if (debugKeysHeld('g')) {
+            lastGunsightAdj = 2;
+            debugSightCount = 0;
+          } else {
+            debugSightCount = INPUT_GUNSIGHT_WAIT_TIME;
+          }
+        }
+      }
+      if (fwd && left) return TLEFTACCEL;
+      if (fwd && right) return TRIGHTACCEL;
+      if (back && left) return TLEFTDECEL;
+      if (back && right) return TRIGHTDECEL;
+      if (fwd) return TACCEL;
+      if (back) return TDECEL;
+      if (left) return TLEFT;
+      if (right) return TRIGHT;
+      return TNONE;
+    }
+  }
+#endif
 
   if (isMenu == TRUE || sdl3ImguiWantsKeyboard() || !appHasFocus()) {
     turnTapReset(&leftTurnTap);
@@ -993,6 +1221,11 @@ void inputScroll(ClientSim *cs, keyItems *setKeys, bool isMenu) {
 *  isMenu  - TRUE if we are in a menu
 *********************************************************/
 bool inputIsFireKeyPressed(keyItems *setKeys, bool isMenu) {
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  if (isMenu != TRUE && debugKeysAllowed(humanSim) && debugKeysHeld('F')) {
+    return TRUE;
+  }
+#endif
   if (isMenu == TRUE || sdl3ImguiWantsKeyboard() || !appHasFocus()) {
     return inputTouchControlsShown() ? inputTouchIsFirePressed() : FALSE;
   }
@@ -1014,6 +1247,11 @@ bool inputIsFireKeyPressed(keyItems *setKeys, bool isMenu) {
 *  isMenu  - TRUE if we are in a menu
 *********************************************************/
 bool inputIsMineKeyPressed(keyItems *setKeys, bool isMenu) {
+#if defined(WINBOLO_DEBUG_SWITCHES)
+  if (isMenu != TRUE && debugKeysAllowed(humanSim) && debugKeysHeld('M')) {
+    return TRUE;
+  }
+#endif
   if (isMenu == TRUE || sdl3ImguiWantsKeyboard() || !appHasFocus()) {
     return inputTouchControlsShown() ? inputTouchIsMinePressed() : FALSE;
   }

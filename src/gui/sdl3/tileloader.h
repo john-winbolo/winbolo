@@ -65,7 +65,10 @@ SDL_Surface *tileLoaderBuildSheet(int tileSize);
  *   Then, at N == 1 and whenever none of those loaded:
  *     5. skin <name>.svg
  *     6. skin <name>.png
- *     7. crop from the skin's tiles.bmp or skin.bmp
+ *     7. crop from the skin's tiles.bmp or skin.bmp (not
+ *        for the crater_ pieces; a skin with its own
+ *        crater gets that crater in place of the pieces
+ *        it lacks)
  *     8. data/svg/<name>.svg
  *     9. data/svg/<name>.png
  *    10. crop from data/skin.bmp
@@ -77,6 +80,44 @@ SDL_Surface *tileLoaderBuildSheet(int tileSize);
  *********************************************************/
 SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
                                      int mode);
+
+/* Which slots of a built sheet hold the skin's own art: what the skin
+   drew, and the facings a rotating skin's north sprite was turned into.
+   Indexed like gTileMap[]; ask by name with tileLoaderOriginFromSkin. */
+typedef struct TileLoaderOrigin {
+    bool fromSkin[512];
+} TileLoaderOrigin;
+
+/*********************************************************
+ * NAME:          tileLoaderBuildSheetWithOrigin
+ * PURPOSE:
+ *   tileLoaderBuildSheet, also filling origin (when not
+ *   NULL) with which slots came out of the active skin
+ *   rather than the built-in art.
+ *********************************************************/
+SDL_Surface *tileLoaderBuildSheetWithOrigin(int tileSize,
+                                            TileLoaderOrigin *origin);
+
+/*********************************************************
+ * NAME:          tileLoaderBuildSheetForWithOrigin
+ * PURPOSE:
+ *   tileLoaderBuildSheetFor, also filling origin (when not
+ *   NULL) as tileLoaderBuildSheetWithOrigin does, for a
+ *   skin that need not be the active one.
+ *********************************************************/
+SDL_Surface *tileLoaderBuildSheetForWithOrigin(struct SkinSource *skin,
+                                               int tileSize, int mode,
+                                               TileLoaderOrigin *origin);
+
+/*********************************************************
+ * NAME:          tileLoaderOriginFromSkin
+ * PURPOSE:
+ *   True when the sprite called name (a gTileMap name,
+ *   "tank_good_03") was the skin's in the build that
+ *   filled origin. False for an unknown name.
+ *********************************************************/
+bool tileLoaderOriginFromSkin(const TileLoaderOrigin *origin,
+                              const char *name);
 
 /*********************************************************
  * NAME:          tileLoaderCleanup

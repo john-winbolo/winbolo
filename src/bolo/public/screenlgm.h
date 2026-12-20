@@ -60,6 +60,9 @@ struct screenLgmObj {
   BYTE frame;     /* The direction it is facing */
   BYTE slot;      /* Whose builder it is; set after the add by
                      screenLgmSetLastSlot, 0 otherwise */
+  BYTE own;       /* TRUE for this player's own builder; set after the
+                     add by screenLgmSetLastOwn, FALSE otherwise. The
+                     list says nothing of whose any other builder is */
 };
 
 
@@ -174,6 +177,30 @@ void screenLgmGetSubPixel(const screenLgm *value, BYTE itemNum, BYTE *wx, BYTE *
 *  slot  - The player whose builder it is
 *********************************************************/
 void screenLgmSetLastSlot(screenLgm *value, BYTE slot);
+
+/*********************************************************
+*NAME:          screenLgmSetLastOwn
+*PURPOSE:
+*  Marks the builder added last (the head of the list) as
+*  this player's own. Does nothing on an empty list.
+*
+*ARGUMENTS:
+*  value - Pointer to the screenLgm data structure
+*********************************************************/
+void screenLgmSetLastOwn(screenLgm *value);
+
+/*********************************************************
+*NAME:          screenLgmIsOwn
+*PURPOSE:
+*  Returns whether a builder, numbered from 1 as
+*  screenLgmGetItem numbers them, is this player's own.
+*  FALSE for an item number off the list.
+*
+*ARGUMENTS:
+*  value   - Pointer to the screenLgm data structure
+*  itemNum - The item number to get
+*********************************************************/
+BYTE screenLgmIsOwn(const screenLgm *value, BYTE itemNum);
 
 /*********************************************************
 *NAME:          screenLgmGetSlot

@@ -44,6 +44,33 @@ ID_PREFIXES = (
 )
 
 
+# Strings under one of these switches belong to a build option that is off by
+# default. They are left out of en.txt and lang_names.inc, which every build
+# shares: a build with the option on shows the English text compiled into
+# lang.c, and a build without it is never handed a name it does not know.
+BUILD_OPTION_SWITCHES = ("WINBOLO_HEIGHTS",)
+
+
+def strip_build_options(text):
+    """Return text without the lines between `#ifdef <switch>` and its
+    `#endif`, for each switch in BUILD_OPTION_SWITCHES. The blocks are flat:
+    no other conditional sits inside one."""
+    out = []
+    skipping = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not skipping and any(stripped == f"#ifdef {s}"
+                                for s in BUILD_OPTION_SWITCHES):
+            skipping = True
+            continue
+        if skipping:
+            if stripped.startswith("#endif"):
+                skipping = False
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def parse_lang_h(path):
     """Return (id_to_name, sections).
 
@@ -74,7 +101,7 @@ def parse_lang_h(path):
         if current_names:
             sections.append((current_label or "Strings", list(current_names)))
 
-    for line in lines:
+    for line in strip_build_options("\n".join(lines)).splitlines():
         m = comment_re.match(line)
         if m:
             label = m.group(1).strip()
@@ -112,7 +139,7 @@ def parse_lang_c(path):
     Parses the langTable[] entries: { id, "text" },
     handling C string-literal escape sequences within the value.
     """
-    text = path.read_text(encoding="utf-8")
+    text = strip_build_options(path.read_text(encoding="utf-8"))
     # Match: {<id>, "<string with escapes>"},
     # The string literal may contain \" and \\.
     entry_re = re.compile(

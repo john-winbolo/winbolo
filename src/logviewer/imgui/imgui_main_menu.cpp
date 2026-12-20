@@ -18,6 +18,7 @@
 #include "platform_config.h"
 #include "../../gui/lang.h"
 #include "../../gui/sdl3/dialogs/imgui_wbn_browser.h"
+#include "../../gui/sdl3/view3d_setting.h"  /* the game's 3D View setting and its key */
 #include "../../bolo/public/word_filter.h"
 #include <SDL3/SDL.h>
 
@@ -53,6 +54,7 @@ extern "C" {
     void lv_soundSetVolume(int pct);
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
+    #include "../game_view3d.h"
 }
 
 static LogViewerState *s_lv = nullptr;
@@ -375,6 +377,8 @@ void lv_imgui_zoom_label(void) {
     }
     const float alpha = lvZoomLabelAlpha((float)(now - s_changedAt));
     if (alpha <= 0.0f) return;
+    /* The 3D view is not drawn at the 2D map's zoom. */
+    if (lv_view3dHasInput()) return;
 
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     ImFont *font = ImGui::GetFont();
@@ -530,12 +534,22 @@ static void handle_keyboard_shortcuts(int *clicked) {
 #else
     if (!io.KeyAlt) {
 #endif
+        int steps = 0;
         if (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false)) {
-            zoom_at_center(lv_drawGetZoomStepIndex() + 1);
-            *clicked = 1;
+            steps++;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Minus, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false)) {
-            zoom_at_center(lv_drawGetZoomStepIndex() - 1);
+            steps--;
+        }
+        if (steps != 0 && lv_view3dHasInput()) {
+            /* Over the 3D scene the keys step its zoom, as the game's zoom
+             * keys step its 3D view's. */
+            Scene3dFreeCamInput in = {};
+            in.zoomSteps = steps;
+            lv_view3dCameraInput(&in, 1.0f);
+            *clicked = 1;
+        } else if (steps != 0) {
+            zoom_at_center(lv_drawGetZoomStepIndex() + steps);
             *clicked = 1;
         }
     }
@@ -851,6 +865,71 @@ int lv_imgui_main_menu_bar(void) {
                 s_tank_centred = !s_tank_centred;
                 lv_screenTankCentred(s_tank_centred ? 1 : 0);
                 clicked = 1;
+            }
+            sep.end();
+            if (lv_view3dAvailable()) {
+                sep.item();
+#if defined(LV_SCENE3D)
+                const char *view3dKey = view3dSettingKeyName();
+#else
+                const char *view3dKey = nullptr;
+#endif
+                if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D), view3dKey, lv_view3dIsOn(),
+                                    !s_lv->gameView)) {
+                    lvHostSwitchView3d();
+                    clicked = 1;
+                }
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_LV_VIEW3D_FOLLOW), "F4",
+                                    lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW,
+                                    lv_view3dIsOn())) {
+                    lv_view3dSetCameraMode(lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW
+                                               ? LV_VIEW3D_CAMERA_FREE
+                                               : LV_VIEW3D_CAMERA_FOLLOW);
+                    clicked = 1;
+                }
+                sep.item();
+                if (ImGui::BeginMenu(langGetText(STR_LV_VIEW3D_QUALITY))) {
+                    const char *levels[] = { langGetText(STR_BENCH3D_Q_LOW),
+                                             langGetText(STR_BENCH3D_Q_MEDIUM),
+                                             langGetText(STR_BENCH3D_Q_HIGH),
+                                             langGetText(STR_BENCH3D_Q_ULTRA) };
+                    for (int level = 0; level < 4; level++) {
+                        if (ImGui::MenuItem(levels[level], nullptr,
+                                            lv_view3dQuality() == level)) {
+                            lv_view3dSetQuality(level);
+                            clicked = 1;
+                        }
+                    }
+                    ImGui::EndMenu();
+                }
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_LV_VIEW3D_SMOKE), nullptr,
+                                    lv_view3dTankSmoke(), lv_view3dIsOn())) {
+                    lv_view3dSetTankSmoke(!lv_view3dTankSmoke());
+                    clicked = 1;
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("%s", langGetText(STR_LV_VIEW3D_SMOKE_TIP));
+                }
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_PHOTO_MODE), "F8", lvHostPhotoMode(),
+                                    s_lv->isLoaded && !s_lv->gameView)) {
+                    lvHostSetPhotoMode(!lvHostPhotoMode());
+                    clicked = 1;
+                }
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_MENU_VIEW3D_PICTURE), "F9", false,
+                                    lv_view3dIsOn())) {
+                    lvHostSavePicture(1);
+                    clicked = 1;
+                }
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_LV_VIEW3D_PICTURE_TWICE), "Shift+F9", false,
+                                    lv_view3dIsOn())) {
+                    lvHostSavePicture(2);
+                    clicked = 1;
+                }
             }
             sep.end();
             sep.item();

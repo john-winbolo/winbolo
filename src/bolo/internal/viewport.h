@@ -61,8 +61,8 @@ void viewportRecalc(ViewPort *vp);
  * memory is the client's record of what every square last showed, which is
  * where a hidden square takes its tile and its mine from.
  *
- * The whole struct is passed as NULL while buildings do not block sight, and
- * every square then goes through the path it has always gone through. */
+ * The whole struct is passed as NULL while nothing blocks sight (sightRulesFor
+ * answers 0), and every square then shows what is there. */
 typedef struct ViewSight {
     const BYTE        *vis;
     OverviewRect       block;
@@ -83,6 +83,13 @@ BYTE viewportCalcSquare(ViewPort *vp, struct GameSim *sim, BYTE myPlayerNum,
  * basesGetAlliancePos take a non-const GameSim *. */
 BYTE viewportCalcSquarePure(struct GameSim *sim, BYTE myPlayerNum,
                             BYTE xValue, BYTE yValue, bool *isMine);
+/* The tile the ground of a square shows with any pillbox or base on it left
+ * out: the terrain the map holds there, shaped by its neighbours as
+ * viewportCalcSquarePure shapes it, and the mine flag through isMine. It is
+ * what viewportCalcSquarePure returns for a square with neither on it, and
+ * what the overview keeps as the ground under a pillbox. */
+BYTE viewportCalcGroundPure(struct GameSim *sim, BYTE xValue, BYTE yValue,
+                            bool *isMine);
 /* The same calculation with every pillbox left out of it: the base or the
  * terrain the square would show if no pillbox stood there. For the map memory,
  * which notes what is under each pillbox it draws so that it has something to

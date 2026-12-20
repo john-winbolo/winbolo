@@ -123,7 +123,8 @@ baseline scenario.
 | [docs/BOT_HOSTS.md](docs/BOT_HOSTS.md) | Bot Hosts: running a server's bots on other computers and on players' computers |
 | [docs/TOOLS.md](docs/TOOLS.md) | Developer tools that are not part of a normal build |
 | [docs/SCENARIO_API.md](docs/SCENARIO_API.md) | Writing scenario scripts |
-| [docs/SKINS.md](docs/SKINS.md) | Making a skin |
+| [docs/SKINS.md](docs/SKINS.md) | Making a skin: 2D art, sounds, packaging and publishing |
+| [docs/SKINS_3D.md](docs/SKINS_3D.md) | Making a 3D skin: models, images and settings for the 3D view |
 | [docs/replay-format.md](docs/replay-format.md) | The `.wbv` replay file format |
 | [docs/logging.md](docs/logging.md) | Logging |
 | [tests/README.md](tests/README.md) | The headless client and test infrastructure |

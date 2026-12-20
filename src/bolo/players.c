@@ -564,6 +564,14 @@ void playersSetFinePosition(players *plrs, BYTE playerNum, WORLD worldX, WORLD w
     (*plrs)->item[playerNum].fineX = worldX;
     (*plrs)->item[playerNum].fineY = worldY;
     (*plrs)->item[playerNum].fineSet = TRUE;
+    (*plrs)->item[playerNum].fineAngle = (BYTE) ((*plrs)->item[playerNum].frame << 4);
+  }
+}
+
+void playersSetFineAngle(players *plrs, BYTE playerNum, BYTE angle) {
+  if (playerNum < MAX_TANKS && (*plrs)->item[playerNum].inUse == TRUE &&
+      (*plrs)->item[playerNum].fineSet) {
+    (*plrs)->item[playerNum].fineAngle = angle;
   }
 }
 
@@ -1206,10 +1214,14 @@ void playersMakeScreenTanks(ClientSim *cs, GameSim *sim, players *plrs, screenTa
         /* The players list holds a 4 bit pixel offset and a 16 step
            facing, so the sub-square offsets and the angle are those values
            scaled back up to world units and to 0-255 -- unless the full
-           world position is in use, which gives the offsets directly. */
+           world position is in use, which gives the offsets directly, and
+           the full facing is held, which is the angle whichever position is
+           drawn. */
         screenTanksAddItem(value,(BYTE) (mx - leftPos), (BYTE) (my - top), px, py, frame, count, playerName,
                            subX, subY,
-                           (BYTE) ((*plrs)->item[count].frame << 4));
+                           (*plrs)->item[count].fineSet
+                               ? (*plrs)->item[count].fineAngle
+                               : (BYTE) ((*plrs)->item[count].frame << 4));
       }
     }
   }

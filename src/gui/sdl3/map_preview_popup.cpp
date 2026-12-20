@@ -85,7 +85,12 @@ static bool             g_startDragJoin = false;
 static int              g_assignMenuStart = -1;
 
 static void ensureView(void) {
-    if (!g_popupView) g_popupView = mapPreviewViewCreate();
+    if (!g_popupView) {
+        g_popupView = mapPreviewViewCreate();
+        /* Big enough for the beams over the bases, which the small previews
+           it is opened from go without. */
+        mapPreviewViewSetBaseBeams(g_popupView, true);
+    }
 }
 
 void mapPreviewPopupOpenCompressed(const BYTE *compressedData, int compressedLen,
@@ -244,6 +249,26 @@ static bool startPickerWantsDrag(ImVec2 imgMin, ImVec2 contentSize,
     if (nHold <= 0) return false;
     if (g_startPickerEffectiveHost) return true;
     /* You can drag yourself off a start, shared or not. */
+    for (int h = 0; h < nHold; h++) {
+        if (holders[h] == g_startPickerMySlot) return true;
+    }
+    return false;
+}
+
+/* True on the frame a right click on a start opens its menu (the host on
+ * any start, a holder on one they hold), so the caller keeps that press from
+ * the 3D camera, whose right drag turns it. */
+static bool startPickerTakesRightClick(ImVec2 imgMin, ImVec2 contentSize,
+                                       bool imgHovered) {
+    if (!imgHovered || !g_startPickerCs ||
+        !ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        return false;
+    }
+    int hov = startPickerHoverStart(imgMin, contentSize);
+    if (hov < 1) return false;
+    if (g_startPickerEffectiveHost) return true;
+    int holders[MAX_TANKS];
+    int nHold = lobbyStartHolders(g_startPickerCs, hov, holders, MAX_TANKS);
     for (int h = 0; h < nHold; h++) {
         if (holders[h] == g_startPickerMySlot) return true;
     }
@@ -578,98 +603,108 @@ static void renderStartPickerOverlay(ImVec2 imgMin, ImVec2 contentSize,
         }
     }
 
-    /* Menu on a start. Each holder gets a section of two entries: Team side
-     * hands the start back and has the server re-pick on that holder's side
-     * at once (Auto for a team with no side); Unassign frees it and leaves
-     * the holder unplaced until the next lobby event. When several players
-     * share the start each section is headed by its holder's name and
-     * separated from the next, so it is clear whose actions they are. Then,
-     * for the host, a separator and the assign list — every connected tank,
-     * grouped by team with a divider between teams, a player whose side
-     * rejects this start suffixed "(off-side)" but still assignable. A
-     * holder who is not the host sees only their own section; on a free
-     * start only the host's list appears. */
+    /* The menu on a start (mapPreviewPopupStartMenuItems), shared with the
+     * lobby's own map panel. */
     if (ImGui::BeginPopup("##assignStart")) {
-        int  st = g_assignMenuStart;
-        int  holders[MAX_TANKS];
-        int  nHold    = (st >= 1) ? lobbyStartHolders(cs, st, holders, MAX_TANKS) : 0;
-        bool occupied = (nHold > 0);
-        bool anySection = false;
-        for (int h = 0; h < nHold; h++) {
-            int holder = holders[h];
-            /* Only the host acts for other people. */
-            if (!host && holder != mySlot) continue;
-            if (anySection) ImGui::Separator();
-            anySection = true;
-            /* Whose entries these are — only worth saying when the start is
-             * shared, so a single holder's menu reads as it always did. */
-            if (nHold > 1) {
-                const ClientLobbySlot *hs = clientSimGetLobbySlot(cs, (BYTE)holder);
-                ImGui::TextDisabled("%s", (hs && hs->playerName[0])
-                                              ? hs->playerName
-                                              : langGetText(STR_STARTPICK_SLOT_FALLBACK));
-            }
-            BYTE holderSide = lobbyTeamSide(cs, lobbySlotTeam(cs, holder));
-            char actLbl[64];
-            if (startSideBits(holderSide) != 0) {
-                SDL_snprintf(actLbl, sizeof(actLbl), "%s \xC2\xB7 %s##teamSide%d",
-                             langGetText(STR_DLGLOBBY_START_TEAM_SIDE),
-                             langGetText(lobbySideCompassId(holderSide)), holder);
-            } else {
-                SDL_snprintf(actLbl, sizeof(actLbl), "%s##teamSide%d",
-                             langGetText(STR_DLGLOBBY_START_AUTO), holder);
-            }
-            if (ImGui::Selectable(actLbl)) {
-                clientSimNetSendLobbyClaimStart(cs, (BYTE)holder, START_CLAIM_TEAM_SIDE);
-                ImGui::CloseCurrentPopup();
-            }
-            SDL_snprintf(actLbl, sizeof(actLbl), "%s##unassign%d",
-                         langGetText(STR_DLGLOBBY_START_UNASSIGN), holder);
-            if (ImGui::Selectable(actLbl)) {
-                clientSimNetSendLobbyClaimStart(cs, (BYTE)holder, 0xFF);
-                ImGui::CloseCurrentPopup();
-            }
+        int st = g_assignMenuStart;
+        mapPreviewPopupStartMenuItems(cs, st, mySlot, host,
+                                      st >= 1 && st <= maskCount,
+                                      (st >= 1 && st <= maskCount) ? masks[st] : 0);
+        ImGui::EndPopup();
+    }
+}
+
+/* See map_preview_popup.h. Each holder gets a section of two entries: Team
+ * side hands the start back and has the server re-pick on that holder's
+ * side at once (Auto for a team with no side); Unassign frees it and leaves
+ * the holder unplaced until the next lobby event. When several players
+ * share the start each section is headed by its holder's name and
+ * separated from the next, so it is clear whose actions they are. Then, for
+ * the host, a separator and the assign list — every connected tank, grouped
+ * by team with a divider between teams, a player whose side rejects this
+ * start suffixed "(off-side)" but still assignable. A holder who is not the
+ * host sees only their own section; on a free start only the host's list
+ * appears. */
+void mapPreviewPopupStartMenuItems(ClientSim *cs, int st, int mySlot,
+                                   bool host, bool haveMask, BYTE sideMask) {
+    if (cs == NULL) return;
+    int  holders[MAX_TANKS];
+    int  nHold    = (st >= 1) ? lobbyStartHolders(cs, st, holders, MAX_TANKS) : 0;
+    bool occupied = (nHold > 0);
+    bool anySection = false;
+    for (int h = 0; h < nHold; h++) {
+        int holder = holders[h];
+        /* Only the host acts for other people. */
+        if (!host && holder != mySlot) continue;
+        if (anySection) ImGui::Separator();
+        anySection = true;
+        /* Whose entries these are — only worth saying when the start is
+         * shared; a single holder's menu has no such heading. */
+        if (nHold > 1) {
+            const ClientLobbySlot *hs = clientSimGetLobbySlot(cs, (BYTE)holder);
+            ImGui::TextDisabled("%s", (hs && hs->playerName[0])
+                                          ? hs->playerName
+                                          : langGetText(STR_STARTPICK_SLOT_FALLBACK));
         }
-        if (host) {
-            if (anySection) ImGui::Separator();
-            /* Assigning no longer displaces anyone once starts can be
-             * shared, so the caption stops promising a swap. */
-            bool swaps = occupied && !lobbySharedStartsEnabled();
-            ImGui::TextDisabled("%s", langGetText(swaps ? STR_STARTPICK_SWAP_WITH
-                                                        : STR_STARTPICK_ASSIGN_TO));
-            ImGui::Separator();
-            bool firstGroup = true;
-            for (int team = 0; team <= 15; team++) {
-                bool groupOpened = false;
-                for (int k = 0; k < MAX_TANKS; k++) {
-                    const ClientLobbySlot *sl = clientSimGetLobbySlot(cs, (BYTE)k);
-                    if (!sl || !sl->connected) continue;
-                    if ((int)sl->teamNumber != team) continue;
-                    if (!groupOpened) {
-                        if (!firstGroup) ImGui::Separator();  /* HR between teams */
-                        firstGroup  = false;
-                        groupOpened = true;
-                    }
-                    /* The host may still hand out an off-side start; the
-                     * suffix says this player's side rejects it. */
-                    bool offSideFor = st >= 1 && st <= maskCount &&
-                                      lobbyStartOffSide(cs, team, masks[st]);
-                    char lbl[128];
-                    SDL_snprintf(lbl, sizeof(lbl), "%s%s%s##assign%d",
-                                 sl->playerName[0] ? sl->playerName
-                                     : langGetText(STR_STARTPICK_SLOT_FALLBACK),
-                                 offSideFor ? " " : "",
-                                 offSideFor ? langGetText(STR_DLGLOBBY_START_OFFSIDE_SUFFIX)
-                                            : "",
-                                 k);
-                    if (ImGui::Selectable(lbl) && st >= 1) {
-                        clientSimNetSendLobbyClaimStart(cs, (BYTE)k, (BYTE)st);
-                        ImGui::CloseCurrentPopup();
-                    }
+        BYTE holderSide = lobbyTeamSide(cs, lobbySlotTeam(cs, holder));
+        char actLbl[64];
+        if (startSideBits(holderSide) != 0) {
+            SDL_snprintf(actLbl, sizeof(actLbl), "%s \xC2\xB7 %s##teamSide%d",
+                         langGetText(STR_DLGLOBBY_START_TEAM_SIDE),
+                         langGetText(lobbySideCompassId(holderSide)), holder);
+        } else {
+            SDL_snprintf(actLbl, sizeof(actLbl), "%s##teamSide%d",
+                         langGetText(STR_DLGLOBBY_START_AUTO), holder);
+        }
+        if (ImGui::Selectable(actLbl)) {
+            clientSimNetSendLobbyClaimStart(cs, (BYTE)holder, START_CLAIM_TEAM_SIDE);
+            ImGui::CloseCurrentPopup();
+        }
+        SDL_snprintf(actLbl, sizeof(actLbl), "%s##unassign%d",
+                     langGetText(STR_DLGLOBBY_START_UNASSIGN), holder);
+        if (ImGui::Selectable(actLbl)) {
+            clientSimNetSendLobbyClaimStart(cs, (BYTE)holder, 0xFF);
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    if (host) {
+        if (anySection) ImGui::Separator();
+        /* Assigning no longer displaces anyone once starts can be
+         * shared, so the caption stops promising a swap. */
+        bool swaps = occupied && !lobbySharedStartsEnabled();
+        ImGui::TextDisabled("%s", langGetText(swaps ? STR_STARTPICK_SWAP_WITH
+                                                    : STR_STARTPICK_ASSIGN_TO));
+        ImGui::Separator();
+        bool firstGroup = true;
+        for (int team = 0; team <= 15; team++) {
+            bool groupOpened = false;
+            for (int k = 0; k < MAX_TANKS; k++) {
+                const ClientLobbySlot *sl = clientSimGetLobbySlot(cs, (BYTE)k);
+                if (!sl || !sl->connected) continue;
+                if ((int)sl->teamNumber != team) continue;
+                if (!groupOpened) {
+                    if (!firstGroup) ImGui::Separator();  /* HR between teams */
+                    firstGroup  = false;
+                    groupOpened = true;
+                }
+                /* The host may still hand out an off-side start; the
+                 * suffix says this player's side rejects it. */
+                bool offSideFor = st >= 1 && haveMask &&
+                                  lobbyStartOffSide(cs, team, sideMask);
+                char lbl[128];
+                SDL_snprintf(lbl, sizeof(lbl), "%s%s%s##assign%d",
+                             sl->playerName[0] ? sl->playerName
+                                 : langGetText(STR_STARTPICK_SLOT_FALLBACK),
+                             offSideFor ? " " : "",
+                             offSideFor ? langGetText(STR_DLGLOBBY_START_OFFSIDE_SUFFIX)
+                                        : "",
+                             k);
+                if (ImGui::Selectable(lbl) && st >= 1) {
+                    clientSimNetSendLobbyClaimStart(cs, (BYTE)k, (BYTE)st);
+                    ImGui::CloseCurrentPopup();
                 }
             }
         }
-        ImGui::EndPopup();
     }
 }
 
@@ -757,6 +792,10 @@ void mapPreviewPopupRenderModal(SDL_Renderer *renderer) {
             uint8_t owners[MAX_STARTS];
             int nOwn = startPickerComputeOwners(owners, MAX_STARTS);
             mapPreviewViewSetStartOwners(g_popupView, nOwn ? owners : NULL, nOwn);
+            /* Opened from the lobby, a start is claimed by clicking it, so
+             * its 3D picture rings the starts as the lobby's panel does;
+             * opened from anywhere else it shows a tank at each. */
+            mapPreviewViewSetStartRings(g_popupView, g_startPickerCs != NULL);
             mapPreviewViewRenderOffscreen(g_popupView, renderer,
                                            (int)mapSize.x,
                                            (int)mapSize.y);
@@ -792,6 +831,10 @@ void mapPreviewPopupRenderModal(SDL_Renderer *renderer) {
                 ImGui::Image((ImTextureID)tex, mapSize);
                 if (nearest) imguiPopNearestSampling();
                 highlightStartOnMap(imgMin, mapSize, focusedStart);
+                /* In 3D the focused start's ring is outlined too. */
+                mapPreviewViewSetStartsInFocus(g_popupView, -1, focusedStart);
+                mapPreviewViewDrawControls(g_popupView, imgMin.x, imgMin.y,
+                                           mapSize.x, mapSize.y);
             } else if (tex) {
                 ImVec2 imgMin = ImGui::GetCursorScreenPos();
                 /* Point-sample the zoomed map: the widget's offscreen is
@@ -816,8 +859,23 @@ void mapPreviewPopupRenderModal(SDL_Renderer *renderer) {
                  * marker (or mid-drag) so the map doesn't pan under the drag. */
                 bool panSuppress = startPickerWantsDrag(imgMin, contentSize, imgHovered);
                 MapPreviewInputOpts opts = { !panSuppress, true, true, true };
-                mapPreviewViewHandleInput(g_popupView, imgHovered, &opts);
+                /* A right click that opens a start's menu turns no camera. */
+                bool menuClick = startPickerTakesRightClick(imgMin, contentSize,
+                                                            imgHovered);
+                mapPreviewViewHandleInput(g_popupView, imgHovered && !menuClick,
+                                          &opts);
                 renderStartPickerOverlay(imgMin, contentSize, imgHovered);
+                /* In 3D the ring under the pointer is outlined. */
+                mapPreviewViewSetStartsInFocus(g_popupView,
+                    g_startPickerCs != NULL &&
+                            ImGui::IsMouseHoveringRect(
+                                imgMin, ImVec2(imgMin.x + contentSize.x,
+                                               imgMin.y + contentSize.y))
+                        ? startPickerHoverStart(imgMin, contentSize) : -1,
+                    -1);
+                /* The 2D/3D switch, top-left. */
+                mapPreviewViewDrawControls(g_popupView, imgMin.x, imgMin.y,
+                                           contentSize.x, contentSize.y);
 
                 /* Controller, spatial view (no start-picker list): the pad
                  * pans via the D-pad (arrowPan, fed as arrow keys) but has no
@@ -836,12 +894,14 @@ void mapPreviewPopupRenderModal(SDL_Renderer *renderer) {
                     ImVec2 afterSpatial = ImGui::GetCursorScreenPos();
                     float btn = ImGui::GetFrameHeight();
                     float pad = 8.0f;
-                    ImGui::SetCursorScreenPos(ImVec2(imgMin.x + pad, imgMin.y + pad));
+                    /* A row down, under the 2D/3D switch. */
+                    float top = imgMin.y + pad + btn + 4.0f;
+                    ImGui::SetCursorScreenPos(ImVec2(imgMin.x + pad, top));
                     ImGui::SetNextItemAllowOverlap();
                     if (ImGui::Button("+##zoomIn", ImVec2(btn, btn)))
                         mapPreviewViewZoomIn(g_popupView);
                     ImGui::SetCursorScreenPos(
-                        ImVec2(imgMin.x + pad, imgMin.y + pad + btn + 4.0f));
+                        ImVec2(imgMin.x + pad, top + btn + 4.0f));
                     ImGui::SetNextItemAllowOverlap();
                     if (ImGui::Button("-##zoomOut", ImVec2(btn, btn)))
                         mapPreviewViewZoomOut(g_popupView);

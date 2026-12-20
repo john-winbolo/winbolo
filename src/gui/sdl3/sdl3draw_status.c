@@ -48,6 +48,7 @@
 #include "tilenum.h"
 #include "tank_label.h"      /* the shared name + flag / brain-icon drawer */
 #include "newswire_slide.h"  /* newswireSuffixStart */
+#include "window_colours.h"  /* the skin's [WindowPalette] */
 
 /* Local copies of constants that sdl3draw.c keeps as file-local
  * #defines. Duplicating them is the simplest way to keep this
@@ -294,6 +295,8 @@ static bool newswireSuffixFits(const char *s, size_t n, void *user) {
   return fit == n;
 }
 
+static SDL_Color statusTextColour(void);
+
 /* Draw one newswire line at (x, y): the rightmost characters of text that fit
    in maxW, which is how a line scrolling in from the right reads in a box too
    narrow for all of it. The font is the fixed-width Sarasa Mono, so each
@@ -304,7 +307,7 @@ static bool newswireSuffixFits(const char *s, size_t n, void *user) {
 static void newswireLineDraw(TTF_Font *font, const char *text, float x,
                              float y, float maxW, Uint8 alpha,
                              NewswireLineCache *c) {
-  SDL_Color white = {200, 200, 200, 255};
+  SDL_Color white = statusTextColour();
   const char *shown = text;
   size_t len = SDL_strlen(text);
   if (len > 0) {
@@ -331,6 +334,28 @@ static void newswireLineDrop(NewswireLineCache *c) {
   if (c->tex) { SDL_DestroyTexture(c->tex); c->tex = NULL; }
   c->str[0] = '\0';
   c->w = c->h = 0;
+}
+
+/* The colour the newswire, kills and deaths are drawn in. Their textures are
+   kept until the text changes, so when the colour changes (another skin) they
+   are dropped here and made again in the new one. */
+static SDL_Color gTextColourMade = {200, 200, 200, 255};
+
+static SDL_Color statusTextColour(void) {
+  SDL_Color c = windowColour(WINDOW_COLOUR_TEXT);
+  if (c.r != gTextColourMade.r || c.g != gTextColourMade.g ||
+      c.b != gTextColourMade.b) {
+    newswireLineDrop(&gMsgLineTop);
+    newswireLineDrop(&gMsgLineBot);
+    newswireLineDrop(&gTouchLineTop);
+    newswireLineDrop(&gTouchLineBot);
+    if (gTexKills)  { SDL_DestroyTexture(gTexKills);  gTexKills  = NULL; }
+    if (gTexDeaths) { SDL_DestroyTexture(gTexDeaths); gTexDeaths = NULL; }
+    gTexKillsStr[0]  = '\0';
+    gTexDeathsStr[0] = '\0';
+    gTextColourMade = c;
+  }
+  return c;
 }
 
 /* Whether either line has anything but spaces: once a message has scrolled
@@ -436,7 +461,7 @@ void sdl3DrawKillsDeathsAt(float killsX, float killsY,
                            float deathsX, float deathsY) {
   SDL_assert(sdl3DrawOnRenderThread());
   if (!gRenderer || !gFontKD) return;
-  SDL_Color white = {200, 200, 200, 255};
+  SDL_Color white = statusTextColour();
   char buf[16];
 
   snprintf(buf, sizeof(buf), "%d", gCachedKills  > 99 ? 99 : gCachedKills);
@@ -471,6 +496,12 @@ void sdl3StatusItemPos(int n, int type, int *outX, int *outY) {
   statusGridItemPos(n, outX, outY);
 }
 
+/* The renderer's draw colour set to one of the skin's window colours. */
+static void setDrawColour(WindowColour which) {
+  SDL_Color c = windowColour(which);
+  SDL_SetRenderDrawColor(gRenderer, c.r, c.g, c.b, 255);
+}
+
 /* Helper: get panel origin in zoomed pixels, using override if set */
 static void statusPanelOrigin(int panelType, int zf, float *ox, float *oy) {
   switch (panelType) {
@@ -494,8 +525,8 @@ void sdl3DrawSetBasesStatusClear(void) {
   int zf = gZoomFactor;
   float orgX, orgY;
   statusPanelOrigin(0, zf, &orgX, &orgY);
-  /* Black out bases panel area directly on the framebuffer */
-  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
+  /* Fill the bases panel area directly on the framebuffer */
+  setDrawColour(WINDOW_COLOUR_PANELS);
   SDL_FRect area = { orgX, orgY,
                      (float)(zf * STATUS_BASES_WIDTH), (float)(zf * STATUS_BASES_HEIGHT) };
   SDL_RenderFillRect(gRenderer, &area);
@@ -517,9 +548,9 @@ void sdl3DrawStatusBase(BYTE baseNum, baseAlliance ba, bool labels) {
   if (baseNum < 1 || baseNum > 16) return;
 
   /* A base a scenario took off the map leaves its place empty. The place
-     is painted black rather than skipped, because the pushed update
-     (frontEndStatusBase) draws over the icon the slot showed before, with
-     no clear of the panel first. */
+     is painted the panel colour rather than skipped, because the pushed
+     update (frontEndStatusBase) draws over the icon the slot showed before,
+     with no clear of the panel first. */
   if (ba == baseOffMap) {
     int emptyX, emptyY;
     float emptyOrgX, emptyOrgY;
@@ -531,7 +562,7 @@ void sdl3DrawStatusBase(BYTE baseNum, baseAlliance ba, bool labels) {
       (float)(gZoomFactor * STATUS_ITEM_SIZE_X),
       (float)(gZoomFactor * STATUS_ITEM_SIZE_Y)
     };
-    SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
+    setDrawColour(WINDOW_COLOUR_PANELS);
     SDL_RenderFillRect(gRenderer, &empty);
     return;
   }
@@ -565,7 +596,7 @@ void sdl3DrawStatusBase(BYTE baseNum, baseAlliance ba, bool labels) {
 
   if (labels == TRUE && gFontTiny) {
     char str[4];
-    SDL_Color white = {200, 200, 200, 255};
+    SDL_Color white = windowColour(WINDOW_COLOUR_TEXT);
     sprintf(str, "%d", baseNum - 1);
     sdl3DrawStatusRenderText(gFontTiny, str, white, dst.x, dst.y);
   }
@@ -581,7 +612,7 @@ void sdl3DrawSetPillsStatusClear(void) {
   int zf = gZoomFactor;
   float orgX, orgY;
   statusPanelOrigin(1, zf, &orgX, &orgY);
-  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
+  setDrawColour(WINDOW_COLOUR_PANELS);
   SDL_FRect area = { orgX, orgY,
                      (float)(zf * STATUS_PILLS_WIDTH), (float)(zf * STATUS_PILLS_HEIGHT) };
   SDL_RenderFillRect(gRenderer, &area);
@@ -603,9 +634,9 @@ void sdl3DrawStatusPillbox(BYTE pillNum, pillAlliance pa, bool labels) {
   if (pillNum < 1 || pillNum > 16) return;
 
   /* A pillbox a scenario took off the map leaves its place empty. The
-     place is painted black rather than skipped, because the pushed update
-     (frontEndStatusPillbox) draws over the icon the slot showed before,
-     with no clear of the panel first. */
+     place is painted the panel colour rather than skipped, because the
+     pushed update (frontEndStatusPillbox) draws over the icon the slot
+     showed before, with no clear of the panel first. */
   if (pa == pillOffMap) {
     int emptyX, emptyY;
     float emptyOrgX, emptyOrgY;
@@ -617,7 +648,7 @@ void sdl3DrawStatusPillbox(BYTE pillNum, pillAlliance pa, bool labels) {
       (float)(gZoomFactor * STATUS_ITEM_SIZE_X),
       (float)(gZoomFactor * STATUS_ITEM_SIZE_Y)
     };
-    SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
+    setDrawColour(WINDOW_COLOUR_PANELS);
     SDL_RenderFillRect(gRenderer, &empty);
     return;
   }
@@ -654,7 +685,7 @@ void sdl3DrawStatusPillbox(BYTE pillNum, pillAlliance pa, bool labels) {
 
   if (labels == TRUE && gFontTiny) {
     char str[4];
-    SDL_Color white = {200, 200, 200, 255};
+    SDL_Color white = windowColour(WINDOW_COLOUR_TEXT);
     sprintf(str, "%d", pillNum - 1);
     sdl3DrawStatusRenderText(gFontTiny, str, white, dst.x, dst.y);
   }
@@ -670,7 +701,7 @@ void sdl3DrawSetTanksStatusClear(void) {
   int zf = gZoomFactor;
   float orgX, orgY;
   statusPanelOrigin(2, zf, &orgX, &orgY);
-  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
+  setDrawColour(WINDOW_COLOUR_PANELS);
   SDL_FRect area = { orgX, orgY,
                      (float)(zf * STATUS_TANKS_WIDTH), (float)(zf * STATUS_TANKS_HEIGHT) };
   SDL_RenderFillRect(gRenderer, &area);
@@ -755,11 +786,12 @@ void sdl3RenderTankBarsTex(void) {
   SDL_SetRenderTarget(gRenderer, gTankBarsTex);
   SDL_SetTextureBlendMode(gTankBarsTex, SDL_BLENDMODE_NONE);
 
-  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
+  setDrawColour(WINDOW_COLOUR_BAR_BOXES);
   SDL_RenderFillRect(gRenderer, NULL); /* avoid SDL3 Metal sampler bug in SDL_RenderClear */
 
-  /* Green bars — heights in 1x pixels, bars grow from bottom */
-  SDL_SetRenderDrawColor(gRenderer, 0, 255, 0, 255);
+  /* The bars (green unless the skin says) — heights in 1x pixels, bars grow
+     from bottom */
+  setDrawColour(WINDOW_COLOUR_BARS);
 
   int h = STATUS_TANK_BARS_HEIGHT;
   int bw = STATUS_TANK_BARS_WIDTH;
@@ -831,11 +863,11 @@ void sdl3RenderBaseBarsTex(void) {
   SDL_SetRenderTarget(gRenderer, gBaseBarsTex);
   SDL_SetTextureBlendMode(gBaseBarsTex, SDL_BLENDMODE_NONE);
 
-  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 255);
+  setDrawColour(WINDOW_COLOUR_BAR_BOXES);
   SDL_RenderFillRect(gRenderer, NULL); /* avoid SDL3 Metal sampler bug in SDL_RenderClear */
 
   if (shells != 0 || mines != 0 || armour != 0) {
-    SDL_SetRenderDrawColor(gRenderer, 0, 255, 0, 255);
+    setDrawColour(WINDOW_COLOUR_BARS);
 
     int bh = STATUS_BASE_BARS_HEIGHT;
     /* Each bar fills at its own cap, so the classic 90 still draws 60 pixels

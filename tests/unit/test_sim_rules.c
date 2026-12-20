@@ -363,6 +363,13 @@ int run_sim_rules_classic_defaults(void) {
     /* Starting pillbox speed */
     SR_EQ(pill_start_from_map, 0);
 
+    /* Ground height */
+#ifdef WINBOLO_HEIGHTS
+    SR_EQ(height_slope_speed, 0);
+    SR_EQ(height_step_block, 0);
+    SR_EQ(height_sight, 0);
+#endif
+
     return 0;
 }
 

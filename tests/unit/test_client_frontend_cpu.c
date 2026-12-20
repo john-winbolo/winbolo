@@ -75,6 +75,35 @@ int run_client_frontend_cpu_figures(void) {
     return 0;
 }
 
+/* The wait on the graphics card: time in present for each frame shown,
+ * and its share of the window. */
+int run_client_frontend_cpu_wait(void) {
+    float ms = -1.0f, pct = -1.0f;
+    /* 60 frames in a second, 5 ms each in present: 300 ms, 30 %. */
+    UT_ASSERT(clientFrontCpuWaitFrom(CPU_MS(300), 60, CPU_MS(1000), &ms, &pct));
+    UT_ASSERT(cpuNear(ms, 5.0f, 0.0001f));
+    UT_ASSERT(cpuNear(pct, 30.0f, 0.001f));
+    /* A window a little over a second long shares it out over its length. */
+    UT_ASSERT(clientFrontCpuWaitFrom(CPU_MS(110), 10, CPU_MS(1100), &ms, &pct));
+    UT_ASSERT(cpuNear(ms, 11.0f, 0.0001f));
+    UT_ASSERT(cpuNear(pct, 10.0f, 0.001f));
+    /* Under a millisecond a frame still shows. */
+    UT_ASSERT(clientFrontCpuWaitFrom(144000ull * 2u, 2, CPU_MS(1000), &ms, &pct));
+    UT_ASSERT(cpuNear(ms, 0.144f, 0.00001f));
+    /* No frame shown: no figure, and both 0. */
+    UT_ASSERT(!clientFrontCpuWaitFrom(CPU_MS(5), 0, CPU_MS(1000), &ms, &pct));
+    UT_ASSERT(ms == 0.0f && pct == 0.0f);
+    UT_ASSERT(!clientFrontCpuWaitFrom(CPU_MS(5), 3, 0, &ms, &pct));
+    /* Vsync at 30 Hz held for longer than the window: the share stops at
+     * 100, the time a frame does not. */
+    UT_ASSERT(clientFrontCpuWaitFrom(CPU_MS(1200), 30, CPU_MS(1000), &ms, &pct));
+    UT_ASSERT(cpuNear(ms, 40.0f, 0.0001f));
+    UT_ASSERT(pct == 100.0f);
+    /* Either out pointer may be NULL. */
+    UT_ASSERT(clientFrontCpuWaitFrom(CPU_MS(10), 1, CPU_MS(1000), NULL, NULL));
+    return 0;
+}
+
 int run_client_frontend_cpu_exclusive(void) {
     /* Nothing inside: the slice keeps its whole length. */
     UT_ASSERT(clientFrontCpuExclusiveNs(CPU_MS(10), 0, 0, 0) == CPU_MS(10));
@@ -236,5 +265,60 @@ int run_client_frontend_cpu_window(void) {
 
     clientFrontCpuReset(NULL, 0);
     clientSimDestroy(cs);
+    return 0;
+}
+
+/* A wait timed inside a drawing slice (a pop-out's present) is the wait's,
+ * not the slice's: Drawing keeps only the drawing round it, the wait holds
+ * both presents, and the time a frame counts the game window's frame
+ * alone. Nothing is counted twice. */
+int run_client_frontend_cpu_wait_slice(void) {
+    ClientFrontCpuFigures f;
+    uint64_t start, t0, gfxNs, popNs, mainNs, windowNs;
+    const float tol = 1.0f;
+
+    start = SDL_GetTicksNS();
+    clientFrontCpuReset(NULL, 0);
+
+    t0 = SDL_GetTicksNS();
+    clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
+    cpuSpin(30);
+    {
+        uint64_t p0 = SDL_GetTicksNS();
+        clientFrontCpuWaitBegin();
+        cpuSpin(40);
+        clientFrontCpuWaitEnd(false);
+        popNs = SDL_GetTicksNS() - p0;
+    }
+    cpuSpin(30);
+    clientFrontCpuEnd();
+    gfxNs = SDL_GetTicksNS() - t0 - popNs;
+
+    t0 = SDL_GetTicksNS();
+    clientFrontCpuWaitBegin();
+    cpuSpin(20);
+    clientFrontCpuWaitEnd(true);
+    mainNs = SDL_GetTicksNS() - t0;
+    /* An end with no begin changes nothing. */
+    clientFrontCpuWaitEnd(true);
+
+    while (SDL_GetTicksNS() - start < CLIENT_FRONT_CPU_WINDOW_NS + CPU_MS(5)) {
+        SDL_DelayNS(1000000);
+    }
+    clientFrontCpuSample(0);
+    windowNs = SDL_GetTicksNS() - start;
+    clientFrontCpuGet(&f);
+    UT_ASSERT(f.valid && f.haveWait);
+    UT_ASSERT_MSG(cpuNear(f.pct[CLIENT_FRONT_CPU_GRAPHICS], cpuShare(gfxNs, windowNs), tol),
+                  "drawing %.2f want %.2f (the pop-out's present counted as drawing?)",
+                  (double)f.pct[CLIENT_FRONT_CPU_GRAPHICS],
+                  (double)cpuShare(gfxNs, windowNs));
+    UT_ASSERT_MSG(cpuNear(f.waitPct, cpuShare(popNs + mainNs, windowNs), tol),
+                  "wait %.2f want %.2f", (double)f.waitPct,
+                  (double)cpuShare(popNs + mainNs, windowNs));
+    /* One game frame shown: its time is both presents. */
+    UT_ASSERT_MSG(cpuNear(f.waitMsPerFrame, (float)((double)(popNs + mainNs) / 1.0e6), 2.0f),
+                  "ms a frame %.2f", (double)f.waitMsPerFrame);
+    UT_ASSERT(cpuNear(f.mainThreadPct, cpuShare(gfxNs, windowNs), tol));
     return 0;
 }

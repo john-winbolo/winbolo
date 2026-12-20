@@ -43,6 +43,11 @@ static uint64_t         s_windowNetStartNs = 0;
 static uint64_t         s_netOverlapNs = 0;
 static uint64_t         s_windowOverlapStartNs = 0;
 static uint64_t         s_windowServerStartNs = 0;
+/* Time in present and frames shown, since the window started. */
+static uint64_t         s_waitNs = 0;
+static uint32_t         s_waitFrames = 0;
+static uint64_t         s_waitStartNs = 0;
+static bool             s_waitOpen = false;
 static ClientFrontCpuFigures s_figures;
 
 float clientFrontCpuPercent(uint64_t sliceNs, uint64_t windowNs) {
@@ -65,6 +70,20 @@ void clientFrontCpuFiguresFrom(const uint64_t sliceNs[CLIENT_FRONT_CPU_ROWS],
            sliceNs[CLIENT_FRONT_CPU_NET] + sliceNs[CLIENT_FRONT_CPU_AI];
   out->mainThreadPct = clientFrontCpuPercent(mainNs, windowNs);
   out->valid = true;
+}
+
+bool clientFrontCpuWaitFrom(uint64_t waitNs, uint32_t frames,
+                            uint64_t windowNs, float *msPerFrame,
+                            float *pct) {
+  float ms = 0.0f, share = 0.0f;
+  bool have = frames > 0 && windowNs > 0;
+  if (have) {
+    ms = (float)((double)waitNs / 1.0e6 / (double)frames);
+    share = clientFrontCpuPercent(waitNs, windowNs);
+  }
+  if (msPerFrame != NULL) *msPerFrame = ms;
+  if (pct != NULL) *pct = share;
+  return have;
 }
 
 uint64_t clientFrontCpuExclusiveNs(uint64_t lengthNs, uint64_t innerNs,
@@ -115,6 +134,9 @@ void clientFrontCpuReset(const ClientSim *cs, uint64_t serverBusyNs) {
   s_netOverlapNs = 0;
   s_windowOverlapStartNs = 0;
   s_windowServerStartNs = serverBusyNs;
+  s_waitNs = 0;
+  s_waitFrames = 0;
+  s_waitOpen = false;
 }
 
 void clientFrontCpuBegin(ClientFrontCpuRow row) {
@@ -172,12 +194,49 @@ void clientFrontCpuSample(uint64_t serverBusyNs) {
   s_rowNs[CLIENT_FRONT_CPU_SERVER] +=
       cpuGrowth(serverBusyNs, s_windowServerStartNs);
   clientFrontCpuFiguresFrom(s_rowNs, nowNs - s_windowStartNs, &s_figures);
+  s_figures.haveWait = clientFrontCpuWaitFrom(
+      s_waitNs, s_waitFrames, nowNs - s_windowStartNs,
+      &s_figures.waitMsPerFrame, &s_figures.waitPct);
 
   memset(s_rowNs, 0, sizeof(s_rowNs));
+  s_waitNs = 0;
+  s_waitFrames = 0;
   s_windowStartNs = nowNs;
   s_windowNetStartNs = netNs;
   s_windowOverlapStartNs = s_netOverlapNs;
   s_windowServerStartNs = serverBusyNs;
+}
+
+void clientFrontCpuWaitBegin(void) {
+  if (!cpuOnMainThread()) return;
+  s_waitStartNs = SDL_GetTicksNS();
+  s_waitOpen = true;
+}
+
+void clientFrontCpuWaitEnd(bool frameShown) {
+  uint64_t lengthNs;
+  if (!cpuOnMainThread() || !s_waitOpen) return;
+  s_waitOpen = false;
+  lengthNs = SDL_GetTicksNS() - s_waitStartNs;
+  s_waitNs += lengthNs;
+  if (frameShown) s_waitFrames++;
+  /* A wait inside a slice is not that slice's work: it is taken off as an
+   * inner slice's length is, so it is counted once, as the wait. */
+  if (s_openCount > 0) s_open[s_openCount - 1].innerNs += lengthNs;
+}
+
+void clientFrontCpuPresent(SDL_Renderer *renderer) {
+  if (renderer == NULL) return;
+  /* What the renderer has queued is turned into the graphics card's
+   * commands here, as drawing, so the timed present below is as near to the
+   * wait alone as SDL allows: what is left in it is the last copy to the
+   * window and handing the frame over. */
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
+  SDL_FlushRenderer(renderer);
+  clientFrontCpuEnd();
+  clientFrontCpuWaitBegin();
+  SDL_RenderPresent(renderer);
+  clientFrontCpuWaitEnd(true);
 }
 
 void clientFrontCpuGet(ClientFrontCpuFigures *out) {
