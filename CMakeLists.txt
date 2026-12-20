@@ -261,6 +261,21 @@ endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/cmake/patches/sdl3_d3d12_descriptor_overflow.cmake)
 
+# SDL's Direct3D 12 GPU backend sets no limit on the frames queued for the
+# display, so with vsync on the game answered the keys about two frames later
+# than it did on SDL's Direct3D 11 renderer. Patched the same way. See the
+# script for the details.
+execute_process(
+    COMMAND ${CMAKE_COMMAND} -P
+            ${CMAKE_SOURCE_DIR}/cmake/patches/sdl3_d3d12_frame_latency.cmake
+    WORKING_DIRECTORY ${sdl3_SOURCE_DIR}
+    RESULT_VARIABLE _sdl3_patch_result)
+if(NOT _sdl3_patch_result EQUAL 0)
+    message(FATAL_ERROR "SDL3: the Direct3D 12 frame latency patch failed")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/cmake/patches/sdl3_d3d12_frame_latency.cmake)
+
 # Lua backend for the bot brains.
 #   Default: LuaJIT (Lua 5.1) on every platform that can build it — LuaJIT source
 #   is fetched (pinned by commit below) and built with its own native build
