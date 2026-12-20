@@ -10770,6 +10770,8 @@ set(_unit_test_names
     scene3d_camera_rig_hold
     scene3d_camera_rig_drive
     scene3d_camera_rig_reset
+    scene3d_camera_bubble_game
+    scene3d_camera_manual
     scene3d_entities_heading
     scene3d_entities_lists
     scene3d_wreck_halves

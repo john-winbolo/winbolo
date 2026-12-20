@@ -3728,6 +3728,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     scene3dViewSetCameraTopPitch(gScene3dView, SCENE3D_CAM_TOP_PITCH);
     scene3dViewSetCameraTurnTime(gScene3dView, 0.0f);
     scene3dViewSetCameraHeadingMode(gScene3dView, SCENE3D_CAM_HEADING_FOLLOW);
+    scene3dViewSetCameraBubbleShown(gScene3dView, false);
   } else {
     scene3dViewSetCameraTopDown(gScene3dView, gScene3dStraightOn);
     scene3dViewSetCameraTopPitch(gScene3dView, gameFrontView3dTopAngle);
@@ -3736,9 +3737,12 @@ static SDL_Texture *scene3dFrame(int w, int h) {
                                                   SCENE3D_CAM_HEADING_FOLLOW);
     SDL_COMPILE_TIME_ASSERT(camHeadingBubble, VIEW3D_CAM_HEADING_BUBBLE ==
                                                   SCENE3D_CAM_HEADING_BUBBLE);
+    SDL_COMPILE_TIME_ASSERT(camHeadingManual, VIEW3D_CAM_HEADING_MANUAL ==
+                                                  SCENE3D_CAM_HEADING_MANUAL);
     SDL_COMPILE_TIME_ASSERT(camHeadingCount, VIEW3D_CAM_HEADING_COUNT ==
                                                  SCENE3D_CAM_HEADING_COUNT);
     scene3dViewSetCameraHeadingMode(gScene3dView, gameFrontView3dCamHeading);
+    scene3dViewSetCameraBubbleShown(gScene3dView, gameFrontView3dShowBubble);
   }
   scene3dViewSetClouds(gScene3dView, gameFrontView3dClouds);
   scene3dViewSetCloudsOverhead(gScene3dView, gameFrontView3dCloudsOverhead);

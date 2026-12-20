@@ -1307,13 +1307,18 @@ extern bool  gameFrontView3dWind;
    player last turned it off with its key or by leaving the 3D view. */
 extern bool  gameFrontView3dStraightDown;
 /* How the 3D chase camera picks the way it faces from the tank's aim
-   (Camera Heading): 0 straight behind the aim, and 1 the
-   bubble round the tank (Scene3dCamHeadingMode, whose numbers these are).
+   (Camera Heading): 0 straight behind the aim, 1 the bubble round the
+   tank, and 2 the player's own facing (Manual) (Scene3dCamHeadingMode,
+   whose numbers these are).
    VIEW3D_CAM_HEADING_COUNT is how many there are. */
 #define VIEW3D_CAM_HEADING_FOLLOW 0
 #define VIEW3D_CAM_HEADING_BUBBLE 1
-#define VIEW3D_CAM_HEADING_COUNT  2
+#define VIEW3D_CAM_HEADING_MANUAL 2
+#define VIEW3D_CAM_HEADING_COUNT  3
 extern int   gameFrontView3dCamHeading;
+/* A debug aid: under Bubble the bubble is drawn on the ground (Show
+   Camera Bubble, scene3dViewSetCameraBubbleShown). Off unless set. */
+extern bool  gameFrontView3dShowBubble;
 extern float gameFrontView3dTopAngle;
 extern float gameFrontView3dTurnTime;
 /* The 3D view's little drifting clouds: whether there are any, and whether

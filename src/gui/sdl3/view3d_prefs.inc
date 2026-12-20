@@ -53,6 +53,7 @@ bool  gameFrontView3dShake = TRUE;
 bool  gameFrontView3dWind = TRUE;
 bool  gameFrontView3dStraightDown = FALSE;
 int   gameFrontView3dCamHeading = VIEW3D_CAM_HEADING_FOLLOW;
+bool  gameFrontView3dShowBubble = FALSE;
 float gameFrontView3dTopAngle = VIEW3D_TOP_ANGLE_MAX;
 float gameFrontView3dTurnTime = VIEW3D_TURN_TIME_DEFAULT;
 bool  gameFrontView3dClouds = TRUE;
@@ -210,6 +211,9 @@ static void gameFrontView3dPrefsRead(void) {
       gameFrontView3dCamHeading >= VIEW3D_CAM_HEADING_COUNT) {
     gameFrontView3dCamHeading = VIEW3D_CAM_HEADING_FOLLOW;
   }
+  prefsGetString("WINDOW", "3D View Show Camera Bubble", "No", buff,
+                 FILENAME_MAX);
+  gameFrontView3dShowBubble = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Top Angle", "90", buff, FILENAME_MAX);
   gameFrontView3dTopAngle = (float)atof(buff);
   if (!(gameFrontView3dTopAngle >= VIEW3D_TOP_ANGLE_MIN) ||
@@ -348,6 +352,8 @@ static void gameFrontView3dPrefsWrite(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dStraightDown));
   view3dPrefsIntToStr(gameFrontView3dCamHeading, buff, sizeof(buff));
   prefsSetString("WINDOW", "3D View Camera Heading", buff);
+  prefsSetString("WINDOW", "3D View Show Camera Bubble",
+                 TRUEFALSE_TO_STR(gameFrontView3dShowBubble));
   SDL_snprintf(buff, sizeof(buff), "%.0f", (double)gameFrontView3dTopAngle);
   prefsSetString("WINDOW", "3D View Top Angle", buff);
   SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dTurnTime);

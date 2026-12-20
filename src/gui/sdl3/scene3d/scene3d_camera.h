@@ -133,6 +133,11 @@ typedef enum {
    * and the camera swings quickly round to behind the tank
    * (scene3dCameraBubbleStep). */
   SCENE3D_CAM_HEADING_BUBBLE = 1,
+  /* The player's own: the camera stays on the tank, and faces where the
+   * player turns it with a look round (yaw and pitch), never turning with
+   * the aim. Home or the follow key brings it back to behind the aim
+   * (scene3dCameraManualToAim). */
+  SCENE3D_CAM_HEADING_MANUAL = 2,
   SCENE3D_CAM_HEADING_COUNT
 } Scene3dCamHeadingMode;
 /* Bubble. Lengths are squares (tiles), speeds squares a second. For scale:
@@ -320,6 +325,16 @@ typedef struct Scene3dCamera {
    * first update in the bubble, and after anything that leaves it (straight down,
    * an item, off the tank, the player's rig). */
   Scene3dCamBubble bubble;
+  /* Manual (SCENE3D_CAM_HEADING_MANUAL): the rig's own facing, which a look
+   * round goes on top of. manualValid is false until the first update in
+   * Manual after the mode is chosen; it lasts through a respawn, straight
+   * down, an item view and a camera off the tank. manualToAim is set while
+   * the facing eases back to behind the aim (scene3dCameraManualToAim), and
+   * manualAim is the aim at the last update. */
+  bool  manualValid;
+  bool  manualToAim;
+  float manualYaw;
+  float manualAim;
   /* The field of view's share, for a lens narrowing the picture: 0, which
    * scene3dCameraInit leaves, or 1 is the rig's own. */
   float lens;
@@ -427,6 +442,14 @@ void scene3dCameraSetTurnTime(Scene3dCamera *cam, float seconds);
  * back to none, whatever the mode. Under BUBBLE the bubble's own turn is the
  * smoothing, and the turn time (scene3dCameraSetTurnTime) is not used. */
 void scene3dCameraSetHeadingMode(Scene3dCamera *cam, int mode);
+
+/* Manual: the facing eases back to behind the aim, at the rate a look let
+ * go eases back (SCENE3D_CAM_LOOK_RETURN_RATE), and stays the player's
+ * from there. Nothing in the other modes. */
+void scene3dCameraManualToAim(Scene3dCamera *cam);
+/* Manual: whether the facing is anywhere but behind the aim, or on its way
+ * back there. False in the other modes. */
+bool scene3dCameraManualOffAim(const Scene3dCamera *cam);
 
 /* Bubble, alone: starts it on the tank at (x, z), the camera facing yaw. */
 void scene3dCameraBubbleReset(Scene3dCamBubble *b, float x, float z,
