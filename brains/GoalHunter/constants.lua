@@ -9243,6 +9243,25 @@ M.QUICK_REPAIR_OWN_SHELL_EXACT = true  -- 2026-12-08
 -- blitz_soldier_precommit_sub. Log: BLITZ_SOLDIER_SKIP_SOLO_BUILD.
 -- Off (MAST, KEEL) = plan_position and approach only, as before.
 M.BLITZ_SOLDIER_SKIP_SOLO_BUILD = true  -- Andrew 2026-12-08
+-- BLITZ_PILL_BLOCKER_ONLY (Andrew 2026-12-19, HELM; hvm22 r01_g27_oil): in a
+-- blitz of 2+ tanks only the commander builds wall blockers. The soldiers
+-- build no walls; they take part only in the one blocker pill of the blitz
+-- (BLITZ_BLOCKER_PILL), and only one for the whole blitz.
+--   * attack.lua approach, in position: a committed soldier of a 2+ blitz
+--     goes to blitz_wait and builds no wall shield. Before, the test counted
+--     the soldiers that joined US, always 0 for a soldier, so a soldier on a
+--     full pill built a wall shield as if it were a lone commander (g27 p1,
+--     three walls).
+--   * attack.lua build_walls: a committed soldier of a 2+ blitz that got
+--     there by any other route leaves it the same way. The commander's
+--     wall shield is not changed.
+--   * blitz_blocker.lua: a member builds no blocker pill while another
+--     member has one building or built, or planned with a lower player
+--     number (the lower number keeps it, as for two members on one square).
+-- Log: BLITZ_INPOS ... pill_blocker_only, BLITZ_BUILD_ABORT ... soldier
+-- pill_blocker_only, BLITZ_BLOCKER ... cancel why=one_per_blitz.
+-- Off (MAST, KEEL) = the old rules.
+M.BLITZ_PILL_BLOCKER_ONLY = true  -- Andrew 2026-12-19
 -- INFO_EXTRA_KEEP_HANDSHAKE (Andrew 2026-12-08, HELM): an ally key that
 -- arrives on its own verb (set_handshake in ally_state.lua: brj, bac, pblk,
 -- bwl) is not evicted by that ally's next "/info extra", which carries only
@@ -13038,6 +13057,9 @@ M.PRESETS = {
     -- 2026-12-08 (Andrew): a committed soldier stays in its solo build
     -- substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD comment).
     BLITZ_SOLDIER_SKIP_SOLO_BUILD = false,
+    -- 2026-12-19 (Andrew): a 2+ blitz soldier may still build a wall shield
+    -- and every carrier its own blocker pill (BLITZ_PILL_BLOCKER_ONLY comment).
+    BLITZ_PILL_BLOCKER_ONLY = false,
     -- 2026-12-08 (Andrew): an ally's /info extra evicts its handshake keys,
     -- as before (INFO_EXTRA_KEEP_HANDSHAKE comment).
     INFO_EXTRA_KEEP_HANDSHAKE = false,
@@ -14782,6 +14804,9 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 a committed soldier
   -- stayed in its solo build substate (BLITZ_SOLDIER_SKIP_SOLO_BUILD).
   BLITZ_SOLDIER_SKIP_SOLO_BUILD     = false,
+  -- Added after 2.2.1 (2026-12-19, Andrew): in 2.2.1 a 2+ blitz soldier
+  -- could build a wall shield (BLITZ_PILL_BLOCKER_ONLY).
+  BLITZ_PILL_BLOCKER_ONLY           = false,
   -- Added after 2.2.1 (2026-12-08, Andrew): in 2.2.1 an ally's /info extra
   -- evicted its handshake keys (INFO_EXTRA_KEEP_HANDSHAKE comment).
   INFO_EXTRA_KEEP_HANDSHAKE         = false,

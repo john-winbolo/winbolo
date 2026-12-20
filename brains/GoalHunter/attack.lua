@@ -10863,17 +10863,30 @@ local function update_attack_substate_body(goal, state, world, info)
             goal._blitz_solo = true
             print2(string.format("BLITZ_ABANDON t=%d pill=#%d hp=%d < %d — finishing solo (skip blitz_wait)",
                   now, goal.target_id or -1, _php, C.HARD_TAKE_MIN_HP or 12))
+            -- C.BLITZ_PILL_BLOCKER_ONLY: a soldier that finishes the pill
+            -- solo still builds no walls (only the commander does).
+            if C.BLITZ_PILL_BLOCKER_ONLY and not goal._blitz_cmdr and state.squad_cmdr ~= nil then
+              goal._pbo_soldier_solo = true
+              print2(string.format("BLITZ_ABANDON_SOLDIER t=%d pill=#%d -> no walls pill_blocker_only",
+                    now, goal.target_id or -1))
+            end
           else
             local _joined = squad.blitz_ready_status(state, now, info.player_number or -1)
-            if _joined > 0 or not goal._is_ppt then
+            -- C.BLITZ_PILL_BLOCKER_ONLY (Andrew 2026-12-19): only the
+            -- commander builds wall blockers; a soldier of a 2+ blitz skips
+            -- the wall shield. _joined counts only the soldiers that joined
+            -- US, so a soldier always read 0 here and built one (hvm22 g27 p1).
+            local _pbo = C.BLITZ_PILL_BLOCKER_ONLY and blitz_2plus and not goal._blitz_cmdr
+                         and state.squad_cmdr ~= nil and _joined == 0 and goal._is_ppt
+            if _joined > 0 or not goal._is_ppt or _pbo then
               goal.substate = "blitz_wait"
               goal._blitz_ready_since = nil
               goal._approach_start = nil
               goal._approach_last_progress = nil
               goal._approach_last_dist = nil
               state.squad_blitz_in_position = true
-              print2(string.format("BLITZ_INPOS t=%d joined=%d _is_ppt=%s -> blitz_wait (skip walls)",
-                    now, _joined, tostring(goal._is_ppt)))
+              print2(string.format("BLITZ_INPOS t=%d joined=%d _is_ppt=%s -> blitz_wait (skip walls)%s",
+                    now, _joined, tostring(goal._is_ppt), _pbo and " pill_blocker_only" or ""))
               return
             end
             -- full-pill PPT, no joiner yet → fall through to build the shield
@@ -10957,6 +10970,12 @@ local function update_attack_substate_body(goal, state, world, info)
         if needs_build and goal._charge_now then
           needs_build = false
           why_no_build = "charge now (attack ping) - no more blockers"
+        end
+        -- C.BLITZ_PILL_BLOCKER_ONLY: a blitz soldier finishing solo
+        -- (BLITZ_ABANDON) builds no walls; only the commander does.
+        if needs_build and goal._pbo_soldier_solo then
+          needs_build = false
+          why_no_build = "blitz soldier finishing solo - only the commander builds walls"
         end
         -- a planned pill drop (pt2_kind "pill") costs a pill's trees
         local trees_needed = needs_build and require("pt2_attack").plan_trees(pots) or 0
@@ -11104,10 +11123,16 @@ local function update_attack_substate_body(goal, state, world, info)
     -- still-approaching tank beyond the threshold keeps closing and joins on GO.
     -- Mirror the in-position skip-walls route: blitz_wait WITHOUT _blitz_shielded,
     -- so on GO everyone (commander included) charges rather than firing from cover.
-    if C.BLITZ_ABORT_BUILD_ON_READY and goal._blitz then
+    -- C.BLITZ_PILL_BLOCKER_ONLY (Andrew 2026-12-19): only the commander
+    -- builds wall blockers. A committed soldier of a 2+ blitz that got here
+    -- by any other route leaves build_walls too. Same exit as the ready
+    -- abort below.
+    local _pbo = C.BLITZ_PILL_BLOCKER_ONLY and goal._blitz and blitz_2plus
+                 and not goal._blitz_cmdr and state.squad_cmdr ~= nil
+    if (C.BLITZ_ABORT_BUILD_ON_READY or _pbo) and goal._blitz then
       local _total, _ready = squad.blitz_ready_status(state, now, info.player_number or -1)
       _ready = _ready or 0
-      if (_ready + 1) >= squad.blitz_min() then
+      if _pbo or (C.BLITZ_ABORT_BUILD_ON_READY and (_ready + 1) >= squad.blitz_min()) then
         -- Do we already have a blocker (built this take OR pre-existing) in our
         -- chosen shield slots? If so KEEP the PPT shield route: on GO we thread to
         -- the exact engage spot and fire from behind cover (firing off-spot would
@@ -11132,7 +11157,7 @@ local function update_attack_substate_body(goal, state, world, info)
         goal._blitz_ready_since = nil
         goal._blitz_shielded = _have_blocker or nil   -- blocker up → GO fires PPT from cover; none → charge
         state.squad_blitz_in_position = true
-        print2(string.format("BLITZ_BUILD_ABORT t=%d ready_blitzers=%d (soldiers=%d/%d)>=%d [%s] idx=%s/%s have_blocker=%s -> blitz_wait (%s)", now, _ready + 1, _ready, _total or 0, squad.blitz_min(), squad.blitz_size_label(), tostring(goal._wall_build_idx), tostring(goal._wall_build_list and #goal._wall_build_list), tostring(_have_blocker), _have_blocker and "PPT from cover" or "unshielded charge"))
+        print2(string.format("BLITZ_BUILD_ABORT t=%d ready_blitzers=%d (soldiers=%d/%d)>=%d [%s] idx=%s/%s have_blocker=%s -> blitz_wait (%s)%s", now, _ready + 1, _ready, _total or 0, squad.blitz_min(), squad.blitz_size_label(), tostring(goal._wall_build_idx), tostring(goal._wall_build_list and #goal._wall_build_list), tostring(_have_blocker), _have_blocker and "PPT from cover" or "unshielded charge", _pbo and " soldier pill_blocker_only" or ""))
         return
       end
     end
