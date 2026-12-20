@@ -15,6 +15,10 @@
 -- =========================================================================
 
 package.path = "./?.lua;" .. package.path
+-- print2 is stripped in the opt/ copy (no strip.sh beside it), so the
+-- checks that read its lines run only in the source copy
+local HAS_PRINT2 = io.open("strip.sh", "r") ~= nil
+if not HAS_PRINT2 then print("(opt/ copy: print2 line checks skipped)") end
 local LOG = {}
 local function cap(...)
   local t = {}
@@ -115,8 +119,10 @@ do
     if l:find("HAUL_NO_TREES t=" .. NOW .. " state=start", 1, true) then s = l end
     if l:find("HAUL_NO_TREES_REJECT", 1, true) then r = l end
   end
-  check("HAUL_NO_TREES start logged", s ~= nil, LOG[1])
-  check("HAUL_NO_TREES_REJECT logged", r ~= nil, LOG[#LOG])
+  if HAS_PRINT2 then
+    check("HAUL_NO_TREES start logged", s ~= nil, LOG[1])
+    check("HAUL_NO_TREES_REJECT logged", r ~= nil, LOG[#LOG])
+  end
 
   -- Enemy far from the goal but by the route (route = straight line, no
   -- dijkstra in the test): base (137,100), tank (127,110) is 10 from (137,110).

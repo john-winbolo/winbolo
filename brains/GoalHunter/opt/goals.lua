@@ -10679,15 +10679,18 @@ function M.haul_flee_hold(state, info, h, do_flee, km_exec)
     note("start", n, h.split_shell or (h.low_trees and "low_trees") or (h.stuck_fire and "stuck") or "trigger")
     return do_flee
   end
-  if until_t and t >= until_t then
+  -- C.HAUL_NO_TREES (b): 2+ pills aboard and too few trees to place = the
+  -- hold does not expire while that state lasts.
+  local nt = until_t and M.haul_no_trees(info)
+  if until_t and t >= until_t and not nt then
     state._haul_flee_hold_until = nil
     note(nil, 0, "expired")
     return do_flee
   end
   if until_t and not do_flee and not h.pretend and not km_exec then
-    local left = until_t - t
+    local left = math.max(0, until_t - t)
     state._haul_flee_hold_left = left
-    note("hold", left, "no_trigger")
+    note(nt and t >= until_t and "hold_no_trees" or "hold", left, nt and t >= until_t and "no_trees" or "no_trigger")
     return true
   end
   return do_flee
@@ -10717,6 +10720,91 @@ function M.low_trees_pool_pass(state, info, tmx, tmy, pool)
     end
   end
 end
+-- C.HAUL_NO_TREES (Andrew, 2026-12-20): HAUL_NO_TREES_MIN_CARRY pills or
+-- more aboard and fewer trees than one pill place (PILL_PLACE_TREE_COST).
+-- No enemy test here: the state alone. On M, not a local (main chunk at the
+-- 200-local limit).
+function M.haul_no_trees(info)
+  if not C.HAUL_NO_TREES then return false end
+  if (info.carried_pills or 0) < (C.HAUL_NO_TREES_MIN_CARRY or 2) then return false end
+  return (info.trees or 0) < (C.PILL_PLACE_TREE_COST or 4)
+end
+
+-- The nearest visible enemy tank within HAUL_NO_TREES_ENEMY_RADIUS
+-- (Euclidean squares) of square (mx,my) or of a square on our route to it
+-- (M.HA.route). Returns the tank, its distance and where ("goal" or
+-- "route (x,y)"), or nil.
+function M.no_trees_enemy_near(state, tmx, tmy, mx, my)
+  local ets = state.perc and state.perc.enemy_tanks
+  if not ets or not mx or not my then return nil end
+  local r = C.HAUL_NO_TREES_ENEMY_RADIUS or 10
+  local live = {}
+  for _, et in ipairs(ets) do
+    if et.mx and et.my and not attack.peace_spared(state, et.id) then live[#live + 1] = et end
+  end
+  if #live == 0 then return nil end
+  local best, bd, bwhere = nil, math.huge, nil
+  local function test(x, y, where)
+    for _, et in ipairs(live) do
+      local d = U.edist(x, y, et.mx, et.my)
+      if d <= r and d < bd then best, bd, bwhere = et, d, where end
+    end
+  end
+  test(mx, my, "goal")
+  if best then return best, bd, bwhere end
+  local route = M.HA.route(tmx, tmy, mx, my)
+  for i = 1, #route - 1, 2 do
+    test(route[i], route[i + 1], string.format("route (%d,%d)", route[i], route[i + 1]))
+    if best then return best, bd, bwhere end
+  end
+  return nil
+end
+
+-- C.HAUL_NO_TREES pool pass (goal_selection, after the low trees pass):
+-- while M.haul_no_trees holds, a capture_base, attack_tank or seek_trees
+-- row with an enemy tank near its square or route goes to the reject
+-- sentinel (seek_trees: the arena refit_haultrees_g26_on drove to a forest
+-- 4 squares from MAST p3, sent the builder out and died there) (a
+-- human's order is kept). state._haul_nt_tick marks this tick for the
+-- seek_trees hysteresis waiver (M.haul_nt_trees_row). Edge-triggered
+-- HAUL_NO_TREES line on state start / end.
+function M.no_trees_pool_pass(state, info, tmx, tmy, pool)
+  local on = M.haul_no_trees(info)
+  if (on and true or false) ~= (state._haul_nt_on or false) then
+    state._haul_nt_on = on and true or false
+  end
+  if not on then return end
+  state._haul_nt_tick = state.tick
+  for _, c in ipairs(pool) do
+    local g = c.goal
+    if g and (g.kind == "capture_base" or g.kind == "attack_tank"
+              or (g.kind == "place_pill_strategic" and g.substate == "seek_trees"))
+       and not g._ordered
+       and (c.cost or 0) < (C.POOL_REJECT_COST or 1e30) then
+      local et, d, where = M.no_trees_enemy_near(state, tmx, tmy, g.mx, g.my)
+      if et then
+        c.cost = C.POOL_REJECT_COST or 1e30
+        c._no_trees_reject = true
+        c.desc = (c.desc or "") .. string.format(
+          " REJECT haul_no_trees{carry %d, trees %d < %d, tank#%s d=%.1f <= %d at %s}",
+          info.carried_pills or 0, info.trees or 0, C.PILL_PLACE_TREE_COST or 4,
+          tostring(et.id), d, C.HAUL_NO_TREES_ENEMY_RADIUS or 10, where)
+        local kind = g.substate == "seek_trees" and "seek_trees" or g.kind
+        local k = string.format("%s@%s,%s|%s", kind, tostring(g.mx), tostring(g.my), tostring(et.id))
+        if state._haul_nt_rej_key ~= k then
+          state._haul_nt_rej_key = k
+        end
+      end
+    end
+  end
+end
+-- Is pool row goal g the seek_trees row that enters free under
+-- C.HAUL_NO_TREES (c)?
+function M.haul_nt_trees_row(state, g)
+  return g ~= nil and state._haul_nt_tick ~= nil and state._haul_nt_tick == state.tick
+         and g.kind == "place_pill_strategic" and g.substate == "seek_trees"
+end
+
 -- Is pool row goal g an escape row that enters free under the rule? The
 -- flee_to_base row, and a take_cover row that fired on its haul trigger
 -- (prefix match: _tc_trigger picks up a "_holding" suffix).
@@ -23851,6 +23939,9 @@ local function goal_selection(state, world, info, quiet)
     -- HAUL_LOW_TREES_NO_ENGAGE: pill aboard, too few trees for a panic place,
     -- enemy tank close: no attack_tank row (M.low_trees_pool_pass).
     M.low_trees_pool_pass(state, info, tmx, tmy, pool)
+    -- C.HAUL_NO_TREES: 2+ pills aboard, too few trees to place: no
+    -- capture_base / attack_tank by an enemy tank (M.no_trees_pool_pass).
+    M.no_trees_pool_pass(state, info, tmx, tmy, pool)
     -- C.DEFEND_DEAD_SUPPORT: a valid dead-pill defend beats place and REPO rows.
     M.defend_dead_wins_pass(state, pool)
 
@@ -24240,6 +24331,15 @@ local function goal_selection(state, world, info, quiet)
         c.switch_flat = 0
         c.commit_val  = 0
         c._low_trees_no_hyst = true
+        goto continue_hyst
+      end
+      -- C.HAUL_NO_TREES (c): the seek_trees row enters free (switch 0,
+      -- commitment 0; history still applies) so the bot can go for trees.
+      if M.haul_nt_trees_row(state, c.goal) then
+        c.hysteresis  = "none:no_trees"
+        c.switch_flat = 0
+        c.commit_val  = 0
+        c._no_trees_no_hyst = true
         goto continue_hyst
       end
       if HAUL_SETUP_SUB and c.goal.kind == "take_cover"
