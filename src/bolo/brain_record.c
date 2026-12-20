@@ -26,6 +26,7 @@
 #include "brain_pathfinder.h"  /* DijkstraSlate, DIJKSTRA_NUM_SLATES */
 #include "brain_record_host.h" /* the per-bot body encoder, the hosted marker */
 #include "braincore.h"   /* brainCoreReleaseLogFiles */
+#include "../common/wb_log.h"
 
 #define BRAINREC_MAP_TILES (MAP_ARRAY_SIZE * MAP_ARRAY_SIZE)
 
@@ -71,7 +72,8 @@ static uint64_t g_fileFrames    = 0;
 static void closeFileWithTicks(void) {
     if (!g_out) return;
     if (!brainRecOutClose(g_out))
-        fprintf(stderr, "brain_record: write error closing the recording\n");
+        WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                        "brain_record: write error closing the recording");
     g_out = NULL;
     if (g_fileFrames > 0 && g_sessionDir[0]) {
         if (!brainRecTicksWrite(g_sessionDir, g_fileFirstTick, g_fileLastTick, g_fileFrames))
@@ -376,8 +378,9 @@ static bool ensureOpen(ServerSim *sim) {
         if (!g_sessionDir[0]) {
             if (++g_openAttempts > 250) {   /* ~5s @ 50Hz — no dir ever appeared */
                 g_failed = true;
-                fprintf(stderr, "brain_record: no session dir set; recording "
-                                "disabled\n");
+                WB_CONSOLE_INFO(WB_LOG_CAT_LUA,
+                                "brain_record: no session dir set; recording "
+                                "disabled");
             }
             return false;
         }
@@ -392,7 +395,8 @@ static bool ensureOpen(ServerSim *sim) {
     g_out = brainRecOutOpen(path);
     if (!g_out) {
         g_failed = true;
-        fprintf(stderr, "brain_record: could not open '%s' for writing\n", path);
+        WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                        "brain_record: could not open '%s' for writing", path);
         return false;
     }
 
@@ -483,9 +487,10 @@ static bool ensureOpen(ServerSim *sim) {
         free(skipcsv);
     }
 
-    fprintf(stderr, "brain_record: recording brain decisions to '%s' "
-                    "(viz legend %u bytes, %d skipped viz across slots)\n",
-            path, (unsigned)g_legendBytes, nskip);
+    WB_CONSOLE_INFO(WB_LOG_CAT_LUA,
+                    "brain_record: recording brain decisions to '%s' "
+                    "(viz legend %u bytes, %d skipped viz across slots)",
+                    path, (unsigned)g_legendBytes, nskip);
     return true;
 }
 
@@ -1081,7 +1086,8 @@ static char    g_logzDeferred[512];
 static int SDLCALL logzThreadFn(void *arg) {
     LogZJob *j = (LogZJob *)arg;
     int n = brainRecordCompressLogsNow(j->dir);
-    fprintf(stderr, "brain_record: compressed %d log file(s) in %s\n", n, j->dir);
+    WB_CONSOLE_INFO(WB_LOG_CAT_LUA,
+                    "brain_record: compressed %d log file(s) in %s", n, j->dir);
     SDL_SetAtomicInt(&j->done, 1);
     return 0;
 }

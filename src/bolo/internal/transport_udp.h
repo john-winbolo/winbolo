@@ -980,6 +980,25 @@ bool transportUdpServerSetBotHostList(struct ServerSim *sim, const char *arg);
  * sent a ticket, and the Bot Host inside that player's client joins with it
  * in place of a key. Turns Bot Host connections on as a key does. */
 void transportUdpServerSetPlayerBotHosts(struct ServerSim *sim, bool on);
+/* -bothostsonly: the server never runs bots itself. They run on players'
+ * computers or in WinBoloBotHost programs, which can be on the server's
+ * computer. The server's own slots stay 0 (dynamic slots too) and no bot
+ * moves to the server. A bot with no Bot Host waits with no brain, its
+ * tank braking (botManagerIsWaitingHost); in a running game one that no
+ * host takes within -bothostsonly-wait is dropped from the game. Set before
+ * the first tick; the bot manager's own switch is
+ * botManagerSetNoLocalBrains. */
+void transportUdpServerSetNoLocalBots(bool on);
+bool transportUdpServerNoLocalBots(void);
+/* With -bothostsonly, how many more bots the Bot Hosts have room for now,
+ * less the bots that wait for one, for the bot a lobby Add Bot would make
+ * on team (0: the join rule's team). It counts as the placement places: a
+ * host that may run that bot (its brain, the lobby's AI setting, its init
+ * tokens), not sitting out the game, and its slots as the lobby fills them,
+ * dynamic slots with the bots it may take past its chosen limit. A host
+ * still getting the brain files counts. A lobby Add Bot is refused at 0
+ * (CMD_REJECT_NO_BOT_HOST). */
+int  transportUdpServerNoLocalBotsRoom(struct ServerSim *sim, int team);
 /* The server's own Bot Host child (src/server/ds_bot_child.c). Begin
  * makes a new secret of BOT_HOST_TICKET_LEN bytes (the child joins with
  * it, JOIN_BOT_HOST_DS_CHILD_MARK) and turns Bot Host connections on. False when no secret can be made.

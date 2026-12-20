@@ -57,5 +57,10 @@ void lv_windowSetHostRunsTicks(bool on);
 /* true: the playback timer plays nothing until this is false again. The
  * caller holds the client mutex. lv_windowStop ends it. */
 void lv_windowSetTickHold(bool on);
+/* How many times the game's own pace playback runs at: 0 while it is paused
+ * or held (lv_windowSetTickHold), 1 on a live feed, and else the rate the
+ * speed setting gives its timer. The 3D view's world runs at it
+ * (game_view3d.c), which hand-declares it. */
+float lv_windowReplayRate(void);
 
 #endif /* LV_HOST_H */

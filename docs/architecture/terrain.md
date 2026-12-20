@@ -16,7 +16,11 @@ map file every client holds — for a client that joined a running
 game, the terrain as the round started; see "Per-client terrain"),
 so every square reads dimmed from the first frame; entities stay
 gated on the live regions, and a seeded square freezes like any
-other until the player can see it.
+other until the player can see it. The one exception is the
+player's own fireball after their tank has died: its entry stays in
+the snapshot's list wherever it flies, because the view follows it
+as the classic screen centres on it, and it shows the player nothing
+they could not already see.
 
 Which regions are live follows the server's view policies rather
 than the client's own idea of what it may watch: the tank's own

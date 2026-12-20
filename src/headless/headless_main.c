@@ -35,6 +35,10 @@
 *    --log-state FILE  Log verbose JSON state each tick (- for stdout)
 *    --log-state binary  Output fixed-size binary observation frames to stdout
 *    --quiet           Suppress non-error output
+*    --log-net FILE    Network mode: one JSON line per prediction correction
+*                      of the player's own tank, and one a second giving
+*                      where the tank is, the corrections so far and the
+*                      height rules and map heights the client holds
 *
 *  Network-only options:
 *    --server HOST     Server address
@@ -142,6 +146,7 @@ static char optPassword[256] = "";
 static char optLogState[512] = "";
 static char optLogEvents[512] = "";
 static char optLogChanges[512] = "";
+static char optLogNet[512] = "";
 static bool optLogTerrain = FALSE;
 static char optRecord[512] = "";
 static char optCmdStdin[512] = "";
@@ -229,6 +234,112 @@ static ScenarioHost *scenarioHost = NULL;
 
 /* Scripted command stream (NULL unless --cmd-stdin was supplied). */
 static CmdStdin *cmdStream = NULL;
+
+/* ------------------------------------------------------------------ */
+/* Prediction-correction logging (--log-net)                           */
+/* ------------------------------------------------------------------ */
+/*
+ * Network mode only. A "corr" line is written on the tick after a snapshot
+ * left the player's own tank somewhere other than where it was predicted,
+ * with both positions in world units (256 to a map square) and the distance
+ * between them. When two corrections fall inside one tick the line carries
+ * the later one, and "n" still counts both. A "stat" line is written on the
+ * first tick and then once a second: where the tank is, the totals, and what
+ * the client holds of the map's heights and the three height rules, so a
+ * reader can tell whether a joiner had them before its tank moved.
+ */
+static FILE *logNetFile = NULL;
+static uint32_t logNetLastCount = 0;
+
+static void logNetOpen(const char *path) {
+  if (path[0] == '\0') {
+    return;
+  }
+  logNetFile = fopen(path, "w");
+  if (logNetFile == NULL) {
+    fprintf(stderr, "Error: cannot open net log file '%s'\n", path);
+  }
+  logNetLastCount = 0;
+}
+
+static void logNetClose(void) {
+  if (logNetFile != NULL) {
+    fclose(logNetFile);
+  }
+  logNetFile = NULL;
+}
+
+/* FNV-1a over the client's height array; 0 for a client with no map. */
+static uint32_t logNetHeightHash(void) {
+  const uint8_t *h = clientSimGetMapHeights(humanSim);
+  uint32_t hash = 2166136261u;
+  size_t i;
+
+  if (h == NULL) {
+    return 0;
+  }
+  for (i = 0; i < (size_t)CLIENT_SIM_HEIGHT_BYTES; i++) {
+    hash ^= (uint32_t)h[i];
+    hash *= 16777619u;
+  }
+  return hash;
+}
+
+static void logNetTick(int tickNum) {
+  WORLD predX, predY, postX, postY;
+  uint32_t count;
+  uint32_t serverTick;
+
+  if (logNetFile == NULL || humanSim == NULL) {
+    return;
+  }
+  serverTick = clientSimGetLastServerTick(humanSim);
+  count = clientSimGetPredictionCorrections(humanSim, &predX, &predY,
+                                            &postX, &postY);
+  if (count < logNetLastCount) {
+    /* A new round started the count again. */
+    logNetLastCount = 0;
+  }
+  if (count != logNetLastCount) {
+    double dx = (double)predX - (double)postX;
+    double dy = (double)predY - (double)postY;
+    fprintf(logNetFile,
+            "{\"type\":\"corr\",\"tick\":%d,\"stick\":%u,\"n\":%u,"
+            "\"predx\":%u,\"predy\":%u,\"postx\":%u,\"posty\":%u,"
+            "\"err\":%.1f,\"slope\":%d,\"step\":%d,\"hills\":%s}\n",
+            tickNum, (unsigned)serverTick, (unsigned)count,
+            (unsigned)predX, (unsigned)predY, (unsigned)postX, (unsigned)postY,
+            sqrt(dx * dx + dy * dy),
+            clientSimGetHeightSlopeSpeed(humanSim),
+            clientSimGetHeightStepBlock(humanSim),
+            clientSimMapHasHeights(humanSim) ? "true" : "false");
+    logNetLastCount = count;
+  }
+  if (tickNum == 1 || tickNum % 50 == 0) {
+    float mx = 0.0f, my = 0.0f;
+    int kills = 0, deaths = 0;
+    int reconPerSec = 0;
+    bool alive = clientSimGetMyTankMapPosF(humanSim, &mx, &my);
+    clientSimGetKillsDeaths(humanSim, &kills, &deaths);
+    clientSimGetReconcileStats(humanSim, &reconPerSec, NULL, NULL, NULL);
+    fprintf(logNetFile,
+            "{\"type\":\"stat\",\"tick\":%d,\"stick\":%u,\"n\":%u,"
+            "\"alive\":%s,\"x\":%.3f,\"y\":%.3f,\"kills\":%d,\"deaths\":%d,"
+            "\"replays\":%d,\"net\":%d,\"resyncs\":%d,"
+            "\"slope\":%d,\"step\":%d,\"sight\":%d,\"hhash\":%u,"
+            "\"hills\":%s}\n",
+            tickNum, (unsigned)serverTick, (unsigned)count,
+            alive ? "true" : "false", (double)mx, (double)my, kills, deaths,
+            reconPerSec, (int)clientSimGetNetStatus(humanSim),
+            clientSimGetMapResyncCount(humanSim),
+            clientSimGetHeightSlopeSpeed(humanSim),
+            clientSimGetHeightStepBlock(humanSim),
+            clientSimGetHeightSight(humanSim) ? 1 : 0,
+            (unsigned)logNetHeightHash(),
+            clientSimMapHasHeights(humanSim) ? "true" : "false");
+    fflush(logNetFile);
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Signal handler for clean shutdown                                   */
@@ -2219,6 +2330,7 @@ static void printUsage(const char *prog) {
     "                    every queued line is taken at once\n"
     "  --seed N          Seed the RNG with N for reproducible runs\n"
     "  --quiet           Suppress non-error output\n"
+    "  --log-net FILE    Log prediction corrections and a status line a second\n"
     "  -nocrashreporting Do not start the crash reporter (same flag as\n"
     "                    WinBoloDS; keeps a test run out of the shared\n"
     "                    per-user crash database)\n"
@@ -2381,6 +2493,8 @@ static bool parseArgs(int argc, char **argv) {
       strncpy(optLogState, argv[++i], sizeof(optLogState) - 1);
     } else if (strcmp(argv[i], "--log-events") == 0 && i + 1 < argc) {
       strncpy(optLogEvents, argv[++i], sizeof(optLogEvents) - 1);
+    } else if (strcmp(argv[i], "--log-net") == 0 && i + 1 < argc) {
+      strncpy(optLogNet, argv[++i], sizeof(optLogNet) - 1);
     } else if (strcmp(argv[i], "--log-changes") == 0 && i + 1 < argc) {
       strncpy(optLogChanges, argv[++i], sizeof(optLogChanges) - 1);
     } else if (strcmp(argv[i], "--log-terrain") == 0) {
@@ -3210,6 +3324,7 @@ static int runNetworkMode(void) {
 
   /* Open state log */
   logStateOpen(optLogState);
+  logNetOpen(optLogNet);
 
   /* This computer's own Bot Host: it starts when the server's ticket comes. */
   {
@@ -3295,6 +3410,7 @@ static int runNetworkMode(void) {
     if (used) {
       clientMutexWaitFor();
       logStateTick(tickCount);
+      logNetTick(tickCount);
       clientMutexRelease();
     }
 
@@ -3368,6 +3484,7 @@ static int runNetworkMode(void) {
   }
 
   logStateClose();
+  logNetClose();
 
   clientMutexWaitFor();
   brainsHandlerShutdown();

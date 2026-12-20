@@ -291,6 +291,16 @@ void simRulesClassic(SimRules *out) {
      * a map whose author means it. This rule has no constant of its own. */
     out->pill_start_from_map = 0;
 
+#ifdef WINBOLO_HEIGHTS
+    /* ---- Ground height ---- */
+    /* 0: a slope costs no speed and no step is too tall, so a map with
+     * heights plays as its flat copy does. These rules have no constants of
+     * their own. */
+    out->height_slope_speed = 0;
+    out->height_step_block  = 0;
+    out->height_sight       = 0;
+#endif
+
 }
 
 /* ---- Against the classic table -------------------------------------------
@@ -468,6 +478,18 @@ static void simRulesWhyFloat(char *why, size_t whyLen, const char *field,
  * INTMIN row carries INT32_MAX in the hi column because that is the ceiling
  * simRulesWhyInt prints for it; the shape rather than that number is what
  * tells simRulesRuleRange the row has no fixed ceiling of its own. */
+/* The ground-height rows, where SIM_RULE_HEIGHT_LIST puts them in the rule
+ * list and empty with it. The slope cost is a percent a unit, so 100 stops a
+ * tank at the first unit of climb; the step is in height units and one byte
+ * wide, like the heights it is held against. */
+#ifdef WINBOLO_HEIGHTS
+#define SIM_RULE_HEIGHT_BOUND_LIST(X)                                        \
+    X(height_slope_speed,        INT,    0,      100)                        \
+    X(height_step_block,         INT,    0,      255)                        \
+    X(height_sight,              INT,    0,      1)
+#else
+#define SIM_RULE_HEIGHT_BOUND_LIST(X)
+#endif
 #define SIM_RULE_BOUND_LIST(X)                                               \
     /* Tank */                                                               \
     X(tank_reload_ticks,         INT,    0,      255)                        \
@@ -687,7 +709,8 @@ static void simRulesWhyFloat(char *why, size_t whyLen, const char *field,
     /* Builder blast shape: one of the three LGM_BLAST_SHAPE_* values. */     \
     X(lgm_blast_shape,           INT,    0,      2)                          \
     /* Starting pillbox speed */                                            \
-    X(pill_start_from_map,       INT,    0,      1)
+    X(pill_start_from_map,       INT,    0,      1)                          \
+    SIM_RULE_HEIGHT_BOUND_LIST(X)
 
 /* The rules a single other rule also caps, as the pairs below hold them.
  * Only a direct field against other_field test is here: where a ceiling is

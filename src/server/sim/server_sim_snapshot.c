@@ -353,6 +353,9 @@ void serverSimShadowSeed(ServerSim *sim, BYTE slot) {
     if (sim->sim.mp == NULL) return;
     memcpy(sim->clientKnownMapObj[slot].mapItem, (*sim->sim.mp).mapItem,
            sizeof(sim->clientKnownMapObj[slot].mapItem));
+    /* The heights too: the blob a client is sent is built from this copy.
+     * Nothing changes them during a round, so the copy never goes stale. */
+    mapCopyHeights(&sim->clientKnownMap[slot], &sim->sim.mp);
 }
 
 void serverSimPillShadowSeed(ServerSim *sim, BYTE slot) {
@@ -377,6 +380,8 @@ void serverSimShadowCaptureRoundStart(ServerSim *sim) {
     if (sim == NULL || sim->sim.mp == NULL) return;
     memcpy(sim->roundStartMapObj.mapItem, (*sim->sim.mp).mapItem,
            sizeof(sim->roundStartMapObj.mapItem));
+    memcpy(sim->roundStartMapObj.height, (*sim->sim.mp).height,
+           sizeof(sim->roundStartMapObj.height));
     /* Bound after the copy, not before it as the per-slot seed does: a NULL
      * handle here has to mean "nothing has been captured", so the seed below
      * can fall back to the live map rather than hand out a zeroed one. */
@@ -424,6 +429,8 @@ void serverSimShadowSeedRoundStart(ServerSim *sim, BYTE slot) {
     sim->clientKnownMap[slot] = &sim->clientKnownMapObj[slot];
     memcpy(sim->clientKnownMapObj[slot].mapItem, sim->roundStartMapObj.mapItem,
            sizeof(sim->clientKnownMapObj[slot].mapItem));
+    memcpy(sim->clientKnownMapObj[slot].height, sim->roundStartMapObj.height,
+           sizeof(sim->clientKnownMapObj[slot].height));
     serverSimPillShadowSeedRoundStart(sim, slot);
 }
 

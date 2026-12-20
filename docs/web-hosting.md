@@ -11,10 +11,18 @@ there is no separate lobby page.
 src/wasm/
 ├── shell.html          Page template for winbolo.html (loading screen, relay pick,
 │                       API calls, link-preview tags)
+├── web_gpu_tests.js    The developer page parameters (below); only in a build
+│                       with WINBOLO_WEB_GPU_TESTS
 └── web/                Copied next to winbolo.html on every build
     ├── js/relay.js     Relay latency check and selection (loaded by the shell)
-    └── img/            Favicon, loading-screen logo, Open Graph image
+    ├── img/            Favicon, loading-screen logo, Open Graph image
+    ├── webshader.html  The 3D view's shader test on a page of its own, with
+    └── js/webshader*.js  its scripts: copied only with WINBOLO_WEB_GPU_TESTS
 ```
+
+The shader test page and its scripts (with `js/webshader_sources.js`, which
+the build writes beside them) never go into `wasm-dist`, so the site serves
+none of them.
 
 ## Build and deploy
 
@@ -105,6 +113,23 @@ resolve from the root.
 | `/join/<game_key>` | `winbolo.html` (shell reads `game_key` from the path, mints its own join code, and picks the closest relay) |
 
 `/?finder=1` needs no rewrite of its own: it is `/` with a query string.
+
+### Developer page parameters
+
+A build configured with `-DWINBOLO_WEB_GPU_TESTS=ON` (see
+[BUILDING.md](BUILDING.md#webassembly-wasm)) also reads these from the
+address. Without the option they do nothing; the site is built without it.
+The player's 3D view (the 3D view key in a game) needs none of them.
+
+| Parameter | What it does |
+|-----------|--------------|
+| `?gpu0=1` | A WebGPU test triangle under the game's canvas, switched with F3; `?gpu0=shown` starts with it shown |
+| `?gpu1=<scene>` | Test scenes drawn through SDL's GPU functions on WebGPU (`webgpu_test.c`) |
+| `?gpu3d=<what>` | `shot:<name>=<args>;...` draws pictures with Scene3dShot and POSTs them to the test server under `/__gpu3d/`; `game` starts with the 3D view on. `low`, `medium`, `high`, `tiles`, `msaa1`, `debug`, `together` and `log` anywhere in the value change what it draws and logs; `gputime` times each render pass on the GPU into the page's `globalThis.wbGpuTime`, and `nomirror` leaves the float copies of depth textures out of date (`src/wasm/web3d.c`) |
+| `?shadertest=1` | Compiles the 3D view's shaders in a panel over the page and shows the results |
+
+Shot picture names may hold only letters, digits, `-`, `_` and `.`, and the
+picture size is capped.
 
 ## Example Caddyfile
 

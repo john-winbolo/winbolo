@@ -43,6 +43,7 @@ extern "C" {
 #include <vector>
 
 #include "../../../winbolonet/wbn_news_parser.h"
+#include "../../../common/wb_log.h"
 
 /* An item's body as handed to imgui_markdown: bullets, rules and line
  * endings rewritten to the forms it reads (see newsNormaliseMarkdown)
@@ -138,9 +139,9 @@ static bool urlHasHttpScheme(const char *url) {
 static void newsOpenUrlSchemeFiltered(const char *url) {
     if (!url || !*url) return;
     if (!urlHasHttpScheme(url)) {
-        fprintf(stderr,
-                "WinBolo.net news: refusing link with non-http scheme: %s\n",
-                url);
+        WB_CONSOLE_WARN(WB_LOG_CAT_GUI,
+                        "WinBolo.net news: refusing link with non-http scheme: %s",
+                        url);
         return;
     }
     SDL_OpenURL(url);

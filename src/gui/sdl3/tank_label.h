@@ -70,6 +70,16 @@ typedef struct TankLabelFacts {
     TankLabelVoice voice;        /* the glyph to draw */
 } TankLabelFacts;
 
+/* Whether a label with these facts carries a voice glyph: voice glyphs are
+ * on, the label is not over the viewer's own tank (the game view's own
+ * microphone indicator and the players list carry that), and the player is
+ * in a state worth marking. tankLabelDraw draws one by this, and the 3D
+ * view's names by the same. */
+static inline bool tankLabelVoiceShown(const TankLabelFacts *facts) {
+    return facts != NULL && facts->showMicIcons && !facts->isSelf &&
+           facts->voice != TANK_LABEL_VOICE_NONE;
+}
+
 /* Zero-initialise to start empty (both hosts allocate their copy zeroed).
  * The fields are an implementation detail of tank_label.c — hosts only
  * hold the struct and hand it back. */
@@ -129,6 +139,27 @@ bool tankLabelDraw(TankLabelCache *c, SDL_Renderer *r, TTF_Font *font,
                    const char *label, BYTE playerNum,
                    const TankLabelFacts *facts,
                    float x, float y, float scale);
+
+#if defined(WINBOLO_VOICE)
+/*********************************************************
+ *NAME:          tankLabelVoiceTexture
+ *PURPOSE:
+ *  The voice glyph tankLabelDraw draws for a state, as a
+ *  texture on r rasterized px pixels square, kept in the
+ *  cache beside the label textures and made again when px
+ *  changes. White on clear; tankLabelVoiceAlpha says how
+ *  solid it is drawn. For a host that draws the glyph
+ *  itself, such as the 3D view beside its names. A host
+ *  whose renderer can change flushes the cache first
+ *  (tankLabelCacheFlush). NULL for no glyph.
+ *********************************************************/
+SDL_Texture *tankLabelVoiceTexture(TankLabelCache *c, SDL_Renderer *r,
+                                   TankLabelVoice which, int px);
+
+/* The alpha tankLabelDraw draws a voice glyph at: talking full strength,
+ * self-muted a step below it. */
+Uint8 tankLabelVoiceAlpha(TankLabelVoice which);
+#endif
 
 /*********************************************************
  *NAME:          tankLabelFactsLive

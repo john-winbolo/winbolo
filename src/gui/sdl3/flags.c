@@ -164,6 +164,39 @@ SDL_Surface *flagsGetSurface(const char countryCode[2]) {
     return surface;
 }
 
+bool flagsRasterize(const char countryCode[2], int width, int height,
+                    uint8_t *rgba) {
+    if (!s_rasterizer || !countryCode || !rgba || width < 1 || height < 1) {
+        return false;
+    }
+    char c0 = (char)tolower((unsigned char)countryCode[0]);
+    char c1 = (char)tolower((unsigned char)countryCode[1]);
+    if (c0 < 'a' || c0 > 'z' || c1 < 'a' || c1 > 'z') {
+        return false;
+    }
+    char path[256];
+    SDL_snprintf(path, sizeof(path), "data/flags/%c%c.svg", c0, c1);
+    NSVGimage *image = nsvgParseFromFile(path, "px", 96.0f);
+    if (!image) {
+        return false;
+    }
+    if (image->width < 1.0f || image->height < 1.0f) {
+        nsvgDelete(image);
+        return false;
+    }
+    float scale = (float)width / image->width;
+    if ((float)height / image->height < scale) {
+        scale = (float)height / image->height;
+    }
+    float tx = ((float)width - image->width * scale) * 0.5f;
+    float ty = ((float)height - image->height * scale) * 0.5f;
+    memset(rgba, 0, (size_t)width * (size_t)height * 4);
+    nsvgRasterize(s_rasterizer, image, tx, ty, scale, rgba, width, height,
+                  width * 4);
+    nsvgDelete(image);
+    return true;
+}
+
 static SDL_Texture *getTextureInSlot(int slot, const char countryCode[2]) {
     if (slot < 0 || !s_renderer[slot] || !s_rasterizer || !countryCode) {
         return NULL;

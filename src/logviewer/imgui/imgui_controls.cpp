@@ -59,7 +59,11 @@ extern "C" {
     void lv_screenSpecJumpToLive(void);
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
+    #include "../game_view3d.h"
 }
+#if defined(LV_SCENE3D)
+#include "../../gui/sdl3/view3d_setting.h"  /* the name of the game's 2D/3D key */
+#endif
 
 static LogViewerState *s_lv = nullptr;
 
@@ -442,6 +446,10 @@ void lv_imgui_controls_window(void) {
          * movie camera of recording mode where this build makes GIFs. */
         const bool recordButton = !live && lv_clip_gif_available();
         topIn.buttons = (live || recordButton) ? 4 : 3;
+        /* One more where the 3D view can be drawn: its switch. */
+        const bool view3dButton = lv_view3dAvailable() && !s_lv->gameView;
+        const int view3dIndex = topIn.buttons;
+        if (view3dButton) topIn.buttons++;
         topIn.btnSide = btn;
         topIn.btnGap = style.ItemInnerSpacing.x;
         topIn.labelW = ImGui::CalcTextSize(speedLbl).x + style.ItemSpacing.x;
@@ -531,6 +539,47 @@ void lv_imgui_controls_window(void) {
             controls_key_tip(langGetText(STR_LV_RECORD_MODE_TIP), "Ctrl+G", tip,
                              sizeof(tip));
             controls_tooltip(tip, canToggle);
+        }
+
+        /* The 3D view's switch: the 2D map, or the same moment as a 3D scene
+         * with a camera the viewer moves. Lit while the 3D view is on. */
+        if (view3dButton) {
+            controls_place(topX, &topLine, top.btnLine[view3dIndex], top.btnX[view3dIndex]);
+            const bool on = lv_view3dIsOn();
+            if (on) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.62f, 0.32f, 1.0f));
+            }
+            ImGui::BeginDisabled(!loaded);
+            if (ImGui::Button("3D##view3d", ImVec2(top.btnW, btn))) {
+                lvHostSwitchView3d();
+            }
+            ImGui::EndDisabled();
+            if (on) {
+                ImGui::PopStyleColor();
+            }
+            /* The game's 2D/3D key, which the viewer shares. */
+#if defined(LV_SCENE3D)
+            const char *view3dKey = view3dSettingKeyName();
+#else
+            const char *view3dKey = nullptr;
+#endif
+            char view3dTip[1024];
+            if (view3dKey != nullptr) {
+                MessageArgs args;
+                SDL_zero(args);
+                SDL_strlcpy(args.string1, view3dKey, sizeof(args.string1));
+                SDL_utf8strlcpy(view3dTip, langGetTextFmt(STR_LV_VIEW3D_TIP_KEY, &args),
+                                sizeof(view3dTip));
+            } else {
+                SDL_utf8strlcpy(view3dTip, langGetText(STR_VIEW3D_WEB_HEADING),
+                                sizeof(view3dTip));
+            }
+            if (on) {
+                const size_t used = strlen(view3dTip);
+                snprintf(view3dTip + used, sizeof(view3dTip) - used, "\n%s",
+                         langGetText(STR_LV_VIEW3D_TIP_HELP));
+            }
+            controls_tooltip(view3dTip, loaded);
         }
 
         /* The speed: its label and a slider. In a panel too narrow for both

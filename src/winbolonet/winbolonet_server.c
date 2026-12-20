@@ -236,7 +236,8 @@ static bool winbolonetApplyRegisterResponse(int status, cJSON *resp, const char 
     if (resp) {
       errObj = cJSON_GetObjectItem(resp, "error");
       if (errObj && cJSON_IsString(errObj)) {
-        fprintf(stderr, "WinBolo.net error: %s\n", errObj->valuestring);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                         "WinBolo.net error: %s", errObj->valuestring);
       }
     }
     serverSimConsoleMessage(noRespMsg);
@@ -245,7 +246,8 @@ static bool winbolonetApplyRegisterResponse(int status, cJSON *resp, const char 
 
   errObj = cJSON_GetObjectItem(resp, "error");
   if (errObj && cJSON_IsString(errObj)) {
-    fprintf(stderr, "WinBolo.net register error: %s\n", errObj->valuestring);
+    WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                     "WinBolo.net register error: %s", errObj->valuestring);
     serverSimConsoleMessage(errMsg);
     return FALSE;
   }
@@ -267,7 +269,8 @@ static bool winbolonetApplyRegisterResponse(int status, cJSON *resp, const char 
     /* Register response missing server_token — leave bearer
      * unset; subsequent server/ calls will refuse-to-send. */
     httpSetServerBearerToken(NULL);
-    fprintf(stderr, "WinBolo.net register response missing server_token\n");
+    WB_CONSOLE_WARN(WB_LOG_CAT_NET,
+                    "WinBolo.net register response missing server_token");
   }
 
   serverSimConsoleMessage(okMsg);
@@ -383,7 +386,8 @@ bool winbolonetServerRequestBalance(uint8_t totalPlayers, uint8_t teamSize,
   {
     cJSON *errObj = cJSON_GetObjectItem(resp, "error");
     if (errObj && cJSON_IsString(errObj)) {
-      fprintf(stderr, "WinBolo.net balance error: %s\n", errObj->valuestring);
+      WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                       "WinBolo.net balance error: %s", errObj->valuestring);
       serverSimConsoleMessage("WBN: Balance error from server");
       cJSON_Delete(resp);
       return FALSE;
@@ -549,7 +553,8 @@ void winbolonetServerUpdate(BYTE numPlayers, BYTE numFreeBases, BYTE numFreePill
       if (resp) {
         cJSON *errObj = cJSON_GetObjectItem(resp, "error");
         if (errObj && cJSON_IsString(errObj)) {
-          fprintf(stderr, "WinBolo.net update error: %s\n", errObj->valuestring);
+          WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                           "WinBolo.net update error: %s", errObj->valuestring);
         }
         cJSON_Delete(resp);
       }
@@ -1625,7 +1630,8 @@ void winbolonetEndSession(uint32_t drainMaxMs) {
   if (resp) {
     cJSON *errObj = cJSON_GetObjectItem(resp, "error");
     if (errObj && cJSON_IsString(errObj)) {
-      fprintf(stderr, "WinBolo.net quit error: %s\n", errObj->valuestring);
+      WB_CONSOLE_ERROR(WB_LOG_CAT_NET,
+                       "WinBolo.net quit error: %s", errObj->valuestring);
     }
     cJSON_Delete(resp);
   }

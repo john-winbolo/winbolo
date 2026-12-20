@@ -30,6 +30,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "skin_scene3d.h"   /* SkinScene3d, SKIN_COLOUR_NONE */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -52,10 +54,6 @@ typedef enum SkinKind {
 #define SKIN_FILTER_NEAREST    0
 #define SKIN_FILTER_LINEAR     1
 #define SKIN_FILTER_PIXELART   2
-
-/* An absent colour in [MapPalette]. Each entry stands on its own: a skin that
-   names three colours gets those three and the built-in rest. */
-#define SKIN_COLOUR_NONE (-1)
 
 /* Colours a player can be assigned. Matches the log viewer's Team Colours
    dialog, which offers exactly these. */
@@ -102,9 +100,26 @@ typedef struct SkinMapPalette {
     int32_t team[SKIN_TEAM_COLOUR_COUNT];
 } SkinMapPalette;
 
+/* [WindowPalette] section of skin.ini: the colours the classic window's
+   status column is drawn in where it draws rather than shows the skin's art -
+   the stock bars, the fills under the panels and the bars, and the numbers
+   and the newswire. Each entry is 0xRRGGBB, or SKIN_COLOUR_NONE.
+
+   Parsed here for the same reason as SkinMapPalette; what the entries colour,
+   and the built-in colours they replace, belong to window_colours.h. */
+typedef struct SkinWindowPalette {
+    int32_t bars;      /* the tank's and the base's stock bars */
+    int32_t barBoxes;  /* behind the bars, in their two boxes */
+    int32_t panels;    /* the three status panels, an emptied slot in them,
+                          and the builder's box */
+    int32_t text;      /* kills and deaths, the newswire, the panels'
+                          pillbox and base numbers */
+} SkinWindowPalette;
+
 /* [Skin] section of skin.ini. Absent keys leave empty strings / zeros,
    except recommendedFilter, whose "absent" is SKIN_FILTER_NONE, and
-   mapPalette, whose every entry is SKIN_COLOUR_NONE. */
+   mapPalette, windowPalette and scene3d, whose every entry is
+   SKIN_COLOUR_NONE or SKIN_NUMBER_NONE. */
 typedef struct SkinInfo {
     char     name[SKIN_NAME_MAX];
     char     author[SKIN_NAME_MAX];
@@ -116,7 +131,32 @@ typedef struct SkinInfo {
     int      recommendedFilter; /* SKIN_FILTER_*, SKIN_FILTER_NONE = not set */
     SkinMapPalette mapPalette;  /* [MapPalette], every entry SKIN_COLOUR_NONE
                                    when the section is absent */
+    SkinWindowPalette windowPalette; /* [WindowPalette], every entry
+                                        SKIN_COLOUR_NONE when the section
+                                        is absent */
+    SkinScene3d    scene3d;    /* [Scene3d], the 3D view's world colours,
+                                   every entry absent when the section is */
+    SkinScene3dPalette scene3dPalette; /* [Scene3dPalette], the miniature
+                                          look's palette, every entry
+                                          absent when the section is */
+    SkinScene3dBuildings scene3dBuildings; /* [Scene3dBuildings], the rules
+                                              the 3D view lays its buildings
+                                              out by, every entry absent when
+                                              the section is */
+    SkinScene3dCover scene3dCover; /* [Scene3dCover], how the 3D view's
+                                      ground cover grows, every entry
+                                      absent when the section is */
 } SkinInfo;
+
+/* Which of the two views a skin has anything for: art for the 2D view, models
+   or colours for the 3D view, both, or neither (a skin of sounds alone). The
+   two are bits, so SKIN_CONTENT_BOTH is the pair of them. */
+typedef enum SkinContent {
+    SKIN_CONTENT_NONE = 0,
+    SKIN_CONTENT_2D   = 1,
+    SKIN_CONTENT_3D   = 2,
+    SKIN_CONTENT_BOTH = 3
+} SkinContent;
 
 /* One skin found on disk. Fixed size: nothing to free. */
 typedef struct SkinEntry {
@@ -124,6 +164,9 @@ typedef struct SkinEntry {
     char     displayName[SKIN_NAME_MAX];
     char     path[SKIN_PATH_MAX];      /* absolute path to the dir or archive */
     SkinKind kind;
+    SkinContent content;               /* skinSourceContent, worked out by the
+                                          scan; NONE for a pending item or a
+                                          skin that did not open */
     bool     pending;                  /* Workshop item subscribed but not
                                           installed yet: path is empty and it
                                           cannot be made active */
@@ -166,6 +209,17 @@ void        skinSourceClose(SkinSource *src);
 bool        skinSourceExists(SkinSource *src, const char *relName);
 
 /*********************************************************
+ * NAME:          skinSourceHasFolder
+ * PURPOSE:
+ *   True when the skin holds any file directly in folder
+ *   ("3d"), matched without regard to case; a folder
+ *   inside it does not count. A walk of the index, and
+ *   for a folder skin a look at each name in that folder
+ *   to tell a file from a folder.
+ *********************************************************/
+bool        skinSourceHasFolder(SkinSource *src, const char *folder);
+
+/*********************************************************
  * NAME:          skinSourceRead
  * PURPOSE:
  *   Reads relName into an SDL_malloc'ed buffer of len + 1
@@ -192,7 +246,10 @@ bool        skinSourceReadHead(SkinSource *src, const char *relName,
 /*********************************************************
  * NAME:          skinSourceReadIni
  * PURPOSE:
- *   Fills out from the skin's skin.ini [Skin] section.
+ *   Fills out from the skin's skin.ini: its [Skin],
+ *   [MapPalette], [WindowPalette], [Scene3d],
+ *   [Scene3dPalette], [Scene3dBuildings] and
+ *   [Scene3dCover] sections.
  *   Clears out first, so a missing ini leaves it empty and
  *   recommendedFilter SKIN_FILTER_NONE. Parsed once per
  *   source and cached, so calling it every frame is a
@@ -201,11 +258,84 @@ bool        skinSourceReadHead(SkinSource *src, const char *relName,
 void        skinSourceReadIni(SkinSource *src, SkinInfo *out);
 
 /*********************************************************
+ * NAME:          skinSourceIs2dOnly
+ * PURPOSE:
+ *   True when the skin leaves the 3D view as it is built:
+ *   no file in its 3d/ folder and no keys in its
+ *   [Scene3d], [Scene3dPalette], [Scene3dBuildings] or
+ *   [Scene3dCover] sections.
+ *********************************************************/
+bool        skinSourceIs2dOnly(SkinSource *src);
+
+/*********************************************************
+ * NAME:          skinSourceContent
+ * PURPOSE:
+ *   Which views the skin has anything for. 3D unless
+ *   skinSourceIs2dOnly; 2D when it holds a sprite the tile
+ *   sheet is built from (an .svg, a .png or an @Nx .png), a
+ *   whole sheet or a background. By name alone: no image is
+ *   read. A [MapPalette] or [WindowPalette] is not 2D art.
+ *   Worked out once per source and kept, so it can be asked
+ *   every frame. NONE for NULL.
+ *********************************************************/
+SkinContent skinSourceContent(SkinSource *src);
+
+/*********************************************************
+ * NAME:          skinSourceParseIniText
+ * PURPOSE:
+ *   Clears out and fills it from skin.ini's text exactly
+ *   as skinSourceReadIni does for a skin's own file. text
+ *   is NUL-terminated and is written to as it is read.
+ *   For a tool that asks what the game makes of one line.
+ *********************************************************/
+void        skinSourceParseIniText(char *text, SkinInfo *out);
+
+/*********************************************************
+ * NAME:          skinMapPaletteKeyName
+ * PURPOSE:
+ *   The index'th [MapPalette] key as skin.ini spells it,
+ *   NULL past the last.
+ *********************************************************/
+const char *skinMapPaletteKeyName(int index);
+
+/*********************************************************
+ * NAME:          skinWindowPaletteKeyName
+ * PURPOSE:
+ *   The index'th [WindowPalette] key as skin.ini spells
+ *   it, NULL past the last.
+ *********************************************************/
+const char *skinWindowPaletteKeyName(int index);
+
+/*********************************************************
+ * NAME:          skinSourceEntryCount / skinSourceEntryName
+ * PURPOSE:
+ *   The names in the skin's index, as every lookup sees
+ *   them: lower case, forward slashes, and an archive's
+ *   single wrapping folder taken off. A folder skin's
+ *   index also names the folders at its top level and in
+ *   sounds/ and 3d/, which *isFolder (may be NULL) tells
+ *   apart. NULL past the last. For a tool that lists what
+ *   a skin holds; the game only looks names up.
+ *********************************************************/
+int         skinSourceEntryCount(SkinSource *src);
+/* True where the source reads from an archive: a packed skin, or a folder
+   holding one archive and nothing else skin-like. */
+bool        skinSourceIsArchive(SkinSource *src);
+const char *skinSourceEntryName(SkinSource *src, int index, bool *isFolder);
+
+/*********************************************************
  * NAME:          skinSourceZipDirectory
  * PURPOSE:
- *   Writes the top level of dir plus its sounds/ subfolder
- *   into outZip. wrapFolder, when given, prefixes every
- *   entry name with "<wrapFolder>/". False on any failure.
+ *   Writes the files at the top level of dir plus those in
+ *   its sounds/ and 3d/ subfolders into outZip, the folders
+ *   a skin's readers look in. wrapFolder, when given,
+ *   prefixes every entry name with "<wrapFolder>/". What
+ *   skinSourceOpen would leave out of the archive is left
+ *   out of it, with a warning for each but the
+ *   housekeeping: a name that would climb out of the skin,
+ *   the __MACOSX/, .DS_Store and similar files desktop
+ *   archivers and file managers add, a file over 64 MB,
+ *   and every file past the 4096th. False on any failure.
  *********************************************************/
 bool        skinSourceZipDirectory(const char *dir, const char *outZip,
                                    const char *wrapFolder /* NULL = none */);
@@ -214,9 +344,12 @@ bool        skinSourceZipDirectory(const char *dir, const char *outZip,
  * NAME:          skinSourceExtractTo
  * PURPOSE:
  *   Writes every file the skin holds at its top level and
- *   under sounds/ into dir, creating dir and dir/sounds.
- *   Files anywhere deeper are left out, since no reader
- *   finds them. Names come from the index, so they arrive
+ *   directly in sounds/ and 3d/ into dir, creating dir,
+ *   dir/sounds and dir/3d. Files anywhere else are left
+ *   out, with a warning, since no reader finds them. Each
+ *   file is read through the index, so the limits
+ *   skinSourceOpen puts on an archive's entries hold here
+ *   too. Names come from the index, so they arrive
  *   lowercased and forward-slashed — harmless, because
  *   every lookup is case-insensitive — and a name that
  *   would land outside dir fails the call. False on any
@@ -352,6 +485,19 @@ void         skinSourceUnlock(void);
  *   old one's address.
  *********************************************************/
 uint64_t     skinSourceSerial(const SkinSource *src);
+
+/*********************************************************
+ * NAME:          skinActiveChangeCount
+ * PURPOSE:
+ *   A count that moves every time the active source is
+ *   closed or replaced. It is read without the module's
+ *   lock, and it moves before the old source is closed,
+ *   with the lock held until the new one is in place. So
+ *   a cache built from the active source under the lock
+ *   may be used without the lock for as long as the count
+ *   it was built at still stands.
+ *********************************************************/
+int          skinActiveChangeCount(void);
 
 /*********************************************************
  * NAME:          skinScanCount

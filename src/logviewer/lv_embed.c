@@ -39,6 +39,7 @@
 #include "tiles.h"
 #include "logviewer.h"
 #include "lv_host.h"
+#include "game_view3d.h"
 #include "lv_lag.h"        /* LV_LAG_PREF_KEY, lv_lagPrefIsOn */
 #include "lv_dock_fit.h"   /* lvFitTilesCover */
 #include "lv_spec_feed.h"   /* the embedded spectator's seed and records */
@@ -54,6 +55,7 @@
 #include "platform/platform_config.h"
 #include "platform/platform_dialogs.h"
 #include "../gui/sdl3/macos_pinch.h"
+#include "../gui/sdl3/native_dialog.h"
 #ifdef __APPLE__
 #include "platform/mac_menubar.h"
 #endif
@@ -141,6 +143,20 @@ static bool s_tickHold = false;
 void lv_windowSetTickHold(bool on) {
     s_tickHold = on;
     lv_screenSpecSetHold(on);
+}
+
+/* A tick is 20 ms of the game, and the timer plays one every timerSleep ms
+ * (three with doubleSpeed). A live feed plays at the game's own pace. */
+float lv_windowReplayRate(void) {
+    if (g_lv == NULL || g_lv->playIsPlaying != TRUE || s_tickHold) {
+        return 0.0f;
+    }
+    if (lv_screenSpecIsLiveMode()) {
+        return 1.0f;
+    }
+    int sleepMs = g_lv->timerSleep > 0 ? g_lv->timerSleep : 20;
+    float rate = 20.0f / (float)sleepMs;
+    return g_lv->doubleSpeed == TRUE ? rate * 3.0f : rate;
 }
 
 Uint32 SDLCALL lv_windowTimer(void *userdata, SDL_TimerID timerID, Uint32 interval) {
@@ -236,10 +252,11 @@ void lv_windowStop(int corruptLog) {
     }
     if (corruptLog == TRUE) {
         if (s_errorsToStderr) {
-            fprintf(stderr, "Error: Corrupt Log File\n");
+            fprintf(stderr, "Error: Corrupt Log File
+");
         } else {
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE,
-                                     "Error: Corrupt Log File", NULL);
+            nativeDialogShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE,
+                                             "Error: Corrupt Log File", NULL);
         }
     }
     lv_windowPause();
@@ -389,6 +406,8 @@ bool lvHostSetupCore(SDL_Window *window, SDL_Renderer *renderer,
  * never brought up. Ordering matches the standalone shutdown exactly.
  * -------------------------------------------------------------------------- */
 void lvHostTeardownCommon(bool withImGui) {
+    /* The 3D view's textures and meshes are made on the renderer's device. */
+    lv_view3dShutdown();
     lv_windowStop(FALSE);
     if (withImGui) {
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* iOS has no menu bar */
@@ -823,6 +842,48 @@ void lvEmbedPanDelta(float dxScreenPx, float dyScreenPx) {
     g_lv->wantScreenUpdate = TRUE;
 }
 
+/* The 2D view as the reel had it before the host's player moved it: the zoom
+ * step, the place in whole map pixels and whether it was following a tank.
+ * lvEmbedViewKeep writes it, lvEmbedViewPutBack puts the view back to it. */
+static int  s_embedKeptZoomStep = 0;
+static int  s_embedKeptPxX = 0;
+static int  s_embedKeptPxY = 0;
+static bool s_embedKeptCentred = false;
+
+void lvEmbedViewKeep(void) {
+    BYTE ox = 0, oy = 0;
+    int  sx = 0, sy = 0;
+
+    if (!s_embedActive || g_lv == NULL) {
+        return;
+    }
+    lv_clientMutexWaitFor();
+    s_embedKeptZoomStep = lv_drawGetZoomStepIndex();
+    lv_screenGetOffsets(&ox, &oy);
+    lv_screenGetSubOffset(&sx, &sy);
+    s_embedKeptCentred = g_lv->centredTank;
+    lv_clientMutexRelease();
+    s_embedKeptPxX = (int)ox * TILE_SIZE_X + sx;
+    s_embedKeptPxY = (int)oy * TILE_SIZE_Y + sy;
+}
+
+void lvEmbedViewPutBack(void) {
+    if (!s_embedActive || g_lv == NULL) {
+        return;
+    }
+    lv_clientMutexWaitFor();
+    /* The zoom first, since it sizes the tile grid the place is kept in. */
+    lv_drawSetZoomStep(s_embedKeptZoomStep, 0, 0);
+    lv_screenPanToTotalPixels(s_embedKeptPxX, s_embedKeptPxY);
+    g_lv->centredTank = s_embedKeptCentred;
+    if (s_embedKeptCentred) {
+        lv_screenFollowCentredTank();
+    }
+    lv_clientMutexRelease();
+    lv_windowNeedRedraw();
+    g_lv->wantScreenUpdate = TRUE;
+}
+
 /* Elapsed and total milliseconds of the presented window. An embed hides the
  * lobby, so that window is the game portion of the round. Either out-param may
  * be NULL; both read 0 while no embed is running, so a host can drive its
@@ -934,6 +995,8 @@ bool lvEmbedFocusPlayerByName(const char *name) {
 /* A clip names a place as well as a moment, so the view follows it there. */
 void lvEmbedSeekToClip(uint32_t roundRelMs, int mapX, int mapY) {
     lvEmbedSeekWindowMs(roundRelMs, true, mapX, mapY);
+    /* And the 3D reel's camera, which has its own. */
+    lv_view3dReelLookAt((float)mapX + 0.5f, (float)mapY + 0.5f);
 }
 
 /* A timestamp names only a moment — the view stays where the player left it. */

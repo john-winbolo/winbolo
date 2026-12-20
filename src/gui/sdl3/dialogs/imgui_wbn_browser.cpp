@@ -54,15 +54,18 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "imgui_dialog_utils.h"
+#include "dialog_prefs_pump.h"
 #include "imgui_star_rating.h"
 #include "imgui_nav_outline.h"
 #include "imgui_controller_prompt.h"
 #include "dialog_footer.h"
 #include "../imgui_steam_nav.h"
+#include "../native_dialog.h"
 
 extern "C" {
 #include "../sdl3draw.h"
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "../../gamefront.h"
 #include "../../lang.h"
 #include "../../../winbolonet/http.h"
@@ -2182,8 +2185,8 @@ void Browser::drawDevice() {
         if (button(lbl, ImVec2(ImGui::CalcTextSize(lbl).x + E * 1.2f, btnH), &COL_BTN)) {
             static const SDL_DialogFileFilter filters[] = { { "WinBolo", "wbv" } };
             fileDlg = std::make_shared<PickerState>();
-            SDL_ShowOpenFileDialog(pickerCallback, new std::shared_ptr<PickerState>(fileDlg),
-                                   window, filters, 1, NULL, false);
+            nativeDialogShowOpenFile(pickerCallback, new std::shared_ptr<PickerState>(fileDlg),
+                                     window, filters, 1, NULL, false);
         }
     }
     ImGui::SameLine();
@@ -2965,6 +2968,9 @@ WbnBrowserResult Browser::run() {
         Uint64 frameCapStart = dialogFrameCapBegin();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            /* The 2D/3D switch, as in a game; the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
             /* B goes back from a game page to the list, before it is taken
              * as closing the dialog. */
@@ -3301,6 +3307,7 @@ WbnBrowserResult Browser::run() {
         ImGui::End(); /* ##WbnBrowser */
         ImGui::End(); /* ##WbnBrowserBg */
 
+        sdl3ImguiView3dSwitchNotice();
         dialogDrawNavOutline();
         keyboardUpdate();
         ImGui::Render();
@@ -3309,7 +3316,11 @@ WbnBrowserResult Browser::run() {
         if (hasBg) bgGameRenderWithOverlay(bg, renderer, winW, winH);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
-        gameFrontPumpDirty();
+        if (dialogPumpPrefsMovedWindow(window)) {
+            dialogSetWindowSize(window, DIALOG_W, DIALOG_H);
+            s = dialogRebuildForWindow(window);
+            ImGui::GetStyle().FrameRounding = SDL_max(ImGui::GetStyle().FrameRounding, 4.0f * s);
+        }
         dialogFrameCapEnd(frameCapStart);
     }
 

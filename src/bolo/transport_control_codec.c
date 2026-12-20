@@ -1796,7 +1796,8 @@ static bool decodeEntitySyncBody(const uint8_t *buf, size_t len,
  *   [the optional tail, one byte per rule: the CTRL_SIM_RULES_EXT_U8_FIELDS
  *    entries, then the CTRL_SIM_RULES_EXT2_U8_FIELDS entries, then the
  *    CTRL_SIM_RULES_EXT3_U8_FIELDS entries (classic at
- *    CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC), up to the
+ *    CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC), then the
+ *    CTRL_SIM_RULES_EXT4_U8_FIELDS entries (classic at zero), up to the
  *    last one that is not at its classic value; none at all when every
  *    one is classic]
  *
@@ -1814,14 +1815,16 @@ static bool decodeEntitySyncBody(const uint8_t *buf, size_t len,
  * CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC, and its zero is a real value that
  * is sent. So a classic game sends exactly the base body, and a game that
  * changes only building_life sends the first two lists with the first-list
- * rules at zero.
+ * rules at zero. The fourth list holds the three ground height rules,
+ * classic at zero like the first; a game with any of them on sends the tail as far as it, with building_life and
+ * lgm_blast_shape at whatever they hold.
  *
  * The base is fixed length, so the decoder rejects a body shorter than it,
  * or longer than the base and the whole tail, rather than reading a
  * truncated table. A tail rule the body stops short of reads its classic
- * value: zero for a first-list rule, CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC
- * for building_life and CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC for
- * lgm_blast_shape. Delivered body-only on CHANNEL_CONTROL, as
+ * value: zero for a first-list or fourth-list rule,
+ * CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC for building_life and
+ * CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC for lgm_blast_shape. Delivered body-only on CHANNEL_CONTROL, as
  * CTRL_ENTITY_SYNC is: there is no full-packet wrapper or PACKET_* type. */
 
 /* The float rules ride as their bit pattern, so the four bytes are exact
@@ -1857,7 +1860,8 @@ static EncodeResult encodeSimRulesBody(const ControlEvent *evt,
        the zero of an event nobody filled counts as classic too. The third
        holds only lgm_blast_shape, classic at
        CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC; its zero is the old WinBolo
-       circle, a real value, so it is sent. */
+       circle, a real value, so it is sent. A fourth-list rule is classic
+       at zero, like a first-list one. */
     size_t extCount = 0;
     size_t extIdx = 0;
     size_t bodyLen;
@@ -1876,6 +1880,7 @@ static EncodeResult encodeSimRulesBody(const ControlEvent *evt,
     CTRL_SIM_RULES_EXT_U8_FIELDS(SIM_RULES_EXT_LAST)
     CTRL_SIM_RULES_EXT2_U8_FIELDS(SIM_RULES_EXT2_LAST)
     CTRL_SIM_RULES_EXT3_U8_FIELDS(SIM_RULES_EXT3_LAST)
+    CTRL_SIM_RULES_EXT4_U8_FIELDS(SIM_RULES_EXT_LAST)
 #undef SIM_RULES_EXT_LAST
 #undef SIM_RULES_EXT2_LAST
 #undef SIM_RULES_EXT3_LAST
@@ -1898,10 +1903,21 @@ static EncodeResult encodeSimRulesBody(const ControlEvent *evt,
     extIdx = 0;
 #define SIM_RULES_PACK_EXT_U8(name)                                          \
     if (extIdx++ < extCount) { SIM_RULES_PACK_U8(name) }
+    /* building_life left at the zero of an event nobody filled goes out as
+       its classic value once a rule after it puts it on the wire: zero is
+       not a value its row allows, and the receiver would refuse the table. */
+#define SIM_RULES_PACK_EXT2_U8(name)                                         \
+    if (extIdx++ < extCount) {                                               \
+        buf[pos++] = (uint8_t)(evt->u.simRules.name != 0                     \
+                                   ? evt->u.simRules.name                    \
+                                   : CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC);  \
+    }
     CTRL_SIM_RULES_EXT_U8_FIELDS(SIM_RULES_PACK_EXT_U8)
-    CTRL_SIM_RULES_EXT2_U8_FIELDS(SIM_RULES_PACK_EXT_U8)
+    CTRL_SIM_RULES_EXT2_U8_FIELDS(SIM_RULES_PACK_EXT2_U8)
     CTRL_SIM_RULES_EXT3_U8_FIELDS(SIM_RULES_PACK_EXT_U8)
+    CTRL_SIM_RULES_EXT4_U8_FIELDS(SIM_RULES_PACK_EXT_U8)
 #undef SIM_RULES_PACK_EXT_U8
+#undef SIM_RULES_PACK_EXT2_U8
 
 #undef SIM_RULES_PACK_U8
 #undef SIM_RULES_PACK_U16
@@ -1921,7 +1937,7 @@ static bool decodeSimRulesBody(const uint8_t *buf, size_t len,
        last rule it needs to send, and an older sender stops short of the
        rules added after it. Those keep their classic values. */
     if (len < CTRL_SIM_RULES_BASE_BODY_LEN ||
-        len > CTRL_SIM_RULES_EXT3_BODY_LEN) return false;
+        len > CTRL_SIM_RULES_EXT4_BODY_LEN) return false;
     extCount = len - CTRL_SIM_RULES_BASE_BODY_LEN;
     memset(outEvt, 0, sizeof(*outEvt));
     outEvt->type = CTRL_SIM_RULES;
@@ -1946,6 +1962,7 @@ static bool decodeSimRulesBody(const uint8_t *buf, size_t len,
     CTRL_SIM_RULES_EXT_U8_FIELDS(SIM_RULES_UNPACK_EXT_U8)
     CTRL_SIM_RULES_EXT2_U8_FIELDS(SIM_RULES_UNPACK_EXT_U8)
     CTRL_SIM_RULES_EXT3_U8_FIELDS(SIM_RULES_UNPACK_EXT_U8)
+    CTRL_SIM_RULES_EXT4_U8_FIELDS(SIM_RULES_UNPACK_EXT_U8)
 #undef SIM_RULES_UNPACK_EXT_U8
 
 #undef SIM_RULES_UNPACK_U8

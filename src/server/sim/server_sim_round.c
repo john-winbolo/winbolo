@@ -279,6 +279,11 @@ static void serverSimPrintBotTiming(const BotInfo *bi) {
                 bi->killCount, (unsigned)bi->tier);
         return;
     }
+    if (bi->held && bi->waitHost && botManagerNoLocalBrains()) {
+        fprintf(stdout,
+                "    [BOT] waits for a Bot Host (-bothostsonly): no brain until one takes it\n");
+        return;
+    }
     if (bi->held && bi->waitHost) {
         fprintf(stdout,
                 "    [BOT] held: its Bot Host child was lost, no brain until a Bot Host takes it\n");

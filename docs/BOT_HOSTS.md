@@ -36,10 +36,9 @@ built from the same version as the server.
 |---|---|---|---|
 | `--servers <list>` | `ADDR[:PORT],...`, `@file` or a file name | none (required without `--pool`) | The servers this host offers its slots to. A file has one entry per line, with `#` comments. The port is the server's game port (default `27500`). |
 | `--listen <port>` | `1` to `65535` | `27510` | The UDP port for the servers' queries and invites. List it in the server's `-bothosts`. |
-| `--slots <N>` | `1` to `16` | `4` | The most bots this host runs, for all servers together. With a server that has dynamic slots, the bots it starts a game with. |
-| `--slots-max <N>` | `1` to `16` | `--slots` or logical CPUs - 1, the larger | With dynamic slots, the most bots the server may raise this host to. Never less than `--slots`. |
+| `--slots <N>` | `1` to `16` | `--slots-max` | The most bots this host runs, for all servers together. With a server that has dynamic slots, the bots it starts a game with. Left out, a server with dynamic slots may place bots up to the ceiling from the start, as long as each keeps the free CPU above `--cpu-reserve`; a computer with 4 or fewer logical CPUs then runs fewer than 4 bots. |
+| `--slots-max <N>` | `1` to `16` | logical CPUs - 1, or `--slots` when that is larger | With dynamic slots, the most bots the server may raise this host to. Never less than `--slots`. |
 | `--cpu-reserve <P>` | `0` to `100` | `25` | The free CPU percent this host tries to keep: the server gives it no raise and no new bot that would take it under P. The bots may still push the CPU past it when no other place has room. |
-| `--keel` | none | off | `--slots-max` equal to `--slots` and `--cpu-reserve 0` (fixed slots). An option given as well still counts. |
 | `--threads <N>` | number | one per CPU core | Brain threads. A number below 0 counts as `0`, the default. |
 | `--key <key>` | up to 64 characters | none | The servers' `-bothostkey`, when they have one. |
 | `--pool <host[:port]>` | a name or IPv4 address | none | The tracker of a bot pool (default port `50000`). The host registers there and offers its slots to the pool's servers as well as to `--servers`. Needs `--pool-key`. See [Bot pool](#bot-pool). |
@@ -52,10 +51,68 @@ built from the same version as the server.
 | `--record` | none | off | Lets a `-brain-debug` server record the bots this host runs for it. Without it this host records nothing, whatever the server asks. See [Recordings](#recordings). |
 | `--record-min-free-gb <N>` | number | `50` | With `--record`: records only while the cache's disk has N GB free. |
 | `--budget-legacy <on\|off>` | `on`, `off`, `1`, `0` | `off` | `on`: the old think budget, where the recorder's work and the server's 6 ms reserve come off each bot's budget. |
+| `--quiet` | none | off | Prints no event lines on stderr, only errors (an option error, a port that cannot be used). With `WINBOLO_LOG` set the lines still go to the log file; without it they are recorded nowhere. |
+| `--interactive` | none | off | Reads commands from stdin, one per line. See [Commands](#commands). |
 | `--help`, `-h` | none | | Prints the options and exits. |
 
 `--server` and `--port` are gone: the program stops with a message that
 names `--servers`.
+
+### Commands
+
+With `--interactive` the host reads commands from stdin, one per line. Case
+does not count, and spaces at either end of a line are not read. The
+answers go to stdout, with `--quiet` too. An empty line does nothing; any
+other line that is not a command gets one line that says so. Without
+`--interactive` the host does not read stdin, so it can run with stdin
+closed, as a service does.
+
+| Command | What it does |
+|---|---|
+| `info` | Prints the host's state now, one item a line. |
+| `help` | Lists the commands. |
+| `quit` | Stops the host as Ctrl+C does: each server is told the host is leaving, and the exit code is `0`. |
+
+At the end of stdin the host stops reading and runs on; Ctrl+C or a
+`SIGTERM` still stops it. A host started with stdin closed (not
+`/dev/null`) reads no commands, and says so on stderr unless `--quiet`
+is set. When the reader of
+its stdout has gone, the host runs on and its answers are lost.
+
+Do not start a host with `--interactive` in the background of a terminal
+(`WinBoloBotHost --interactive ... &`): the shell stops a background
+program when it reads the terminal. Run it in the foreground, give it a
+pipe for stdin, or leave `--interactive` out.
+
+The lines of `info`:
+
+| Line | What it shows |
+|---|---|
+| `Bot Host:` | The host's `--name`. |
+| `Running for:` | The time since the host started. |
+| `Listening on:` | The `--listen` port. |
+| `Slots used:` | The bots this host runs now, for all servers, and the most it may run. |
+| `Slots free:` | The free slots the host announces. |
+| `Slots:` | `--slots`, and the most with dynamic slots, `--slots-max`. |
+| `Server:` | One line for each server: its address, its state (connected with its ping, connecting, not connected and waiting for an invite, refused, or a name that does not resolve), `dynamic slots` when the server has them, where it came from (`--servers` or the bot pool), and the bots this host runs for it. `Server: none` when there is none. |
+| `CPU of the bots:` | The part of this machine's CPU the bots use. |
+| `Free CPU:` | The free CPU of the whole machine, read every 5 s. |
+| `Keep CPU free:` | `--cpu-reserve`. |
+| `CPU per bot, measured:` | One bot's part of this machine's CPU, from the bots that ran. |
+| `CPU per bot, full budget:` | One bot's part of this machine's CPU when it uses its whole think budget. |
+| `Bot pool:` | `off`, or the tracker's address, whether the host is registered, and the servers the tracker lists. |
+| `Brain recordings:` | `off`, or the folder they go to, as the line at the start says. |
+
+A value that is not measured yet is `unknown`.
+
+A host announces its free slots to the servers (and to the bot pool) as
+`--slots-max` less the bots it runs for all servers, and gives `--slots-max`
+as its slots. A server invites no host that announces 0 free, so a host
+whose `--slots` one server fills is still invited by another while it has
+room up to `--slots-max`. Each server with dynamic slots starts the host at `--slots`
+bots of its own, so a host that serves two servers can run twice `--slots`
+bots (at most `--slots-max`) before either has raised its limit. The free
+CPU check still applies to each bot placed.
 
 ### The child mode
 
@@ -134,9 +191,7 @@ a game.
 ## The client's [BOT HOST] keys
 
 The `WinBolo` client reads these keys from the `[BOT HOST]` section of its
-config file. It reads the four child keys, `Max Slots` and `Keep CPU Free`
-once, when it starts, and the two bot slots keys each time this computer starts a game
-server (a hosted game or single player).
+config file once, when it starts.
 
 | Key | Value | Default | What it does |
 |---|---|---|---|
@@ -146,15 +201,13 @@ server (a hosted game or single player).
 | `Child File Sandbox` | `Yes`, `No` | `Yes` | `No` (or `0`): the child runs with no file sandbox and with its own network. With `Yes`, when the sandbox cannot start this computer runs no bots. |
 | `Max Slots` | `Auto`, `0` to `16` | `Auto` | This computer's Max bots: the most of a server's bots its Bot Host offers to run. `Auto`: the brain's capacity answer. `0`: this computer runs no bots. A number above 16 counts as 16; any other text is `Auto`. The lobby's Max bots box on the player's own row and the Bot Host max bots setting in Settings write it; both show `Auto` as Dynamic. |
 | `Keep CPU Free` | `5` to `75` | none | The CPU percent this computer keeps free: a server adds bots to its Bot Host only while that much stays free. Rounded to a step of 5. A missing key, or text that is not a number, leaves the value to the server (its `-bothost-client-reserve-pct`). In a game this computer hosts, it is the free CPU the server keeps for its own bots, 25 when the key is missing. The lobby's Keep CPU free box writes it. |
-| `Server Bot Slots` | `Auto`, `0` to `16` | `Auto` | The lobby's Server max bots that the player last set in a game this computer hosted. The next hosted game's lobby starts with it. `Auto`: the CPU speed test's answer. A number above 16 counts as 16; any other text is `Auto`. A pick on another computer's server is not saved. |
-| `Single Player Bot Slots` | `Auto`, `0` to `16` | `Auto` | The same, for single player, where the value only sets when the lobby warns. |
 
 ## The client's [HOSTING] keys
 
 A game hosted from the client takes Bot Hosts as a dedicated server does.
 On Windows, macOS and Linux it also runs the CPU speed test when its lobby
 opens and no result is stored, as a dedicated server does, and the lobby
-warns when Server max bots goes past the result.
+warns when the bots reach the result.
 The client keeps the settings of its Hosting tab in these keys of the
 `[HOSTING]` section, reads them when it starts and writes them when they
 change. Each hosted game applies them when it starts. The `[HOSTING]`
@@ -560,42 +613,36 @@ slots. The options are in
 2. It then asks its bot brain (`-brain`, or the default) for its `capacity`
    answer, on a worker thread. A brain that does not load gives the default
    answer.
-3. `-botcapacity N` sets the number and runs no test. It also locks the
-   lobby's Server max bots at N: the row is read-only for every player
-   (mouse-over "Set by -botcapacity on the server"), and the server refuses
-   a change.
+3. `-botcapacity N` sets the number and runs no test.
 
 One line on stderr gives the result:
 `Bot capacity: 3 bots of GoalHunter (CPU speed test, stored result)`,
 `... measured now`, or `Bot capacity: override 3 (-botcapacity)`.
 
-The lobby's Server max bots (in Server Settings, 0 to 16) sets how many
-bots the server runs in its own process: its slots in the bot placement and
-its part of the game bot limit. The default is the number above (the
-recommended value). A higher value is taken; the lobby shows a warning.
-Players who may change the other settings may change it, in the lobby and
-while a game runs. A lower value is refused when it is below the bots the
-server runs less the room the Bot Hosts have for them. The bots of the
-server's own child Bot Host count as the server's here, and the child's
-room does not count as room. During a game a
-lower value moves only bots that may move, and none with `-bothost-nomove`.
+The number is the server's slots in the bot placement and its part of the
+game bot limit. The lobby's Bot Hosts group shows it on the server's line,
+"Server max bots: N", as text with a mouse-over: "Set by the server's CPU
+test", or "Set by -botcapacity on the server". Only the server sets it: no
+player can change it.
 
 `tests/ds_bot_capacity_test.py` tests these steps; see
 [tests/README.md](../tests/README.md).
 
 ### Add Bot in the lobby
 
-- Add Bot past a bot limit is not refused: the lobby shows a warning and
-  the bot is added.
+- Add Bot past a bot limit is not refused: the mouse-over of the Add Bot
+  button shows a warning and the bot is added.
 - In single player, and in a game this client hosts, the lobby warns once
-  the bots reach the brain's capacity answer for the brain it would add (or
-  the lobby's Server max bots, in single player).
+  the bots reach the brain's capacity answer for the brain it would add.
 - In a game on a dedicated server, the server's own number is used: its bot
   slots, or the [game bot limit](#game-bot-limit-and-bot-hosts-on-one-computer)
-  when it takes Bot Hosts. The warning is on the Server max bots box. A
-  server that sends no number gives no warning.
-- While the CPU speed test runs, every Add Bot request is refused, until a
-  player sets the Server max bots.
+  when it takes Bot Hosts. A server that sends no number gives no
+  warning.
+- While the CPU speed test runs (about 2 s) and, on a server, until the
+  bot brain has answered, every Add Bot request is refused, unless a Bot
+  Host has a slot. The wait ends when the test ends. A test that fails, is
+  stopped or cannot start gives no number: Add Bot works, with no
+  warning.
 - `-bots N` at start-up, scenario bots and headless bots are not limited.
 
 ## Where the dedicated server places its bots
@@ -662,7 +709,9 @@ option's value and default is in
   `-bothost-lag-ref-ms 0` turns it off with the other lag rules.
 - `-bothost-spread-even` brings back the even spread (below). The rule of
   no quick way back still holds.
-- The decision records and the console give the reason: "over its slots",
+- The decision records and the console give the reason: "the server is
+  over its slots" or "the Bot Host it leaves is over its slots" (the place
+  the bot leaves, not the one it goes to),
   "overrun rate", "low free CPU", "low free CPU, batch" (a bot of a free CPU
   batch, and the cut that follows it), "lower lag" or "the spread" (the
   even spread). The console gives the severity (rate / P) and the wait for
@@ -685,6 +734,70 @@ the child does not run thinks in the server's process.
 
 With `-bothost-enforce-server-limit 0` the placement puts bots on the server
 past its slots.
+
+`-botcapacity 0` leaves the bots to the Bot Hosts while they have room, but
+the server still runs a bot itself when none has. `-bothostsonly` is the
+option for never: the server never runs bots itself. They run on players'
+computers or in `WinBoloBotHost` programs, which can be on the same computer
+as the server.
+
+To run several servers on one computer without them competing for its CPU,
+start each server with `-bothostsonly` and `-bothosts 127.0.0.1` (or a
+`-bothostkey`), and run one `WinBoloBotHost` there that names them all in
+`--servers`. Only that program then runs bots on the computer: at most its
+`--slots` for all the servers together, or its `--slots-max` when the
+servers have dynamic slots.
+
+- No bot brain is built in the server's process, and the server starts no
+  Bot Host child. A `WinBoloBotHost` program can join by any of
+  `-bothosts`, `-bothostkey` and `-botpool`. A player's own Bot Host on the
+  server's computer still gets 0 slots, as without the option.
+- It is `-botcapacity 0`: no CPU speed test, Server max bots 0 in the
+  lobby, and dynamic slots never raise the server's limit
+  (`-botcapacity-max` above 0 is set to 0, with a note). The server stops
+  at start with an error when `-botcapacity` or `-maxbots` above 0 is given
+  with it.
+- A lobby Add Bot when no Bot Host would take the bot is refused, and no
+  seat is taken; the lobby says "no Bot Host has room for another bot, and
+  this server runs no bots itself". The room is counted as the placement
+  places: a host that may run the lobby's brain with the lobby's AI
+  setting (an official-only host's install must hold the brain, and a bot
+  that sees the whole map goes to a player's computer only when it takes
+  one), that does not sit out the game for late brain files, with its slots
+  as the lobby fills them (with dynamic slots, the bots it may take past
+  its chosen limit too). A host still getting the brain files counts. The
+  bots already waiting for a host count against the room.
+- `-bots` and scenario bots are not refused as an Add Bot is: they are
+  added, wait for a Bot Host, and in a running game are dropped after
+  `-bothostsonly-wait` seconds if none has taken them. On a server with no
+  lobby (`-nolobby`) the game runs from the start, so each `-bots` bot that
+  no Bot Host takes in its first `-bothostsonly-wait` seconds is dropped.
+- A bot with no Bot Host waits as the bots of a lost child do (above): it
+  keeps its seat and its tank, has no brain, and its tank brakes, until a
+  Bot Host that may run it and has room takes it. `-bots`, scenario bots
+  and a lobby Add Bot start that way, and so does a bot that leaves its
+  host by any way: the host left or timed out, refused it or did not
+  connect it, offers 0 slots (a player set Max bots 0), the server moved it
+  for overruns, its connection ended or could not be registered, or the
+  brain files changed. One whose connection could not be registered is
+  offered again after 5 s.
+- In the lobby a waiting bot waits with no limit. In a running game a bot
+  that no Bot Host has taken after `-bothostsonly-wait` seconds (default 30)
+  is dropped from the game, as a bot removed in the lobby is: it does not
+  come back at the next game. The time starts when the bot begins to wait,
+  or at the game start for a bot waiting then, and counts only a running
+  game: not a pause of the game or of the AI players. A Bot Host that takes
+  the bot ends its wait; if it comes back it waits from the start again.
+  With `-bothostsonly-wait 0` a waiting bot is dropped at once in a running
+  game. The console prints
+  `[bothost] bot N "name" dropped: no Bot Host took it within S s and -bothostsonly is set (<reason>)`
+  and the players see "name left the game: no Bot Host can run it, and this
+  server runs no bots itself." A scenario's own bot seat goes back to an
+  empty seat the scenario fills again.
+- The console prints a line when the number of bots waiting for a Bot Host
+  changes, and one line at start with the wait time. When no Bot Host can
+  join at all (`-noplayerbothosts` and no `-bothostkey`, `-bothosts` or
+  `-botpool`), the server prints a warning at start.
 
 ### The even spread and lag
 
@@ -716,9 +829,19 @@ default is in [SERVER_OPTIONS.md](SERVER_OPTIONS.md#bot-hosts); below, P is
 `-bothost-free-history-secs`.
 
 - Once a second each host is probed: its bots' new overruns and new thinks.
-  The host's rate is the sum of its overruns over the sum of its thinks in
-  the last W seconds. The rate is known only when the host had bots in each
-  second of a full window. A host with no bots has no rate.
+  A Bot Host counts a think as an overrun when it takes more than 1.5 times
+  the per-bot target. A bot's bind (its connection joining and loading the
+  map), a brain build and a bot's first think slow the whole host for a
+  moment, for the bots of every server on it, so a Bot Host counts no
+  overrun from the start of such a setup until 2 s after the last one. A
+  bind is a setup for its first 5 s only: a connection that does not join
+  is cleared after 30 s, and overruns are counted while it waits. A server
+  is then not charged a bad reading for another server's setup on a host
+  they share. Steady load is no setup: a player's computer whose game
+  stalls its bots still has overruns and bad readings, and gets no more
+  bots. The host's rate is the sum of its overruns over the sum of its
+  thinks in the last W seconds. The rate is known only when the host had
+  bots in each second of a full window. A host with no bots has no rate.
 - When a host's rate is over P%, one bot may move to a better host. For a
   bot with m overrun moves in this game, a normal move needs all of these:
   the target's rate is known and below P% (or the target has no bots: a
@@ -735,9 +858,11 @@ default is in [SERVER_OPTIONS.md](SERVER_OPTIONS.md#bot-hosts); below, P is
   stop an overrun move.
 - A move adds 1 to m. A forced fall-back (a Bot Host left or failed) does
   not.
-- After a move the source host's limit becomes its bot count minus 1. A bot
-  that carries a pillbox or has its builder out does not move. The probes
-  start again after each move.
+- After a move the source host's limit becomes its bot count minus 1, never
+  more than the limit it had: a place that runs more bots than its limit
+  (the server with `-botcapacity 0` running bots no host has room for) keeps
+  its limit. A bot that carries a pillbox or has its builder out does not
+  move. The probes start again after each move.
 - The wait between two moves off one host scales with how far its rate is
   over P: the severity is rate / P, and the wait is T / severity, never
   below S and never above T. With T = 30, S = 5 and P = 0.5: 0.5% waits
@@ -828,8 +953,8 @@ Bot Host child runs on the server's own slots.
     go out at least 1.5 s apart: one asked for sooner (a second host joins
     at once) waits, and a host that joined meanwhile gets no bot until it
     has answered. No answer in 5 s counts as another computer.
-- A player's own host on the server's computer gets 0 slots. A listed host
-  there keeps its slots. Of hosts on one other computer, the first-joined
+- A player's own host on the server's computer gets 0 slots. A
+  `WinBoloBotHost` program there keeps its slots. Of hosts on one other computer, the first-joined
   host that offers slots keeps them, and the others get 0. When it leaves,
   the next one takes over.
 - A host that joins gets no bot until its group is known: at once when its

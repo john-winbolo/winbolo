@@ -64,6 +64,10 @@
 #include "../server/server_lifecycle.h"  /* serverInstanceTick */
 #include "cJSON.h"
 #include "gamefront_wasm.h"
+#if defined(WINBOLO_WEB_GPU_TESTS)
+#include "webgpu_triangle.h"
+#endif
+#include "web3d.h"
 
 #include <sys/stat.h>
 
@@ -199,7 +203,12 @@ void wbWasmWheel(double deltaY) {
    * wheel over a scenario window's bar or grip still reaches the game. Browser
    * deltaY is negative when scrolling up; the gunsight increases on scroll-up. */
   if (!humanSim || clientSimGetNetStatus(humanSim) != netRunning) return;
-  if (sdl3ImguiWheelCapturedByUi()) return;
+  /* Over the 3D view with the map's zoom key held, the wheel zooms its
+     camera instead (web3d.h). The 3D picture in the full screen map's frame
+     lies under the frame's window, so the interface's claim on the wheel
+     does not count there. */
+  if (web3dWheel(deltaY)) return;
+  if (sdl3ImguiWheelCapturedByUi() && !web3dWheelOnPicture()) return;
   inputBumpGunsight(deltaY < 0.0 ? +1 : -1);
 }
 
@@ -422,10 +431,20 @@ static void main_loop_iteration(void) {
    * instead of a blank screen; the lobby is the one case that clears instead
    * of rendering (see below). */
   tick = SDL_GetTicks();
+  bool gameViewDrawn = false;
+  /* The 3D view's picture is drawn once in the frame (web3d.h), from the
+     full screen map's frame or below. */
+  web3dFrameBegin();
+  /* A game the lobby goes on to keeps its ClientSim, so the view's reset
+     for a new game or map comes as the lobby is left. */
+  static bool inLobbyBefore = false;
   clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
   clientMutexWaitFor();
   if (finishedLoop == FALSE && !s_connFailed) {
-    if (cs != NULL && clientSimIsInLobby(cs)) {
+    bool inLobby = cs != NULL && clientSimIsInLobby(cs);
+    if (inLobbyBefore && !inLobby) web3dNewGame();
+    inLobbyBefore = inLobby;
+    if (inLobby) {
       /* In the lobby there is no game to show: clientRenderFrame would take
        * its netLobby branch and paint the whole download-screen chrome, which
        * then ghosts through the 97%-opaque ##LobbyBg the ImGui pass draws on
@@ -442,6 +461,9 @@ static void main_loop_iteration(void) {
     } else {
       clientFrontRenderPrepare(cs, tick);
       clientRenderFrame(cs, redraw);
+      gameViewDrawn = (cs != NULL);
+      /* The 3D view's copy of the game, while it is on (web3d.h). */
+      if (gameViewDrawn) web3dGameTake(cs);
     }
   } else if (s_connFailed) {
     /* Frozen: don't render the (possibly never-connected) game; clear to black
@@ -458,12 +480,43 @@ static void main_loop_iteration(void) {
   sdl3DrawFlushOverviewInWindow();
   clientFrontCpuEnd();
 
-  /* ImGui overlay + present */
-  sdl3ImguiPumpAndRender(cs);
-  {
-    SDL_Renderer *ren = sdl3DrawGetRenderer();
-    if (ren) SDL_RenderPresent(ren);
+#if defined(WINBOLO_WEB_GPU_TESTS)
+  /* The WebGPU test triangle (?gpu0, webgpu_triangle.h): while it shows,
+   * the game's 15x15 view is cleared to let it through, under the panels
+   * and the ImGui windows drawn next. */
+  if (gameViewDrawn && webGpuTriangleShowing() &&
+      !sdl3DrawIsOverviewInWindow()) {
+    float gx, gy, gw, gh, x0, y0, x1, y1;
+    if (sdl3DrawGetMainViewGameRect(&gx, &gy, &gw, &gh, NULL, NULL) &&
+        sdl3DrawGameToRenderCoords(gx, gy, &x0, &y0) &&
+        sdl3DrawGameToRenderCoords(gx + gw, gy + gh, &x1, &y1)) {
+      SDL_FRect view = { x0, y0, x1 - x0, y1 - y0 };
+      webGpuTriangleClearBehind(sdl3DrawGetRenderer(), &view);
+    }
   }
+  webGpuTriangleFrame();
+#endif
+  web3dFrame();
+
+  /* The 3D view, while the player has it on or it is being prepared
+   * (web3d.h), in the same place, under the panels and the ImGui windows
+   * drawn next. */
+  if (gameViewDrawn && web3dShowing() && !sdl3DrawIsOverviewInWindow()) {
+    float gx, gy, gw, gh, x0, y0, x1, y1;
+    if (sdl3DrawGetMainViewGameRect(&gx, &gy, &gw, &gh, NULL, NULL) &&
+        sdl3DrawGameToRenderCoords(gx, gy, &x0, &y0) &&
+        sdl3DrawGameToRenderCoords(gx + gw, gy + gh, &x1, &y1)) {
+      SDL_FRect view = { x0, y0, x1 - x0, y1 - y0 };
+      web3dGameFrame(sdl3DrawGetRenderer(), &view);
+    }
+  }
+
+  /* ImGui overlay + present. The interface is drawing too, and present is
+   * timed as the wait on the graphics card (clientFrontCpuPresent). */
+  clientFrontCpuBegin(CLIENT_FRONT_CPU_GRAPHICS);
+  sdl3ImguiPumpAndRender(cs);
+  clientFrontCpuEnd();
+  clientFrontCpuPresent(sdl3DrawGetRenderer());
 
   clientFrontPollScenarioPlayer();  /* tutorial finished; language, input */
 
@@ -479,7 +532,7 @@ static void main_loop_iteration(void) {
  * (wasmSetFastHiddenFrames) also resolves it, every 20 ms. Whichever fires
  * first wins and the others are cancelled or ignored. Suspends main's stack
  * through ASYNCIFY, so only C on that stack may call it. */
-EM_ASYNC_JS(void, wasmFrameWait, (void), {
+EM_ASYNC_JS(void, wasmFrameWaitJs, (void), {
     await new Promise((resolve) => {
         let done = false;
         let timer = 0;
@@ -502,6 +555,14 @@ EM_ASYNC_JS(void, wasmFrameWait, (void), {
         }
     });
 });
+
+/* The page's full screen, followed once a frame (below). */
+static void wasmFullScreenFollowPage(void);
+
+void wasmFrameWait(void) {
+  wasmFullScreenFollowPage();
+  wasmFrameWaitJs();
+}
 
 /* Turn the hidden-page tick on or off for a network game. A network game
  * must keep running in a hidden page: voice sends and plays a frame every
@@ -1027,9 +1088,10 @@ int main(int argc, char *argv[]) {
   }
 
   /* Initialise the in-memory preferences document. The MEMFS path is a scratch
-   * backing only — persistence is the WinBolo.net API (prefs_bridge_wasm.c),
-   * not the browser filesystem. */
-  prefsInit("/WinBolo.json");
+   * backing only. The WinBolo.net API (prefs_bridge_wasm.c) keeps the synced
+   * settings, and the browser's localStorage keeps the 3D view's
+   * (gamefront_wasm.c). */
+  prefsInit(WASM_PREFS_PATH);
 
   /* Voice runs for the life of the process. It comes up before
    * gameFrontWasmStart, as on desktop. This platform has no capture or
@@ -1322,6 +1384,11 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
     keys.kiQuickPillbox = prefInt(k, "Quick Pillbox",  keys.kiQuickPillbox);
     keys.kiQuickMine    = prefInt(k, "Quick Mine",     keys.kiQuickMine);
     keys.kiPause        = prefInt(k, "Pause",          keys.kiPause);
+    keys.kiView3d       = prefInt(k, "3D View",            keys.kiView3d);
+    keys.kiView3dSlideUp   = prefInt(k, "3D View Slide Up",   keys.kiView3dSlideUp);
+    keys.kiView3dSlideDown = prefInt(k, "3D View Slide Down", keys.kiView3dSlideDown);
+    keys.kiView3dStraightDown = prefInt(k, "3D View Straight Down",
+                                        keys.kiView3dStraightDown);
     keys.kiPing[0]      = prefInt(k, "Ping 1",         keys.kiPing[0]);
     keys.kiPing[1]      = prefInt(k, "Ping 2",         keys.kiPing[1]);
     keys.kiPing[2]      = prefInt(k, "Ping 3",         keys.kiPing[2]);
@@ -1334,6 +1401,8 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
       }
     }
   }
+  /* The 3D view's defaults give way to the player's own keys. */
+  gameFrontWasmView3dKeysGiveWay(&keys, cJSON_IsObject(k) ? k : NULL);
 
   cJSON *m = cJSON_GetObjectItemCaseSensitive(root, "MENU");
   if (cJSON_IsObject(m)) {
@@ -1490,19 +1559,70 @@ void windowSetMasterVolume(int pct) {
   voiceSetMasterVolume((float)pct / 100.0f);
 }
 
+/* Full screen through the browser's Fullscreen API, on the whole page rather
+ * than on SDL's canvas: the 3D view's picture is a second canvas under
+ * SDL's (webgpu_page.c), and only the element sent full screen and what is
+ * inside it are shown, so SDL's own way (its canvas alone) would leave the
+ * 3D picture out. With the page full screen the browser window simply grows
+ * to the screen: SDL's page-filling canvas follows it as it follows any
+ * resize, and the 3D canvas follows SDL's. The request needs the player's
+ * gesture, which the browser counts for a few seconds after a click or a
+ * key, so a request from the frame that handles the click still has it.
+ * Module.wbFullScreen.asked is set until the browser has answered. */
+EM_JS(void, wasmPageFullScreenJs, (int on), {
+  var d = document, el = d.documentElement;
+  var state = Module.wbFullScreen || (Module.wbFullScreen = {asked: false});
+  if (on) {
+    if (d.fullscreenElement === el || !el.requestFullscreen) return;
+    state.asked = true;
+    el.requestFullscreen({navigationUI: "hide"})
+        .catch(function(e) { console.warn("[fullscreen] refused: " + e); })
+        .finally(function() { state.asked = false; });
+  } else if (d.fullscreenElement && d.exitFullscreen) {
+    state.asked = true;
+    d.exitFullscreen()
+        .catch(function() {})
+        .finally(function() { state.asked = false; });
+  }
+});
+
+/* 1 when the page is full screen, 0 when not, -1 while a request is being
+   answered. */
+EM_JS(int, wasmPageFullScreenStateJs, (void), {
+  if (Module.wbFullScreen && Module.wbFullScreen.asked) return -1;
+  return document.fullscreenElement ? 1 : 0;
+});
+
+/* Once a frame: SDL's window flag and the app's full screen flag brought in
+   line with the page, however its full screen came or went (the player's
+   Esc or F11, or a request the browser refused). SDL is told only once the
+   page already is as asked, so it finds its own full screen already there
+   and asks the browser for nothing itself; its window event then sets the
+   app's flag and saves it, as on the desktop (sdl3imgui.cpp). */
+static void wasmFullScreenFollowPage(void) {
+  SDL_Window *win = sdl3DrawGetWindow();
+  int page = wasmPageFullScreenStateJs();
+  if (win == NULL || page < 0) return;
+  bool sdlFull = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
+  if (sdlFull != (page == 1)) {
+    SDL_SetWindowFullscreen(win, page == 1);
+  } else if ((bool)gameFrontFullScreen != (page == 1)) {
+    /* Asked for and refused: the flag goes back to what the page is. */
+    gameFrontFullScreen = (page == 1);
+    gameFrontSaveCurrentPrefs();
+  }
+}
+
 /* Full screen from the screens outside a game. Here for the same reason as
  * the setters below: the welcome, lobby and settings dialogs are shared and
- * call this, and winbolo.c's copy is not part of this build. SDL maps it onto
- * the browser's Fullscreen API, which needs a user gesture — every call site
- * is inside a click handler, so that holds. No SDL_SyncWindow: the desktop
- * copy waits because Wayland and X11 apply the change asynchronously under a
- * dialog that is about to read the window position, and neither applies. */
+ * call this, and winbolo.c's copy is not part of this build. The page goes
+ * full screen (wasmPageFullScreenJs) and SDL's window follows it
+ * (wasmFullScreenFollowPage). No SDL_SyncWindow: the desktop copy waits
+ * because Wayland and X11 apply the change asynchronously under a dialog
+ * that is about to read the window position, and neither applies. */
 void windowFullScreenChoose(bool on) {
   gameFrontFullScreen = on;
-  SDL_Window *win = sdl3DrawGetWindow();
-  if (win) {
-    SDL_SetWindowFullscreen(win, on);
-  }
+  wasmPageFullScreenJs(on ? 1 : 0);
   gameFrontSaveCurrentPrefs();
 }
 
@@ -1632,7 +1752,6 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
     showCursor = buildCursorResolveReticle(cs, showCursor, cursorX, cursorY,
                                            &cursorX, &cursorY, &cursorFaint);
     sdl3DrawSetCursorFaint(cursorFaint);
-    sdl3DrawSetNetFailed(clientSimGetNetStatus(cs) == netFailed);
     sdl3DrawMainScreen(cs, value, mineView, tks, gs, sBullet, lgms,
                        NULL, showPillLabels, showBaseLabels,
                        srtDelay, isPillView, edgeX, edgeY,

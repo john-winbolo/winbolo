@@ -49,6 +49,8 @@
 #include "lv_hud.h"
 #include "lv_team_sprite.h"
 #include "lv_team_colour.h"
+#include "lv_tank_recolour.h"
+#include "lv_item_recolour.h"
 #include "lv_tank_bars.h"
 #include "lv_tank_pick.h"
 #include "lv_event_flash.h"
@@ -60,13 +62,20 @@
 #include "lv_pillbox.h"
 #include "lv_zoom_text.h"
 #include "clientmutex.h"
+#include "platform/platform_config.h"
 #include "../gui/lang.h"
 #include "../gui/sdl3/sdl_bmp.h"
+#include "../gui/sdl3/native_dialog.h"   /* nativeDialogWatchWindows */
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
-#include "../gui/sdl3/skin_source.h"   /* which skin the atlas was built from */
+#if defined(LV_SCENE3D)
+#include "../gui/sdl3/scene3d/scene3d_maker.h"
+#endif
+#include "../gui/sdl3/skin_source.h"   /* which skin the tank sheets were made from */
 #include "../gui/sdl3/map_colours.h"   /* the zoomed-out ground colours */
 #include "../gui/sdl3/gfx_settings.h"  /* the simplified view setting */
+#include "../gui/sdl3/height_shade.h"  /* hill shading, contours and cliff edges */
+#include "blocks.h"                    /* lv_blocksGetHeights */
 #include "../gui/sdl3/map_terrain.h"   /* the game's ground function */
 #include "lv_mapdraw.h"                /* the game's shell, tank and builder drawers */
 #include "../third_party/stb/stb_image.h"
@@ -74,6 +83,8 @@
 /* Must be included after global.h to avoid bool type conflict */
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
+
+#include "../gui/sdl3/gpu_renderer.h"
 
 #define TEAM_IMAGE_SIZE_X (16 * 16)
 #define TEAM_IMAGE_SIZE_Y (17 * 16)
@@ -97,6 +108,27 @@ static bool statusBackgroundTried = false;
 static SDL_Texture *textureTanks = NULL;
 static SDL_Texture *textureBoats = NULL;
 static SDL_Texture *textureItems = NULL;
+
+/* The skin's own tanks, when the active skin draws them: the self, ally and
+ * enemy groups and the same on a boat, 16 facings each, cut from the tile
+ * sheet at 16 px a cell (lvKeepSkinTeamCells). NULL when the skin draws
+ * none, and then textureTanks / textureBoats are data/tanks.bmp and
+ * data/boats.bmp. The team rows are made from these (lv_tank_recolour.h). */
+static SDL_Surface *s_skinTankCells = NULL;
+/* The skin's own pillboxes and bases, the same way: the good row then the
+ * evil row, the pillbox at each armour level then the base
+ * (lv_item_recolour.h), cut from the tile sheet (lvKeepSkinTeamCells).
+ * NULL when the skin draws neither, and then textureItems is data/items.bmp
+ * as it is. s_skinItemPills / s_skinItemBases say which of the two the skin
+ * draws. */
+static SDL_Surface *s_skinItemCells = NULL;
+static bool s_skinItemPills = false;
+static bool s_skinItemBases = false;
+/* The palette (mapColourPaletteKey) the tank and item sheets were last
+ * painted in. A change of it paints them again, and a change of the skin or
+ * the Tile Detail builds the tile sheet and them again
+ * (lvDrawCheckTeamSheets). */
+static uint64_t s_tankSheetPaletteKey = 0;
 
 /* The scale the tile sheet is built at: sheet pixels per art pixel, so a
  * 16 px square of the game's art is 16 * scale pixels of the sheet. The
@@ -875,8 +907,96 @@ static void lv_drawApplyZoomStep(int newStepIndex, int mouseScreenX, int mouseSc
     lv_windowNeedRedraw();
 }
 
+/* The zoom step a zoom in stops at, -1 for none, and whether one has been
+ * asked for there since the 3D view last took it (lv_drawSetZoomStop). */
+static int  g_zoomStop = -1;
+static bool g_zoomPast = false;
+
 void lv_drawZoomIn(int mouseScreenX, int mouseScreenY) {
+    if (g_zoomStop >= 0 && g_zoomStepIndex >= g_zoomStop) {
+        g_zoomPast = true;
+        return;
+    }
     lv_drawApplyZoomStep(g_zoomStepIndex + 1, mouseScreenX, mouseScreenY);
+}
+
+void lv_drawSetZoomStop(int stepIndex) {
+    g_zoomStop = stepIndex;
+    if (stepIndex < 0) g_zoomPast = false;
+}
+
+bool lv_drawTakeZoomPast(void) {
+    bool past = g_zoomPast;
+    g_zoomPast = false;
+    return past;
+}
+
+/* The map's whole pixels from its top left corner to the 2D view's, at a
+ * zoom of 1. The caller holds the client mutex. */
+static void lvDrawViewStartPx(int *pxX, int *pxY) {
+    BYTE offX = 0, offY = 0;
+    int subX = 0, subY = 0;
+    lv_screenGetOffsets(&offX, &offY);
+    lv_screenGetSubOffset(&subX, &subY);
+    *pxX = (int)offX * TILE_SIZE_X + subX;
+    *pxY = (int)offY * TILE_SIZE_Y + subY;
+}
+
+bool lv_drawView2dMiddle(float wPts, float hPts, float *mapX, float *mapY,
+                         float *squarePts) {
+    LogViewerState *lv = lv_screenGetState();
+    int pxX = 0, pxY = 0;
+    if (lv == NULL || !lv->isLoaded || g_zoomLevel <= 0.0f) return FALSE;
+    lvDrawViewStartPx(&pxX, &pxY);
+    /* A point of the window's picture of the map is a whole number of
+     * points from its corner, which is the start pixel's: each point is
+     * 1/zoom map pixels on. */
+    if (mapX != NULL) {
+        *mapX = ((float)pxX + wPts * 0.5f / g_zoomLevel) / (float)TILE_SIZE_X;
+    }
+    if (mapY != NULL) {
+        *mapY = ((float)pxY + hPts * 0.5f / g_zoomLevel) / (float)TILE_SIZE_Y;
+    }
+    if (squarePts != NULL) *squarePts = (float)TILE_SIZE_X * g_zoomLevel;
+    return TRUE;
+}
+
+void lv_drawView2dPut(int stepIndex, float mapX, float mapY, float wPts,
+                      float hPts) {
+    LogViewerState *lv = lv_screenGetState();
+    if (lv == NULL || !lv->isLoaded) return;
+    if (stepIndex != g_zoomStepIndex) {
+        lv_drawApplyZoomStep(stepIndex, 0, 0);
+    }
+    lv->centredTank = FALSE;
+    lv_screenPanToTotalPixels(
+        (int)SDL_floorf(mapX * (float)TILE_SIZE_X - wPts * 0.5f / g_zoomLevel + 0.5f),
+        (int)SDL_floorf(mapY * (float)TILE_SIZE_Y - hPts * 0.5f / g_zoomLevel + 0.5f));
+    lv_windowNeedRedraw();
+    lv->wantScreenUpdate = TRUE;
+}
+
+void lv_drawView2dKeep(int kept[4]) {
+    LogViewerState *lv = lv_screenGetState();
+    kept[0] = g_zoomStepIndex;
+    lvDrawViewStartPx(&kept[1], &kept[2]);
+    kept[3] = (lv != NULL && lv->centredTank) ? 1 : 0;
+}
+
+void lv_drawView2dPutBack(const int kept[4]) {
+    LogViewerState *lv = lv_screenGetState();
+    if (lv == NULL || !lv->isLoaded) return;
+    /* The zoom first, since it sizes the tile grid the place is kept in. */
+    if (kept[0] != g_zoomStepIndex) {
+        lv_drawApplyZoomStep(kept[0], 0, 0);
+    }
+    lv_screenPanToTotalPixels(kept[1], kept[2]);
+    lv->centredTank = kept[3] != 0;
+    if (lv->centredTank) {
+        lv_screenFollowCentredTank();
+    }
+    lv_windowNeedRedraw();
+    lv->wantScreenUpdate = TRUE;
 }
 
 void lv_drawZoomOut(int mouseScreenX, int mouseScreenY) {
@@ -897,6 +1017,12 @@ float lv_drawGetZoomStepValue(int index) {
 }
 
 void lv_drawSetZoomStep(int stepIndex, int mouseScreenX, int mouseScreenY) {
+    /* A zoom in held at the stop, as lv_drawZoomIn holds one. */
+    if (g_zoomStop >= 0 && stepIndex > g_zoomStepIndex &&
+        g_zoomStepIndex >= g_zoomStop) {
+        g_zoomPast = true;
+        return;
+    }
     lv_drawApplyZoomStep(stepIndex, mouseScreenX, mouseScreenY);
 }
 
@@ -984,19 +1110,353 @@ static void buildHudShapes(SDL_Renderer *renderer, SDL_Surface *sheet, int scale
     }
 }
 
-/* Load tanks.bmp, boats.bmp and items.bmp out of the data directory: the
-   sheets with a row for each entry of the team palette. */
-static void lvLoadTeamSheets(SDL_Renderer *renderer) {
+/* The groups of s_skinTankCells, a row of 16 facings each: the tanks, then
+ * the tanks on a boat, each as self, ally, enemy. */
+#define LV_SKIN_TANK_GROUPS 6
+static const int kSkinTankGroupFirst[LV_SKIN_TANK_GROUPS] = {
+    TANK_SELF_0, TANK_GOOD_0, TANK_EVIL_0,
+    TANK_SELFBOAT_0, TANK_GOODBOAT_0, TANK_EVILBOAT_0,
+};
+static const char *const kSkinTankGroupName[LV_SKIN_TANK_GROUPS] = {
+    "tank_self", "tank_good", "tank_evil",
+    "tank_selfboat", "tank_goodboat", "tank_evilboat",
+};
+
+/* Whether the skin drew any of its tanks (origin). */
+static bool lvSkinDrewTanks(const TileLoaderOrigin *origin) {
+    int g, f;
+    for (g = 0; g < LV_SKIN_TANK_GROUPS; g++) {
+        for (f = 0; f < 16; f++) {
+            char name[32];
+            SDL_snprintf(name, sizeof(name), "%s_%02d", kSkinTankGroupName[g], f);
+            if (tileLoaderOriginFromSkin(origin, name)) return true;
+        }
+    }
+    return false;
+}
+
+/* Keep the skin's tanks out of a 16 px a square tile sheet, when the skin
+ * drew any of them (origin). The sheet holds them as the game's own 2D view
+ * has them: the size the skin's art was picked at for the Tile Detail
+ * setting, made down to 1x, and the facings a rotating skin leaves out
+ * already turned. A group the skin does not draw is the built-in art there,
+ * which is what the game draws for it too. */
+static void lvKeepSkinTankCells(SDL_Surface *sheet, const TileLoaderOrigin *origin) {
+    int g, f;
+
+    if (s_skinTankCells) {
+        SDL_DestroySurface(s_skinTankCells);
+        s_skinTankCells = NULL;
+    }
+    if (!lvSkinDrewTanks(origin) || sheet == NULL) return;
+
+    s_skinTankCells = SDL_CreateSurface(16 * TILE_SIZE_X, LV_SKIN_TANK_GROUPS * TILE_SIZE_Y,
+                                        SDL_PIXELFORMAT_RGBA32);
+    if (!s_skinTankCells) return;
+    SDL_SetSurfaceBlendMode(sheet, SDL_BLENDMODE_NONE);
+    for (g = 0; g < LV_SKIN_TANK_GROUPS; g++) {
+        for (f = 0; f < 16; f++) {
+            int sx = 0, sy = 0;
+            SDL_Rect src, dst;
+            if (!spritePositionTankFrame(kSkinTankGroupFirst[g] + f, &sx, &sy)) continue;
+            src.x = sx; src.y = sy; src.w = TILE_SIZE_X; src.h = TILE_SIZE_Y;
+            dst.x = f * TILE_SIZE_X; dst.y = g * TILE_SIZE_Y; dst.w = TILE_SIZE_X; dst.h = TILE_SIZE_Y;
+            SDL_BlitSurface(sheet, &src, s_skinTankCells, &dst);
+        }
+    }
+}
+
+/* The game's tile for a column of the item sheet on a side: the pillbox at
+ * that armour level, or the base. */
+static int lvSkinItemTile(int col, int side) {
+    if (col == LV_ITEM_SKIN_COL_BASE) return (side == LV_ITEM_SIDE_EVIL) ? BASE_EVIL : BASE_GOOD;
+    if (side == LV_ITEM_SIDE_EVIL) return lvGameHostilePillTile(col);
+    return PILL_GOOD_0 - col;
+}
+
+/* Whether the skin drew any picture of the columns first to last. */
+static bool lvSkinDrewItems(const TileLoaderOrigin *origin, int first, int last) {
+    int col, side;
+    for (col = first; col <= last; col++) {
+        for (side = LV_ITEM_SIDE_GOOD; side <= LV_ITEM_SIDE_EVIL; side++) {
+            char name[32];
+            const char *alt = lvItemSkinAltName(col, side);
+            if (lvItemSkinName(col, side, name, sizeof(name)) &&
+                tileLoaderOriginFromSkin(origin, name)) {
+                return true;
+            }
+            if (alt && tileLoaderOriginFromSkin(origin, alt)) return true;
+        }
+    }
+    return false;
+}
+
+/* Keep the skin's pillboxes and bases out of the tile sheet just built,
+ * when the skin drew any of them (origin), as lvKeepSkinTankCells keeps
+ * its tanks. A picture of the pair the skin leaves out is the built-in art
+ * there, which is what the game draws for it too. */
+static void lvKeepSkinItemCells(SDL_Surface *sheet, const TileLoaderOrigin *origin) {
+    int col, side;
+
+    if (s_skinItemCells) {
+        SDL_DestroySurface(s_skinItemCells);
+        s_skinItemCells = NULL;
+    }
+    s_skinItemPills = lvSkinDrewItems(origin, 0, LV_ITEM_PILL_LEVELS - 1);
+    s_skinItemBases = lvSkinDrewItems(origin, LV_ITEM_SKIN_COL_BASE, LV_ITEM_SKIN_COL_BASE);
+    if ((!s_skinItemPills && !s_skinItemBases) || sheet == NULL) return;
+
+    s_skinItemCells = SDL_CreateSurface(LV_ITEM_SKIN_COLS * TILE_SIZE_X, 2 * TILE_SIZE_Y,
+                                        SDL_PIXELFORMAT_RGBA32);
+    if (!s_skinItemCells) return;
+    SDL_SetSurfaceBlendMode(sheet, SDL_BLENDMODE_NONE);
+    for (side = LV_ITEM_SIDE_GOOD; side <= LV_ITEM_SIDE_EVIL; side++) {
+        for (col = 0; col < LV_ITEM_SKIN_COLS; col++) {
+            int tile = lvSkinItemTile(col, side);
+            SDL_Rect src = { mapViewPosX[tile], mapViewPosY[tile], TILE_SIZE_X, TILE_SIZE_Y };
+            SDL_Rect dst = { col * TILE_SIZE_X, side * TILE_SIZE_Y, TILE_SIZE_X, TILE_SIZE_Y };
+            SDL_BlitSurface(sheet, &src, s_skinItemCells, &dst);
+        }
+    }
+}
+
+/* Keep the skin's tanks, pillboxes and bases for the team sheets, which are
+ * 16 px a cell: cut from the tile sheet just built when it is at scale 1,
+ * and otherwise from a sheet built at 1x for them, made only when the skin
+ * draws any of them. */
+static void lvKeepSkinTeamCells(SDL_Surface *sheet, int scale,
+                                const TileLoaderOrigin *origin) {
+    SDL_Surface *cells16 = (scale == 1) ? sheet : NULL;
+
+    if (cells16 == NULL &&
+        (lvSkinDrewTanks(origin) ||
+         lvSkinDrewItems(origin, 0, LV_ITEM_SKIN_COL_BASE))) {
+        cells16 = tileLoaderBuildSheet(TILE_SIZE_X);
+    }
+    lvKeepSkinTankCells(cells16, origin);
+    lvKeepSkinItemCells(cells16, origin);
+    if (cells16 != NULL && cells16 != sheet) SDL_DestroySurface(cells16);
+}
+
+/* A tank or boat sheet made from s_skinTankCells: the team rows, then the
+ * skin's self, ally and enemy tanks (lv_tank_recolour.h). firstGroup is 0
+ * for the tanks and 3 for the tanks on a boat. */
+static SDL_Texture *lvMakeSkinTankSheet(SDL_Renderer *renderer, int firstGroup) {
+    const int cell = TILE_SIZE_X * TILE_SIZE_Y;
+    unsigned char good[16 * TILE_SIZE_X * TILE_SIZE_Y * 4];
+    unsigned char evil[16 * TILE_SIZE_X * TILE_SIZE_Y * 4];
+    unsigned char out[TILE_SIZE_X * TILE_SIZE_Y * 4];
+    SDL_Surface *sheet;
+    SDL_Texture *tex;
+    float brightness;
+    int row, f, y;
+
+    sheet = SDL_CreateSurface(16 * TILE_SIZE_X, LV_TANK_SKIN_SHEET_ROWS * TILE_SIZE_Y,
+                              SDL_PIXELFORMAT_RGBA32);
+    if (!sheet) return NULL;
+    SDL_FillSurfaceRect(sheet, NULL, 0);
+
+    /* The ally and enemy cells one after another, a facing at a time, so the
+       marking's brightness is taken over the whole group: every facing is
+       then shaded alike. */
+    for (f = 0; f < 16; f++) {
+        for (y = 0; y < TILE_SIZE_Y; y++) {
+            const unsigned char *rowGood = (const unsigned char *)s_skinTankCells->pixels +
+                (size_t)((firstGroup + 1) * TILE_SIZE_Y + y) * (size_t)s_skinTankCells->pitch +
+                (size_t)f * TILE_SIZE_X * 4;
+            const unsigned char *rowEvil = (const unsigned char *)s_skinTankCells->pixels +
+                (size_t)((firstGroup + 2) * TILE_SIZE_Y + y) * (size_t)s_skinTankCells->pitch +
+                (size_t)f * TILE_SIZE_X * 4;
+            SDL_memcpy(good + ((size_t)f * cell + (size_t)y * TILE_SIZE_X) * 4, rowGood, TILE_SIZE_X * 4);
+            SDL_memcpy(evil + ((size_t)f * cell + (size_t)y * TILE_SIZE_X) * 4, rowEvil, TILE_SIZE_X * 4);
+        }
+    }
+    brightness = lvTankSideBrightness(good, evil, 16 * cell);
+
+    for (row = 0; row < LV_TEAM_SHEET_ROWS; row++) {
+        SDL_FColor c = mapColourTeam(row);
+        Uint8 r = (Uint8)SDL_clamp(c.r * 255.0f + 0.5f, 0.0f, 255.0f);
+        Uint8 g = (Uint8)SDL_clamp(c.g * 255.0f + 0.5f, 0.0f, 255.0f);
+        Uint8 b = (Uint8)SDL_clamp(c.b * 255.0f + 0.5f, 0.0f, 255.0f);
+        for (f = 0; f < 16; f++) {
+            lvTankRecolourCell(good + (size_t)f * cell * 4, evil + (size_t)f * cell * 4, cell,
+                               brightness, r, g, b, out);
+            for (y = 0; y < TILE_SIZE_Y; y++) {
+                unsigned char *dst = (unsigned char *)sheet->pixels +
+                    (size_t)(row * TILE_SIZE_Y + y) * (size_t)sheet->pitch +
+                    (size_t)f * TILE_SIZE_X * 4;
+                SDL_memcpy(dst, out + (size_t)y * TILE_SIZE_X * 4, TILE_SIZE_X * 4);
+            }
+        }
+    }
+
+    /* The skin's own three, for the reading by alliance. */
+    {
+        static const int sideRow[3] = {
+            LV_TANK_SKIN_ROW_SELF, LV_TANK_SKIN_ROW_GOOD, LV_TANK_SKIN_ROW_EVIL
+        };
+        int side;
+        SDL_SetSurfaceBlendMode(s_skinTankCells, SDL_BLENDMODE_NONE);
+        for (side = 0; side < 3; side++) {
+            SDL_Rect src = { 0, (firstGroup + side) * TILE_SIZE_Y, 16 * TILE_SIZE_X, TILE_SIZE_Y };
+            SDL_Rect dst = { 0, sideRow[side] * TILE_SIZE_Y, 16 * TILE_SIZE_X, TILE_SIZE_Y };
+            SDL_BlitSurface(s_skinTankCells, &src, sheet, &dst);
+        }
+    }
+
+    /* The same edge treatment as a sheet loaded from a BMP. */
+    for (row = 0; row < LV_TANK_SKIN_SHEET_ROWS; row++) {
+        for (f = 0; f < 16; f++) {
+            SDL_Rect slot = { f * TILE_SIZE_X, row * TILE_SIZE_Y, TILE_SIZE_X, TILE_SIZE_Y };
+            tileLoaderBleedEdges(sheet, &slot);
+        }
+    }
+
+    tex = SDL_CreateTextureFromSurface(renderer, sheet);
+    SDL_DestroySurface(sheet);
+    if (tex) {
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    }
+    return tex;
+}
+
+/* The skin's serial, read under its lock: skinSetActive frees the source it
+   replaces. */
+static uint64_t lvActiveSkinSerial(void) {
+    uint64_t serial;
+    skinSourceLock();
+    serial = skinSourceSerial(skinGetActiveSource());
+    skinSourceUnlock();
+    return serial;
+}
+
+/* Make textureTanks and textureBoats: from the skin's own tanks when the
+ * skin draws them (s_skinTankCells), and otherwise data/tanks.bmp and
+ * data/boats.bmp, the sheets with a row for each entry of the team
+ * palette. */
+static void lvLoadTankSheets(SDL_Renderer *renderer) {
+    if (textureTanks) { SDL_DestroyTexture(textureTanks); textureTanks = NULL; }
+    if (textureBoats) { SDL_DestroyTexture(textureBoats); textureBoats = NULL; }
+
+    if (s_skinTankCells) {
+        textureTanks = lvMakeSkinTankSheet(renderer, 0);
+        textureBoats = lvMakeSkinTankSheet(renderer, 3);
+    }
+    if (!textureTanks || !textureBoats) {
+        const char *basePath = SDL_GetBasePath();
+        char bmpPath[1024];
+
+        if (textureTanks) { SDL_DestroyTexture(textureTanks); textureTanks = NULL; }
+        if (textureBoats) { SDL_DestroyTexture(textureBoats); textureBoats = NULL; }
+        if (s_skinTankCells) { SDL_DestroySurface(s_skinTankCells); s_skinTankCells = NULL; }
+        if (!basePath) basePath = "./";
+        SDL_snprintf(bmpPath, sizeof(bmpPath), "%sdata/tanks.bmp", basePath);
+        textureTanks = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
+        SDL_snprintf(bmpPath, sizeof(bmpPath), "%sdata/boats.bmp", basePath);
+        textureBoats = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
+    }
+    s_tankSheetPaletteKey = mapColourPaletteKey();
+}
+
+typedef char lvItemSkinColumnCheck[(LV_ITEM_SKIN_COL_BASE == LV_ITEMS_COL_BASE) ? 1 : -1];
+
+/* Paint the columns of the item sheet the skin draws (lv_item_recolour.h)
+   into sheet, items.bmp as loaded: every row in its palette entry's colour,
+   made from the skin's good and evil pictures in s_skinItemCells. */
+static void lvPaintSkinItems(SDL_Surface *sheet) {
+    const int cell = TILE_SIZE_X * TILE_SIZE_Y;
+    /* Static rather than on the stack: 52 KB, and only the render thread
+       makes the sheets. */
+    static unsigned char good[LV_ITEM_SKIN_COLS * TILE_SIZE_X * TILE_SIZE_Y * 4];
+    static unsigned char evil[LV_ITEM_SKIN_COLS * TILE_SIZE_X * TILE_SIZE_Y * 4];
+    static unsigned char out[LV_ITEM_SKIN_COLS * TILE_SIZE_X * TILE_SIZE_Y * 4];
+    int row, col, y;
+
+    /* Each picture's pixels one after another, a column at a time, so the
+       sixteen pillboxes are one run and the base the one after it. */
+    for (col = 0; col < LV_ITEM_SKIN_COLS; col++) {
+        for (y = 0; y < TILE_SIZE_Y; y++) {
+            const unsigned char *rowGood = (const unsigned char *)s_skinItemCells->pixels +
+                (size_t)(LV_ITEM_SIDE_GOOD * TILE_SIZE_Y + y) * (size_t)s_skinItemCells->pitch +
+                (size_t)col * TILE_SIZE_X * 4;
+            const unsigned char *rowEvil = (const unsigned char *)s_skinItemCells->pixels +
+                (size_t)(LV_ITEM_SIDE_EVIL * TILE_SIZE_Y + y) * (size_t)s_skinItemCells->pitch +
+                (size_t)col * TILE_SIZE_X * 4;
+            SDL_memcpy(good + ((size_t)col * cell + (size_t)y * TILE_SIZE_X) * 4, rowGood, TILE_SIZE_X * 4);
+            SDL_memcpy(evil + ((size_t)col * cell + (size_t)y * TILE_SIZE_X) * 4, rowEvil, TILE_SIZE_X * 4);
+        }
+    }
+
+    for (row = 0; row < LV_TEAM_SHEET_ROWS; row++) {
+        SDL_FColor c = mapColourTeam(row);
+        Uint8 r = (Uint8)SDL_clamp(c.r * 255.0f + 0.5f, 0.0f, 255.0f);
+        Uint8 g = (Uint8)SDL_clamp(c.g * 255.0f + 0.5f, 0.0f, 255.0f);
+        Uint8 b = (Uint8)SDL_clamp(c.b * 255.0f + 0.5f, 0.0f, 255.0f);
+        size_t baseAt = (size_t)LV_ITEM_SKIN_COL_BASE * cell * 4;
+
+        lvItemRecolourGroup(good, evil, LV_ITEM_PILL_LEVELS, cell, r, g, b, out);
+        lvItemRecolourGroup(good + baseAt, evil + baseAt, 1, cell, r, g, b, out + baseAt);
+        for (col = 0; col < LV_ITEM_SKIN_COLS; col++) {
+            SDL_Rect slot = { col * TILE_SIZE_X, row * TILE_SIZE_Y, TILE_SIZE_X, TILE_SIZE_Y };
+            if (!lvItemColumnFromSkin(col, s_skinItemPills, s_skinItemBases)) continue;
+            for (y = 0; y < TILE_SIZE_Y; y++) {
+                unsigned char *dst = (unsigned char *)sheet->pixels +
+                    (size_t)(row * TILE_SIZE_Y + y) * (size_t)sheet->pitch +
+                    (size_t)col * TILE_SIZE_X * 4;
+                SDL_memcpy(dst, out + ((size_t)col * cell + (size_t)y * TILE_SIZE_X) * 4,
+                           TILE_SIZE_X * 4);
+            }
+            /* The same edge treatment as the cells loaded from the BMP. */
+            tileLoaderBleedEdges(sheet, &slot);
+        }
+    }
+}
+
+/* Make textureItems: data/items.bmp, the pillboxes and bases with a row for
+   each entry of the team palette, with the columns the skin draws its own
+   pictures for painted from them (lvPaintSkinItems). */
+static void lvLoadItemSheet(SDL_Renderer *renderer) {
     const char *basePath = SDL_GetBasePath();
     char bmpPath[1024];
+    SDL_Surface *sheet;
 
+    if (textureItems) { SDL_DestroyTexture(textureItems); textureItems = NULL; }
     if (!basePath) basePath = "./";
-    SDL_snprintf(bmpPath, sizeof(bmpPath), "%sdata/tanks.bmp", basePath);
-    textureTanks = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
-    SDL_snprintf(bmpPath, sizeof(bmpPath), "%sdata/boats.bmp", basePath);
-    textureBoats = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
     SDL_snprintf(bmpPath, sizeof(bmpPath), "%sdata/items.bmp", basePath);
-    textureItems = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
+    if (s_skinItemCells == NULL) {
+        textureItems = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
+        return;
+    }
+
+    sheet = sdlLoadBmpSheetSurface(bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
+    if (sheet && (sheet->w < LV_ITEM_SKIN_COLS * TILE_SIZE_X ||
+                  sheet->h < LV_TEAM_SHEET_ROWS * TILE_SIZE_Y)) {
+        SDL_DestroySurface(sheet);
+        sheet = NULL;
+    }
+    if (sheet == NULL) {
+        /* No items.bmp of the size it should be: the skin's columns on an
+           empty sheet. */
+        sheet = SDL_CreateSurface(LV_ITEM_SKIN_COLS * TILE_SIZE_X, LV_TEAM_SHEET_ROWS * TILE_SIZE_Y,
+                                  SDL_PIXELFORMAT_RGBA32);
+        if (sheet == NULL) return;
+        SDL_FillSurfaceRect(sheet, NULL, 0);
+    }
+    lvPaintSkinItems(sheet);
+    textureItems = SDL_CreateTextureFromSurface(renderer, sheet);
+    SDL_DestroySurface(sheet);
+    if (textureItems) {
+        SDL_SetTextureBlendMode(textureItems, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(textureItems, SDL_SCALEMODE_NEAREST);
+    }
+}
+
+/* Make the sheets the team colours draw from: the tank and boat sheets
+   (lvLoadTankSheets) and the item sheet (lvLoadItemSheet). */
+static void lvLoadTeamSheets(SDL_Renderer *renderer) {
+    lvLoadTankSheets(renderer);
+    lvLoadItemSheet(renderer);
 }
 
 /* The row of a team sheet a team is drawn from: the row of the colour the
@@ -1026,17 +1486,10 @@ void lv_drawTeamPanelColour(int palette, float *r, float *g, float *b) {
 
 /* The skin the tile atlas was last built from (skinSourceSerial; 0 for the
  * built-in assets) and the Tile Detail it was built at, so
- * lv_drawReloadSkinTiles can tell whether either changed. */
+ * lv_drawReloadSkinTiles and lvDrawCheckTeamSheets can tell whether either
+ * changed. */
 static uint64_t      s_tilesSkinSerial = 0;
 static GfxTileDetail s_tilesTileDetail = GFX_TILE_DETAIL_CLASSIC;
-
-static uint64_t lvActiveSkinSerial(void) {
-    uint64_t serial;
-    skinSourceLock();
-    serial = skinSourceSerial(skinGetActiveSource());
-    skinSourceUnlock();
-    return serial;
-}
 
 /* Build the unified tile atlas (SVG/PNG/BMP combined sheet) at
  * LV_SHEET_SCALE_WANTED, or at the largest scale under it whose sheet the
@@ -1048,11 +1501,14 @@ static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer, int *scaleOut) {
     int maxPx = (s_maxTexturePx > 0) ? s_maxTexturePx : LV_TARGET_SAFE_MAX_PX;
     int scale = LV_SHEET_SCALE_WANTED;
     SDL_Surface *sheet = NULL;
+    TileLoaderOrigin origin;
 
+    /* Read before the build: a skin changed part way through is then made
+       again on the next check rather than taken for this one. */
     s_tilesSkinSerial = lvActiveSkinSerial();
     s_tilesTileDetail = gfxGetTileDetail();
     while (scale >= 1) {
-        sheet = tileLoaderBuildSheet(TILE_SIZE_X * scale);
+        sheet = tileLoaderBuildSheetWithOrigin(TILE_SIZE_X * scale, &origin);
         if (!sheet) return NULL;
         if ((sheet->w <= maxPx && sheet->h <= maxPx) || scale == 1) break;
         SDL_DestroySurface(sheet);
@@ -1062,8 +1518,10 @@ static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer, int *scaleOut) {
     SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer, sheet);
     /* While the sheet's pixels are still in hand. Without the strip the HUD
        panel draws its grids with no owned icons, so a failure here is not a
-       failure of the setup. */
+       failure of the setup. The skin's tanks, pillboxes and bases are kept
+       for the team sheets (lvLoadTeamSheets), which are made after this. */
     buildHudShapes(renderer, sheet, scale);
+    lvKeepSkinTeamCells(sheet, scale, &origin);
     SDL_DestroySurface(sheet);
     if (!tex) return NULL;
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
@@ -1073,16 +1531,26 @@ static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer, int *scaleOut) {
     return tex;
 }
 
+/* Whether the active skin or the Tile Detail is not what the tile atlas was
+   built for. */
+static bool lvAtlasStale(void) {
+    return lvActiveSkinSerial() != s_tilesSkinSerial ||
+           gfxGetTileDetail() != s_tilesTileDetail;
+}
+
+unsigned int lv_drawTilesGeneration(void) {
+    return (unsigned int)s_tilesSerial;
+}
+
 /*********************************************************
 *NAME:          lv_drawReloadSkinTiles
 *PURPOSE:
-*  Rebuild the tile atlas, and the HUD shapes made from it,
-*  when the active skin or the Tile Detail is not what it was
-*  built for: the game's Settings window, opened over the
+*  Rebuild the tile atlas, the HUD shapes made from it and
+*  the tank, boat and item sheets (a skin may draw its own
+*  tanks, pillboxes and bases) when the active skin or the Tile Detail is not what they
+*  were made for: the game's Settings window, opened over the
 *  viewer inside WinBolo, can change either. Keeps the old
-*  atlas when the new one cannot be built. The team sheets
-*  (tanks, boats, items) are the viewer's own BMPs, not the
-*  skin's, and stay.
+*  atlas when the new one cannot be built.
 *RETURNS:
 *  TRUE when the atlas was rebuilt
 *********************************************************/
@@ -1090,13 +1558,13 @@ BYTE lv_drawReloadSkinTiles(void) {
     SDL_Texture *tex;
     int scale = 1;
     if (sdlRenderer == NULL || textureTiles == NULL) return FALSE;
-    if (lvActiveSkinSerial() == s_tilesSkinSerial &&
-        gfxGetTileDetail() == s_tilesTileDetail) return FALSE;
+    if (!lvAtlasStale()) return FALSE;
     tex = buildTileAtlas(sdlRenderer, &scale);
     if (tex == NULL) return FALSE;
     SDL_DestroyTexture(textureTiles);
     textureTiles = tex;
     s_sheetScale = scale;
+    lvLoadTeamSheets(sdlRenderer);
     return TRUE;
 }
 
@@ -1173,10 +1641,14 @@ BYTE lv_drawSetupWithHandles(SDL_Window *window, SDL_Renderer *renderer) {
 
     /* Tile background uses the unified atlas (SVG/PNG with skin.bmp
      * fallback) shared with the game and map editor. Tank, boat, and
-     * pill/base sprites stay on their own BMPs because they use the
-     * 17-row team-colour palette (lv_team_colour.h), which the unified
-     * atlas does not provide. Before the render target: the target's
-     * scale is held to the sheet's. */
+     * pill/base sprites are drawn from sheets of their own because they
+     * use the 17-row team-colour palette (lv_team_colour.h), which the
+     * unified atlas does not provide: the BMPs, or for the tanks, boats,
+     * pillboxes and bases of a skin that draws its own, sheets made from
+     * the atlas's (lvLoadTeamSheets). The tile positions first: the
+     * skin's pillboxes and bases are cut out of the atlas at them. Before
+     * the render target: the target's scale is held to the sheet's. */
+    mapViewInit();
     textureTiles = buildTileAtlas(sdlRenderer, &s_sheetScale);
     lvLoadTeamSheets(sdlRenderer);
 
@@ -1195,7 +1667,6 @@ BYTE lv_drawSetupWithHandles(SDL_Window *window, SDL_Renderer *renderer) {
         lvRegionNameScale = 1;
     }
 
-    mapViewInit();
     return TRUE;
 }
 
@@ -1237,6 +1708,8 @@ BYTE lv_drawSetup(void) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE, "Error creating SDL window", NULL);
         return FALSE;
     }
+    /* Log the window's focus, minimise and full screen changes. */
+    nativeDialogWatchWindows();
     /* Set window icon from data/icons/logviewerr-icon.png (used on Linux/Windows
        taskbar; macOS uses the .icns bundle). */
     {
@@ -1271,7 +1744,24 @@ BYTE lv_drawSetup(void) {
         }
     }
 
-    sdlRenderer = SDL_CreateRenderer(sdlWindow, NULL);
+    /* The same choice the game client makes at its own start-up: SDL's GPU
+       2D renderer, which is what the 3D view draws through, in a build that
+       has the 3D view or when WINBOLO_GPU_RENDERER=1 asks for it, and the
+       default renderer when WINBOLO_GPU_RENDERER=0 refuses it or where no
+       GPU device can be made. Making it at every start lets F3 turn the 3D
+       view on at any time. */
+    {
+        bool fellBack = false;
+        bool wanted = gpuRendererEnvWanted();
+#if defined(LV_SCENE3D)
+        if (!gpuRendererEnvRefused()) wanted = true;
+#endif
+        sdlRenderer = gpuRendererCreate(sdlWindow, wanted, NULL, &fellBack);
+        if (fellBack) {
+            fprintf(stderr, "Log Viewer: the GPU renderer was asked for but none "
+                            "could be made; using the default renderer\n");
+        }
+    }
     if (!sdlRenderer) {
         SDL_DestroyWindow(sdlWindow); TTF_Quit(); SDL_Quit();
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE, "Error creating SDL renderer", NULL);
@@ -1280,8 +1770,10 @@ BYTE lv_drawSetup(void) {
     SDL_SetRenderVSync(sdlRenderer, 1);
     lvDrawReadMaxTexture(sdlRenderer);
 
-    /* See lv_drawSetupWithHandles for the tile-vs-tank/items split, and for
-       why the atlas is built before the render target. */
+    /* See lv_drawSetupWithHandles for the tile-vs-tank/items split, for
+       why the tile positions come first and why the atlas is built before
+       the render target. */
+    mapViewInit();
     textureTiles = buildTileAtlas(sdlRenderer, &s_sheetScale);
     lvLoadTeamSheets(sdlRenderer);
 
@@ -1305,7 +1797,6 @@ BYTE lv_drawSetup(void) {
         lvRegionNameScale = 1;
     }
 
-    mapViewInit();
     return TRUE;
 }
 
@@ -1326,6 +1817,9 @@ void lv_drawCleanup(void) {
     statusBackgroundTried = false;
     if (textureTanks) { SDL_DestroyTexture(textureTanks); textureTanks = NULL; }
     if (textureBoats) { SDL_DestroyTexture(textureBoats); textureBoats = NULL; }
+    if (s_skinTankCells) { SDL_DestroySurface(s_skinTankCells); s_skinTankCells = NULL; }
+    if (s_skinItemCells) { SDL_DestroySurface(s_skinItemCells); s_skinItemCells = NULL; }
+    s_skinItemPills = s_skinItemBases = false;
     if (textureItems) { SDL_DestroyTexture(textureItems); textureItems = NULL; }
     if (textureTarget) { SDL_DestroyTexture(textureTarget); textureTarget = NULL; }
     if (textureTerrain) { SDL_DestroyTexture(textureTerrain); textureTerrain = NULL; }
@@ -1334,6 +1828,12 @@ void lv_drawCleanup(void) {
     lvRegionNameScale = 1;
     if (ownsWindow == TRUE) {
         /* Only destroy renderer/window and quit SDL if we created them */
+#if defined(LV_SCENE3D)
+        /* A 3D view given up while still being made is made on this
+           renderer's device: waited for and destroyed before the renderer
+           goes. */
+        scene3dMakerWaitAll();
+#endif
         if (sdlRenderer) { SDL_DestroyRenderer(sdlRenderer); sdlRenderer = NULL; }
         if (sdlWindow) { SDL_DestroyWindow(sdlWindow); sdlWindow = NULL; }
         TTF_Quit();
@@ -1481,6 +1981,8 @@ bool lv_drawBuilderPicture(int parachute, SDL_Texture **tex, float *sx, float *s
     return *tex != NULL;
 }
 
+static void lvDrawCheckTeamSheets(void);
+
 /* Whether tanks, pillboxes and bases are drawn in their team's colour. With
    a perspective on they are not, whatever the setting says: the map then
    shows them as that player's game does, own and allied against hostile. */
@@ -1518,6 +2020,7 @@ static bool lvDrawTankLook(void *user, int itemNum, SDL_Texture **tex,
                            SDL_FRect *src, SDL_FColor *marker);
 static void lvDrawUpdateTerrain(MapTerrain *terrain, LvDrawGround *g,
                                 bool simple);
+static void lvDrawShadeHeights(const uint8_t *redraw, float tilePx);
 static bool lvDrawNoteShells(screenBullets *sBullets, BYTE zf, int sheetScale,
                              screenBullets *drawn);
 static void lvDrawNoteTanks(screenTanks *tks, const LvMapDraw *d);
@@ -1562,6 +2065,11 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
         return;
     }
 
+    /* The pillboxes and bases below are drawn from the item sheet, made
+       from the skin's art, and the tanks with team colours from the tank
+       sheets; make them again first if the skin, the Tile Detail or the
+       palette has changed. */
+    lvDrawCheckTeamSheets();
     /* The target at the scale the map has on the display now: a zoom, a
        window taken to a display of another density or a new tile sheet can
        each have moved it since the target was made. Everything below draws
@@ -1614,6 +2122,7 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
         SDL_SetRenderTarget(sdlRenderer, textureTarget);
         mapTerrainDraw(&terrain, 0, 0, (int)lv_screenGetSizeX(), (int)lv_screenGetSizeY(),
                        0.0f, 0.0f, ground.tilePx);
+        lvDrawShadeHeights(NULL, ground.tilePx);
     }
 
     /* A scenario's markers: on the ground, under everything that moves, as
@@ -1701,26 +2210,46 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
 
 int lv_drawGetFrameRate(void) { return (int)g_dwFrameTotal; }
 
-/* A tank's side in the game's own reading - self, allied or hostile - named
-   by the rows of tanks.bmp / boats.bmp in that side's colour: row 0 is the
-   uncoloured tank, row 2 the green and row 11 the red the game's own good
-   and evil tank sprites use. The simplified view's tank callback picks the
-   marker colour by it (lvDrawTankLook). */
-#define TANK_ROW_SELF 0
-#define TANK_ROW_GOOD 2
-#define TANK_ROW_EVIL 11
-
-/* lv_playersMakeScreenTanks adds TANK_GOOD_ADD / TANK_EVIL_ADD on top of the
+/* The side a tank is in the game's own reading (LV_TANK_SIDE_*): self,
+   allied or hostile. The simplified view's tank callback picks the marker
+   colour by it (lvDrawTankLook).
+   lv_playersMakeScreenTanks adds TANK_GOOD_ADD / TANK_EVIL_ADD on top of the
    direction and boat frames, so the alliance to whoever was "self" when the
    screen was built is the top of the frame number. */
-static BYTE lv_drawTankAllyRow(BYTE frame) {
+static int lv_drawTankAllySide(BYTE frame) {
     if (frame >= TANK_EVIL_ADD) {
-        return TANK_ROW_EVIL;
+        return LV_TANK_SIDE_EVIL;
     }
     if (frame >= TANK_GOOD_ADD) {
-        return TANK_ROW_GOOD;
+        return LV_TANK_SIDE_GOOD;
     }
-    return TANK_ROW_SELF;
+    return LV_TANK_SIDE_SELF;
+}
+
+/* Make the tank and item sheets again when what they were made from has
+   changed: the active skin or the Tile Detail (the tile atlas with them, as
+   the skin's tanks, pillboxes and bases come out of it) or the palette the
+   team rows are painted in. The kept ground is drawn again whole after
+   either, as a pillbox or base in it may be a cell of the item sheet. */
+static void lvDrawCheckTeamSheets(void) {
+    if (sdlRenderer == NULL) return;
+    /* The map is drawn before the frame's ImGui pass starts (lv_screenUpdate
+       in lvHostRenderFrame), so nothing still holds the atlas replaced
+       here. */
+    if (lvAtlasStale()) {
+        int scale = 1;
+        SDL_Texture *tiles = buildTileAtlas(sdlRenderer, &scale);
+        if (tiles) {
+            if (textureTiles) SDL_DestroyTexture(textureTiles);
+            textureTiles = tiles;
+            s_sheetScale = scale;
+        }
+        lvLoadTeamSheets(sdlRenderer);
+        s_terrainLost = TRUE;
+    } else if (mapColourPaletteKey() != s_tankSheetPaletteKey) {
+        lvLoadTeamSheets(sdlRenderer);
+        s_terrainLost = TRUE;
+    }
 }
 
 /* Whether a pillbox on square (x, y) makes it solid for the builder hit box,
@@ -1903,6 +2432,40 @@ static uint64_t lvDrawTerrainKey(LvDrawGround *g, int mx, int my, bool simple) {
     return lvTerrainSquareKey(tile, mine, kind, value);
 }
 
+/* Hill shading, contours and cliff edges over the squares of the view just
+   drawn (redraw; NULL for every square), as the game's own views shade
+   them, into the render target that is set. Every mark a square gets is
+   inside it, so shading the squares one at a time as they are redrawn gives
+   the picture shading them all would. Nothing for a recording with no
+   heights. */
+static void lvDrawShadeHeights(const uint8_t *redraw, float tilePx) {
+    HeightShade shade = { lv_blocksGetHeights(), 0, NULL, 0 };
+    BYTE left = 0, top = 0;
+    int right = (int)lv_screenGetSizeX();
+    int bottom = (int)lv_screenGetSizeY();
+    int mx, my;
+
+    if (shade.heights == NULL) return;
+    lv_screenGetOffsets(&left, &top);
+    if (redraw == NULL) {
+        heightShadeDraw(sdlRenderer, &shade, (int)left, (int)top,
+                        (int)left + right, (int)top + bottom,
+                        -(float)left * tilePx, -(float)top * tilePx,
+                        tilePx, tilePx);
+        return;
+    }
+    for (mx = 0; mx <= right; mx++) {
+        for (my = 0; my <= bottom; my++) {
+            int mapX = (int)left + mx;
+            int mapY = (int)top + my;
+            if (!redraw[mx * LV_TERRAIN_SQUARES_MAX + my]) continue;
+            heightShadeDraw(sdlRenderer, &shade, mapX, mapY, mapX, mapY,
+                            -(float)left * tilePx, -(float)top * tilePx,
+                            tilePx, tilePx);
+        }
+    }
+}
+
 /* Bring the terrain texture up to date with the squares of the view: draw
    into it, with one mapTerrainDraw, every square whose key differs from the
    one it was drawn with, or every square when the picture's key differs or
@@ -1929,6 +2492,15 @@ static void lvDrawUpdateTerrain(MapTerrain *terrain, LvDrawGround *g,
        draws none of them, and a marker colour of the item callback's is in
        the square's own key. */
     now.palette     = simple ? mapColourPaletteKey() : 0;
+    /* A hilly recording's shading belongs to the map square, not to the
+       square of the view, so it is drawn again whole when the view moves. */
+    if (lv_blocksGetHeights() != NULL) {
+        BYTE left = 0, top = 0;
+        lv_screenGetOffsets(&left, &top);
+        now.heights    = (uintptr_t)lv_blocksGetHeights();
+        now.heightsAtX = (int)left;
+        now.heightsAtY = (int)top;
+    }
     full = lvTerrainNeedsFull(s_terrainLost, &s_terrainPicture, &now);
 
     /* In the simplified view a pillbox or base marker is drawn after the
@@ -1963,6 +2535,7 @@ static void lvDrawUpdateTerrain(MapTerrain *terrain, LvDrawGround *g,
     g->redraw    = s_terrainRedraw;
     g->fillFirst = !full;
     mapTerrainDraw(terrain, 0, 0, right, bottom, 0.0f, 0.0f, g->tilePx);
+    lvDrawShadeHeights(full ? NULL : s_terrainRedraw, g->tilePx);
     g->redraw    = NULL;
     g->fillFirst = false;
     s_terrainPicture = now;
@@ -2035,14 +2608,15 @@ static bool lvDrawTankLook(void *user, int itemNum, SDL_Texture **tex,
     bool onBoat = FALSE;
 
     if (c->allyRead) {
-        BYTE mx, my, px, py, frame = 0, slot, row;
+        BYTE mx, my, px, py, frame = 0, slot;
+        int side;
         char playerName[PLAYER_NAME_LEN];
         if (!c->simple) return false;
         screenTanksGetItem(c->tks, (BYTE)itemNum, &mx, &my, &px, &py, &frame, &slot, playerName);
-        row = lv_drawTankAllyRow(frame);
-        *marker = (row == TANK_ROW_SELF) ? mapColourMarkerSelf()
-                : (row == TANK_ROW_GOOD) ? mapColourMarkerGood()
-                                         : mapColourMarkerEvil();
+        side = lv_drawTankAllySide(frame);
+        *marker = (side == LV_TANK_SIDE_SELF) ? mapColourMarkerSelf()
+                : (side == LV_TANK_SIDE_GOOD) ? mapColourMarkerGood()
+                                              : mapColourMarkerEvil();
         return true;
     }
     screenTanksGetLook(c->tks, (BYTE)itemNum, &team, &dir, &onBoat);
@@ -2132,7 +2706,8 @@ static bool lvDrawNoteShells(screenBullets *sBullets, BYTE zf, int sheetScale,
                                   viewX, viewY)) {
             frame = lvHitboxDrawFrame(frame, true);
         }
-        screenBulletsAddItem(drawn, mx, my, px, py, frame, wx, wy);
+        screenBulletsAddItem(drawn, mx, my, px, py, frame, wx, wy,
+                             screenBulletsGetAngle(sBullets, count));
     }
     return TRUE;
 }
@@ -3355,6 +3930,33 @@ int lv_drawEventFlashActive(void) {
 /* One band of the ring: the part between two radii, as a strip of
    triangles. */
 #define LV_FLASH_SEGMENTS 48
+
+#if defined(LV_SCENE3D)
+/* Set by the 3D view's overlays while they draw the ring: the ring then lies
+   on the ground of the scene, each point of it put through the camera, in
+   place of a circle on the screen. NULL everywhere else. */
+static const struct Scene3dView *s_ringGroundView = NULL;
+static float s_ringGroundX = 0.0f, s_ringGroundY = 0.0f; /* the scene's corner */
+static float s_ringGroundSquarePx = 1.0f; /* pixels to a map square at the place */
+static bool lvRingGroundPoint(float c, float s, float r, float *x, float *y);
+#endif
+
+/* One point of the ring: r pixels from the middle the way (c, s). */
+static void lvRingPoint(float cx, float cy, float c, float s, float r,
+                        SDL_FPoint *out) {
+    out->x = cx + c * r;
+    out->y = cy + s * r;
+#if defined(LV_SCENE3D)
+    if (s_ringGroundView != NULL) {
+        float x = 0.0f, y = 0.0f;
+        if (lvRingGroundPoint(c, s, r, &x, &y)) {
+            out->x = x;
+            out->y = y;
+        }
+    }
+#endif
+}
+
 static void lvDrawRingBand(float cx, float cy, float rIn, float rOut, SDL_FColor col) {
     SDL_Vertex v[(LV_FLASH_SEGMENTS + 1) * 2];
     int idx[LV_FLASH_SEGMENTS * 6];
@@ -3365,13 +3967,11 @@ static void lvDrawRingBand(float cx, float cy, float rIn, float rOut, SDL_FColor
     for (i = 0; i <= LV_FLASH_SEGMENTS; i++) {
         float a = (float)i * (2.0f * SDL_PI_F / (float)LV_FLASH_SEGMENTS);
         float c = SDL_cosf(a), s = SDL_sinf(a);
-        v[i * 2].position.x = cx + c * rIn;
-        v[i * 2].position.y = cy + s * rIn;
+        lvRingPoint(cx, cy, c, s, rIn, &v[i * 2].position);
         v[i * 2].color = col;
         v[i * 2].tex_coord.x = 0.0f;
         v[i * 2].tex_coord.y = 0.0f;
-        v[i * 2 + 1].position.x = cx + c * rOut;
-        v[i * 2 + 1].position.y = cy + s * rOut;
+        lvRingPoint(cx, cy, c, s, rOut, &v[i * 2 + 1].position);
         v[i * 2 + 1].color = col;
         v[i * 2 + 1].tex_coord.x = 0.0f;
         v[i * 2 + 1].tex_coord.y = 0.0f;
@@ -3734,6 +4334,15 @@ SDL_Renderer* lv_drawGetSDLRenderer(void) {
     return sdlRenderer;
 }
 
+/* The GPU device behind the renderer, which the 3D view draws with. NULL on
+ * any renderer but SDL's GPU one: the standalone viewer started with
+ * WINBOLO_GPU_RENDERER=0, built without the 3D view and started without
+ * WINBOLO_GPU_RENDERER=1, or run where no GPU device could be made; or a host
+ * whose own renderer is not the GPU one. */
+SDL_GPUDevice* lv_drawGetGpuDevice(void) {
+    return (sdlRenderer != NULL) ? SDL_GetGPURendererDevice(sdlRenderer) : NULL;
+}
+
 /*********************************************************
 *NAME:          lv_drawGetGameTexture
 *PURPOSE:
@@ -3785,3 +4394,407 @@ SDL_Texture* lv_drawGetStatusBackgroundTexture(void) {
 int lv_drawGetSheetScale(void) {
     return s_sheetScale;
 }
+
+#if defined(LV_SCENE3D)
+/* The fewest points a map square counts as when the event's ring is sized. */
+#define LV_VIEW3D_RING_MIN_SQUARE_PT 9.0f
+
+/* ---- The overlays over the 3D view ----------------------------------------
+   What the 2D map draws over its blit, drawn over the 3D scene: the same
+   lists, read the same way, with each place put through the view's camera
+   (scene3dViewProject) in place of the blit's sums. The scene lies over
+   (rx, ry), rw x rh, in framebuffer pixels. The players' names are the
+   host's (imgui_game_viewport.cpp). */
+#include "../gui/sdl3/scene3d/scene3d_view.h"
+
+/* A point of the event's ring on the ground of the scene: r pixels at the
+   place's own scale, as map squares from the middle of the event's square. */
+static bool lvRingGroundPoint(float c, float s, float r, float *x, float *y) {
+    float squares = r / s_ringGroundSquarePx;
+    if (!scene3dViewProject(s_ringGroundView,
+                            (float)s_eventFlash.mapX + 0.5f + c * squares,
+                            (float)s_eventFlash.mapY + 0.5f + s * squares,
+                            0.05f, x, y)) {
+        return FALSE;
+    }
+    *x += s_ringGroundX;
+    *y += s_ringGroundY;
+    return TRUE;
+}
+
+/* A point `lift` squares over the ground of the map, as a pixel of the
+   window. FALSE when it is behind the camera. */
+static bool lvView3dPoint(const Scene3dView *view, float rx, float ry,
+                          float mapX, float mapY, float lift, float *x,
+                          float *y) {
+    if (!scene3dViewProject(view, mapX, mapY, lift, x, y)) return FALSE;
+    *x += rx;
+    *y += ry;
+    return TRUE;
+}
+
+/* How many pixels a map square measures on the window at a place: the
+   longer of its two sides as the camera draws them. 0 when it cannot be
+   told. */
+static float lvView3dSquarePx(const Scene3dView *view, float mapX, float mapY) {
+    float x0, y0, x1, y1, x2, y2, a, b;
+    if (!scene3dViewProject(view, mapX - 0.5f, mapY - 0.5f, 0.0f, &x0, &y0) ||
+        !scene3dViewProject(view, mapX + 0.5f, mapY - 0.5f, 0.0f, &x1, &y1) ||
+        !scene3dViewProject(view, mapX - 0.5f, mapY + 0.5f, 0.0f, &x2, &y2)) {
+        return 0.0f;
+    }
+    a = SDL_sqrtf((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+    b = SDL_sqrtf((x2 - x0) * (x2 - x0) + (y2 - y0) * (y2 - y0));
+    return a > b ? a : b;
+}
+
+/* One side of a region, from one corner to the next, a square at a time so
+   it follows the ground and stops where it passes behind the camera. */
+static void lvView3dRegionSide(const Scene3dView *view, float rx, float ry,
+                               float ax, float ay, float bx, float by) {
+    float len = SDL_fabsf(bx - ax) + SDL_fabsf(by - ay);
+    int steps = (int)len, i;
+    if (steps < 1) steps = 1;
+    for (i = 0; i < steps; i++) {
+        float t0 = (float)i / (float)steps, t1 = (float)(i + 1) / (float)steps;
+        float x0, y0, x1, y1;
+        if (!lvView3dPoint(view, rx, ry, ax + (bx - ax) * t0, ay + (by - ay) * t0,
+                           0.06f, &x0, &y0) ||
+            !lvView3dPoint(view, rx, ry, ax + (bx - ax) * t1, ay + (by - ay) * t1,
+                           0.06f, &x1, &y1)) {
+            continue;
+        }
+        SDL_RenderLine(sdlRenderer, x0, y0, x1, y1);
+        SDL_RenderLine(sdlRenderer, x0, y0 + 1.0f, x1, y1 + 1.0f);
+    }
+}
+
+void lv_drawView3dOverlays(const Scene3dView *view, float rx, float ry,
+                           float rw, float rh) {
+    LogViewerState *lv = lv_screenGetState();
+    SDL_Rect clip, oldClip;
+    bool hadClip;
+    SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
+    Uint8 oldR, oldG, oldB, oldA;
+    float pxScale = lvDrawPixelScale();
+    float edge = lvTankBarPointsToPixels(LV_BUILDER_EDGE_POINTS, pxScale);
+    float cell = lvTankBarPointsToPixels(1.5f, pxScale);
+    const Scene3dViewTank *tanks = scene3dViewTanks(view);
+    int tankCount = scene3dViewTankCount(view);
+    int i, pass;
+
+    if (view == NULL || lv == NULL || sdlRenderer == NULL || !lv->isLoaded ||
+        rw < 1.0f || rh < 1.0f) {
+        return;
+    }
+    hadClip = SDL_RenderClipEnabled(sdlRenderer);
+    SDL_GetRenderClipRect(sdlRenderer, &oldClip);
+    clip.x = (int)rx;
+    clip.y = (int)ry;
+    clip.w = (int)rw;
+    clip.h = (int)rh;
+    SDL_SetRenderClipRect(sdlRenderer, &clip);
+    SDL_GetRenderDrawBlendMode(sdlRenderer, &oldBlend);
+    SDL_GetRenderDrawColor(sdlRenderer, &oldR, &oldG, &oldB, &oldA);
+    SDL_SetRenderDrawBlendMode(sdlRenderer, SDL_BLENDMODE_BLEND);
+
+    /* The recording's declared regions, while Options -> Regions is on: the
+       outline on the ground and the name at its first corner. */
+    {
+        const LvScripts *scripts = lv_screenGetScripts();
+        int count = (lv_g_show_regions && scripts != NULL) ? scripts->regionCount : 0;
+        if (count > LV_SCRIPTS_REGIONS_MAX) count = LV_SCRIPTS_REGIONS_MAX;
+        for (i = 0; i < count; i++) {
+            const LvScriptRegion *r = &scripts->regions[i];
+            LvRegionName *label = &lvRegionNames[i];
+            float x0 = (float)r->x, y0 = (float)r->y;
+            float x1 = x0 + (float)r->w, y1 = y0 + (float)r->h;
+            float nx, ny;
+            SDL_SetRenderDrawColor(sdlRenderer, LV_REGION_COLOUR_R, LV_REGION_COLOUR_G,
+                                   LV_REGION_COLOUR_B, 255);
+            lvView3dRegionSide(view, rx, ry, x0, y0, x1, y0);
+            lvView3dRegionSide(view, rx, ry, x1, y0, x1, y1);
+            lvView3dRegionSide(view, rx, ry, x1, y1, x0, y1);
+            lvView3dRegionSide(view, rx, ry, x0, y1, x0, y0);
+            if (label->tex == NULL || SDL_strcmp(label->name, r->name) != 0) {
+                if (label->tex != NULL) SDL_DestroyTexture(label->tex);
+                label->tex = lv_drawRegionName(sdlRenderer, labelFont, r->name,
+                                               &label->w, &label->h);
+                SDL_strlcpy(label->name, r->name, sizeof(label->name));
+            }
+            if (label->tex != NULL &&
+                lvView3dPoint(view, rx, ry, x0, y0, 0.06f, &nx, &ny)) {
+                SDL_FRect back, dst;
+                dst.x = SDL_floorf(nx) + 3.0f;
+                dst.y = SDL_floorf(ny) + 2.0f;
+                dst.w = (float)label->w;
+                dst.h = (float)label->h;
+                back = dst;
+                back.x -= 1.0f;
+                back.w += 2.0f;
+                SDL_SetRenderDrawColor(sdlRenderer, 0, 0, 0, LV_REGION_LABEL_BACK);
+                SDL_RenderFillRect(sdlRenderer, &back);
+                SDL_RenderTexture(sdlRenderer, label->tex, NULL, &dst);
+            }
+        }
+    }
+
+    /* The scenario's markers, each on the middle of its square. */
+    {
+        uint32_t now = (uint32_t)SDL_GetTicks();
+        BYTE id;
+        for (id = 0; id < SCN_MARKERS_MAX; id++) {
+            BYTE mx, my, colour;
+            float cx, cy, side;
+            if (!lv_screenMarkerPlace(id, &mx, &my, &colour)) continue;
+            if (!lvView3dPoint(view, rx, ry, (float)mx + 0.5f, (float)my + 0.5f,
+                               0.0f, &cx, &cy)) {
+                continue;
+            }
+            side = lvView3dSquarePx(view, (float)mx + 0.5f, (float)my + 0.5f);
+            if (side < 6.0f) side = 6.0f;
+            lv_drawScnMarker(sdlRenderer, colour, cx, cy, side, side, now);
+        }
+        SDL_SetRenderDrawBlendMode(sdlRenderer, SDL_BLENDMODE_BLEND);
+    }
+
+    /* The number of each pillbox that stands on the map, over its top. */
+    if (s_pillNumbers) {
+        LvPillSpot spots[MAX_PILLS];
+        char texts[MAX_PILLS][LV_PILL_NUMBER_TEXT_MAX];
+        SDL_FRect boxes[MAX_PILLS];
+        float nearness[MAX_PILLS];
+        bool shown[MAX_PILLS], placed[MAX_PILLS];
+        BYTE offX = 0, offY = 0;
+        int n;
+        lv_clientMutexWaitFor();
+        n = lv_screenPillSpots(spots, MAX_PILLS);
+        lv_screenGetOffsets(&offX, &offY);
+        lv_clientMutexRelease();
+        SDL_memset(placed, 0, sizeof(placed));
+        /* Where each number goes, and how large its pillbox's square is in
+           the picture, which is larger the nearer the camera it stands. */
+        for (i = 0; i < n; i++) {
+            float mx = (float)(spots[i].viewX + (int)offX) + 0.5f;
+            float my = (float)(spots[i].viewY + (int)offY) + 0.5f;
+            float x, y, w;
+            shown[i] = FALSE;
+            if (lvPillNumberText(spots[i].number, texts[i], sizeof(texts[i])) == 0) continue;
+            if (!lvView3dPoint(view, rx, ry, mx, my, 0.85f, &x, &y)) continue;
+            w = (float)lvBuilderTextCells(texts[i]) * cell;
+            boxes[i].x = SDL_floorf(x - w * 0.5f);
+            boxes[i].y = SDL_floorf(y - cell * 5.0f);
+            boxes[i].w = w;
+            boxes[i].h = cell * 5.0f;
+            if (boxes[i].x + boxes[i].w < rx || boxes[i].x > rx + rw ||
+                boxes[i].y + boxes[i].h < ry || boxes[i].y > ry + rh) {
+                continue;
+            }
+            nearness[i] = lvView3dSquarePx(view, mx, my);
+            /* A low camera looks along the ground, and the numbers of
+               everything far off would stand in a row under the horizon: a
+               pillbox whose square is drawn smaller than a twentieth of the
+               picture's width goes without its number there. */
+            if (scene3dViewSlide(view) < 0.6f && nearness[i] < rw / 20.0f) continue;
+            shown[i] = TRUE;
+        }
+        /* The nearest pillbox keeps its number; one further off whose number
+           would lie on a number already kept goes without. */
+        for (;;) {
+            int best = -1, k;
+            SDL_FRect grown;
+            for (i = 0; i < n; i++) {
+                if (shown[i] && !placed[i] &&
+                    (best < 0 || nearness[i] > nearness[best])) {
+                    best = i;
+                }
+            }
+            if (best < 0) break;
+            placed[best] = TRUE;
+            grown = boxes[best];
+            grown.x -= cell * 2.0f;
+            grown.w += cell * 4.0f;
+            grown.y -= cell;
+            grown.h += cell * 2.0f;
+            for (k = 0; k < n; k++) {
+                if (k != best && shown[k] && placed[k] &&
+                    SDL_HasRectIntersectionFloat(&grown, &boxes[k])) {
+                    shown[best] = FALSE;
+                    break;
+                }
+            }
+        }
+        for (pass = 0; pass < 2; pass++) {
+            LvBuilderColour c = (pass == 0) ? lvBuilderEdgeColour()
+                                            : lvBuilderMarkColour(false, 0);
+            SDL_SetRenderDrawColorFloat(sdlRenderer, c.r, c.g, c.b, c.a);
+            for (i = 0; i < n; i++) {
+                if (!shown[i]) continue;
+                lvDrawBuilderText(texts[i], boxes[i].x, boxes[i].y, cell,
+                                  (pass == 0) ? edge : 0.0f);
+            }
+        }
+    }
+
+    /* Over each tank in the picture, under its name: the armour and shells
+       bars, and above the name the builder's marker and the time until he is
+       back. Read under the client mutex and drawn from the copy, as the 2D
+       map's are. */
+    if ((s_tankBars || s_builderStatus) && tankCount > 0) {
+        struct {
+            bool alive;
+            int armour, shells;
+            LvBuilderState state;
+            bool hasTime, approx;
+            long remainMs;
+        } held[MAX_TANKS];
+        int fullArmour, fullShells;
+        bool hasStock;
+        float barW = lvTankBarPointsToPixels(34.0f, pxScale);
+        float barH = lvTankBarPointsToPixels(3.0f, pxScale);
+
+        lv_clientMutexWaitFor();
+        hasStock = lv_screenHasTankStock() != 0;
+        fullArmour = lv->rules.tankFullArmour;
+        fullShells = lv->rules.tankFullShells;
+        for (i = 0; i < MAX_TANKS; i++) {
+            bool isOut = FALSE, isDead = FALSE;
+            long remain = 0;
+            int approx = 0;
+            held[i].alive = lv->gameViewHud[i].alive;
+            held[i].armour = lv->tankInv[i].armour;
+            held[i].shells = lv->tankInv[i].shells;
+            lv_playersGetLgmStatus((BYTE)i, &isOut, &isDead);
+            held[i].state = lvBuilderState(isOut != FALSE, isDead != FALSE);
+            held[i].hasTime = FALSE;
+            held[i].approx = FALSE;
+            held[i].remainMs = 0;
+            if (held[i].alive && held[i].state != LV_BUILDER_IN &&
+                lv_screenBuilderReturn(i, &remain, &approx)) {
+                held[i].hasTime = TRUE;
+                held[i].approx = approx != 0;
+                held[i].remainMs = remain;
+            }
+        }
+        lv_clientMutexRelease();
+
+        for (i = 0; i < tankCount; i++) {
+            const Scene3dViewTank *t = &tanks[i];
+            int slot = t->playerNum;
+            float cx = rx + t->x, cy = ry + t->y;
+            if (!t->inView || slot >= MAX_TANKS || !held[slot].alive) continue;
+            /* Far from a low camera the tank's name is left off, and so are
+               its bars and its builder's marker, by the name's own rule:
+               while the name is there, so are they. */
+            if (!t->inReach) continue;
+            if (s_tankBars && hasStock) {
+                LvTankBarRect bar;
+                Uint8 r, g, b;
+                bar.x = SDL_floorf(cx - barW * 0.5f);
+                bar.y = SDL_floorf(cy + lvTankBarPointsToPixels(9.0f, pxScale));
+                bar.w = barW;
+                bar.h = barH;
+                lvTankBarArmourColour(lvTankBarFraction(held[slot].armour, fullArmour),
+                                      &r, &g, &b);
+                lvDrawOneTankBar(&bar, held[slot].armour, fullArmour, r, g, b);
+                bar.y += barH + 1.0f;
+                lvDrawOneTankBar(&bar, held[slot].shells, fullShells,
+                                 LV_TANK_BARS_SHELLS_R, LV_TANK_BARS_SHELLS_G,
+                                 LV_TANK_BARS_SHELLS_B);
+            }
+            if (s_builderStatus && held[slot].state != LV_BUILDER_IN) {
+                char text[LV_BUILDER_TEXT_MAX];
+                float rowW, x, y;
+                lvBuilderDeadText(held[slot].hasTime, held[slot].remainMs,
+                                  held[slot].approx, text, sizeof(text));
+                rowW = (float)lvBuilderRowCells(text) * cell;
+                x = SDL_floorf(cx - rowW * 0.5f);
+                y = SDL_floorf(cy - lvTankBarPointsToPixels(11.0f, pxScale) -
+                               (float)LV_BUILDER_CELLS * cell);
+                for (pass = 0; pass < 2; pass++) {
+                    float grow = (pass == 0) ? edge : 0.0f;
+                    LvBuilderColour c = (pass == 0) ? lvBuilderEdgeColour()
+                                                    : lvBuilderMarkColour(false, 0);
+                    SDL_SetRenderDrawColorFloat(sdlRenderer, c.r, c.g, c.b, c.a);
+                    /* The scene shows where the builder is, so the marker
+                       says only that he is out: the dot, or the parachute
+                       for one on his way in. */
+                    if (held[slot].state == LV_BUILDER_FLYING) {
+                        lvDrawBuilderGlyph(lvBuilderParachute(), x, y, cell, grow);
+                    } else {
+                        lvDrawBuilderGlyph(lvBuilderDot(), x + cell * 2.0f,
+                                           y + cell * 2.0f, cell, grow);
+                    }
+                    if (text[0] != '\0') {
+                        lvDrawBuilderText(text, x + (float)(LV_BUILDER_CELLS + 1) * cell,
+                                          y + cell, cell, grow);
+                    }
+                }
+            }
+        }
+    }
+
+    /* The pings on the map at the playback's time, with the game's marker. */
+    {
+        LvPingShown pings[LV_PING_SHOWN_MAX];
+        char names[LV_PING_SHOWN_MAX][PLAYER_NAME_LEN];
+        int count;
+        lv_clientMutexWaitFor();
+        count = lv_screenGetPings(pings, LV_PING_SHOWN_MAX);
+        for (i = 0; i < count; i++) {
+            names[i][0] = '\0';
+            lv_playersGetPlayerName(pings[i].sender, names[i], sizeof(names[i]));
+        }
+        lv_clientMutexRelease();
+        for (i = 0; i < count; i++) {
+            float mx = (float)(pings[i].worldX >> 8) + 0.5f;
+            float my = (float)(pings[i].worldY >> 8) + 0.5f;
+            float cx, cy, side;
+            if (!lvView3dPoint(view, rx, ry, mx, my, 0.0f, &cx, &cy)) continue;
+            side = lvView3dSquarePx(view, mx, my);
+            if (side < 8.0f) side = 8.0f;
+            lv_drawOverviewPing(cx, cy, side, pings[i].kind, pings[i].sender,
+                                names[i], pings[i].ageMs, lvPingNameFont());
+        }
+        SDL_SetRenderDrawBlendMode(sdlRenderer, SDL_BLENDMODE_BLEND);
+    }
+
+    SDL_SetRenderDrawColor(sdlRenderer, oldR, oldG, oldB, oldA);
+    SDL_SetRenderDrawBlendMode(sdlRenderer, oldBlend);
+    SDL_SetRenderClipRect(sdlRenderer, hadClip ? &oldClip : NULL);
+
+    /* The ring round the place of an event the viewer went to, or the arrow
+       at the scene's edge when the place is out of the picture. */
+    if (s_eventFlash.on) {
+        float mx = (float)s_eventFlash.mapX + 0.5f, my = (float)s_eventFlash.mapY + 0.5f;
+        float cx = 0.0f, cy = 0.0f, side = 0.0f;
+        if (lvView3dPoint(view, rx, ry, mx, my, 0.0f, &cx, &cy)) {
+            side = lvView3dSquarePx(view, mx, my);
+        } else {
+            /* Behind the camera: a point far outside the scene the way the
+               place lies, which draws as the arrow. */
+            float dx = 0.0f, dy = 1.0f;
+            scene3dViewDirection(view, mx, my, &dx, &dy);
+            cx = rx + rw * 0.5f + dx * (rw + rh) * 4.0f;
+            cy = ry + rh * 0.5f + dy * (rw + rh) * 4.0f;
+        }
+        /* The ring is LV_FLASH_RADIUS_TILES squares of the ground wide, laid
+           on the ground, so it is the same part of the map from any camera.
+           From far off a square is a few pixels, and the ring is then drawn
+           as if a square were LV_VIEW3D_RING_MIN_SQUARE_PT points, which
+           makes it wider on the ground and keeps it in sight. */
+        if (side > 0.0f) {
+            s_ringGroundView = view;
+            s_ringGroundX = rx;
+            s_ringGroundY = ry;
+            s_ringGroundSquarePx = side;
+        }
+        {
+            float least = LV_VIEW3D_RING_MIN_SQUARE_PT * pxScale;
+            if (side < least) side = least;
+        }
+        lv_drawEventFlashAt(cx, cy, side, &clip);
+        s_ringGroundView = NULL;
+    }
+}
+#endif /* LV_SCENE3D */

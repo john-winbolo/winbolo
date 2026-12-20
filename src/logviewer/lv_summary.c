@@ -3579,8 +3579,10 @@ static bool memberInflatedSize(unzFile zf, uint64_t limit, uint64_t *size) {
   return true;
 }
 
-/* The checks before decoding: what the zip says of its members, what each
-   really inflates to, and the first nine bytes of log.dat. */
+/* The checks before decoding: what the zip says of log.dat, the attribution
+   track and scripts.json, what each really inflates to, and the first nine
+   bytes of log.dat. heights.dat is not checked here: the viewer stops
+   reading it one byte past its fixed length (blocks.c). */
 static int zipCheck(const uint8_t *wbv, size_t len, size_t cap, bool *attrMember) {
   static const char *const members[3] = { "log.dat", ATTRIBUTION_TRACK_MEMBER,
                                           "scripts.json" };

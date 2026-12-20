@@ -21,7 +21,6 @@
 #include <string.h>
 
 #include "bot_manager.h"              /* botManagerSetBrainIdx, botManagerAddBot */
-#include "bot_host_link.h"            /* botHostSlotFloorRefuses */
 #include "brain_list.h"               /* BRAIN_MODES_MAX, BRAIN_LEVELS_MAX */
 #include "client_command.h"
 #include "client_sim_internal.h"  /* LOBBY_SCENARIO_LIST_MAX — the cap the
@@ -455,13 +454,9 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
     }
     case CMD_LOBBY_SETTING: {
         const CmdLobbySetting *p = &cmd->u.lobbySetting;
-        /* The Server max bots: in the lobby and while a game runs, by the
-           players who may change the other settings. It is about the
-           server, so it leaves the ready marks alone. A lower value during
-           a game moves only bots that may move (and none with
-           -bothost-nomove): the placement reads the new value. */
         /* A Bot Host row's slot override: only a player's own host, by
-           that player (serverBotHostSetSlotOverride). */
+           that player (serverBotHostSetSlotOverride). Taken in the lobby
+           and while a game runs; it leaves the ready marks alone. */
         if (p->settingType == LST_BOT_HOST_SLOTS &&
             serverSimIsLobbyEnabled(sim)) {
             if (p->valueLen != 2) return CMD_REJECT_INVALID;
@@ -474,43 +469,6 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
             case BOT_HOST_SLOT_SET_FLOOR:     return CMD_REJECT_SLOT_FLOOR;
             default:                          return CMD_REJECT_INVALID;
             }
-        }
-        if (p->settingType == LST_SERVER_BOT_SLOTS &&
-            serverSimIsLobbyEnabled(sim)) {
-            if (!lobbyClientMayEdit(sim, senderSlot)) return CMD_REJECT_NOT_HOST;
-            if (serverSimIsServerBotSlotsLocked(sim)) {
-                fprintf(stderr, "Server bot slots: change refused "
-                        "(set by -botcapacity)\n");
-                return CMD_REJECT_LOCKED;
-            }
-            if (p->valueLen != 1 || p->value[0] > MAX_TANKS) {
-                return CMD_REJECT_INVALID;
-            }
-            /* The slot floor: no value below the bots the server runs
-               (its own child Bot Host's included) less the room the other
-               Bot Hosts have for them. A raise is never refused. */
-            if (botHostSlotFloorRefuses((int)p->value[0],
-                                        serverSimGetServerBotSlotsFloor(sim),
-                                        serverSimGetHostBotCapacity(sim))) {
-                fprintf(stderr, "Server bot slots: %d by player %d refused "
-                        "(the server and its own Bot Host run %d bots and "
-                        "the other Bot Hosts have room for %d of them, so "
-                        "the lowest is %d)\n",
-                        (int)p->value[0], (int)senderSlot + 1,
-                        sim->serverBotSlotsBots,
-                        sim->serverBotSlotsBots -
-                            serverSimGetServerBotSlotsFloor(sim),
-                        serverSimGetServerBotSlotsFloor(sim));
-                return CMD_REJECT_SLOT_FLOOR;
-            }
-            if (serverSimGetServerBotSlots(sim) != (int)p->value[0]) {
-                fprintf(stderr, "Server bot slots: %d (player %d; the CPU "
-                        "test recommends %d)\n", (int)p->value[0],
-                        (int)senderSlot + 1,
-                        serverSimGetHostBotCapacityRecommended(sim));
-            }
-            (void)serverSimSetServerBotSlots(sim, (int)p->value[0]);
-            return CMD_OK;
         }
         if (!serverSimIsLobbyEnabled(sim) ||
             serverSimGetState(sim) != serverStateLobby) {
@@ -965,12 +923,12 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
             return CMD_REJECT_NOT_HOST;
         }
         /* The game bot limit: the bots this server runs in its own
-         * process (the CPU speed test, -botcapacity or the lobby's Server
-         * max bots) plus the slots of each Bot Host that runs bots. Past
-         * it is a warning only (the lobby's Server max bots box): the add
-         * goes on. It holds every add while the test runs and no host has
-         * a slot. The client greys its button then too, from the lobby
-         * settings; this is for a client that has not heard it yet.
+         * process (the CPU speed test or -botcapacity) plus the slots of
+         * each Bot Host that runs bots. Past it is a warning only (the
+         * Add Bot button's mouse-over in the lobby): the add goes on. It
+         * holds every add while the test runs and no host has a slot. The
+         * client greys its button then too, from the lobby settings; this
+         * is for a client that has not heard it yet.
          * Scenario adds do not come through here. */
         {
             int hostCap = serverSimGetGameBotLimit(sim);
@@ -1011,6 +969,16 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
                     "team and the scenario allows no extra teams\n",
                     (int)p->teamNumber);
             return CMD_REJECT_SCENARIO_TEAM;
+        }
+        /* -bothostsonly: the server runs no bot itself, so the bot needs a
+         * Bot Host that would take it. With none the add is refused, not
+         * left to wait. */
+        if (transportUdpServerNoLocalBots() &&
+            transportUdpServerNoLocalBotsRoom(
+                sim, p->teamNumber < MAX_TANKS ? (int)p->teamNumber : 0) <= 0) {
+            fprintf(stderr, "ADD_BOT reject NO_BOT_HOST: no Bot Host would "
+                    "take the bot and -bothostsonly is set\n");
+            return CMD_REJECT_NO_BOT_HOST;
         }
         BYTE slot;
         /* The one seat rule a bot has, shared with the scenario's spawn and

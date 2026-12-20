@@ -65,6 +65,11 @@ struct ScrollState {
   BYTE scrollX, scrollY;
   BYTE xPositive, yPositive;
   bool autoScrollOverRide;
+  /* Set while a view that places the window itself is up (the 3D view):
+   * scrollUpdate then leaves the window alone, whatever the mechanism.
+   * heldOverRide is autoScrollOverRide as it was when that began. */
+  bool suspended;
+  bool heldOverRide;
   bool mods;
   bool stickyX, stickyXDir, stickyY, stickyYDir;
 
@@ -173,6 +178,7 @@ bool scrollCenterWorld(ScrollState *ss, BYTE *xValue, BYTE *yValue, WORLD worldX
  * whole-tile paths use objectX/objectY. With the offset at zero these equal
  * the raw tank position. */
 bool scrollUpdate(ScrollState *ss, GameSim *sim, BYTE *xValue, BYTE *yValue, BYTE objectX, BYTE objectY, bool isTank, BYTE gunsightX, BYTE gunsightY, BYTE speed, BYTE armour, TURNTYPE angle, bool manual, bool tankIsDead, WORLD ownRenderX, WORLD ownRenderY);
+void scrollSetSuspended(ScrollState *ss, bool suspended);
 bool scrollCheck(BYTE xValue, BYTE yValue, BYTE objectX, BYTE objectY);
 bool scrollManual(ScrollState *ss, BYTE *xValue, BYTE *yValue, BYTE objectX, BYTE objectY, TURNTYPE angle);
 bool scrollNoAutoScroll(ScrollState *ss, BYTE *xValue, BYTE *yValue, BYTE objectX, BYTE objectY, TURNTYPE angle);

@@ -18,8 +18,9 @@
 #include <SDL3/SDL.h>
 
 #ifdef _WIN32
-/* Winsock 2 before windows.h: control_event.h reaches platform_net.h. */
-#include <winsock2.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <process.h>
 #define childGetPid() ((unsigned)_getpid())

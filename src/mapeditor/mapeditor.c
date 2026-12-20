@@ -13,6 +13,8 @@
 
 #include "mapeditor.h"
 #include "../common/wb_log.h"
+#include "../common/debug_switches.h"
+#include "../common/frame_fallback.h"
 #include "../common/prefs.h"
 #include "mapeditor_imgui.h"
 #include "mapgen.h"
@@ -28,6 +30,7 @@
 #include "macos_pinch.h"
 #include "../gui/sdl3/settings_shortcut.h"  /* the Settings key */
 #include "../gui/sdl3/frame_readback.h"     /* frameReadBack */
+#include "../gui/sdl3/native_dialog.h"      /* the system's file dialogs */
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* macOS menu bar; iOS draws the ImGui one */
 #include "platform/mac_menubar.h"
 #endif
@@ -61,7 +64,34 @@
 #include "../gui/tiles.h"
 #include "../gui/lang.h"
 #include "../gui/sdl3/minimap_render.h"
+#ifdef WINBOLO_HEIGHTS
+#include "../gui/sdl3/height_shade.h"
+#include "mapeditor_height.h"
+#endif
+#include "mapeditor_brush.h"
+#include "mapeditor_keys.h"
+#ifdef MAPEDITOR_VIEW3D
+#include "mapeditor_view3d.h"
+#ifdef MAPEDITOR_VIEW3D
+#include "../gui/sdl3/scene3d/scene3d_handover.h"
+#include "../gui/sdl3/scene3d/scene3d_freecam.h" /* SCENE3D_FREECAM_ZOOM_PAST */
+#endif
+#include "../gui/sdl3/view3d_setting.h"  /* the game's 3D View setting and its key */
+#endif
 #include "../gui/sdl3/sprite_positions.h"
+
+/* The editor's own map reads. A build without WINBOLO_HEIGHTS has no ground
+ * heights to show or change, but the editor must not lose the heights of a
+ * map it opens and saves: its reads carry the file's heights in the map
+ * (bolo_map.h), where they follow the terrain through moves, mirrors,
+ * pastes and undo, and mapWrite puts them back. */
+#ifdef WINBOLO_HEIGHTS
+#define meMapRead           mapRead
+#define meMapReadFromMemory mapReadFromMemory
+#else
+#define meMapRead           mapReadCarryHeights
+#define meMapReadFromMemory mapReadFromMemoryCarryHeights
+#endif
 
 /* From tileloader.h */
 extern SDL_Surface *tileLoaderBuildSheet(int tileSize);
@@ -73,8 +103,41 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 #define ME_MIN_ZOOM 1
 #define ME_MAX_ZOOM 16
 #define ME_SCROLL_SPEED 4
+/* The canvas's arrow keys move it ME_SCROLL_SPEED / 3 squares a frame, which
+   at the editor's vsync of a 60 Hz display is this many squares a second;
+   the 3D preview's camera goes at this pace under the same keys. */
+#define ME_SCROLL_SQUARES_PER_SECOND ((float)ME_SCROLL_SPEED / 3.0f * 60.0f)
 #define ME_MAX_RECENT_FILES 10
 #define ME_FILL_LIMIT 65536
+/* The Raise and Lower brushes, held still, step the ground again after the
+   first delay and then at the repeat interval. */
+#define ME_HEIGHT_REPEAT_DELAY_MS 350
+/* What the status bar and a note over the map say while the 3D preview is
+   up and the current tool is one for the flat view only. */
+#ifdef MAPEDITOR_VIEW3D
+/* What a tool for the flat view says in the 3D preview, naming the game's
+ * 2D/3D key, which the editor shares (view3d_setting.h). The one buffer, so
+ * the status bar can tell it from its other lines by its address. */
+static const char *meFlatOnlyText(void) {
+    static char text[512];
+    const char *key = view3dSettingKeyName();
+    if (key != NULL) {
+        MessageArgs args;
+        memset(&args, 0, sizeof(args));
+        SDL_strlcpy(args.string1, key, sizeof(args.string1));
+        SDL_utf8strlcpy(text, langGetTextFmt(STR_MAPEDIT_FLAT_ONLY_KEY, &args),
+                        sizeof(text));
+    } else {
+        SDL_utf8strlcpy(text, langGetText(STR_MAPEDIT_FLAT_ONLY), sizeof(text));
+    }
+    return text;
+}
+#define ME_VIEW3D_FLAT_ONLY meFlatOnlyText()
+#endif
+/* The most squares the 3D preview outlines under the pointer: the largest
+   brush's. */
+#define ME_VIEW3D_OUTLINE_MAX 1024
+#define ME_HEIGHT_REPEAT_MS       100
 
 /* Sub-1x zoom support: stepped zoom table from 0.5x to 16x */
 static const float zoomSteps[] = {
@@ -184,10 +247,31 @@ typedef struct {
     /* Active drawing tool */
     int   activeTool;   /* ME_TOOL_* */
 
-    /* Pencil tool state */
+    /* Pencil tool state (also the Raise and Lower brushes) */
     bool  isPainting;
     int   paintLastX;
     int   paintLastY;
+    /* When the Raise or Lower brush, held still, next steps the ground */
+    Uint64 heightRepeatTime;
+    /* The Smooth brush reads the ground as it was before its stamp, and the
+       Flatten brush sets the height its stroke began on. */
+    BYTE   smoothFrom[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+    BYTE   flattenHeight;
+    /* The map is drawn through the 3D view in place of the canvas. */
+    bool showView3d;
+    /* The canvas paints each square by its height alone, with no terrain. */
+    bool showHeightsOnly;
+    /* Over the 3D view: the button whose drag slides the ground (the middle
+       one, or the right with Shift), 0 for none, and whether a right drag is
+       turning the camera. */
+    Uint8 view3dSlideButton;
+    bool  view3dTurn;
+    /* What has changed in the map since the 3D view was last told: the
+       squares from (changedX0, changedY0) to (changedX1, changedY1), or with
+       mapChangedAll set, anything at all. */
+    bool  mapChangedAll;
+    bool  mapChangedSome;
+    int   changedX0, changedY0, changedX1, changedY1;
 
     /* Shape tool state (line, rect, oval) */
     bool  isDrawing;
@@ -214,6 +298,11 @@ typedef struct {
     bool  hasClipboard;
     int   clipW, clipH;
     BYTE  clipTerrain[ME_CLIP_MAX][ME_CLIP_MAX];
+    /* The ground height of each square in clipTerrain. Only a copy or cut
+       fills it; a clipboard made by the text tool, an image import or a stamp
+       has no heights, and pasting one leaves the heights under it alone. */
+    BYTE  clipHeight[ME_CLIP_MAX][ME_CLIP_MAX];
+    bool  clipHasHeights;
     /* Object arrays in clipboard (full structs with x/y as relative offsets) */
     int      clipNumPills;
     pillbox  clipPills[MAX_PILLS];
@@ -285,6 +374,7 @@ typedef struct {
     int        genPreviewX[ME_FILL_LIMIT];
     int        genPreviewY[ME_FILL_LIMIT];
     BYTE       genPreviewTerrain[ME_FILL_LIMIT];
+    BYTE       genPreviewHeight[ME_FILL_LIMIT];
 
     /* Panel visibility */
     bool showTerrain;
@@ -597,6 +687,16 @@ static void meSetStatus(MapEditorState *ed, const char *fmt, ...) {
     ed->statusMessageTime = SDL_GetTicks();
 }
 
+#ifndef WINBOLO_HEIGHTS
+/* Tells the map maker that the map just opened has ground heights, which
+ * this build keeps with the map and neither shows nor changes. */
+static void meNoteCarriedHeights(MapEditorState *ed) {
+    if (mapHasHeights(&ed->mp) == TRUE) {
+        meSetStatus(ed, "%s", langGetText(STR_MAPEDIT_HEIGHTS_CARRIED));
+    }
+}
+#endif
+
 /* -------------------------------------------------------
  * Minimap rebuild — 256x256 pixel overview of the map
  * ------------------------------------------------------- */
@@ -700,17 +800,103 @@ static bool meIsInMap(int x, int y) {
     return x >= 0 && x <= 255 && y >= 0 && y <= 255;
 }
 
-/* Set a single map tile if it's in the editable area, with undo recording.
- * Returns true if modified. */
-static bool meSetTile(MapEditorState *ed, int x, int y, BYTE terrain) {
-    if (!meIsEditable(x, y)) return false;
-    undoRecordTile(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, terrain);
-    ed->mp->mapItem[x][y] = terrain;
-    ed->dirty = true;
+/* Water that is always at sea level: painting a square to one of these
+ * flattens it, as the map generator keeps its water at height 0. */
+static bool meIsFlatWater(BYTE terrain) {
+    return terrain == DEEP_SEA || terrain == RIVER || terrain == BOAT;
+}
+
+/* The map has changed in ways that are not counted square by square: the
+ * overview map is drawn again and the 3D view reads the whole map. */
+static void meMapChangedAll(MapEditorState *ed) {
     ed->minimapDirty = true;
+    ed->mapChangedAll = true;
+}
+
+/* The squares from (x0, y0) to (x1, y1), corners included, have changed: the
+ * overview map is drawn again and the 3D view builds the ground there. */
+static void meMapChangedAt(MapEditorState *ed, int x0, int y0, int x1, int y1) {
+    ed->minimapDirty = true;
+    if (!ed->mapChangedSome) {
+        ed->mapChangedSome = true;
+        ed->changedX0 = x0; ed->changedY0 = y0;
+        ed->changedX1 = x1; ed->changedY1 = y1;
+        return;
+    }
+    if (x0 < ed->changedX0) ed->changedX0 = x0;
+    if (y0 < ed->changedY0) ed->changedY0 = y0;
+    if (x1 > ed->changedX1) ed->changedX1 = x1;
+    if (y1 > ed->changedY1) ed->changedY1 = y1;
+}
+
+/* Set a single map tile and its ground height if it's in the editable area,
+ * with undo recording. Returns true if modified. */
+static bool meSetTileHeight(MapEditorState *ed, int x, int y, BYTE terrain, BYTE height) {
+    if (!meIsEditable(x, y)) return false;
+    undoRecordTileHeight(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, terrain, height);
+    ed->mp->mapItem[x][y] = terrain;
+    ed->mp->height[x][y] = height;
+    ed->dirty = true;
+    meMapChangedAt(ed, x, y, x, y);
     ed->statsDirty = true;
     return true;
 }
+
+/* Set a single map tile if it's in the editable area, with undo recording.
+ * The square keeps its height, unless the terrain is deep sea, river or
+ * boat, which puts it at 0. Returns true if modified. */
+static bool meSetTile(MapEditorState *ed, int x, int y, BYTE terrain) {
+    if (!meIsEditable(x, y)) return false;
+    BYTE height = meIsFlatWater(terrain) ? 0 : ed->mp->height[x][y];
+    return meSetTileHeight(ed, x, y, terrain, height);
+}
+
+#ifdef WINBOLO_HEIGHTS
+/* Set a square's ground height, with undo recording. Squares outside the
+ * editable area and water squares are left as they are. Returns true if the
+ * height changed. */
+static bool meSetHeight(MapEditorState *ed, int x, int y, BYTE h) {
+    if (!meIsEditable(x, y)) return false;
+    BYTE terrain = ed->mp->mapItem[x][y];
+    if (meIsFlatWater(terrain)) return false;
+    if (h == ed->mp->height[x][y]) return false;
+    undoRecordHeight(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, h);
+    ed->mp->height[x][y] = h;
+    ed->dirty = true;
+    meMapChangedAt(ed, x, y, x, y);
+    ed->statsDirty = true;
+    return true;
+}
+
+/* Move a square's ground height by delta units, held to 0..MAP_HEIGHT_MAX. */
+static bool meStepHeight(MapEditorState *ed, int x, int y, int delta) {
+    if (!meIsInMap(x, y)) return false;
+    return meSetHeight(ed, x, y, meHeightStepped(ed->mp->height[x][y], delta));
+}
+
+#endif /* WINBOLO_HEIGHTS */
+
+/* True for the brushes that change the ground height. A build without
+ * WINBOLO_HEIGHTS has none. */
+static bool meIsHeightTool(int tool) {
+#ifdef WINBOLO_HEIGHTS
+    return tool == ME_TOOL_RAISE || tool == ME_TOOL_LOWER ||
+           tool == ME_TOOL_SMOOTH || tool == ME_TOOL_FLATTEN;
+#else
+    (void)tool;
+    return false;
+#endif
+}
+
+#ifdef WINBOLO_HEIGHTS
+/* Copy the ground for the Smooth brush to read while one stamp of it
+ * writes. */
+static void meSmoothBegin(MapEditorState *ed) {
+    if (ed->activeTool == ME_TOOL_SMOOTH) {
+        memcpy(ed->smoothFrom, ed->mp->height, sizeof(ed->smoothFrom));
+    }
+}
+#endif
 
 /* -------------------------------------------------------
  * Bresenham's line algorithm — calls callback for each tile
@@ -732,26 +918,48 @@ static void meBresenhamLine(int x0, int y0, int x1, int y1,
     }
 }
 
+/* What the brush does to one square: the Raise and Lower brushes move its
+ * height a unit, Smooth moves it to the average around it, Flatten sets it
+ * to the height the stroke began on, the pencil paints it with the active
+ * terrain. */
+static void meBrushApply(MapEditorState *ed, int x, int y) {
+#ifdef WINBOLO_HEIGHTS
+    if (ed->activeTool == ME_TOOL_RAISE) {
+        meStepHeight(ed, x, y, 1);
+    } else if (ed->activeTool == ME_TOOL_LOWER) {
+        meStepHeight(ed, x, y, -1);
+    } else if (ed->activeTool == ME_TOOL_SMOOTH) {
+        if (meIsInMap(x, y)) meSetHeight(ed, x, y, meHeightSmoothed(ed->smoothFrom, x, y));
+    } else if (ed->activeTool == ME_TOOL_FLATTEN) {
+        meSetHeight(ed, x, y, ed->flattenHeight);
+    } else {
+        meSetTile(ed, x, y, meEffectiveTerrainAt(ed, x, y));
+    }
+#else
+    meSetTile(ed, x, y, meEffectiveTerrainAt(ed, x, y));
+#endif
+}
+
+/* True for the tools that paint with the brush as the mouse is dragged. */
+static bool meIsBrushTool(int tool) {
+    return tool == ME_TOOL_PENCIL || meIsHeightTool(tool);
+}
+
 /* Paint a brush-sized stamp centered on (cx, cy). */
 static void meBrushStamp(MapEditorState *ed, int cx, int cy) {
     int size = ME_BRUSH_SIZES[ed->brushSize];
+#ifdef WINBOLO_HEIGHTS
+    meSmoothBegin(ed);
+#endif
     if (size == 1) {
-        meSetTile(ed, cx, cy, meEffectiveTerrainAt(ed, cx, cy));
+        meBrushApply(ed, cx, cy);
         return;
     }
     int r = size / 2;
     for (int dy = -r; dy <= r; dy++) {
         for (int dx = -r; dx <= r; dx++) {
-            if (ed->brushShape == ME_BRUSH_CIRCLE) {
-                if (size <= 3) {
-                    /* Manhattan distance for small sizes (diamond) */
-                    if (abs(dx) + abs(dy) > r) continue;
-                } else {
-                    /* Euclidean distance for larger sizes (circle) */
-                    if (dx * dx + dy * dy > r * r) continue;
-                }
-            }
-            meSetTile(ed, cx + dx, cy + dy, meEffectiveTerrainAt(ed, cx + dx, cy + dy));
+            if (!meBrushCovers(size, ed->brushShape, dx, dy)) continue;
+            meBrushApply(ed, cx + dx, cy + dy);
         }
     }
 }
@@ -765,19 +973,23 @@ static void meBrushPaintCallback(int x, int y, void *ud) {
         for (int dx = -r; dx <= r; dx++) {
             int tx = x + dx, ty = y + dy;
             if (tx < 0 || tx > 255 || ty < 0 || ty > 255) continue;
-            if (ed->brushShape == ME_BRUSH_CIRCLE) {
-                if (size <= 3) {
-                    if (abs(dx) + abs(dy) > r) continue;
-                } else {
-                    if (dx * dx + dy * dy > r * r) continue;
-                }
-            }
+            if (!meBrushCovers(size, ed->brushShape, dx, dy)) continue;
             if (ed->brushSeen[ty * 256 + tx]) continue;
             ed->brushSeen[ty * 256 + tx] = true;
-            meSetTile(ed, tx, ty, meEffectiveTerrainAt(ed, tx, ty));
+            meBrushApply(ed, tx, ty);
         }
     }
 }
+
+#ifdef WINBOLO_HEIGHTS
+/* Callback for a Raise or Lower drag: the brush at each point of the line
+ * except the square it last stepped, which took its unit then. */
+static void meHeightDragCallback(int x, int y, void *ud) {
+    MapEditorState *ed = (MapEditorState *)ud;
+    if (x == ed->paintLastX && y == ed->paintLastY) return;
+    meBrushPaintCallback(x, y, ud);
+}
+#endif
 
 /* Callback: add tile to preview buffer */
 static void mePreviewTileCallback(int x, int y, void *ud) {
@@ -798,13 +1010,7 @@ static void meBrushPreviewCallback(int x, int y, void *ud) {
         for (int dx = -r; dx <= r; dx++) {
             int tx = x + dx, ty = y + dy;
             if (tx < 0 || tx > 255 || ty < 0 || ty > 255) continue;
-            if (ed->brushShape == ME_BRUSH_CIRCLE) {
-                if (size <= 3) {
-                    if (abs(dx) + abs(dy) > r) continue;
-                } else {
-                    if (dx * dx + dy * dy > r * r) continue;
-                }
-            }
+            if (!meBrushCovers(size, ed->brushShape, dx, dy)) continue;
             if (ed->brushSeen[ty * 256 + tx]) continue;
             ed->brushSeen[ty * 256 + tx] = true;
             mePreviewTileCallback(tx, ty, ed);
@@ -1426,6 +1632,7 @@ static void meBuildGenPreview(MapEditorState *ed, int x0, int y0, int x1, int y1
             ed->genPreviewX[count] = x;
             ed->genPreviewY[count] = y;
             ed->genPreviewTerrain[count] = tmpMap->mapItem[x][y];
+            ed->genPreviewHeight[count] = tmpMap->height[x][y];
             count++;
         }
     }
@@ -1558,6 +1765,46 @@ static void meRenderScenarioRegions(MapEditorState *ed, int screenW,
     }
 }
 
+#ifdef MAPEDITOR_VIEW3D
+/* The same regions over the 3D preview, while the same view is open: each
+   edge on the ground a square at a time through the preview's camera, so it
+   follows the hills and stops where it passes behind the camera, and the name
+   at the region's top left corner, in the 2D view's colours. share is how
+   much of the window the preview has through the fade to the canvas. */
+static void meRenderScenarioRegions3d(MapEditorState *ed, float share) {
+    static float edge[2 * (256 + 256) + 1][2];
+    if (!ed->showScenario || ed->scnView != ME_SCENARIO_VIEW_TAGS) return;
+    if (ed->scnForm.manifest.numRegions == 0 || share <= 0.0f) return;
+    if (share > 1.0f) share = 1.0f;
+
+    SDL_SetRenderDrawBlendMode(ed->renderer, SDL_BLENDMODE_BLEND);
+    for (int i = 0; i < (int)ed->scnForm.manifest.numRegions; i++) {
+        const ScnManifestRegion *r = &ed->scnForm.manifest.regions[i];
+        int n = meView3dRegionEdge(edge, (int)(sizeof edge / sizeof edge[0]),
+                                   (int)r->x, (int)r->y, (int)r->w, (int)r->h);
+        SDL_SetRenderDrawColor(ed->renderer, 255, 170, 60,
+                               (Uint8)(220.0f * share));
+        for (int k = 0; k + 1 < n; k++) {
+            float ax, ay, bx, by;
+            if (!meView3dProject(edge[k][0], edge[k][1], &ax, &ay) ||
+                !meView3dProject(edge[k + 1][0], edge[k + 1][1], &bx, &by)) {
+                continue;
+            }
+            /* Two pixels, as the 2D outline reads at zoom 2. */
+            SDL_RenderLine(ed->renderer, ax, ay, bx, by);
+            SDL_RenderLine(ed->renderer, ax, ay + 1.0f, bx, by + 1.0f);
+        }
+        float nx, ny;
+        if (r->name[0] != '\0' && n > 0 &&
+            meView3dProject((float)r->x, (float)r->y, &nx, &ny)) {
+            SDL_SetRenderDrawColor(ed->renderer, 255, 220, 160,
+                                   (Uint8)(255.0f * share));
+            SDL_RenderDebugText(ed->renderer, nx + 2.0f, ny + 2.0f, r->name);
+        }
+    }
+}
+#endif
+
 /* -------------------------------------------------------
  * Render paste preview
  * ------------------------------------------------------- */
@@ -1669,20 +1916,23 @@ static void meCopySelection(MapEditorState *ed) {
     ed->clipW = w;
     ed->clipH = h;
 
-    /* Copy terrain — mask-aware for wand selections */
+    /* Copy terrain and heights — mask-aware for wand selections */
     for (int cx = 0; cx < w; cx++) {
         for (int cy = 0; cy < h; cy++) {
             int mx = x0 + cx;
             int my = y0 + cy;
+            ed->clipHeight[cx][cy] = 0;
             if (ed->hasSelMask && !ed->selMask[mx][my]) {
                 ed->clipTerrain[cx][cy] = ME_TRANSPARENT;
             } else if (meIsInMap(mx, my)) {
                 ed->clipTerrain[cx][cy] = ed->mp->mapItem[mx][my];
+                ed->clipHeight[cx][cy] = ed->mp->height[mx][my];
             } else {
                 ed->clipTerrain[cx][cy] = DEEP_SEA;
             }
         }
     }
+    ed->clipHasHeights = true;
 
     /* Copy objects within selection (full structs, x/y as relative offsets) */
     ed->clipNumPills = 0;
@@ -1782,7 +2032,7 @@ static void meCutSelection(MapEditorState *ed) {
 
     undoEndCommand(&ed->undoStack);
     ed->dirty = true;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
     ed->tabCycleIndex = 0;
 }
@@ -1792,14 +2042,19 @@ static void meCommitPaste(MapEditorState *ed, int originX, int originY) {
 
     undoBeginCommand(&ed->undoStack);
 
-    /* Paste terrain (skip ME_TRANSPARENT cells, e.g. from text tool or wand) */
+    /* Paste terrain, and heights when the clipboard has them (skip
+       ME_TRANSPARENT cells, e.g. from text tool or wand) */
     for (int cx = 0; cx < ed->clipW; cx++) {
         for (int cy = 0; cy < ed->clipH; cy++) {
             BYTE t = ed->clipTerrain[cx][cy];
             if (t == ME_TRANSPARENT) continue;
             int mx = originX + cx;
             int my = originY + cy;
-            meSetTile(ed, mx, my, t);
+            if (ed->clipHasHeights) {
+                meSetTileHeight(ed, mx, my, t, ed->clipHeight[cx][cy]);
+            } else {
+                meSetTile(ed, mx, my, t);
+            }
         }
     }
 
@@ -1848,7 +2103,7 @@ static void meCommitPaste(MapEditorState *ed, int originX, int originY) {
 
     undoEndCommand(&ed->undoStack);
     ed->dirty = true;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
     ed->tabCycleIndex = 0;
     ed->isPasting = false;
@@ -1903,9 +2158,141 @@ static void meEnsureOffscreen(MapEditorState *ed, int needW, int needH) {
     ed->offscreenH = needH;
 }
 
+/* The map's keys (the arrows, + and -, Home) reach the 2D canvas or the 3D
+   preview, whichever is showing, with the pointer over it whichever panel
+   keyboard navigation has focused, as a panel has from the moment the editor
+   opens until the map is clicked; over a panel, or while a text field or a
+   popup has the keys, they are the panel's (meMapKeysFree). */
+static bool meMapKeysFreeNow(void) {
+    return meMapKeysFree(mapEditorImguiTypingOrPopup(),
+                         mapEditorImguiWantMouse());
+}
+
+/* A press of an arrow or Home taken by the map on those terms, which ImGui
+   is not given: its keyboard navigation would move the highlight in the
+   panel it has focused as well. Releases still reach ImGui, so it never
+   holds a key down. */
+static bool meMapKeyKeptFromPanels(const SDL_Event *ev) {
+    if (ev->type != SDL_EVENT_KEY_DOWN) return false;
+    switch (ev->key.key) {
+    case SDLK_LEFT:
+    case SDLK_RIGHT:
+    case SDLK_UP:
+    case SDLK_DOWN:
+        return meMapKeysFreeNow();
+    case SDLK_HOME:
+        return !(ev->key.mod & SDL_KMOD_CTRL) && meMapKeysFreeNow();
+    default:
+        return false;
+    }
+}
+
+#ifdef MAPEDITOR_VIEW3D
+/* The change from the 3D preview to the 2D canvas that zooming out past the
+ * preview's furthest makes, and the change back (scene3d_handover.h). The 3D
+ * View setting stays on through it: past the change the canvas has the
+ * pointer, the keys and its own zoom. */
+static struct {
+    Scene3dHandover h;
+    int    rung;            /* the canvas zoom step it lands on */
+    bool   kept;            /* the canvas's zoom and place from before */
+    int    keptStep;
+    WORLD  keptX, keptY;
+    float  landX, landY;    /* where it put the canvas's middle */
+    bool   hadInput;        /* the canvas had the input last frame */
+    int    lastStep;        /* the canvas zoom step at the last frame */
+    Uint64 lastNs;
+    /* The square a click edits, held from the change's start, or from when
+       the 3D preview has the input back, until the hand moves the mouse: the
+       camera turning or the picture fading never changes it. */
+    bool   latch;
+    int    latchX, latchY;
+    /* Where a warp of the pointer put it, whose motion is not the hand's. */
+    bool   warped;
+    float  warpX, warpY;
+    /* This frame's wheel over the 3D preview, zoom key presses (+ nearer)
+       and tilt key presses, taken together once a frame as the game's 3D
+       view takes them (meHandHands). */
+    float  wheel;
+    int    zoomKeys;
+    bool   tiltUpPress, tiltDownPress;
+} s_meHand;
+
+/* The 3D preview has the pointer and the keys: on, and not past the change
+   to the canvas. */
+static bool meEditIn3d(const MapEditorState *ed) {
+    return ed->showView3d && !scene3dHandoverMapHasInput(&s_meHand.h);
+}
+
+/* Page Up and Page Down, the 3D preview's own keys, tilt it on the terms
+   of meMapKeysFreeNow. */
+static bool meView3dKeysFree(const MapEditorState *ed) {
+    return meEditIn3d(ed) && meMapKeysFreeNow();
+}
+#endif
+
+/* The point of the map, in squares, at a point of the 2D canvas, as
+ * meCanvasToMap below finds its square. */
+static void meCanvasPoint(MapEditorState *ed, float sx, float sy, int screenW,
+                          int screenH, float *outX, float *outY) {
+    if (ed->zoomLevel < 1.0f) {
+        sx /= ed->zoomLevel;
+        sy /= ed->zoomLevel;
+        meSubZoomRenderSize(ed, screenW, screenH, &screenW, &screenH);
+    }
+    int zf = ed->zoomFactor;
+    int centerPX = ((int)ed->viewCenterX * TILE_SIZE_X) >> 8;
+    int centerPY = ((int)ed->viewCenterY * TILE_SIZE_Y) >> 8;
+    int camPX = centerPX - screenW / (2 * zf);
+    int camPY = centerPY - screenH / (2 * zf);
+    *outX = ((float)camPX + sx / (float)zf) / (float)TILE_SIZE_X;
+    *outY = ((float)camPY + sy / (float)zf) / (float)TILE_SIZE_Y;
+}
+
+/* And back: the point of the canvas a point of the map is drawn at. */
+static void meCanvasAt(MapEditorState *ed, float mapX, float mapY, int screenW,
+                       int screenH, float *outX, float *outY) {
+    float scale = 1.0f;
+    if (ed->zoomLevel < 1.0f) {
+        scale = ed->zoomLevel;
+        meSubZoomRenderSize(ed, screenW, screenH, &screenW, &screenH);
+    }
+    int zf = ed->zoomFactor;
+    int centerPX = ((int)ed->viewCenterX * TILE_SIZE_X) >> 8;
+    int centerPY = ((int)ed->viewCenterY * TILE_SIZE_Y) >> 8;
+    int camPX = centerPX - screenW / (2 * zf);
+    int camPY = centerPY - screenH / (2 * zf);
+    *outX = (mapX * (float)TILE_SIZE_X - (float)camPX) * (float)zf * scale;
+    *outY = (mapY * (float)TILE_SIZE_Y - (float)camPY) * (float)zf * scale;
+}
+
+static bool meCanvasToMap(MapEditorState *ed, float sx, float sy,
+                          int screenW, int screenH,
+                          int *outMX, int *outMY);
+
 /* Convert screen coordinates to map tile coordinates.
  * Returns true if the position is within the 256x256 map. */
 static bool meScreenToMap(MapEditorState *ed, float sx, float sy,
+                          int screenW, int screenH,
+                          int *outMX, int *outMY) {
+#ifdef MAPEDITOR_VIEW3D
+    if (s_meHand.latch) {
+        *outMX = s_meHand.latchX;
+        *outMY = s_meHand.latchY;
+        return true;
+    }
+    /* The 3D preview covers the window from its top left corner, so a point
+       of the window is a point of its picture: the square is the one the
+       picture shows there. */
+    if (meEditIn3d(ed)) {
+        return meView3dPickSquare(sx, sy, outMX, outMY);
+    }
+#endif
+    return meCanvasToMap(ed, sx, sy, screenW, screenH, outMX, outMY);
+}
+
+/* The square of the 2D canvas at a point of it. */
+static bool meCanvasToMap(MapEditorState *ed, float sx, float sy,
                           int screenW, int screenH,
                           int *outMX, int *outMY) {
     /* For sub-1x zoom, convert screen coords and viewport to offscreen-texture
@@ -2104,90 +2491,6 @@ static int meCountInvalidObjects(MapEditorState *ed, int x1, int y1, int x2, int
     return count;
 }
 
-/* Record undo for all tiles in the region that will change due to mirror H. */
-static void meUndoRecordMirrorH(MapEditorState *ed, int x1, int y1, int x2, int y2) {
-    for (int y = y1; y <= y2; y++) {
-        for (int i = 0; i <= (x2 - x1) / 2; i++) {
-            int lx = x1 + i, rx = x2 - i;
-            if (lx >= rx) break;
-            BYTE lT = ed->mp->mapItem[lx][y];
-            BYTE rT = ed->mp->mapItem[rx][y];
-            if (lT != rT) {
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)lx, (BYTE)y, rT);
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)rx, (BYTE)y, lT);
-            }
-        }
-    }
-}
-
-/* Record undo for all tiles in the region that will change due to mirror V. */
-static void meUndoRecordMirrorV(MapEditorState *ed, int x1, int y1, int x2, int y2) {
-    for (int x = x1; x <= x2; x++) {
-        for (int j = 0; j <= (y2 - y1) / 2; j++) {
-            int ty = y1 + j, by = y2 - j;
-            if (ty >= by) break;
-            BYTE tT = ed->mp->mapItem[x][ty];
-            BYTE bT = ed->mp->mapItem[x][by];
-            if (tT != bT) {
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)ty, bT);
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)by, tT);
-            }
-        }
-    }
-}
-
-/* Record undo for all tiles in the region that will change due to rotate 90. */
-static void meUndoRecordRotate90(MapEditorState *ed, int x1, int y1, int x2, int y2) {
-    int w = x2 - x1 + 1;
-    int h = y2 - y1 + 1;
-    int clearN = w > h ? w : h;
-
-    /* Build a temporary buffer with the post-rotation state for the affected area.
-       The union of old (w×h) and new (h×w) regions is clearN×clearN. */
-    BYTE *post = (BYTE *)malloc((size_t)clearN * (size_t)clearN);
-    if (!post) return;
-
-    /* Initialize to DEEP_SEA (cleared area) */
-    memset(post, DEEP_SEA, (size_t)clearN * (size_t)clearN);
-
-    /* Compute rotated values: src(sx,sy) -> dest(sy, w-1-sx) */
-    for (int sx = 0; sx < w; sx++)
-        for (int sy = 0; sy < h; sy++)
-            post[sy * clearN + (w - 1 - sx)] = ed->mp->mapItem[x1 + sx][y1 + sy];
-
-    /* Record each tile in the union that changes */
-    for (int dx = 0; dx < clearN && (x1 + dx) <= 255; dx++) {
-        for (int dy = 0; dy < clearN && (y1 + dy) <= 255; dy++) {
-            BYTE cur = ed->mp->mapItem[x1 + dx][y1 + dy];
-            BYTE newVal = post[dx * clearN + dy];
-            if (cur != newVal) {
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)(x1 + dx), (BYTE)(y1 + dy), newVal);
-            }
-        }
-    }
-
-    free(post);
-}
-
-/* Record undo for all tiles in the region that will change due to rotate 180. */
-static void meUndoRecordRotate180(MapEditorState *ed, int x1, int y1, int x2, int y2) {
-    int w = x2 - x1 + 1;
-    int h = y2 - y1 + 1;
-    int total = w * h;
-    for (int idx = 0; idx < total / 2; idx++) {
-        int ix = idx % w;
-        int iy = idx / w;
-        int ax = x1 + ix, ay = y1 + iy;
-        int bx = x2 - ix, by = y2 - iy;
-        BYTE aT = ed->mp->mapItem[ax][ay];
-        BYTE bT = ed->mp->mapItem[bx][by];
-        if (aT != bT) {
-            undoRecordTile(&ed->undoStack, ed->mp, (BYTE)ax, (BYTE)ay, bT);
-            undoRecordTile(&ed->undoStack, ed->mp, (BYTE)bx, (BYTE)by, aT);
-        }
-    }
-}
-
 /* Record undo for all objects in the region for a given symmetry operation.
  * opType: 0=mirrorH, 1=mirrorV, 2=rotate90, 3=rotate180 */
 static void meUndoRecordSymObjects(MapEditorState *ed, int x1, int y1, int x2, int y2, int opType) {
@@ -2248,14 +2551,16 @@ static void meEditorMirrorH(MapEditorState *ed) {
     int x1, y1, x2, y2;
     meSymmetryRegion(ed, &x1, &y1, &x2, &y2);
 
+    UndoRegion region;
     undoBeginCommand(&ed->undoStack);
-    meUndoRecordMirrorH(ed, x1, y1, x2, y2);
+    undoRegionSave(&region, ed->mp, x1, y1, x2, y2);
     meUndoRecordSymObjects(ed, x1, y1, x2, y2, 0);
     symmetryMirrorH(ed->mp, ed->bs, ed->pb, ed->ss, x1, y1, x2, y2);
+    undoRegionRecord(&ed->undoStack, ed->mp, &region);
     undoEndCommand(&ed->undoStack);
 
     ed->dirty = true;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
     meSymmetryPostCheck(ed, x1, y1, x2, y2);
 }
@@ -2264,14 +2569,16 @@ static void meEditorMirrorV(MapEditorState *ed) {
     int x1, y1, x2, y2;
     meSymmetryRegion(ed, &x1, &y1, &x2, &y2);
 
+    UndoRegion region;
     undoBeginCommand(&ed->undoStack);
-    meUndoRecordMirrorV(ed, x1, y1, x2, y2);
+    undoRegionSave(&region, ed->mp, x1, y1, x2, y2);
     meUndoRecordSymObjects(ed, x1, y1, x2, y2, 1);
     symmetryMirrorV(ed->mp, ed->bs, ed->pb, ed->ss, x1, y1, x2, y2);
+    undoRegionRecord(&ed->undoStack, ed->mp, &region);
     undoEndCommand(&ed->undoStack);
 
     ed->dirty = true;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
     meSymmetryPostCheck(ed, x1, y1, x2, y2);
 }
@@ -2283,8 +2590,12 @@ static void meEditorRotate90(MapEditorState *ed) {
     int w = x2 - x1 + 1;
     int h = y2 - y1 + 1;
 
+    /* The rotation rewrites the square that holds both the old and the
+       rotated rectangle. */
+    int side = w > h ? w : h;
+    UndoRegion region;
     undoBeginCommand(&ed->undoStack);
-    meUndoRecordRotate90(ed, x1, y1, x2, y2);
+    undoRegionSave(&region, ed->mp, x1, y1, x1 + side - 1, y1 + side - 1);
     meUndoRecordSymObjects(ed, x1, y1, x2, y2, 2);
     if (symmetryRotate90(ed->mp, ed->bs, ed->pb, ed->ss, x1, y1, x2, y2)) {
         /* Update selection bounds to the new rotated dimensions */
@@ -2293,10 +2604,11 @@ static void meEditorRotate90(MapEditorState *ed) {
             ed->selY2 = ed->selY1 + w - 1;
         }
     }
+    undoRegionRecord(&ed->undoStack, ed->mp, &region);
     undoEndCommand(&ed->undoStack);
 
     ed->dirty = true;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
     meSymmetryPostCheck(ed, x1, y1, x2, y2);
 }
@@ -2305,14 +2617,16 @@ static void meEditorRotate180(MapEditorState *ed) {
     int x1, y1, x2, y2;
     meSymmetryRegion(ed, &x1, &y1, &x2, &y2);
 
+    UndoRegion region;
     undoBeginCommand(&ed->undoStack);
-    meUndoRecordRotate180(ed, x1, y1, x2, y2);
+    undoRegionSave(&region, ed->mp, x1, y1, x2, y2);
     meUndoRecordSymObjects(ed, x1, y1, x2, y2, 3);
     symmetryRotate180(ed->mp, ed->bs, ed->pb, ed->ss, x1, y1, x2, y2);
+    undoRegionRecord(&ed->undoStack, ed->mp, &region);
     undoEndCommand(&ed->undoStack);
 
     ed->dirty = true;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
     meSymmetryPostCheck(ed, x1, y1, x2, y2);
 }
@@ -2345,6 +2659,14 @@ static bool meValidateForSave(MapEditorState *ed) {
  * ------------------------------------------------------- */
 static bool meSaveToPath(MapEditorState *ed, const char *path) {
     if (!meValidateForSave(ed)) return false;
+    /* mapWrite refuses a map whose heights, packed, are more than a server
+       can send a joining player. Give the reason here, where the generic
+       message below would name only the file. */
+    if (!mapHeightsCanBeSent(&ed->mp, &ed->pb, &ed->bs, &ed->ss)) {
+        SDL_utf8strlcpy(ed->errorMessage, langGetText(STR_MAPEDIT_HEIGHTS_UNEVEN),
+                        sizeof(ed->errorMessage));
+        return false;
+    }
     if (!mapWrite((char *)path, &ed->mp, &ed->pb, &ed->bs, &ed->ss)) {
         snprintf(ed->errorMessage, sizeof(ed->errorMessage),
                  "Failed to write map file:\n%s", path);
@@ -2506,7 +2828,7 @@ static bool meLoadFromPath(MapEditorState *ed, const char *path) {
     basesCreate(&newBs);
     startsCreate(&newSs);
 
-    if (!mapRead((char *)path, &newMp, &newPb, &newBs, &newSs)) {
+    if (!meMapRead((char *)path, &newMp, &newPb, &newBs, &newSs)) {
         mapDestroy(&newMp);
         pillsDestroy(&newPb);
         basesDestroy(&newBs);
@@ -2531,7 +2853,7 @@ static bool meLoadFromPath(MapEditorState *ed, const char *path) {
     undoStackClear(&ed->undoStack);
     ed->selectedObjKind = ME_SEL_NONE;
     ed->selectedObjIndex = -1;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
     ed->tabCycleIndex = 0;
     meAddRecentFile(ed, path);
@@ -2547,6 +2869,9 @@ static bool meLoadFromPath(MapEditorState *ed, const char *path) {
      * waiting for. */
     meLoadPackedScenario(ed, path);
     meUpdateWindowTitle(ed);
+#ifndef WINBOLO_HEIGHTS
+    meNoteCarriedHeights(ed);
+#endif
     return true;
 }
 
@@ -2569,7 +2894,7 @@ static bool meLoadFromMemory(MapEditorState *ed, const unsigned char *bytes,
     basesCreate(&newBs);
     startsCreate(&newSs);
 
-    if (!mapReadFromMemory((const BYTE *)bytes, len, &newMp, &newPb, &newBs, &newSs)) {
+    if (!meMapReadFromMemory((const BYTE *)bytes, len, &newMp, &newPb, &newBs, &newSs)) {
         mapDestroy(&newMp);
         pillsDestroy(&newPb);
         basesDestroy(&newBs);
@@ -2593,7 +2918,7 @@ static bool meLoadFromMemory(MapEditorState *ed, const unsigned char *bytes,
     undoStackClear(&ed->undoStack);
     ed->selectedObjKind = ME_SEL_NONE;
     ed->selectedObjIndex = -1;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
     ed->tabCycleIndex = 0;
     /* A download has no file behind it, so there is nowhere for a script to
@@ -2605,6 +2930,9 @@ static bool meLoadFromMemory(MapEditorState *ed, const unsigned char *bytes,
      * no container leaves this empty, so its save writes none. */
     meScenarioPackedClear(&ed->scnPacked);
     meUpdateWindowTitle(ed);
+#ifndef WINBOLO_HEIGHTS
+    meNoteCarriedHeights(ed);
+#endif
     return true;
 }
 #endif /* MAPEDITOR_WBN_OPEN */
@@ -2623,7 +2951,7 @@ static void meDoNew(MapEditorState *ed) {
     ed->viewCenterY = 128 << 8;
     ed->selectedObjKind = ME_SEL_NONE;
     ed->selectedObjIndex = -1;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
     ed->tabCycleIndex = 0;
     /* A blank map has no file yet, so it has no script either. */
@@ -2666,7 +2994,7 @@ static void meShowOpenDialog(MapEditorState *ed, FileOp op) {
     (void)filters;
     meMobileFilesBegin(false, "map", NULL);
 #else
-    SDL_ShowOpenFileDialog(meFileDialogCallback, ed, ed->window, filters, 2, NULL, false);
+    nativeDialogShowOpenFile(meFileDialogCallback, ed, ed->window, filters, 2, NULL, false);
 #endif
 }
 
@@ -2682,7 +3010,7 @@ static void meShowSaveDialog(MapEditorState *ed, FileOp op) {
     /* The map's own name is offered, so saving a built-in map keeps it. */
     meMobileFilesBegin(true, "map", ed->currentFilePath);
 #else
-    SDL_ShowSaveFileDialog(meFileDialogCallback, ed, ed->window, filters, 1, NULL);
+    nativeDialogShowSaveFile(meFileDialogCallback, ed, ed->window, filters, 1, NULL);
 #endif
 }
 
@@ -2707,8 +3035,8 @@ static void meShowSaveModDialog(MapEditorState *ed) {
     (void)filters;
     meMobileFilesBegin(true, "scenario", suggested);
 #else
-    SDL_ShowSaveFileDialog(meFileDialogCallback, ed, ed->window, filters, 1,
-                           suggested[0] != '\0' ? suggested : NULL);
+    nativeDialogShowSaveFile(meFileDialogCallback, ed, ed->window, filters, 1,
+                             suggested[0] != '\0' ? suggested : NULL);
 #endif
 }
 
@@ -2790,6 +3118,73 @@ static void meRenderTiles(MapEditorState *ed, int screenW, int screenH) {
         }
     }
 }
+
+#ifdef WINBOLO_HEIGHTS
+/* Shade the ground heights over the tiles: slopes, contours and cliffs.
+ * Draws nothing on a flat map. */
+static void meRenderHeights(MapEditorState *ed, int screenW, int screenH) {
+    int zf = ed->zoomFactor;
+    int tileSize = TILE_SIZE_X;
+    int scaledTile = tileSize * zf;
+
+    int centerPX = ((int)ed->viewCenterX * tileSize) >> 8;
+    int centerPY = ((int)ed->viewCenterY * tileSize) >> 8;
+    int camPX = centerPX - screenW / (2 * zf);
+    int camPY = centerPY - screenH / (2 * zf);
+
+    int left = camPX / tileSize - 1;
+    int top = camPY / tileSize - 1;
+    int right = left + screenW / scaledTile + 3;
+    int bottom = top + screenH / scaledTile + 3;
+
+    HeightShade hs = { &ed->mp->height[0][0], 0, NULL, 0 };
+    heightShadeDraw(ed->renderer, &hs, left, top, right, bottom,
+                    (float)(-camPX * zf), (float)(-camPY * zf),
+                    (float)scaledTile, (float)scaledTile);
+}
+
+/* Paint the squares by ground height alone, in place of the tiles: black at
+ * 0 up to white at the map's highest square, and sea, river and boat squares
+ * in blue so that the coast can still be found. */
+static void meRenderHeightsOnly(MapEditorState *ed, int screenW, int screenH) {
+    int zf = ed->zoomFactor;
+    int tileSize = TILE_SIZE_X;
+    int scaledTile = tileSize * zf;
+
+    int centerPX = ((int)ed->viewCenterX * tileSize) >> 8;
+    int centerPY = ((int)ed->viewCenterY * tileSize) >> 8;
+    int camPX = centerPX - screenW / (2 * zf);
+    int camPY = centerPY - screenH / (2 * zf);
+
+    int left = camPX / tileSize - 1;
+    int top = camPY / tileSize - 1;
+    int right = left + screenW / scaledTile + 3;
+    int bottom = top + screenH / scaledTile + 3;
+
+    BYTE highest = 0;
+    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+            if (ed->mp->height[x][y] > highest) highest = ed->mp->height[x][y];
+        }
+    }
+
+    for (int x = left; x <= right; x++) {
+        for (int y = top; y <= bottom; y++) {
+            if (!meIsInMap(x, y)) continue;
+            SDL_FRect dst = { (float)((x * tileSize - camPX) * zf),
+                              (float)((y * tileSize - camPY) * zf),
+                              (float)scaledTile, (float)scaledTile };
+            if (meIsFlatWater(ed->mp->mapItem[x][y])) {
+                SDL_SetRenderDrawColor(ed->renderer, 0, 40, 90, 255);
+            } else {
+                BYTE grey = meHeightGrey(ed->mp->height[x][y], highest);
+                SDL_SetRenderDrawColor(ed->renderer, grey, grey, grey, 255);
+            }
+            SDL_RenderFillRect(ed->renderer, &dst);
+        }
+    }
+}
+#endif /* WINBOLO_HEIGHTS */
 
 /* Render grid lines between tiles. */
 static void meRenderGrid(MapEditorState *ed, int screenW, int screenH) {
@@ -3107,7 +3502,7 @@ static void meDeleteSelectedObj(MapEditorState *ed) {
 
     undoEndCommand(&ed->undoStack);
     ed->dirty = true;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
     ed->tabCycleIndex = 0;
     ed->selectedObjKind = ME_SEL_NONE;
@@ -3611,15 +4006,21 @@ static void meCenterMapContents(MapEditorState *ed) {
         return;
     }
 
-    /* Build shifted tile map in a temp buffer */
+    /* Build shifted tile map and heights in temp buffers */
     BYTE (*temp)[MAP_ARRAY_SIZE] = malloc(MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
-    if (!temp) {
+    BYTE (*tempHeight)[MAP_ARRAY_SIZE] = malloc(MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+    if (!temp || !tempHeight) {
+        free(temp);
+        free(tempHeight);
         meSetStatus(ed, "Center failed — out of memory");
         return;
     }
-    for (int x = 0; x < MAP_ARRAY_SIZE; x++)
-        for (int y = 0; y < MAP_ARRAY_SIZE; y++)
+    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
             temp[x][y] = DEEP_SEA;
+            tempHeight[x][y] = 0;
+        }
+    }
 
     /* Preserve mine border */
     for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
@@ -3627,16 +4028,18 @@ static void meCenterMapContents(MapEditorState *ed) {
             if (x <= MAP_MINE_EDGE_LEFT || x >= MAP_MINE_EDGE_RIGHT ||
                 y <= MAP_MINE_EDGE_TOP  || y >= MAP_MINE_EDGE_BOTTOM) {
                 temp[x][y] = ed->mp->mapItem[x][y];
+                tempHeight[x][y] = ed->mp->height[x][y];
             }
         }
     }
 
-    /* Copy shifted content */
+    /* Copy shifted content, the heights with the terrain */
     for (int x = MAP_MINE_EDGE_LEFT + 1; x < MAP_MINE_EDGE_RIGHT; x++) {
         for (int y = MAP_MINE_EDGE_TOP + 1; y < MAP_MINE_EDGE_BOTTOM; y++) {
             BYTE t = ed->mp->mapItem[x][y];
             if (t != DEEP_SEA) {
                 temp[x + dx][y + dy] = t;
+                tempHeight[x + dx][y + dy] = ed->mp->height[x][y];
             }
         }
     }
@@ -3645,15 +4048,19 @@ static void meCenterMapContents(MapEditorState *ed) {
     undoBeginCommand(&ed->undoStack);
     for (int x = MAP_MINE_EDGE_LEFT + 1; x < MAP_MINE_EDGE_RIGHT; x++) {
         for (int y = MAP_MINE_EDGE_TOP + 1; y < MAP_MINE_EDGE_BOTTOM; y++) {
-            if (temp[x][y] != ed->mp->mapItem[x][y]) {
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, temp[x][y]);
+            if (temp[x][y] != ed->mp->mapItem[x][y] ||
+                tempHeight[x][y] != ed->mp->height[x][y]) {
+                undoRecordTileHeight(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y,
+                                     temp[x][y], tempHeight[x][y]);
             }
         }
     }
 
     /* Apply the new tile data */
     memcpy(ed->mp->mapItem, temp, MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+    memcpy(ed->mp->height, tempHeight, MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
     free(temp);
+    free(tempHeight);
 
     /* Record old object states, shift, then record new states */
     for (int i = 0; i < ed->pb->numPills; i++) {
@@ -3677,7 +4084,7 @@ static void meCenterMapContents(MapEditorState *ed) {
     undoEndCommand(&ed->undoStack);
 
     ed->dirty = true;
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
 
     /* Move camera to new center */
@@ -3990,6 +4397,540 @@ static bool meTouchTakeEvent(MapEditorState *ed, const SDL_Event *ev, float pxSc
 /* -------------------------------------------------------
  * Main editor loop
  * ------------------------------------------------------- */
+/* A script for running the editor with no window, read from the process
+ * environment and from nowhere else: WINBOLO_EDITOR_SCRIPT holds steps
+ * "seconds:op" joined by ';', each run once when the editor has been up that
+ * long. The ops are move=x,y  down=x,y  rdown=x,y  mdown=x,y  up  rup  mup
+ * click=x,y  wheel=amount  ctrlwheel=amount  shiftwheel=amount
+ * key=[ctrl+][shift+]name (an SDL key name)  tool=n (an ME_TOOL_* number)
+ * terrain=n (an index into meTerrainEntries)  brush=n (an index into
+ * ME_BRUSH_SIZES)  hills=n (the generator's Hills setting)  text=words
+ * (the text tool's letters in the built-in font, waiting to be pasted)
+ * shot=file.bmp  open=file.map  save=file.map and quit. Pointer positions
+ * are window points. A press follows its pointer move by a frame, as a
+ * hand's does, so that the panels have been told where the pointer is
+ * before the button goes down. */
+#define ME_SCRIPT_MAX_STEPS 256
+
+static struct {
+    const char *text;
+    bool read;
+    bool done[ME_SCRIPT_MAX_STEPS];
+    float x, y;
+    int pressIn, releaseIn;
+    Uint8 pressButton;
+    bool modsSet;
+    char shotPath[ME_PATH_MAX];
+} s_meScript;
+
+static void meScriptPushMotion(SDL_WindowID win, float x, float y) {
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = SDL_EVENT_MOUSE_MOTION;
+    ev.motion.windowID = win;
+    ev.motion.x = x;
+    ev.motion.y = y;
+    ev.motion.xrel = x - s_meScript.x;
+    ev.motion.yrel = y - s_meScript.y;
+    s_meScript.x = x;
+    s_meScript.y = y;
+    SDL_PushEvent(&ev);
+}
+
+static void meScriptPushButton(SDL_WindowID win, Uint8 button, bool down) {
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    ev.button.windowID = win;
+    ev.button.button = button;
+    ev.button.down = down;
+    ev.button.clicks = 1;
+    ev.button.x = s_meScript.x;
+    ev.button.y = s_meScript.y;
+    SDL_PushEvent(&ev);
+}
+
+static void meScriptPushKey(SDL_WindowID win, const char *name, size_t len) {
+    char buf[64];
+    SDL_Keymod mods = SDL_KMOD_NONE;
+    if (len >= sizeof(buf)) return;
+    SDL_memcpy(buf, name, len);
+    buf[len] = '\0';
+    const char *key = buf;
+    for (;;) {
+        if (SDL_strncmp(key, "ctrl+", 5) == 0) { mods |= SDL_KMOD_LCTRL; key += 5; }
+        else if (SDL_strncmp(key, "shift+", 6) == 0) { mods |= SDL_KMOD_LSHIFT; key += 6; }
+        else break;
+    }
+    SDL_Keycode code = SDL_GetKeyFromName(key);
+    if (code == SDLK_UNKNOWN) return;
+    SDL_SetModState(mods);
+    s_meScript.modsSet = true;
+    for (int i = 0; i < 2; i++) {
+        SDL_Event ev;
+        SDL_zero(ev);
+        ev.type = i == 0 ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        ev.key.windowID = win;
+        ev.key.key = code;
+        ev.key.scancode = SDL_GetScancodeFromKey(code, NULL);
+        ev.key.mod = mods;
+        ev.key.down = i == 0;
+        SDL_PushEvent(&ev);
+    }
+}
+
+static bool meSaveToPath(MapEditorState *ed, const char *path);
+
+/* Run the steps that have come due. Called once a frame before the events
+ * are read. A key step ends the frame's steps, so that the modifier state
+ * it set is still there when its events are read. */
+static void meScriptStep(MapEditorState *ed) {
+    if (!s_meScript.read) {
+        s_meScript.read = true;
+        s_meScript.text = debugSwitchGet("WINBOLO_EDITOR_SCRIPT");
+        if (s_meScript.text != NULL && s_meScript.text[0] == '\0') s_meScript.text = NULL;
+    }
+    if (s_meScript.text == NULL) return;
+    SDL_WindowID win = SDL_GetWindowID(ed->window);
+    double now = (double)SDL_GetTicks() / 1000.0;
+    if (s_meScript.modsSet) {
+        SDL_SetModState(SDL_KMOD_NONE);
+        s_meScript.modsSet = false;
+    }
+    if (s_meScript.pressIn > 0 && --s_meScript.pressIn == 0) {
+        meScriptPushButton(win, s_meScript.pressButton, true);
+    }
+    if (s_meScript.releaseIn > 0 && --s_meScript.releaseIn == 0) {
+        meScriptPushButton(win, SDL_BUTTON_LEFT, false);
+    }
+    int index = 0;
+    for (const char *p = s_meScript.text; p != NULL && *p != '\0'; index++) {
+        const char *end = SDL_strchr(p, ';');
+        const char *op = SDL_strchr(p, ':');
+        float x = 0.0f, y = 0.0f;
+        bool stop = false;
+        if (index < ME_SCRIPT_MAX_STEPS && !s_meScript.done[index] && op != NULL &&
+            (end == NULL || op < end) && SDL_atof(p) <= now) {
+            s_meScript.done[index] = true;
+            op++;
+            size_t rest = end != NULL ? (size_t)(end - op) : SDL_strlen(op);
+            if (SDL_strncmp(op, "click=", 6) == 0 && SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
+                meScriptPushMotion(win, x, y);
+                s_meScript.pressButton = SDL_BUTTON_LEFT;
+                s_meScript.pressIn = 1;
+                s_meScript.releaseIn = 3;
+            } else if (SDL_strncmp(op, "move=", 5) == 0 && SDL_sscanf(op + 5, "%f,%f", &x, &y) == 2) {
+                meScriptPushMotion(win, x, y);
+            } else if (SDL_strncmp(op, "down=", 5) == 0 && SDL_sscanf(op + 5, "%f,%f", &x, &y) == 2) {
+                meScriptPushMotion(win, x, y);
+                s_meScript.pressButton = SDL_BUTTON_LEFT;
+                s_meScript.pressIn = 1;
+            } else if (SDL_strncmp(op, "rdown=", 6) == 0 && SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
+                meScriptPushMotion(win, x, y);
+                s_meScript.pressButton = SDL_BUTTON_RIGHT;
+                s_meScript.pressIn = 1;
+            } else if (SDL_strncmp(op, "mdown=", 6) == 0 && SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
+                meScriptPushMotion(win, x, y);
+                s_meScript.pressButton = SDL_BUTTON_MIDDLE;
+                s_meScript.pressIn = 1;
+            } else if (SDL_strncmp(op, "rup", 3) == 0) {
+                meScriptPushButton(win, SDL_BUTTON_RIGHT, false);
+            } else if (SDL_strncmp(op, "mup", 3) == 0) {
+                meScriptPushButton(win, SDL_BUTTON_MIDDLE, false);
+            } else if (SDL_strncmp(op, "tool=", 5) == 0) {
+                int tool = SDL_atoi(op + 5);
+                if (tool >= 0 && tool < ME_TOOL_COUNT) ed->activeTool = tool;
+            } else if (SDL_strncmp(op, "terrain=", 8) == 0) {
+                int idx = SDL_atoi(op + 8);
+                if (idx >= 0 && idx < (int)(sizeof(meTerrainEntries) / sizeof(meTerrainEntries[0]))) {
+                    ed->activeTerrainIdx = idx;
+                    ed->mineMode = false;
+                }
+#ifdef WINBOLO_HEIGHTS
+            } else if (SDL_strncmp(op, "hills=", 6) == 0) {
+                /* The generator's Hills setting, as its panel's slider. A
+                   config with no seed yet is the defaults, made as the panel
+                   makes them and given a seed so the panel keeps it. */
+                if (ed->genConfig.seed == 0) {
+                    ed->genConfig = mapGenDefaultConfig(MAPGEN_NATURAL);
+                    mapGenNaturalStyleDefaults(MAPGEN_STYLE_INLAND, &ed->genConfig);
+                    if (ed->genConfig.seed == 0) ed->genConfig.seed = 1;
+                }
+                int hills = SDL_atoi(op + 6);
+                if (hills >= 0 && hills <= MAPGEN_HILLS_MAX) ed->genConfig.hills = hills;
+#endif
+            } else if (SDL_strncmp(op, "text=", 5) == 0 && rest - 5 < sizeof(ed->textConfig.text)) {
+                /* The text tool's Place with the built-in font: the letters
+                   become a paste waiting to be placed. */
+                static BYTE letters[256][256];
+                int tw = 0, th = 0;
+                SDL_memcpy(ed->textConfig.text, op + 5, rest - 5);
+                ed->textConfig.text[rest - 5] = '\0';
+                if (textRasterize(&ed->textConfig, letters, &tw, &th)) {
+                    ed->clipW = tw;
+                    ed->clipH = th;
+                    memcpy(ed->clipTerrain, letters, sizeof(ed->clipTerrain));
+                    ed->clipNumPills = 0;
+                    ed->clipNumBases = 0;
+                    ed->clipNumStarts = 0;
+                    ed->hasClipboard = true;
+                    ed->clipHasHeights = false;
+                    ed->isPasting = true;
+                }
+            } else if (SDL_strncmp(op, "brush=", 6) == 0) {
+                int size = SDL_atoi(op + 6);
+                if (size >= 0 && size < ME_BRUSH_SIZE_COUNT) ed->brushSize = size;
+            } else if (SDL_strncmp(op, "up", 2) == 0) {
+                meScriptPushButton(win, SDL_BUTTON_LEFT, false);
+            } else if (SDL_strncmp(op, "wheel=", 6) == 0 || SDL_strncmp(op, "ctrlwheel=", 10) == 0 ||
+                       SDL_strncmp(op, "shiftwheel=", 11) == 0) {
+                SDL_Event ev;
+                bool ctrl = op[0] == 'c';
+                bool shift = op[0] == 's';
+                SDL_zero(ev);
+                ev.type = SDL_EVENT_MOUSE_WHEEL;
+                ev.wheel.windowID = win;
+                ev.wheel.y = (float)SDL_atof(op + (ctrl ? 10 : shift ? 11 : 6));
+                if (ctrl || shift) {
+                    SDL_SetModState(ctrl ? SDL_KMOD_LCTRL : SDL_KMOD_LSHIFT);
+                    s_meScript.modsSet = true;
+                    stop = true;
+                }
+                ev.wheel.mouse_x = s_meScript.x;
+                ev.wheel.mouse_y = s_meScript.y;
+                SDL_PushEvent(&ev);
+            } else if (SDL_strncmp(op, "key=", 4) == 0 && rest > 4) {
+                meScriptPushKey(win, op + 4, rest - 4);
+                stop = true;
+            } else if (SDL_strncmp(op, "shot=", 5) == 0 && rest - 5 < sizeof(s_meScript.shotPath)) {
+                SDL_memcpy(s_meScript.shotPath, op + 5, rest - 5);
+                s_meScript.shotPath[rest - 5] = '\0';
+            } else if (SDL_strncmp(op, "open=", 5) == 0 && rest - 5 < ME_PATH_MAX) {
+                char path[ME_PATH_MAX];
+                SDL_memcpy(path, op + 5, rest - 5);
+                path[rest - 5] = '\0';
+                bool opened = meLoadFromPath(ed, path);
+                WB_LOG_INFO(WB_LOG_CAT_GUI, "editor script: open %s %s", path,
+                            opened ? "succeeded" : "failed");
+            } else if (SDL_strncmp(op, "save=", 5) == 0 && rest - 5 < ME_PATH_MAX) {
+                char path[ME_PATH_MAX];
+                SDL_memcpy(path, op + 5, rest - 5);
+                path[rest - 5] = '\0';
+                bool saved = meSaveToPath(ed, path);
+                WB_LOG_INFO(WB_LOG_CAT_GUI, "editor script: save %s %s", path,
+                            saved ? "succeeded" : "failed");
+            } else if (SDL_strncmp(op, "quit", 4) == 0) {
+                ed->quit = true;
+            }
+        }
+        p = (end != NULL && !stop) ? end + 1 : NULL;
+    }
+}
+
+/* Write the finished frame to the file a shot step named. Called after the
+ * frame is drawn and before it is presented. */
+static void meScriptShot(SDL_Renderer *renderer) {
+    if (s_meScript.shotPath[0] == '\0') return;
+    SDL_Surface *shot = SDL_RenderReadPixels(renderer, NULL);
+    if (shot == NULL || !SDL_SaveBMP(shot, s_meScript.shotPath)) {
+        WB_LOG_WARN(WB_LOG_CAT_GUI, "editor script: shot %s: %s", s_meScript.shotPath, SDL_GetError());
+    }
+    SDL_DestroySurface(shot);
+    s_meScript.shotPath[0] = '\0';
+}
+
+#ifdef MAPEDITOR_VIEW3D
+static void meHandForget(void);
+
+/* Switch the 3D preview on or off. Switched on, its camera starts over the
+ * square the canvas is centred on. */
+static void meToggleView3d(MapEditorState *ed) {
+    if (!ed->showView3d && !meView3dAvailable(ed->renderer)) return;
+    /* A shape, box or selection being dragged out belongs to the view it
+       was started in and is dropped. */
+    ed->isDrawing = false;
+    ed->previewCount = 0;
+    ed->mazePreviewCount = 0;
+    ed->genPreviewCount = 0;
+    ed->isSelecting = false;
+    ed->dragging = false;
+    ed->rightDown = false;
+    ed->view3dSlideButton = 0;
+    ed->view3dTurn = false;
+    meHandForget();
+    ed->showView3d = !ed->showView3d;
+    if (ed->showView3d) {
+        meView3dMapChanged();
+        meView3dResetCamera((int)(ed->viewCenterX >> 8), (int)(ed->viewCenterY >> 8));
+    } else {
+        /* The canvas comes back over the square the camera was on. */
+        int fx = 0, fy = 0;
+        meView3dFocusSquare(&fx, &fy);
+        ed->viewCenterX = (WORLD)((fx << 8) + 128);
+        ed->viewCenterY = (WORLD)((fy << 8) + 128);
+    }
+}
+
+/* The 2D/3D switch, the key's and the menu's: the other view from the one
+ * shown, saved as the game's 3D View setting, which the editor opens in. */
+static void meSwitchView3d(MapEditorState *ed) {
+    /* Zoomed out to the canvas, the key brings the 3D preview back, as
+       zooming in does: the setting is on, and the key is the way to the 3D
+       picture. */
+    if (ed->showView3d && scene3dHandoverActive(&s_meHand.h)) {
+        scene3dHandoverTo3d(&s_meHand.h);
+        return;
+    }
+    bool on = !ed->showView3d;
+    if (on && !meView3dAvailable(ed->renderer)) return;
+    view3dSettingSet(on);
+    meToggleView3d(ed);
+}
+
+/* Back at the 3D preview, or with it off, with the canvas left as it is. */
+static void meHandForget(void) {
+    scene3dHandoverInit(&s_meHand.h);
+    s_meHand.kept = false;
+    s_meHand.hadInput = false;
+    s_meHand.latch = false;
+    s_meHand.lastNs = 0;
+    meView3dHandover(NULL, NULL);
+}
+
+/* The pointer put on a point of the window, given in render pixels, where
+   that can be done; its motion there is not the hand's. */
+static void meHandWarp(MapEditorState *ed, float px, float py, float pxScale) {
+    if ((SDL_GetWindowFlags(ed->window) & SDL_WINDOW_MOUSE_FOCUS) == 0) return;
+    s_meHand.warped = true;
+    s_meHand.warpX = px;
+    s_meHand.warpY = py;
+    SDL_WarpMouseInWindow(ed->window, px / pxScale, py / pxScale);
+    ed->mouseX = px;
+    ed->mouseY = py;
+}
+
+/* Sets off for the canvas. From the 3D preview the canvas is made ready
+   first, and what it was kept: at the zoom the change lands on, with the
+   point the camera looks at in its middle. The square under the pointer is
+   held as the one a click edits. */
+static void meHandOut(MapEditorState *ed, float pxScale) {
+    if (!scene3dHandoverActive(&s_meHand.h)) {
+        int screenW = 0, screenH = 0;
+        SDL_GetRenderOutputSize(ed->renderer, &screenW, &screenH);
+        if (screenW < 1 || screenH < 1) return;
+        int density = (int)(pxScale + 0.5f);
+        if (density < 1) density = 1;
+        s_meHand.rung = scene3dHandoverLanding(
+            zoomSteps, (int)ZOOM_STEP_COUNT, (float)(TILE_SIZE_X * density),
+            (float)screenW, (float)screenH, scene3dFreeCamFurthestZoom());
+        int mx = 0, my = 0;
+        s_meHand.latch = meView3dPickSquare(ed->mouseX, ed->mouseY, &mx, &my);
+        s_meHand.latchX = mx;
+        s_meHand.latchY = my;
+        s_meHand.kept = true;
+        s_meHand.keptStep = ed->zoomStepIndex;
+        s_meHand.keptX = ed->viewCenterX;
+        s_meHand.keptY = ed->viewCenterY;
+        float at[2];
+        meView3dLookedAt(&at[0], &at[1]);
+        ed->zoomStepIndex = s_meHand.rung;
+        ed->zoomLevel = zoomSteps[s_meHand.rung];
+        ed->zoomFactor = meRenderZoom(ed, pxScale);
+        int cx = (int)(at[0] * 256.0f), cy = (int)(at[1] * 256.0f);
+        ed->viewCenterX = (WORLD)(cx < 0 ? 0 : cx > 65535 ? 65535 : cx);
+        ed->viewCenterY = (WORLD)(cy < 0 ? 0 : cy > 65535 ? 65535 : cy);
+        meCanvasPoint(ed, (float)screenW * 0.5f, (float)screenH * 0.5f,
+                      screenW, screenH, &s_meHand.landX, &s_meHand.landY);
+        s_meHand.lastStep = ed->zoomStepIndex;
+    }
+    scene3dHandoverToMap(&s_meHand.h);
+}
+
+/* The pointer and the keys go from one view to the other, at the start of
+   the fade one way and at its end the other. Going to the canvas the
+   pointer is put on the held square where the canvas has it, if it is not
+   on it already; coming back the canvas's square under the pointer is
+   held, and the 3D preview comes back over the ground the canvas was left
+   on if the player moved it. */
+static void meHandPassInput(MapEditorState *ed, bool toCanvas, int screenW,
+                            int screenH, float pxScale) {
+    /* A camera drag belongs to the view it began in. */
+    ed->view3dSlideButton = 0;
+    ed->view3dTurn = false;
+    ed->dragging = false;
+    ed->rightDown = false;
+    int mx = 0, my = 0;
+    bool onMap = meCanvasToMap(ed, ed->mouseX, ed->mouseY, screenW, screenH,
+                               &mx, &my);
+    if (toCanvas) {
+        if (s_meHand.latch &&
+            !(onMap && mx == s_meHand.latchX && my == s_meHand.latchY)) {
+            float sx = 0.0f, sy = 0.0f;
+            meCanvasAt(ed, (float)s_meHand.latchX + 0.5f,
+                       (float)s_meHand.latchY + 0.5f, screenW, screenH, &sx, &sy);
+            if (sx >= 0.0f && sy >= 0.0f && sx < (float)screenW &&
+                sy < (float)screenH) {
+                meHandWarp(ed, sx, sy, pxScale);
+            }
+        }
+        return;
+    }
+    s_meHand.latch = onMap;
+    s_meHand.latchX = mx;
+    s_meHand.latchY = my;
+    float cx = 0.0f, cy = 0.0f;
+    meCanvasPoint(ed, (float)screenW * 0.5f, (float)screenH * 0.5f, screenW,
+                  screenH, &cx, &cy);
+    if (fabsf(cx - s_meHand.landX) > 0.5f || fabsf(cy - s_meHand.landY) > 0.5f) {
+        meView3dSetLook(cx, cy);
+    }
+}
+
+/* Once a frame, after the events: moves the change on and tells the 3D
+   preview where it is. On the canvas, a zoom in from the zoom the change
+   landed on goes back to the 3D preview, and a zoom out on the way back
+   goes to the canvas again. Back at the 3D preview the canvas's zoom and
+   place are put back as they were. */
+static void meHandFrame(MapEditorState *ed, float pxScale) {
+    if (!ed->showView3d) {
+        if (scene3dHandoverActive(&s_meHand.h) || s_meHand.kept ||
+            s_meHand.latch) {
+            meHandForget();
+        }
+        return;
+    }
+    Uint64 now = SDL_GetTicksNS();
+    float dt = s_meHand.lastNs == 0 ? 0.0f
+                                    : (float)(now - s_meHand.lastNs) / 1.0e9f;
+    if (dt > 0.25f) dt = 0.25f;
+    s_meHand.lastNs = now;
+    if (!scene3dHandoverActive(&s_meHand.h) && !s_meHand.kept) {
+        meView3dHandover(NULL, NULL);
+        return;
+    }
+    int screenW = 0, screenH = 0;
+    SDL_GetRenderOutputSize(ed->renderer, &screenW, &screenH);
+    if (scene3dHandoverMapHasInput(&s_meHand.h)) {
+        if (ed->zoomStepIndex > s_meHand.rung) {
+            ed->zoomStepIndex = s_meHand.rung;
+            ed->zoomLevel = zoomSteps[s_meHand.rung];
+            ed->zoomFactor = meRenderZoom(ed, pxScale);
+            scene3dHandoverTo3d(&s_meHand.h);
+        } else if (ed->zoomStepIndex < s_meHand.lastStep &&
+                   !scene3dHandoverTowardsMap(&s_meHand.h)) {
+            scene3dHandoverToMap(&s_meHand.h);
+        }
+    }
+    s_meHand.lastStep = ed->zoomStepIndex;
+    scene3dHandoverStep(&s_meHand.h, dt);
+
+    bool input = scene3dHandoverMapHasInput(&s_meHand.h);
+    if (input != s_meHand.hadInput) {
+        meHandPassInput(ed, input, screenW, screenH, pxScale);
+        s_meHand.hadInput = input;
+    }
+    if (!scene3dHandoverActive(&s_meHand.h)) {
+        /* Back at the 3D preview: the canvas as the player had it. */
+        ed->zoomStepIndex = s_meHand.keptStep;
+        ed->zoomLevel = zoomSteps[s_meHand.keptStep];
+        ed->zoomFactor = meRenderZoom(ed, pxScale);
+        ed->viewCenterX = s_meHand.keptX;
+        ed->viewCenterY = s_meHand.keptY;
+        s_meHand.kept = false;
+        meView3dHandover(NULL, NULL);
+        return;
+    }
+    /* Wherever the canvas is this frame is where the 3D camera looks down
+       from, at the height that gives the canvas's square size. */
+    Scene3dHandoverMap canvas;
+    meCanvasPoint(ed, (float)screenW * 0.5f, (float)screenH * 0.5f, screenW,
+                  screenH, &canvas.centreX, &canvas.centreY);
+    canvas.squarePx = meScreenTilePixels(ed);
+    Scene3dHandoverShow show;
+    scene3dHandoverShowOf(&s_meHand.h, &canvas, (float)screenH, &show);
+    meView3dHandover(&show, &canvas);
+}
+
+/* The frame's wheel, zoom keys and tilt keys over the 3D preview, as the
+   game's 3D view takes them: the wheel a step a frame by its sign, the keys
+   a step a press, Page Up and Page Down held tilting it. One step out past
+   straight down at the furthest rung, or a press of Page Up with it
+   already straight down, is the change to the canvas; on the way there or
+   back a step out or Page Up goes on to the canvas and a step in or Page
+   Down comes back. */
+static void meHandHands(MapEditorState *ed, float pxScale, const bool *keystate) {
+    int steps = s_meHand.zoomKeys;
+    if (s_meHand.wheel > 0.0f) steps++;
+    if (s_meHand.wheel < 0.0f) steps--;
+    bool up = s_meHand.tiltUpPress, down = s_meHand.tiltDownPress;
+    s_meHand.wheel = 0.0f;
+    s_meHand.zoomKeys = 0;
+    s_meHand.tiltUpPress = s_meHand.tiltDownPress = false;
+    if (!meEditIn3d(ed)) return;
+    float tilt = 0.0f;
+    if (meView3dKeysFree(ed) && keystate != NULL) {
+        if (keystate[SDL_SCANCODE_PAGEUP])   tilt += 1.0f;
+        if (keystate[SDL_SCANCODE_PAGEDOWN]) tilt -= 1.0f;
+    }
+    if (scene3dHandoverActive(&s_meHand.h)) {
+        if (steps < 0 || up) {
+            meHandOut(ed, pxScale);
+        } else if (steps > 0 || down) {
+            scene3dHandoverTo3d(&s_meHand.h);
+        }
+        return;
+    }
+    Uint64 now = SDL_GetTicksNS();
+    static Uint64 last = 0;
+    float dt = last == 0 ? 0.0f : (float)(now - last) / 1.0e9f;
+    if (dt > 0.25f) dt = 0.25f;
+    last = now;
+    if (meView3dHands(steps, tilt, up, dt) & SCENE3D_FREECAM_ZOOM_PAST) {
+        meHandOut(ed, pxScale);
+    }
+}
+
+/* How much of the picture the 3D preview is: all of it, less through the
+   fade to the canvas, none past it. */
+static float meView3dShare(void) {
+    if (!scene3dHandoverActive(&s_meHand.h)) return 1.0f;
+    return 1.0f - scene3dHandoverFade(&s_meHand.h);
+}
+#endif
+
+/* + and - step the zoom, the 3D preview's while it has the keys, as the
+   game's keys do its 3D view (meHandHands takes them), and otherwise the 2D
+   canvas's; Home puts the canvas's middle on the map's. Returns whether k
+   was one of them. */
+static bool meMapViewKey(MapEditorState *ed, SDL_Keycode k, float pxScale) {
+    bool plus = k == SDLK_EQUALS || k == SDLK_KP_PLUS;
+    bool minus = k == SDLK_MINUS || k == SDLK_KP_MINUS;
+#ifdef MAPEDITOR_VIEW3D
+    if (meEditIn3d(ed) && (plus || minus)) {
+        s_meHand.zoomKeys += plus ? 1 : -1;
+        return true;
+    }
+#endif
+    if (plus) {
+        if (ed->zoomStepIndex < (int)ZOOM_STEP_COUNT - 1) ed->zoomStepIndex++;
+        ed->zoomLevel = zoomSteps[ed->zoomStepIndex];
+        ed->zoomFactor = meRenderZoom(ed, pxScale);
+        return true;
+    }
+    if (minus) {
+        if (ed->zoomStepIndex > 0) ed->zoomStepIndex--;
+        ed->zoomLevel = zoomSteps[ed->zoomStepIndex];
+        ed->zoomFactor = meRenderZoom(ed, pxScale);
+        return true;
+    }
+    if (k == SDLK_HOME) {
+        ed->viewCenterX = 128 << 8;
+        ed->viewCenterY = 128 << 8;
+        return true;
+    }
+    return false;
+}
+
 void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPath, bool fromMainMenu) {
     MapEditorState *ed = calloc(1, sizeof(*ed));
     ed->window = window;
@@ -4088,6 +5029,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
     /* Load recent files from INI */
     meLoadRecentFiles(ed);
+#ifdef MAPEDITOR_VIEW3D
+    meView3dReadQuality();
+#endif
 
     /* Load or create map */
     if (mapPath) {
@@ -4095,7 +5039,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         pillsCreate(&ed->pb);
         basesCreate(&ed->bs);
         startsCreate(&ed->ss);
-        if (!mapRead((char *)mapPath, &ed->mp, &ed->pb, &ed->bs, &ed->ss)) {
+        if (!meMapRead((char *)mapPath, &ed->mp, &ed->pb, &ed->bs, &ed->ss)) {
             WB_LOG_WARN(WB_LOG_CAT_MAP, "mapEditorRun: failed to load map '%s', creating blank", mapPath);
             mapDestroy(&ed->mp);
             pillsDestroy(&ed->pb);
@@ -4106,6 +5050,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             meKeepFileItems(&ed->pb, &ed->bs, &ed->ss);
             SDL_strlcpy(ed->currentFilePath, mapPath, ME_PATH_MAX);
             meAddRecentFile(ed, mapPath);
+#ifndef WINBOLO_HEIGHTS
+            meNoteCarriedHeights(ed);
+#endif
         }
     } else {
         meCreateBlankMap(ed);
@@ -4124,7 +5071,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
     /* Create minimap texture */
     ed->minimapTex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
                                        SDL_TEXTUREACCESS_STREAMING, 256, 256);
-    ed->minimapDirty = true;
+    meMapChangedAll(ed);
     ed->statsDirty = true;
 
     /* Initialize ImGui */
@@ -4141,6 +5088,12 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
     /* macOS trackpad pinch-to-zoom */
     macOSPinchZoomInit();
+
+#ifdef MAPEDITOR_VIEW3D
+    /* The view the game's 3D View setting says, where the preview can be
+       drawn. */
+    if (view3dSettingOn() && meView3dAvailable(renderer)) meToggleView3d(ed);
+#endif
 
     /* Track whether the unsaved-changes modal needs to be opened */
     bool openUnsavedModal = false;
@@ -4164,6 +5117,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
            matches is rasterized below, after any zoom change has landed. */
         ed->zoomFactor = meRenderZoom(ed, pxScale);
 
+        meScriptStep(ed);
+
         /* Process events */
         SDL_Event ev;
 #if defined(__IPHONEOS__) || defined(__ANDROID__)
@@ -4174,12 +5129,45 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             /* The canvas's own mouse made from a touch skips ImGui, which
                saw the touch itself; the touch is read for the canvas here. */
             if (!meTouchIsCanvasEvent(&ev)) {
-                mapEditorImguiProcessEvent(&ev);
+                if (!meMapKeyKeptFromPanels(&ev)) mapEditorImguiProcessEvent(&ev);
                 if (meTouchTakeEvent(ed, &ev, pxScale)) continue;
             }
 #else
-            mapEditorImguiProcessEvent(&ev);
+            if (!meMapKeyKeptFromPanels(&ev)) mapEditorImguiProcessEvent(&ev);
 #endif
+
+#ifdef MAPEDITOR_VIEW3D
+            /* The game's 2D/3D key (F3 unless Key Setup changed it, and in
+               WinBolo the controller's binding for it). No panel's key, so
+               it works whichever of them has the keyboard, a panel having it
+               from the moment the editor opens until the canvas is clicked;
+               not while a text field has it. */
+            if (view3dSettingIsSwitchPress(&ev) && !mapEditorImguiWantTextInput()) {
+                meSwitchView3d(ed);
+                continue;
+            }
+            /* A fresh press of Page Up or Page Down over the 3D preview,
+               ahead of the keyboard test below for the same reason. */
+            if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+                (ev.key.key == SDLK_PAGEUP || ev.key.key == SDLK_PAGEDOWN) &&
+                meView3dKeysFree(ed)) {
+                if (ev.key.key == SDLK_PAGEUP) {
+                    s_meHand.tiltUpPress = true;
+                } else {
+                    s_meHand.tiltDownPress = true;
+                }
+                continue;
+            }
+#endif
+            /* + and - and Home with the pointer over the map, 2D or 3D,
+               ahead of the keyboard test below, which a panel that keyboard
+               navigation has focused leaves on (meMapKeysFreeNow); with
+               Ctrl held they are left to the shortcuts below. */
+            if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+                !(ev.key.mod & SDL_KMOD_CTRL) && meMapKeysFreeNow() &&
+                meMapViewKey(ed, ev.key.key, pxScale)) {
+                continue;
+            }
 
             switch (ev.type) {
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -4255,7 +5243,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                             /* Ctrl+Shift+Z = redo */
                             if (redoApply(&ed->undoStack, ed->mp, ed->pb, ed->bs, ed->ss)) {
                                 ed->dirty = (ed->undoStack.count != ed->undoStack.savedCommandIndex);
-                                ed->minimapDirty = true;
+                                meMapChangedAll(ed);
                                 ed->statsDirty = true;
                                 ed->selectedObjKind = ME_SEL_NONE;
                                 ed->selectedObjIndex = -1;
@@ -4265,7 +5253,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                             /* Ctrl+Z = undo */
                             if (undoApply(&ed->undoStack, ed->mp, ed->pb, ed->bs, ed->ss)) {
                                 ed->dirty = (ed->undoStack.count != ed->undoStack.savedCommandIndex);
-                                ed->minimapDirty = true;
+                                meMapChangedAll(ed);
                                 ed->statsDirty = true;
                                 ed->selectedObjKind = ME_SEL_NONE;
                                 ed->selectedObjIndex = -1;
@@ -4277,7 +5265,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                         /* Ctrl+Y = redo */
                         if (redoApply(&ed->undoStack, ed->mp, ed->pb, ed->bs, ed->ss)) {
                             ed->dirty = (ed->undoStack.count != ed->undoStack.savedCommandIndex);
-                            ed->minimapDirty = true;
+                            meMapChangedAll(ed);
                             ed->statsDirty = true;
                             ed->selectedObjKind = ME_SEL_NONE;
                             ed->selectedObjIndex = -1;
@@ -4310,28 +5298,16 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     break;
                 }
 
+                /* + and - and Home, here with the pointer over a panel that
+                   does not have the keys; with the pointer over the map they
+                   are taken above, as Page Up and Page Down are. */
+                if (meMapViewKey(ed, ev.key.key, pxScale)) break;
                 switch (ev.key.key) {
-                case SDLK_EQUALS:
-                case SDLK_KP_PLUS:
-                    if (ed->zoomStepIndex < (int)ZOOM_STEP_COUNT - 1) ed->zoomStepIndex++;
-                    ed->zoomLevel = zoomSteps[ed->zoomStepIndex];
-                    ed->zoomFactor = meRenderZoom(ed, pxScale);
-                    break;
                 case SDLK_LEFTBRACKET:
                     if (ed->brushSize > 0) ed->brushSize--;
                     break;
                 case SDLK_RIGHTBRACKET:
                     if (ed->brushSize < ME_BRUSH_SIZE_COUNT - 1) ed->brushSize++;
-                    break;
-                case SDLK_MINUS:
-                case SDLK_KP_MINUS:
-                    if (ed->zoomStepIndex > 0) ed->zoomStepIndex--;
-                    ed->zoomLevel = zoomSteps[ed->zoomStepIndex];
-                    ed->zoomFactor = meRenderZoom(ed, pxScale);
-                    break;
-                case SDLK_HOME:
-                    ed->viewCenterX = 128 << 8;
-                    ed->viewCenterY = 128 << 8;
                     break;
                 case SDLK_ESCAPE:
                     if (ed->isPasting) {
@@ -4360,6 +5336,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     }
                     break;
                 case SDLK_N: ed->mineMode = !ed->mineMode; break;
+#ifdef WINBOLO_HEIGHTS
+                case SDLK_H: ed->showHeightsOnly = !ed->showHeightsOnly; break;
+#endif
                 /* Terrain tool shortcuts */
                 case SDLK_P: ed->activeTool = ME_TOOL_PENCIL; break;
                 case SDLK_L: ed->activeTool = ME_TOOL_LINE; break;
@@ -4417,7 +5396,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                             ed->viewCenterX = (WORLD)(ed->ss->item[si].x << 8);
                             ed->viewCenterY = (WORLD)(ed->ss->item[si].y << 8);
                         }
-                        ed->minimapDirty = true;
+                        meMapChangedAll(ed);
                         ed->statsDirty = true;
                     }
                     break;
@@ -4433,6 +5412,30 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 float motionY = ev.motion.y * pxScale;
                 ed->mouseX = motionX;
                 ed->mouseY = motionY;
+#ifdef MAPEDITOR_VIEW3D
+                /* The hand moving the mouse chooses the square again; the
+                   pointer carried by a warp does not. */
+                if (s_meHand.warped && fabsf(motionX - s_meHand.warpX) < 1.5f &&
+                    fabsf(motionY - s_meHand.warpY) < 1.5f) {
+                    s_meHand.warped = false;
+                } else {
+                    s_meHand.warped = false;
+                    s_meHand.latch = false;
+                }
+#endif
+#ifdef MAPEDITOR_VIEW3D
+                /* Over the 3D preview a middle or right drag moves its
+                   camera. The left button is the tool's, as on the canvas:
+                   meScreenToMap below finds the square under the pointer in
+                   the preview's picture. */
+                if (meEditIn3d(ed) && (ed->view3dSlideButton != 0 || ed->view3dTurn)) {
+                    if (!mapEditorImguiWantMouse()) {
+                        meView3dPointer(ev.motion.xrel * pxScale, ev.motion.yrel * pxScale,
+                                        ed->view3dSlideButton != 0, ed->view3dTurn);
+                    }
+                    break;
+                }
+#endif
 
                 /* Tool-specific mouse motion handling */
                 if (!mapEditorImguiWantMouse()) {
@@ -4449,6 +5452,20 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                             ed->paintLastX = mx;
                             ed->paintLastY = my;
                         }
+#ifdef WINBOLO_HEIGHTS
+                        /* Raise and Lower: a unit each time the brush reaches
+                           a new square, none for a move within one */
+                        if (ed->isPainting && meIsHeightTool(ed->activeTool) &&
+                            (mx != ed->paintLastX || my != ed->paintLastY)) {
+                            memset(ed->brushSeen, 0, 256 * 256 * sizeof(bool));
+                            meSmoothBegin(ed);
+                            meBresenhamLine(ed->paintLastX, ed->paintLastY, mx, my,
+                                            meHeightDragCallback, ed);
+                            ed->paintLastX = mx;
+                            ed->paintLastY = my;
+                            ed->heightRepeatTime = SDL_GetTicks() + ME_HEIGHT_REPEAT_DELAY_MS;
+                        }
+#endif
                         /* Shape tools: update preview */
                         if (ed->isDrawing) {
                             ed->drawCurX = mx;
@@ -4514,6 +5531,29 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN: {
                 if (mapEditorImguiWantMouse()) break;
+#ifdef MAPEDITOR_VIEW3D
+                /* Over the 3D preview the middle button, or the right with
+                   Shift, slides the ground and the right turns the camera.
+                   The left goes to the tool below, or places a paste waiting
+                   to be placed, as on the canvas. */
+                if (meEditIn3d(ed)) {
+                    bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+                    if (ev.button.button == SDL_BUTTON_MIDDLE ||
+                        (ev.button.button == SDL_BUTTON_RIGHT && shift)) {
+                        ed->view3dSlideButton = ev.button.button;
+                        break;
+                    }
+                    if (ev.button.button == SDL_BUTTON_RIGHT) {
+                        ed->view3dTurn = true;
+                        break;
+                    }
+                    if (ev.button.button != SDL_BUTTON_LEFT) break;
+                    if (!ed->isPasting && !meToolWorksIn3d(ed->activeTool)) {
+                        meSetStatus(ed, "%s", ME_VIEW3D_FLAT_ONLY);
+                        break;
+                    }
+                }
+#endif
                 if (ev.button.button == SDL_BUTTON_MIDDLE) {
                     ed->dragging = true;
                     ed->dragLastX = ev.button.x * pxScale;
@@ -4596,7 +5636,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                             undoRecordObjAdd(&ed->undoStack, OBJ_BASE, ed->bs->numBases - 1, b);
                             undoEndCommand(&ed->undoStack);
                             ed->dirty = true;
-                            ed->minimapDirty = true;
+                            meMapChangedAt(ed, mx, my, mx, my);
                             ed->statsDirty = true;
                             ed->tabCycleIndex = 0;
                             ed->selectedObjKind = ME_SEL_BASE;
@@ -4622,7 +5662,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                             undoRecordObjAdd(&ed->undoStack, OBJ_PILL, ed->pb->numPills - 1, p);
                             undoEndCommand(&ed->undoStack);
                             ed->dirty = true;
-                            ed->minimapDirty = true;
+                            meMapChangedAt(ed, mx, my, mx, my);
                             ed->statsDirty = true;
                             ed->tabCycleIndex = 0;
                             ed->selectedObjKind = ME_SEL_PILL;
@@ -4645,7 +5685,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                             undoRecordObjAdd(&ed->undoStack, OBJ_START, ed->ss->numStarts - 1, s);
                             undoEndCommand(&ed->undoStack);
                             ed->dirty = true;
-                            ed->minimapDirty = true;
+                            meMapChangedAt(ed, mx, my, mx, my);
                             ed->statsDirty = true;
                             ed->tabCycleIndex = 0;
                             ed->selectedObjKind = ME_SEL_START;
@@ -4656,11 +5696,19 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
                     switch (ed->activeTool) {
                     case ME_TOOL_PENCIL:
+#ifdef WINBOLO_HEIGHTS
+                    case ME_TOOL_RAISE:
+                    case ME_TOOL_LOWER:
+                    case ME_TOOL_SMOOTH:
+                    case ME_TOOL_FLATTEN:
+#endif
+                        if (meIsInMap(mx, my)) ed->flattenHeight = ed->mp->height[mx][my];
                         undoBeginCommand(&ed->undoStack);
                         meBrushStamp(ed, mx, my);
                         ed->isPainting = true;
                         ed->paintLastX = mx;
                         ed->paintLastY = my;
+                        ed->heightRepeatTime = SDL_GetTicks() + ME_HEIGHT_REPEAT_DELAY_MS;
                         break;
                     case ME_TOOL_LINE:
                     case ME_TOOL_RECT:
@@ -4730,6 +5778,15 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
 
             case SDL_EVENT_MOUSE_BUTTON_UP:
+#ifdef MAPEDITOR_VIEW3D
+                /* The camera's buttons let go; the left button's release
+                   ends the tool's stroke below, as on the canvas. */
+                if (meEditIn3d(ed) && ev.button.button != SDL_BUTTON_LEFT) {
+                    if (ev.button.button == ed->view3dSlideButton) ed->view3dSlideButton = 0;
+                    if (ev.button.button == SDL_BUTTON_RIGHT) ed->view3dTurn = false;
+                    break;
+                }
+#endif
                 if (ev.button.button == SDL_BUTTON_MIDDLE) {
                     ed->dragging = false;
                 }
@@ -4779,7 +5836,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                                     }
                                     undoEndCommand(&ed->undoStack);
                                     ed->dirty = true;
-                                    ed->minimapDirty = true;
+                                    meMapChangedAt(ed, ed->dragObjOrigX, ed->dragObjOrigY,
+                                                   ed->dragObjOrigX, ed->dragObjOrigY);
+                                    meMapChangedAt(ed, mx, my, mx, my);
                                     ed->statsDirty = true;
                                 }
                             }
@@ -4806,9 +5865,10 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                                 /* Commit generate preview with per-tile terrain */
                                 undoBeginCommand(&ed->undoStack);
                                 for (int i = 0; i < ed->genPreviewCount; i++) {
-                                    meSetTile(ed, ed->genPreviewX[i],
-                                              ed->genPreviewY[i],
-                                              ed->genPreviewTerrain[i]);
+                                    meSetTileHeight(ed, ed->genPreviewX[i],
+                                                    ed->genPreviewY[i],
+                                                    ed->genPreviewTerrain[i],
+                                                    ed->genPreviewHeight[i]);
                                 }
                                 undoEndCommand(&ed->undoStack);
                             }
@@ -4835,6 +5895,15 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
             case SDL_EVENT_MOUSE_WHEEL:
                 if (mapEditorImguiWantMouse()) break;
+#ifdef MAPEDITOR_VIEW3D
+                if (meEditIn3d(ed)) {
+                    /* Stepped once a frame, by the sign of the frame's
+                       turns, with or without a modifier, as the game's 3D
+                       view zooms (meHandHands). */
+                    s_meHand.wheel += ev.wheel.y;
+                    break;
+                }
+#endif
                 if (ev.wheel.y > 0) {
                     if (ed->zoomStepIndex < (int)ZOOM_STEP_COUNT - 1) ed->zoomStepIndex++;
                 } else if (ev.wheel.y < 0) {
@@ -4872,6 +5941,11 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
         }
 
+#ifdef MAPEDITOR_VIEW3D
+        meHandHands(ed, pxScale, keystate);
+        meHandFrame(ed, pxScale);
+#endif
+
         /* Handle completed file dialog */
         if (ed->fileDialogGotResult) {
             meHandleFileDialogResult(ed);
@@ -4897,8 +5971,34 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
         }
 
-        /* Arrow key scrolling (continuous while held) */
-        if (!mapEditorImguiWantKeyboard()) {
+        /* Arrow key scrolling (continuous while held), with the pointer
+           over the map whichever panel has the keys (meMapKeysFreeNow).
+           Over the 3D preview they move its camera instead, at the canvas's
+           pace in squares a second, up being the way the camera faces. */
+        bool arrowsForMap = !mapEditorImguiWantKeyboard() || meMapKeysFreeNow();
+#ifdef MAPEDITOR_VIEW3D
+        {
+            static Uint64 arrowsLastNs = 0;
+            Uint64 now = SDL_GetTicksNS();
+            float dt = arrowsLastNs == 0 ? 0.0f
+                                         : (float)(now - arrowsLastNs) / 1.0e9f;
+            if (dt > 0.25f) dt = 0.25f;
+            arrowsLastNs = now;
+            if (meEditIn3d(ed)) {
+                float across = 0.0f, ahead = 0.0f;
+                if (arrowsForMap) {
+                    if (keystate[SDL_SCANCODE_LEFT])  across -= 1.0f;
+                    if (keystate[SDL_SCANCODE_RIGHT]) across += 1.0f;
+                    if (keystate[SDL_SCANCODE_UP])    ahead  += 1.0f;
+                    if (keystate[SDL_SCANCODE_DOWN])  ahead  -= 1.0f;
+                }
+                meView3dKeys(across, ahead, ME_SCROLL_SQUARES_PER_SECOND, dt);
+            }
+        }
+        if (arrowsForMap && !meEditIn3d(ed)) {
+#else
+        if (arrowsForMap) {
+#endif
             if (keystate[SDL_SCANCODE_LEFT] || keystate[SDL_SCANCODE_RIGHT] ||
                 keystate[SDL_SCANCODE_UP] || keystate[SDL_SCANCODE_DOWN]) {
                 int scrollAmount = ME_SCROLL_SPEED * 256 / 3;
@@ -4917,7 +6017,28 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
         }
 
+        /* Raise or Lower held still: another unit at each repeat */
+        if (ed->isPainting && meIsHeightTool(ed->activeTool)) {
+            Uint64 now = SDL_GetTicks();
+            if (now >= ed->heightRepeatTime) {
+                meBrushStamp(ed, ed->paintLastX, ed->paintLastY);
+                ed->heightRepeatTime = now + ME_HEIGHT_REPEAT_MS;
+            }
+        }
+
         /* Rebuild minimap if dirty */
+#ifdef MAPEDITOR_VIEW3D
+        /* The 3D view builds again only the squares that changed, or reads
+           the whole map for a change that was not counted square by
+           square. */
+        if (ed->mapChangedAll) {
+            meView3dMapChanged();
+        } else if (ed->mapChangedSome) {
+            meView3dSquaresChanged(ed->changedX0, ed->changedY0, ed->changedX1, ed->changedY1);
+        }
+#endif
+        ed->mapChangedAll = false;
+        ed->mapChangedSome = false;
         if (ed->minimapDirty && ed->minimapTex) {
             mapEditorRebuildMinimap(ed);
             ed->minimapDirty = false;
@@ -4969,7 +6090,16 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
            depend on that. */
         SDL_SetTextureScaleMode(ed->tilesTex, SDL_SCALEMODE_NEAREST);
 
+#ifdef WINBOLO_HEIGHTS
+        if (ed->showHeightsOnly) {
+            meRenderHeightsOnly(ed, renderW, renderH);
+        } else {
+            meRenderTiles(ed, renderW, renderH);
+            meRenderHeights(ed, renderW, renderH);
+        }
+#else
         meRenderTiles(ed, renderW, renderH);
+#endif
         if (ed->showGrid) meRenderGrid(ed, renderW, renderH);
         meRenderStarts(ed, renderW, renderH);
         meRenderPillRanges(ed, renderW, renderH);
@@ -4989,8 +6119,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         meRenderObjSelection(ed, renderW, renderH);
         meRenderObjPreview(ed, renderW, renderH, hoverMX, hoverMY);
 
-        /* Brush cursor preview for pencil tool */
-        if (ed->activeTool == ME_TOOL_PENCIL && ed->brushSize > 0 &&
+        /* Brush cursor preview for the pencil, Raise and Lower */
+        if (meIsBrushTool(ed->activeTool) && ed->brushSize > 0 &&
             hoverMX >= 0 && hoverMY >= 0 && !mapEditorImguiWantMouse()) {
             int zf = ed->zoomFactor;
             int tileSize = TILE_SIZE_X;
@@ -5006,13 +6136,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             SDL_SetRenderDrawColor(ed->renderer, 255, 255, 255, 60);
             for (int dy = -r; dy <= r; dy++) {
                 for (int dx = -r; dx <= r; dx++) {
-                    if (ed->brushShape == ME_BRUSH_CIRCLE) {
-                        if (size <= 3) {
-                            if (abs(dx) + abs(dy) > r) continue;
-                        } else {
-                            if (dx * dx + dy * dy > r * r) continue;
-                        }
-                    }
+                    if (!meBrushCovers(size, ed->brushShape, dx, dy)) continue;
                     int tx = hoverMX + dx;
                     int ty = hoverMY + dy;
                     if (!meIsInMap(tx, ty)) continue;
@@ -5037,6 +6161,156 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                               (float)renderH * ed->zoomLevel };
             SDL_RenderTexture(renderer, ed->offscreenTex, &src, &dst);
         }
+
+#ifdef MAPEDITOR_VIEW3D
+        /* The 3D preview covers the canvas; the panels are drawn over it. */
+        if (ed->showView3d && meView3dShare() > 0.0f) {
+            /* The squares the left button would change: every square of
+               the brush for the brushes, the one square for anything
+               else. */
+            static uint8_t outline[ME_VIEW3D_OUTLINE_MAX][2];
+            int outlined = 0;
+            if (ed->isDrawing && ed->previewCount > 0) {
+                /* A line, rectangle or oval being dragged out: the squares
+                   it will change, or for a filled shape the ones round its
+                   edge, which is as much as needs marking and keeps a large
+                   shape inside the list. */
+                static uint8_t inShape[256][256];
+                memset(inShape, 0, sizeof inShape);
+                for (int i = 0; i < ed->previewCount; i++) {
+                    inShape[ed->previewX[i] & 255][ed->previewY[i] & 255] = 1;
+                }
+                for (int i = 0; i < ed->previewCount && outlined < ME_VIEW3D_OUTLINE_MAX; i++) {
+                    int px = ed->previewX[i] & 255, py = ed->previewY[i] & 255;
+                    bool edge = px == 0 || py == 0 || px == 255 || py == 255 ||
+                                !inShape[px - 1][py] || !inShape[px + 1][py] ||
+                                !inShape[px][py - 1] || !inShape[px][py + 1];
+                    if (!edge) continue;
+                    outline[outlined][0] = (uint8_t)px;
+                    outline[outlined][1] = (uint8_t)py;
+                    outlined++;
+                }
+            } else if (meIsInMap(hoverMX, hoverMY) && !mapEditorImguiWantMouse() &&
+                ed->view3dSlideButton == 0 && !ed->view3dTurn) {
+                if (meIsBrushTool(ed->activeTool)) {
+                    outlined = meBrushFootprint(hoverMX, hoverMY, ME_BRUSH_SIZES[ed->brushSize],
+                                                ed->brushShape, outline, ME_VIEW3D_OUTLINE_MAX);
+                } else {
+                    outline[0][0] = (uint8_t)hoverMX;
+                    outline[0][1] = (uint8_t)hoverMY;
+                    outlined = 1;
+                }
+            }
+            meView3dSetOutline(&outline[0][0], outlined);
+
+            /* The selection, hatched on the ground, while a box is dragged
+               out too. */
+            static uint8_t selected[256 * 256];
+            if (ed->hasSelection || ed->isSelecting) {
+                meView3dSelectionMarks(selected, ed->selX1, ed->selY1, ed->selX2, ed->selY2,
+                                       (ed->hasSelMask && !ed->isSelecting)
+                                           ? (const bool (*)[256])ed->selMask : NULL);
+                meView3dSetSelection(selected);
+            } else {
+                meView3dSetSelection(NULL);
+            }
+
+            /* What a click or the end of a drag would place, built as
+               ground: a paste under the pointer with its pillboxes and
+               bases, or the maze or the generator's box. */
+            static MeView3dPending pending[256 * 256];
+            int pendingCount = 0;
+            if (ed->isPasting && ed->hasClipboard && meIsInMap(hoverMX, hoverMY)) {
+                pendingCount = meView3dPendingFromClip(
+                    pending, 256 * 256, hoverMX, hoverMY, ed->clipW, ed->clipH,
+                    (const uint8_t (*)[256])ed->clipTerrain,
+                    ed->clipHasHeights ? (const uint8_t (*)[256])ed->clipHeight : NULL);
+                /* meCommitPaste adds them while there is room. */
+                int roomPills = MAX_PILLS - ed->pb->numPills;
+                int roomBases = MAX_BASES - ed->bs->numBases;
+                for (int i = 0; i < ed->clipNumPills + ed->clipNumBases &&
+                                pendingCount < 256 * 256; i++) {
+                    bool pill = i < ed->clipNumPills;
+                    int cx = pill ? ed->clipPills[i].x : ed->clipBases[i - ed->clipNumPills].x;
+                    int cy = pill ? ed->clipPills[i].y : ed->clipBases[i - ed->clipNumPills].y;
+                    int px = hoverMX + cx, py = hoverMY + cy;
+                    if (!meIsEditable(px, py) || cx >= ME_CLIP_MAX || cy >= ME_CLIP_MAX) continue;
+                    if (pill ? roomPills-- <= 0 : roomBases-- <= 0) continue;
+                    MeView3dPending *p = &pending[pendingCount++];
+                    memset(p, 0, sizeof *p);
+                    p->x = (uint8_t)px;
+                    p->y = (uint8_t)py;
+                    BYTE t = ed->clipTerrain[cx][cy];
+                    p->terrain = t != ME_TRANSPARENT ? t : ed->mp->mapItem[px][py];
+                    if (t != ME_TRANSPARENT && ed->clipHasHeights) {
+                        p->hasHeight = 1;
+                        p->height = ed->clipHeight[cx][cy];
+                    } else if (t != ME_TRANSPARENT && meView3dFlatWater(t)) {
+                        p->hasHeight = 1;
+                    }
+                    p->object = pill ? ME_VIEW3D_PENDING_PILL : ME_VIEW3D_PENDING_BASE;
+                    p->armour = pill ? ed->clipPills[i].armour : 0;
+                }
+            } else if (ed->mazePreviewCount > 0) {
+                pendingCount = meView3dPendingFromList(
+                    pending, 256 * 256, ed->mazePreviewX, ed->mazePreviewY,
+                    ed->mazePreviewTerrain, NULL, ed->mazePreviewCount);
+            } else if (ed->genPreviewCount > 0) {
+                pendingCount = meView3dPendingFromList(
+                    pending, 256 * 256, ed->genPreviewX, ed->genPreviewY,
+                    ed->genPreviewTerrain, ed->genPreviewHeight, ed->genPreviewCount);
+            }
+            meView3dSetPending(pending, pendingCount);
+
+            /* The starts, as the 2D view draws them: one being dragged is
+               shown under the pointer in place of its own square. */
+            MeView3dStart startList[MAX_STARTS];
+            int startCount = 0;
+            for (int i = 0; i < ed->ss->numStarts && i < MAX_STARTS; i++) {
+                const start *s = &ed->ss->item[i];
+                MeView3dStart *out = &startList[startCount];
+                out->x = s->x;
+                out->y = s->y;
+                if (ed->isDraggingObj && ed->selectedObjKind == ME_SEL_START &&
+                    ed->selectedObjIndex == i) {
+                    if (!meIsInMap(hoverMX, hoverMY)) continue;
+                    out->x = (uint8_t)hoverMX;
+                    out->y = (uint8_t)hoverMY;
+                }
+                out->facing = startsConvertDir((s->dir < 16) ? s->dir : 0);
+                startCount++;
+            }
+            meView3dSetStarts(startList, startCount);
+            /* The pillboxes and bases standing on the map, with each
+               pillbox's armour, as the 2D view finds them by square. */
+            MeView3dPiece pillList[MAX_PILLS];
+            MeView3dPiece baseList[MAX_BASES];
+            int pillCount = 0, baseCount = 0;
+            for (int i = 0; i < ed->pb->numPills && i < MAX_PILLS; i++) {
+                BYTE px = ed->pb->item[i].x, py = ed->pb->item[i].y;
+                if (!pillsExistPos(&ed->pb, px, py)) continue;
+                pillList[pillCount].x = px;
+                pillList[pillCount].y = py;
+                pillList[pillCount].armour = pillsGetArmourPos(&ed->pb, px, py);
+                pillCount++;
+            }
+            for (int i = 0; i < ed->bs->numBases && i < MAX_BASES; i++) {
+                BYTE bx = ed->bs->item[i].x, by = ed->bs->item[i].y;
+                if (!basesExistPos(&ed->bs, bx, by)) continue;
+                baseList[baseCount].x = bx;
+                baseList[baseCount].y = by;
+                baseList[baseCount].armour = 0;
+                baseCount++;
+            }
+            meView3dDraw(renderer, &ed->mp, pillList, pillCount, baseList, baseCount,
+                         0, 0, screenW, screenH, meView3dShare());
+            meRenderScenarioRegions3d(ed, meView3dShare());
+        }
+        mapEditorImguiSetView3d(ed->showView3d,
+                                meView3dAvailable(renderer) ? NULL : meView3dUnavailableReason());
+#endif
+
+        mapEditorImguiSetHeightsOnly(ed->showHeightsOnly);
 
         /* ImGui overlay */
         mapEditorImguiNewFrame();
@@ -5137,7 +6411,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         if (menuAction.wantUndo) {
             if (undoApply(&ed->undoStack, ed->mp, ed->pb, ed->bs, ed->ss)) {
                 ed->dirty = (ed->undoStack.count != ed->undoStack.savedCommandIndex);
-                ed->minimapDirty = true;
+                meMapChangedAll(ed);
                 ed->statsDirty = true;
                 ed->selectedObjKind = ME_SEL_NONE;
                 ed->selectedObjIndex = -1;
@@ -5147,7 +6421,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         if (menuAction.wantRedo) {
             if (redoApply(&ed->undoStack, ed->mp, ed->pb, ed->bs, ed->ss)) {
                 ed->dirty = (ed->undoStack.count != ed->undoStack.savedCommandIndex);
-                ed->minimapDirty = true;
+                meMapChangedAll(ed);
                 ed->statsDirty = true;
                 ed->selectedObjKind = ME_SEL_NONE;
                 ed->selectedObjIndex = -1;
@@ -5169,6 +6443,14 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         if (menuAction.wantPointStarts) {
             mePointStartsToLand(ed);
         }
+#ifdef MAPEDITOR_VIEW3D
+        if (menuAction.toggleView3d) meSwitchView3d(ed);
+#endif
+#ifdef WINBOLO_HEIGHTS
+        if (menuAction.toggleHeightsOnly) {
+            ed->showHeightsOnly = !ed->showHeightsOnly;
+        }
+#endif
         if (menuAction.toggleGrid) {
             ed->showGrid = !ed->showGrid;
         }
@@ -5282,10 +6564,16 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
         /* Terrain palette and tools toolbar */
         if (ed->showTerrain) {
-            mapEditorImguiTerrainPalette(ed->tilesTex, TILE_SIZE_X,
-                                         &ed->activeTerrainIdx, &ed->mineMode,
-                                         &ed->minePattern,
-                                         &ed->showTerrain);
+            /* Picking a terrain while a height brush is the tool goes back
+               to the pencil: a height brush paints no terrain, so the pick
+               would otherwise seem to do nothing. */
+            if (mapEditorImguiTerrainPalette(ed->tilesTex, TILE_SIZE_X,
+                                             &ed->activeTerrainIdx, &ed->mineMode,
+                                             &ed->minePattern,
+                                             &ed->showTerrain) &&
+                meIsHeightTool(ed->activeTool)) {
+                ed->activeTool = ME_TOOL_PENCIL;
+            }
         }
         if (ed->showTools) {
             bool toolbarWantText = false;
@@ -5342,7 +6630,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                                          &ed->inspState, &ed->undoStack,
                                          &ed->showInspector)) {
                 ed->dirty = true;
-                ed->minimapDirty = true;
+                meMapChangedAll(ed);
                 ed->statsDirty = true;
             }
         }
@@ -5376,11 +6664,27 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         /* Overview minimap window */
         if (ed->showOverview) {
             int navX = -1, navY = -1;
+            const float *seen = NULL;
+            bool overview3d = false;
+#ifdef MAPEDITOR_VIEW3D
+            /* Over the 3D preview the overview shows the ground the camera
+               sees, and a click or drag on it moves the camera there. */
+            float seenCorners[4][2];
+            overview3d = meEditIn3d(ed);
+            if (overview3d && meView3dGroundSeen(seenCorners)) {
+                seen = &seenCorners[0][0];
+            }
+#endif
             mapEditorImguiOverview(ed->minimapTex, ed->viewCenterX, ed->viewCenterY,
                                     meScreenTilePixels(ed), screenW, screenH,
-                                    &navX, &navY,
+                                    seen, &navX, &navY,
                                     &ed->showOverview);
-            if (navX >= 0 && navY >= 0) {
+#ifdef MAPEDITOR_VIEW3D
+            if (overview3d && navX >= 0 && navY >= 0) {
+                meView3dLookAt((float)navX + 0.5f, (float)navY + 0.5f);
+            }
+#endif
+            if (!overview3d && navX >= 0 && navY >= 0) {
                 ed->viewCenterX = (WORLD)(navX << 8);
                 ed->viewCenterY = (WORLD)(navY << 8);
             }
@@ -5426,18 +6730,11 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
                 undoBeginCommand(&ed->undoStack);
 
-                /* Snapshot old terrain for undo */
+                /* Snapshot old terrain and heights for undo */
                 int gx1 = ed->genConfig.x1, gy1 = ed->genConfig.y1;
                 int gx2 = ed->genConfig.x2, gy2 = ed->genConfig.y2;
-                int gw = gx2 - gx1 + 1, gh = gy2 - gy1 + 1;
-                BYTE *oldTerrain = (BYTE *)malloc((size_t)gw * (size_t)gh);
-                if (oldTerrain) {
-                    for (int x = gx1; x <= gx2; x++) {
-                        for (int y = gy1; y <= gy2; y++) {
-                            oldTerrain[(x - gx1) * gh + (y - gy1)] = ed->mp->mapItem[x][y];
-                        }
-                    }
-                }
+                UndoRegion genRegion;
+                undoRegionSave(&genRegion, ed->mp, gx1, gy1, gx2, gy2);
 
                 /* Record undo for objects that will be removed */
                 for (int i = ed->bs->numBases - 1; i >= 0; i--) {
@@ -5462,23 +6759,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 /* Run the generator */
                 mapGenRun(ed->mp, ed->bs, ed->pb, ed->ss, &ed->genConfig);
 
-                /* Record tile changes with correct new terrain for redo */
-                if (oldTerrain) {
-                    for (int x = gx1; x <= gx2; x++) {
-                        for (int y = gy1; y <= gy2; y++) {
-                            BYTE oldT = oldTerrain[(x - gx1) * gh + (y - gy1)];
-                            BYTE newT = ed->mp->mapItem[x][y];
-                            if (oldT != newT) {
-                                /* Temporarily restore old value so undoRecordTile
-                                 * captures it, then put the new value back. */
-                                ed->mp->mapItem[x][y] = oldT;
-                                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, newT);
-                                ed->mp->mapItem[x][y] = newT;
-                            }
-                        }
-                    }
-                    free(oldTerrain);
-                }
+                /* Record tile and height changes with the new values for redo */
+                undoRegionRecord(&ed->undoStack, ed->mp, &genRegion);
 
                 /* Record undo for newly-added objects */
                 for (int i = 0; i < (int)ed->bs->numBases; i++) {
@@ -5503,7 +6785,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 undoEndCommand(&ed->undoStack);
 
                 ed->dirty = true;
-                ed->minimapDirty = true;
+                meMapChangedAll(ed);
                 ed->statsDirty = true;
                 {
                     char seedStr[64];
@@ -5561,6 +6843,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     ed->clipNumBases = 0;
                     ed->clipNumStarts = 0;
                     ed->hasClipboard = true;
+                    ed->clipHasHeights = false;
                     ed->isPasting = true;
                 }
             }
@@ -5601,6 +6884,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 ed->clipNumBases = 0;
                 ed->clipNumStarts = 0;
                 ed->hasClipboard = true;
+                ed->clipHasHeights = false;
                 ed->isPasting = true;
                 imageImportFree(&ed->imageImportCfg);
             }
@@ -5628,7 +6912,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     ed->selectedObjKind = ME_SEL_START;
                     ed->selectedObjIndex = vIdx;
                 }
-                ed->minimapDirty = true;
+                meMapChangedAll(ed);
                 ed->statsDirty = true;
             }
         }
@@ -5733,6 +7017,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                               ed->clipBases, &ed->clipNumBases,
                               ed->clipStarts, &ed->clipNumStarts)) {
                     ed->hasClipboard = true;
+                    ed->clipHasHeights = false;
                     ed->isPasting = true;
                     meSetStatus(ed, "Loaded stamp: %s", ed->stampLib.entries[stampIdx].name);
                 }
@@ -5820,6 +7105,18 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
         }
 
+#ifdef MAPEDITOR_VIEW3D
+        /* In the 3D preview a tool for the flat view says so while it is
+           the current one. */
+        if (meEditIn3d(ed) && !ed->isPasting && !meToolWorksIn3d(ed->activeTool)) {
+            mapEditorImguiCanvasNote(ME_VIEW3D_FLAT_ONLY);
+            if (startInfoPtr != ed->statusMessage) startInfoPtr = ME_VIEW3D_FLAT_ONLY;
+        }
+#endif
+#ifdef WINBOLO_HEIGHTS
+        mapEditorImguiSetHoverHeight(meIsInMap(hoverMX, hoverMY)
+                                         ? (int)ed->mp->height[hoverMX][hoverMY] : -1);
+#endif
         mapEditorImguiStatusBar(hoverMX, hoverMY, ed->zoomLevel, ed->dirty, startInfoPtr);
 
 #if defined(__IPHONEOS__) || defined(__ANDROID__)
@@ -5833,6 +7130,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 #endif
 
         mapEditorImguiRender();
+        meScriptShot(renderer);
 
         /* Settings waits one frame after it is picked, so the frame read back
          * here for its background no longer has the menu open in it. */
@@ -5851,6 +7149,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         }
 
         SDL_RenderPresent(renderer);
+        /* Vsync paces this loop; this waits only when the present did not
+           (frame_fallback.h). */
+        frameFallbackWait(false);
 
         if (runSettings) {
             ed->wantSettings = false;
@@ -5866,6 +7167,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 SDL_DestroyTexture(s_settingsBackdrop);
                 s_settingsBackdrop = NULL;
             }
+#ifdef MAPEDITOR_VIEW3D
+            meView3dReadQuality();
+#endif
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* macOS menu bar; iOS draws the ImGui one */
             /* The menu bar stayed live while the settings window was up; a
              * second pick of Settings there would open it again at once. */
@@ -5890,6 +7194,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
     /* Restore the previously-installed NSMenu (WinBolo's, when embedded;
      * empty stub when standalone since the process is exiting). */
     me_mac_menubar_uninstall();
+#endif
+#ifdef MAPEDITOR_VIEW3D
+    meView3dShutdown();
 #endif
     mapEditorImguiShutdown();
     s_appQuitRequested = ed->exitIsAppQuit;

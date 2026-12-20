@@ -62,6 +62,8 @@
 #include "sight.h"
 #include "bolo_map.h"
 #include "pillbox.h"
+#include "game_sim.h"    /* the height_sight rule */
+#include "view_policy.h" /* lineOfSightOff */
 
 /* World units across one map square, which is what the eye's offset inside its
  * square is measured in - the same units the tank's own position is kept in,
@@ -798,4 +800,188 @@ void sightBuildMask(map *mp, pillboxes *pb, BYTE originX, BYTE originY,
       }
     }
   }
+}
+
+#ifdef WINBOLO_HEIGHTS
+/* What the ground does to one line, from the middle of the eye's square to
+ * the middle of another. The walk is the one sightLineReaches makes, so the
+ * squares a line crosses are the same squares under both rules.
+ *
+ * The line starts SIGHT_EYE_HEIGHT above the ground of the first square and
+ * ends the same height above the ground of the last. It takes one step a
+ * square along its longer side, so after i of its n steps it has covered i
+ * n-ths of the rise, and every height below is held multiplied by n to keep
+ * the comparison in whole numbers.
+ *
+ * Returns FALSE when the ground of a square in between stands above the
+ * line. *wallsOnLine is how many buildings and live pillboxes the line
+ * crosses on the way, and *wallsCleared whether it passes over the top of
+ * every one of them. Two walls that touch across a diagonal step close the
+ * corner between them, as they do for the walls rule, and count as one wall
+ * as tall as the taller. */
+static bool sightHeightLine(map *mp, pillboxes *pb, int x0, int y0, int x1,
+                            int y1, int *wallsOnLine, bool *wallsCleared) {
+  int dx;    /* Squares across, counted up */
+  int dy;    /* Squares down, counted down, so one error term serves both */
+  int sx;    /* Which way x moves */
+  int sy;    /* Which way y moves */
+  int err;   /* The running error the step is chosen from */
+  int e2;    /* Twice it */
+  int stepX; /* What this step adds to x */
+  int stepY; /* What this step adds to y */
+  int x;     /* Where the walk has got to */
+  int y;
+  int n;     /* Steps in the whole walk */
+  int i;     /* Steps taken */
+  long eye;  /* Height of the line at its start */
+  long end;  /* Height of the line at its end */
+  long line; /* Height of the line here, times n */
+
+  *wallsOnLine = 0;
+  *wallsCleared = TRUE;
+  dx = (x1 > x0) ? (x1 - x0) : (x0 - x1);
+  dy = (y1 > y0) ? (y0 - y1) : (y1 - y0);
+  sx = (x0 < x1) ? 1 : -1;
+  sy = (y0 < y1) ? 1 : -1;
+  err = dx + dy;
+  n = (dx > -dy) ? dx : -dy;
+  eye = (long)mapGetHeight(mp, (BYTE)x0, (BYTE)y0) + SIGHT_EYE_HEIGHT;
+  end = (long)mapGetHeight(mp, (BYTE)x1, (BYTE)y1) + SIGHT_EYE_HEIGHT;
+  x = x0;
+  y = y0;
+  i = 0;
+
+  while (x != x1 || y != y1) {
+    e2 = 2 * err;
+    stepX = 0;
+    stepY = 0;
+    if (e2 >= dy) {
+      err += dy;
+      stepX = sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      stepY = sy;
+    }
+    i++;
+    line = eye * (long)(n - i) + end * (long)i;
+
+    if (stepX != 0 && stepY != 0 &&
+        sightBlocks(mp, pb, x + stepX, y) == TRUE &&
+        sightBlocks(mp, pb, x, y + stepY) == TRUE) {
+      long a = (long)mapGetHeight(mp, (BYTE)(x + stepX), (BYTE)y);
+      long b = (long)mapGetHeight(mp, (BYTE)x, (BYTE)(y + stepY));
+
+      (*wallsOnLine)++;
+      if (((a > b ? a : b) + MAP_HEIGHT_PER_WALL) * (long)n > line) {
+        *wallsCleared = FALSE;
+      }
+    }
+
+    x += stepX;
+    y += stepY;
+    if (x == x1 && y == y1) {
+      break;
+    }
+    if ((long)mapGetHeight(mp, (BYTE)x, (BYTE)y) * (long)n > line) {
+      return FALSE;
+    }
+    if (sightBlocks(mp, pb, x, y) == TRUE) {
+      (*wallsOnLine)++;
+      if (((long)mapGetHeight(mp, (BYTE)x, (BYTE)y) + MAP_HEIGHT_PER_WALL) *
+              (long)n > line) {
+        *wallsCleared = FALSE;
+      }
+    }
+  }
+  return TRUE;
+}
+#endif /* WINBOLO_HEIGHTS */
+
+unsigned sightRulesFor(const struct GameSim *sim, BYTE lineOfSight) {
+  unsigned rules = 0;
+
+  if (lineOfSight != (BYTE)lineOfSightOff) {
+    rules |= SIGHT_RULE_WALLS;
+  }
+#ifdef WINBOLO_HEIGHTS
+  if (sim != NULL && sim->rules.height_sight != 0) {
+    rules |= SIGHT_RULE_HEIGHTS;
+  }
+#else
+  (void)sim;
+#endif
+  return rules;
+}
+
+void sightBuildMaskRules(map *mp, pillboxes *pb, BYTE originX, BYTE originY,
+                         BYTE offsetX, BYTE offsetY, const OverviewRect *block,
+                         BYTE *vis, unsigned rules) {
+  int width;  /* Squares across the block, which is the mask's stride */
+  int height; /* Squares down it */
+  int ox;     /* The origin, as the walk counts */
+  int oy;
+  int x;      /* Looping variable */
+  int y;      /* Looping variable */
+  BYTE *row;  /* The mask row this square belongs to */
+  int walls;  /* Buildings and pillboxes on the line to a square */
+  bool over;  /* Does the line pass over all of them */
+
+  if (mp == NULL || block == NULL || vis == NULL) {
+    return;
+  }
+  width = block->right - block->left + 1;
+  height = block->bottom - block->top + 1;
+  if (width <= 0 || height <= 0 || width > SIGHT_MAX_SIDE ||
+      height > SIGHT_MAX_SIDE) {
+    return;
+  }
+  ox = (int)originX;
+  oy = (int)originY;
+
+  if ((rules & SIGHT_RULE_WALLS) != 0) {
+    sightBuildMask(mp, pb, originX, originY, offsetX, offsetY, block, vis);
+  } else {
+    for (y = block->top; y <= block->bottom; y++) {
+      row = vis + (y - block->top) * width;
+      for (x = block->left; x <= block->right; x++) {
+        row[x - block->left] = (BYTE)((sightOnMap(x, y) == TRUE) ? 1 : 0);
+      }
+    }
+  }
+#ifdef WINBOLO_HEIGHTS
+  if ((rules & SIGHT_RULE_HEIGHTS) == 0) {
+    return;
+  }
+
+  for (y = block->top; y <= block->bottom; y++) {
+    row = vis + (y - block->top) * width;
+    for (x = block->left; x <= block->right; x++) {
+      if (sightOnMap(x, y) == FALSE || (x == ox && y == oy)) {
+        continue;
+      }
+      if (sightHeightLine(mp, pb, ox, oy, x, y, &walls, &over) == FALSE) {
+        /* Ground in the way hides the square whatever else is true of it. */
+        row[x - block->left] = 0;
+        continue;
+      }
+      /* Hidden by the walls rule, with the ground clear. It is seen after
+       * all when there are walls on the line and the line is over the top of
+       * every one - which on level ground it never is - and no wood is what
+       * hid it. A square hidden with no wall on its own line is behind the
+       * edge of a shadow, and stays as the walls rule left it. */
+      if (row[x - block->left] == 0 && (rules & SIGHT_RULE_WALLS) != 0 &&
+          walls > 0 && over == TRUE &&
+          sightLineReaches(mp, pb, ox, oy, x, y, FALSE) == TRUE) {
+        row[x - block->left] = 1;
+      }
+    }
+  }
+#else
+  /* No ground rule in this build: the mask is what the walls made it. */
+  (void)ox;
+  (void)oy;
+  (void)walls;
+  (void)over;
+#endif
 }

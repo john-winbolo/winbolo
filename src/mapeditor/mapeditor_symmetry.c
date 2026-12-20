@@ -7,7 +7,8 @@
  * Name:          mapeditor_symmetry.c
  * Purpose:
  *   Symmetry operations for the map editor. Transforms
- *   terrain and objects within a rectangular region.
+ *   terrain, ground heights and objects within a rectangular
+ *   region.
  *********************************************************/
 
 #include "mapeditor_symmetry.h"
@@ -45,6 +46,9 @@ void symmetryMirrorH(struct mapObj *mp, struct basesObj *bs, struct pillsObj *pb
             BYTE tmp = mp->mapItem[lx][y];
             mp->mapItem[lx][y] = mp->mapItem[rx][y];
             mp->mapItem[rx][y] = tmp;
+            tmp = mp->height[lx][y];
+            mp->height[lx][y] = mp->height[rx][y];
+            mp->height[rx][y] = tmp;
         }
     }
 
@@ -85,6 +89,9 @@ void symmetryMirrorV(struct mapObj *mp, struct basesObj *bs, struct pillsObj *pb
             BYTE tmp = mp->mapItem[x][ty];
             mp->mapItem[x][ty] = mp->mapItem[x][by];
             mp->mapItem[x][by] = tmp;
+            tmp = mp->height[x][ty];
+            mp->height[x][ty] = mp->height[x][by];
+            mp->height[x][by] = tmp;
         }
     }
 
@@ -124,26 +131,37 @@ bool symmetryRotate90(struct mapObj *mp, struct basesObj *bs, struct pillsObj *p
     int newY2 = y1 + w - 1;
     if (newX2 > 255 || newY2 > 255) return false;
 
-    /* Copy source region into temporary buffer */
-    BYTE *temp = (BYTE *)malloc((size_t)w * (size_t)h);
+    /* Copy source region (terrain, then heights) into a temporary buffer */
+    size_t area = (size_t)w * (size_t)h;
+    BYTE *temp = (BYTE *)malloc(area * 2);
     if (!temp) return false;
+    BYTE *tempHeight = temp + area;
 
-    for (int i = 0; i < w; i++)
-        for (int j = 0; j < h; j++)
+    for (int i = 0; i < w; i++) {
+        for (int j = 0; j < h; j++) {
             temp[i * h + j] = mp->mapItem[x1 + i][y1 + j];
+            tempHeight[i * h + j] = mp->height[x1 + i][y1 + j];
+        }
+    }
 
-    /* Clear the union of old and new regions */
+    /* Clear the union of old and new regions to flat deep sea */
     int clearW = w > h ? w : h;
     int clearH = w > h ? w : h;
-    for (int i = 0; i < clearW && (x1 + i) <= 255; i++)
-        for (int j = 0; j < clearH && (y1 + j) <= 255; j++)
+    for (int i = 0; i < clearW && (x1 + i) <= 255; i++) {
+        for (int j = 0; j < clearH && (y1 + j) <= 255; j++) {
             mp->mapItem[x1 + i][y1 + j] = DEEP_SEA;
+            mp->height[x1 + i][y1 + j] = 0;
+        }
+    }
 
     /* Write rotated: 90° CW means src(sx,sy) -> dest(sy, w-1-sx)
        Dest region is (x1, y1) to (x1+h-1, y1+w-1) */
-    for (int sx = 0; sx < w; sx++)
-        for (int sy = 0; sy < h; sy++)
+    for (int sx = 0; sx < w; sx++) {
+        for (int sy = 0; sy < h; sy++) {
             mp->mapItem[x1 + sy][y1 + (w - 1 - sx)] = temp[sx * h + sy];
+            mp->height[x1 + sy][y1 + (w - 1 - sx)] = tempHeight[sx * h + sy];
+        }
+    }
 
     free(temp);
 
@@ -202,6 +220,9 @@ void symmetryRotate180(struct mapObj *mp, struct basesObj *bs, struct pillsObj *
         BYTE tmp = mp->mapItem[ax][ay];
         mp->mapItem[ax][ay] = mp->mapItem[bx][by];
         mp->mapItem[bx][by] = tmp;
+        tmp = mp->height[ax][ay];
+        mp->height[ax][ay] = mp->height[bx][by];
+        mp->height[bx][by] = tmp;
     }
 
     /* Rotate bases */

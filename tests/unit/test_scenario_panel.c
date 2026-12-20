@@ -173,7 +173,8 @@ int run_scenario_panel_refuses_malformed(void) {
         0x03, 0x00, 0x00, 0x02, 0x00, 0x00, 0x05, 'a', 'b'
     };
     static const uint8_t opcodeZero[] = { 0x00 };
-    static const uint8_t opcodeEight[] = { 0x08, 0, 0, 0, 0, 0, 0 };
+    /* One past the last primitive, needle_to (10). */
+    static const uint8_t opcodePastLast[] = { 0x0B, 0, 0, 0, 0, 0, 0, 0, 0 };
     /* rect with colour one past the palette. */
     static const uint8_t badColour[] = { 0x01, 0, 0, 4, 4, 0x10, 0x00 };
     /* rect with a fill that is neither outlined nor filled. */
@@ -204,7 +205,7 @@ int run_scenario_panel_refuses_malformed(void) {
                 SCN_PANEL_ERR_TRUNCATED)) return 1;
     if (refuses("opcode 0", opcodeZero, (uint16_t)sizeof(opcodeZero),
                 SCN_PANEL_ERR_OPCODE)) return 1;
-    if (refuses("opcode 8", opcodeEight, (uint16_t)sizeof(opcodeEight),
+    if (refuses("opcode 11", opcodePastLast, (uint16_t)sizeof(opcodePastLast),
                 SCN_PANEL_ERR_OPCODE)) return 1;
     if (refuses("colour 16", badColour, (uint16_t)sizeof(badColour),
                 SCN_PANEL_ERR_RANGE)) return 1;

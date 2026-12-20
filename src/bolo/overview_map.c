@@ -80,6 +80,7 @@
 #include "pillbox.h"
 #include "players.h"
 #include "sight.h"
+#include "tilenum.h"
 #include "viewport.h"
 
 /* Every block this file builds round the tank is at most SIGHT_MAX_SIDE on a
@@ -175,9 +176,10 @@ static void overviewTankBlock(const OverviewViewInputs *in, BYTE tankMX,
 }
 
 /* Rewrites every square of an inclusive rect from the current sim state.
- * This and overviewClearPillSquare below are the only writers of
- * OverviewMap::tile in the codebase - nothing else may touch it, or the
- * memory stops being a record of what was seen.
+ * Apart from overviewMapReset, this and overviewClearPillSquare below are the
+ * only writers of the tiles of the player's map memory - nothing else may
+ * touch them, or the memory stops being a record of what was seen. (The 3D
+ * views and previews fill OverviewMaps of their own.)
  * Returns TRUE if any byte came out different.
  *
  * A live rect grants sight along with the ground. Both bits come from the
@@ -191,10 +193,21 @@ static void overviewTankBlock(const OverviewViewInputs *in, BYTE tankMX,
  * live and sight bits so nothing moving on it is drawn and the fog stays over
  * it.
  *
+ * A square showing a pillbox also has the ground under it written to
+ * OverviewMap::under, and every other square written there gets
+ * OVERVIEW_UNSEEN, so a pillbox that has moved off leaves nothing behind.
+ *
  * A square written as a pillbox also has the ground under it noted, in
  * OverviewMap::ground. The pillbox covers that ground, so the tile alone
  * would leave nothing to go back to when the pillbox leaves; see
- * overviewClearPillSquare. */
+ * overviewClearPillSquare.
+ *
+ * The two notes are taken together and are not the same thing. ground is the
+ * tile the square shows to this player without the pillbox, so a base there
+ * comes out as the base in its owner's colour, and it is left alone on squares
+ * with no pillbox. under is the terrain alone, base or no base, which is what
+ * the 3D view stands a pillbox on, and it is the same thing every frontend that
+ * fills a map memory of its own writes there. */
 static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
                               const OverviewRect *r, bool setLive,
                               const BYTE *vis) {
@@ -202,6 +215,7 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
   bool isMine;   /* Mine visible on this square */
   bool underMine; /* Mine on the ground under a pillbox; not kept */
   BYTE tileNum;  /* Tile the square shows now */
+  BYTE underNum; /* Tile the ground under a pillbox on it shows */
   BYTE liveBits; /* What being inside this rect is worth, the same everywhere */
   BYTE flagBits; /* Flags the square carries now */
   int stride;    /* Squares across the rect, which is the mask's row length */
@@ -230,6 +244,17 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
       isMine = FALSE;
       tileNum = viewportCalcSquarePure(sim, me, (BYTE)x, (BYTE)y, &isMine);
       flagBits = (BYTE)(liveBits | (isMine == TRUE ? OVERVIEW_F_MINE : 0));
+      /* What the map has under a pillbox, for the 3D view to stand it on.
+         There are only ever a few pillbox squares, so the extra working out
+         costs next to nothing. */
+      underNum = OVERVIEW_UNSEEN;
+      if (pillsIsPillTile(tileNum) == TRUE) {
+        underNum = viewportCalcGroundPure(sim, (BYTE)x, (BYTE)y, &underMine);
+      }
+      if (om->under[x][y] != underNum) {
+        om->under[x][y] = underNum;
+        changed = TRUE;
+      }
 
       if (om->tile[x][y] == OVERVIEW_UNSEEN && tileNum != OVERVIEW_UNSEEN) {
         om->seenCount++;
@@ -253,9 +278,10 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
 }
 
 /* Takes a pillbox off one square of the memory, for a pill the player knows
- * has left it. The only writer of OverviewMap::tile besides overviewStampRect,
- * and it writes one thing: the base or the ground that was under the pillbox
- * when the square was last written, which overviewStampRect noted at the time.
+ * has left it. The only writer of the memory's tiles besides overviewStampRect
+ * and overviewMapReset, and it writes one thing: the base or the ground that
+ * was under the pillbox when the square was last written, which
+ * overviewStampRect noted at the time.
  * Returns TRUE if any byte moved.
  *
  * It reads nothing from the sim. The square may be one the player cannot see
@@ -277,7 +303,10 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
  * The square comes out with no live, sight or hidden bit, as a stamp outside
  * every block leaves it; one inside a block gets them back from that same
  * pass. It comes out with no mine either: a square showing a pillbox carries
- * none, and one laid since is no more the player's to see than the ground. */
+ * none, and one laid since is no more the player's to see than the ground.
+ *
+ * The note of the ground under the pillbox kept for the 3D view goes as well,
+ * the same as a stamp leaves it on a square with no pillbox. */
 static bool overviewClearPillSquare(OverviewMap *om, BYTE x, BYTE y) {
   bool changed; /* Did any byte move */
 
@@ -289,6 +318,10 @@ static bool overviewClearPillSquare(OverviewMap *om, BYTE x, BYTE y) {
   changed = FALSE;
   if (om->tile[x][y] != om->ground[x][y]) {
     om->tile[x][y] = om->ground[x][y];
+    changed = TRUE;
+  }
+  if (om->under[x][y] != OVERVIEW_UNSEEN) {
+    om->under[x][y] = OVERVIEW_UNSEEN;
     changed = TRUE;
   }
   if (om->flags[x][y] != 0) {
@@ -318,8 +351,9 @@ static const BYTE *overviewFarewellMask(const OverviewMap *om,
     return NULL;
   }
   memset(vis, 1, SIGHT_MASK_BYTES);
-  sightBuildMask(&sim->mp, &sim->pb, r->originX, r->originY, SIGHT_SUB_CENTRE,
-                 SIGHT_SUB_CENTRE, r, vis);
+  sightBuildMaskRules(&sim->mp, &sim->pb, r->originX, r->originY,
+                      SIGHT_SUB_CENTRE, SIGHT_SUB_CENTRE, r, vis,
+                      om->sightRules);
   return vis;
 }
 
@@ -400,6 +434,7 @@ void overviewMapReset(OverviewMap *om) {
 
   memset(om->tile, OVERVIEW_UNSEEN, sizeof(om->tile));
   memset(om->flags, 0, sizeof(om->flags));
+  memset(om->under, OVERVIEW_UNSEEN, sizeof(om->under));
   memset(om->ground, OVERVIEW_UNSEEN, sizeof(om->ground));
   om->hiddenActive = FALSE;
   memset(om->live, 0, sizeof(om->live));
@@ -969,9 +1004,10 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
    * rect - the tank's block from the tank, and for a tank that has died and is
    * holding its block, from where it died.
    *
-   * With sight off nothing is masked at all and no square ever carries the
-   * flag, which is the picture the map has always drawn. */
-  hideOn = (in->lineOfSight != lineOfSightOff && om->liveCount > 0);
+   * With nothing to block sight (sightRules 0) no square is masked and none
+   * carries the flag. */
+  om->sightRules = (BYTE)sightRulesFor(sim, (BYTE)in->lineOfSight);
+  hideOn = (om->sightRules != 0 && om->liveCount > 0);
   om->hiddenActive = hideOn;
 
   /* Build this frame's union before stamping any live region. A blocked line
@@ -987,14 +1023,14 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
       int pos = 0;
 
       /* Every square seen until something says otherwise, so a block
-       * sightBuildMask refuses reads as nothing being hidden rather than as
-       * whatever the last one left behind. No block reaches here that it can
+       * sightBuildMaskRules refuses reads as nothing being hidden rather than
+       * as whatever the last one left behind. No block reaches here that it can
        * refuse for width: the static assertions at the top of this file pin
        * both halves inside SIGHT_MAX_SIDE. */
       memset(vis, 1, sizeof(vis));
-      sightBuildMask(&sim->mp, &sim->pb, om->live[i].originX,
-                     om->live[i].originY, SIGHT_SUB_CENTRE, SIGHT_SUB_CENTRE,
-                     &om->live[i], vis);
+      sightBuildMaskRules(&sim->mp, &sim->pb, om->live[i].originX,
+                          om->live[i].originY, SIGHT_SUB_CENTRE,
+                          SIGHT_SUB_CENTRE, &om->live[i], vis, om->sightRules);
       for (y = r->top; y <= r->bottom; y++) {
         for (x = r->left; x <= r->right; x++, pos++) {
           int square = y * MAP_ARRAY_SIZE + x;

@@ -17,6 +17,7 @@
 #include "brain_record_walk.h"
 #include "control_event.h"   /* BOT_HOST_REC_FAIL_* */
 #include "input_packet.h"
+#include "../common/wb_log.h"
 
 /* ---- Small helpers ------------------------------------------------------ */
 
@@ -326,8 +327,9 @@ static void hsStart(HostStream *h, BrainRecMergeStats *st, int *openCount) {
     if (*openCount >= HOSTREC_MERGE_MAX_FILES) return;
     h->started = true;
     if (!hostRecReaderOpen(&h->rd, h->path)) {
-        fprintf(stderr, "brain_record_merge: skipped '%s' (not a readable "
-                        "host recording)\n", h->path);
+        WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                        "brain_record_merge: skipped '%s' (not a readable "
+                        "host recording)", h->path);
         h->eof = true;
         h->unreadable = true;
         if (st->hostFiles > 0) st->hostFiles--;
@@ -455,8 +457,9 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
          * at a time, and closed again: hsStart opens it for its records
          * when the .btr first has an entry for it. */
         if (!hostRecReaderOpen(&h->rd, hostFiles[i])) {
-            fprintf(stderr, "brain_record_merge: skipped '%s' (not a readable "
-                            "host recording)\n", hostFiles[i]);
+            WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                            "brain_record_merge: skipped '%s' (not a readable "
+                            "host recording)", hostFiles[i]);
             st->hostFilesSkipped++;
             continue;
         }
@@ -487,10 +490,11 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
             char *nl = brainRecLegendAddSlot(legend, h->rd.hdr.slot, h->rd.legend);
             if (nl != NULL && strlen(nl) > BRAINREC_MERGE_LEGEND_MAX) {
                 /* The readers of the merged file refuse a larger legend. */
-                fprintf(stderr, "brain_record_merge: the legend of '%s' is "
+                WB_CONSOLE_INFO(WB_LOG_CAT_LUA,
+                                "brain_record_merge: the legend of '%s' is "
                                 "left out (the merged legend would pass %u "
-                                "bytes)\n", hostFiles[i],
-                        (unsigned)BRAINREC_MERGE_LEGEND_MAX);
+                                "bytes)", hostFiles[i],
+                                (unsigned)BRAINREC_MERGE_LEGEND_MAX);
                 st->legendsLeftOut++;
                 free(nl);
             } else if (nl != NULL) {
@@ -548,9 +552,10 @@ bool brainRecMergeFiles(const char *btrPath, const char *const *hostFiles,
                 goto done;
             }
             if (frame.len > 0) {
-                fprintf(stderr, "brain_record_merge: '%s' ends inside a "
-                                "frame; %u whole frames kept\n", btrPath,
-                        (unsigned)st->frames);
+                WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                                "brain_record_merge: '%s' ends inside a "
+                                "frame; %u whole frames kept", btrPath,
+                                (unsigned)st->frames);
             }
             break;
         }
@@ -898,18 +903,21 @@ bool brainRecMergePrint2(const char *a, const char *b, const char *outPath,
     if (ib.f && brainRecInError(ib.f)) ok = false;
     if (ia.failed || ib.failed) ok = false;
     if (ib.tooBig) {
-        fprintf(stderr, "brain_record_merge: %s unpacks to more than %u "
-                "times its size; the merge of that log stopped\n", b,
-                (unsigned)BRAINREC_PRINT2_HOST_RATIO);
+        WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                        "brain_record_merge: %s unpacks to more than %u "
+                        "times its size; the merge of that log stopped", b,
+                        (unsigned)BRAINREC_PRINT2_HOST_RATIO);
     }
     if (out.stopped) {
-        fprintf(stderr, "brain_record_merge: the merge of %s stopped: the "
-                "disk is too full\n", b);
+        WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                        "brain_record_merge: the merge of %s stopped: the "
+                        "disk is too full", b);
     }
     if (ia.tooLong || ib.tooLong) {
-        fprintf(stderr, "brain_record_merge: %s has a line longer than %u "
-                "bytes; the merge of that log stopped\n",
-                ia.tooLong ? a : b, (unsigned)BRAINREC_PRINT2_LINE_MAX);
+        WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                        "brain_record_merge: %s has a line longer than %u "
+                        "bytes; the merge of that log stopped",
+                        ia.tooLong ? a : b, (unsigned)BRAINREC_PRINT2_LINE_MAX);
     }
 done:
     if (ia.f) brainRecInClose(ia.f);
@@ -932,7 +940,7 @@ static void logLine(BrainRecMergeLogFn log, void *ctx, const char *fmt, ...) {
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
     if (log != NULL) log(ctx, line);
-    else fprintf(stderr, "%s\n", line);
+    else WB_CONSOLE_INFO(WB_LOG_CAT_LUA, "%s", line);
 }
 
 static bool endsWith(const char *s, const char *suffix) {

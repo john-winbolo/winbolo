@@ -140,6 +140,13 @@ int serverBotHostSetSlotOverride(struct ServerSim *sim, int row, int value,
   (void)sim; (void)row; (void)value; (void)player;
   return 2;
 }
+/* server_command_dispatch.c asks these for a lobby Add Bot. With no Bot
+ * Hosts here, -bothostsonly is never on. */
+bool transportUdpServerNoLocalBots(void) { return false; }
+int transportUdpServerNoLocalBotsRoom(struct ServerSim *sim, int team) {
+  (void)sim; (void)team;
+  return 0;
+}
 bool transportUdpServerGetClientAddrStr(BYTE playerNum, char *out, size_t outLen) {
   (void)playerNum; (void)out; (void)outLen; return false;
 }

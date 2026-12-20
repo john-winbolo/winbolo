@@ -34,12 +34,8 @@
 #include "machine_id.h"
 #include "../common/wb_log.h"
 
-#define CHILD_EVENT(...)                                                   \
-    do {                                                                   \
-        fprintf(stderr, __VA_ARGS__);                                      \
-        fputc('\n', stderr);                                               \
-        WB_LOG_INFO(WB_LOG_CAT_NET, __VA_ARGS__);                          \
-    } while (0)
+/* One line on stderr and in the log file (wb_log_console). */
+#define CHILD_EVENT(...) WB_CONSOLE_INFO(WB_LOG_CAT_NET, __VA_ARGS__)
 
 /* How long a child told to stop ("quit") has to end by itself, so it can
  * tell the server it leaves (a kill would make the server wait for its

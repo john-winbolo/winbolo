@@ -672,6 +672,7 @@ bool mapGenImguiControls(MapGenConfig *cfg) {
         int savedPills = cfg->pills;
         int savedStarts = cfg->starts;
         int savedSize = cfg->size;
+        int savedHills = cfg->hills;
         int savedX1 = cfg->x1, savedY1 = cfg->y1;
         int savedX2 = cfg->x2, savedY2 = cfg->y2;
 
@@ -699,6 +700,7 @@ bool mapGenImguiControls(MapGenConfig *cfg) {
         }
         cfg->x1 = savedX1; cfg->y1 = savedY1;
         cfg->x2 = savedX2; cfg->y2 = savedY2;
+        cfg->hills = savedHills;
     }
 
     /* The style choices of each type. */
@@ -799,6 +801,30 @@ bool mapGenImguiControls(MapGenConfig *cfg) {
     ImGui::SliderInt(langGetText(STR_TABLET_BASES), &cfg->bases, 0, 16);
     ImGui::SliderInt(langGetText(STR_TABLET_PILLBOXES), &cfg->pills, 0, 16);
     ImGui::SliderInt(langGetText(STR_MAPEDIT_STATS_STARTS), &cfg->starts, 0, 16);
+
+#ifdef WINBOLO_HEIGHTS
+    /* Hills, for every generator type: 0 leaves the ground flat. They are
+     * raised after the terrain is made, so the squares stay the same. */
+    {
+        if (cfg->hills < 0) cfg->hills = 0;
+        if (cfg->hills > MAPGEN_HILLS_MAX) cfg->hills = MAPGEN_HILLS_MAX;
+        /* The slider's text is a format: a % in the translated word for
+           no hills is doubled so it shows as itself. */
+        char flat[96];
+        size_t at = 0;
+        for (const char *c = langGetText(STR_DLG3D_LEVEL_FLAT);
+             *c != '\0' && at + 2 < sizeof(flat); c++) {
+            if (*c == '%') flat[at++] = '%';
+            flat[at++] = *c;
+        }
+        flat[at] = '\0';
+        ImGui::SliderInt(langGetText(STR_MAPGEN_HILLS), &cfg->hills, 0,
+                         MAPGEN_HILLS_MAX, cfg->hills == 0 ? flat : "%d");
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", langGetText(STR_MAPGEN_HILLS_TIP));
+        }
+    }
+#endif
 
     /* Matched with the pushControlWidth above. */
     ImGui::PopItemWidth();

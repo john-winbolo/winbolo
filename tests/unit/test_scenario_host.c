@@ -4269,42 +4269,79 @@ static int shPopupRun(ScenarioHost *(*attach)(ServerSim *sim, char *err,
     return 0;
 }
 
-#define SH_POPUP_TUT_ROOT "scnhost_popup_tut"
-#define SH_POPUP_TUT_DIR  SH_POPUP_TUT_ROOT "/maps/tutorials"
-#define SH_POPUP_TUT_MAP  SH_POPUP_TUT_DIR "/Popup.map"
-#define SH_POPUP_MAP      "scnhost_popup.map"
 #define SH_POPUP_MOD_FILE "popupmod.lua"
+
+/* The paths the popup cases write to, all in the running test's own scratch
+ * folder (utScratchPath), so two of these tests that run at once, or two
+ * runs of one, do not write or remove each other's files. shPopupPaths
+ * fills them at the start of each test:
+ *   s_popTutRoot  the test's own data folder
+ *   s_popTutDir   its maps/tutorials folder
+ *   s_popTutMap   a map in that folder
+ *   s_popMap      a map outside any tutorials folder
+ *   s_popOtherRoot, s_popOtherDir  a second folder with a maps/tutorials
+ *                 folder, outside the data folder */
+#define SH_POPUP_TUT_LEAF   "popup_tut"
+#define SH_POPUP_OTHER_LEAF "popup_other"
+static char s_popTutRoot[700];
+static char s_popTutDir[760];
+static char s_popTutMap[800];
+static char s_popMap[760];
+static char s_popOtherRoot[700];
+static char s_popOtherDir[760];
+
+static bool shPopupPaths(void) {
+    if (!utScratchPath(s_popTutRoot, sizeof(s_popTutRoot),
+                       SH_POPUP_TUT_LEAF) ||
+        !utScratchPath(s_popOtherRoot, sizeof(s_popOtherRoot),
+                       SH_POPUP_OTHER_LEAF) ||
+        !utScratchPath(s_popMap, sizeof(s_popMap), "scnhost_popup.map")) {
+        return false;
+    }
+    snprintf(s_popTutDir, sizeof(s_popTutDir), "%s/maps/tutorials",
+             s_popTutRoot);
+    snprintf(s_popTutMap, sizeof(s_popTutMap), "%s/Popup.map", s_popTutDir);
+    snprintf(s_popOtherDir, sizeof(s_popOtherDir), "%s/maps/tutorials",
+             s_popOtherRoot);
+    return true;
+}
+
+/* Remove a root's maps/tutorials folder, its maps folder and the root. */
+static void shPopupRootDrop(const char *root) {
+    char p[800];
+    snprintf(p, sizeof(p), "%s/maps/tutorials", root);
+    (void)SDL_RemovePath(p);
+    snprintf(p, sizeof(p), "%s/maps", root);
+    (void)SDL_RemovePath(p);
+    (void)SDL_RemovePath(root);
+}
 
 static ScenarioHost *shPopupAttachMap(ServerSim *sim, char *err,
                                       size_t errLen) {
-    return scenarioHostAttach(sim, SH_POPUP_MAP, err, errLen);
+    return scenarioHostAttach(sim, s_popMap, err, errLen);
 }
 
 static ScenarioHost *shPopupAttachTutorial(ServerSim *sim, char *err,
                                            size_t errLen) {
-    return scenarioHostAttach(sim, SH_POPUP_TUT_MAP, err, errLen);
+    return scenarioHostAttach(sim, s_popTutMap, err, errLen);
 }
 
 /* A mod whose file sits in a maps/tutorials folder: a mod is never a
    tutorial, wherever it is. */
 static ScenarioHost *shPopupAttachMod(ServerSim *sim, char *err,
                                       size_t errLen) {
-    return scenarioHostAttachMod(sim, SH_POPUP_TUT_DIR, SH_POPUP_MOD_FILE,
+    return scenarioHostAttachMod(sim, s_popTutDir, SH_POPUP_MOD_FILE,
                                  err, errLen);
 }
 
 /* The folders the tutorial cases write into, made and taken away. */
 static bool shPopupDirsMake(void) {
-    (void)SDL_RemovePath(SH_POPUP_TUT_DIR);
-    (void)SDL_RemovePath(SH_POPUP_TUT_ROOT "/maps");
-    (void)SDL_RemovePath(SH_POPUP_TUT_ROOT);
-    return SDL_CreateDirectory(SH_POPUP_TUT_DIR);
+    shPopupRootDrop(s_popTutRoot);
+    return SDL_CreateDirectory(s_popTutDir);
 }
 
 static void shPopupDirsDrop(void) {
-    (void)SDL_RemovePath(SH_POPUP_TUT_DIR);
-    (void)SDL_RemovePath(SH_POPUP_TUT_ROOT "/maps");
-    (void)SDL_RemovePath(SH_POPUP_TUT_ROOT);
+    shPopupRootDrop(s_popTutRoot);
 }
 
 /* A map's script outside the shipped tutorials folder, a map's script in a
@@ -4318,12 +4355,13 @@ int run_scenario_host_popup_nil_outside_tutorials(void) {
     int  rc;
 
     UT_ASSERT(TUTORIAL_MAPS_SCRIPT_POPUPS == 0);
+    UT_ASSERT(shPopupPaths());
     shScript(lua, sizeof(lua), kShPopupBody);
 
     /* Another map's own script. */
-    UT_ASSERT(shPut(SH_POPUP_MAP, lua));
+    UT_ASSERT(shPut(s_popMap, lua));
     rc = shPopupRun(shPopupAttachMap, got, sizeof(got));
-    shDrop(SH_POPUP_MAP);
+    shDrop(s_popMap);
     if (rc != 0) return rc;
     UT_ASSERT_MSG(strstr(got, "top=nil;") != NULL &&
                       strstr(got, "setup=nil;") != NULL &&
@@ -4335,10 +4373,10 @@ int run_scenario_host_popup_nil_outside_tutorials(void) {
     /* A map's script in a maps/tutorials folder of its own, with the data
      * folder left at the default: the folder's names are not enough. */
     UT_ASSERT(shPopupDirsMake());
-    UT_ASSERT(shPut(SH_POPUP_TUT_MAP, lua));
+    UT_ASSERT(shPut(s_popTutMap, lua));
     scenarioHostSetDataRoot(NULL);
     rc = shPopupRun(shPopupAttachTutorial, got, sizeof(got));
-    shDrop(SH_POPUP_TUT_MAP);
+    shDrop(s_popTutMap);
     shPopupDirsDrop();
     if (rc != 0) return rc;
     UT_ASSERT_MSG(strstr(got, "top=nil;") != NULL &&
@@ -4360,14 +4398,14 @@ int run_scenario_host_popup_nil_outside_tutorials(void) {
         shScript(lua, sizeof(lua), body);
     }
     UT_ASSERT(shPopupDirsMake());
-    snprintf(path, sizeof(path), "%s/%s", SH_POPUP_TUT_DIR, SH_POPUP_MOD_FILE);
+    snprintf(path, sizeof(path), "%s/%s", s_popTutDir, SH_POPUP_MOD_FILE);
     {
         FILE *f = fopen(path, "wb");
         UT_ASSERT(f != NULL);
         fputs(lua, f);
         fclose(f);
     }
-    scenarioHostSetDataRoot(SH_POPUP_TUT_ROOT);
+    scenarioHostSetDataRoot(s_popTutRoot);
     rc = shPopupRun(shPopupAttachMod, got, sizeof(got));
     scenarioHostSetDataRoot(NULL);
     remove(path);
@@ -4389,13 +4427,14 @@ int run_scenario_host_popup_in_tutorial(void) {
     char got[512];
     int  rc;
 
+    UT_ASSERT(shPopupPaths());
     shScript(lua, sizeof(lua), kShPopupBody);
     UT_ASSERT(shPopupDirsMake());
-    UT_ASSERT(shPut(SH_POPUP_TUT_MAP, lua));
-    scenarioHostSetDataRoot(SH_POPUP_TUT_ROOT);
+    UT_ASSERT(shPut(s_popTutMap, lua));
+    scenarioHostSetDataRoot(s_popTutRoot);
     rc = shPopupRun(shPopupAttachTutorial, got, sizeof(got));
     scenarioHostSetDataRoot(NULL);
-    shDrop(SH_POPUP_TUT_MAP);
+    shDrop(s_popTutMap);
     shPopupDirsDrop();
     if (rc != 0) return rc;
     UT_ASSERT_MSG(strstr(got, "top=function;") != NULL &&
@@ -4480,57 +4519,82 @@ int run_scenario_validate_popup_tutorial_only(void) {
  * <data folder>/maps/tutorials, with both paths made full and canonical, so
  * "." and "..", either slash and (where the file system ignores it) the case
  * make no difference, and the same folder names anywhere else do not pass. */
-#define SH_OTHER_ROOT "scnhost_popup_other"
-#define SH_OTHER_DIR  SH_OTHER_ROOT "/maps/tutorials"
-
 int run_scenario_host_shipped_tutorial_rooted(void) {
-    static const char kIn[] = SH_POPUP_TUT_DIR "/Popup.scenario.lua";
+    char              kIn[900], p[1000], upper[1000], rootSlash[720];
     char              longRoot[1100];
     bool              ok  = true;
     const char       *why = "";
+    char             *cwd;
+    size_t            n;
 
+    UT_ASSERT(shPopupPaths());
+    snprintf(kIn, sizeof(kIn), "%s/Popup.scenario.lua", s_popTutDir);
     UT_ASSERT(shPopupDirsMake());
-    (void)SDL_RemovePath(SH_OTHER_DIR);
-    if (!SDL_CreateDirectory(SH_OTHER_DIR)) {
+    shPopupRootDrop(s_popOtherRoot);
+    if (!SDL_CreateDirectory(s_popOtherDir)) {
         shPopupDirsDrop();
-        UT_ASSERT_MSG(false, "could not make %s", SH_OTHER_DIR);
+        UT_ASSERT_MSG(false, "could not make %s", s_popOtherDir);
     }
-    scenarioHostSetDataRoot(SH_POPUP_TUT_ROOT);
+    scenarioHostSetDataRoot(s_popTutRoot);
 
 #define SH_ROOTED(cond, text) \
     do { if (ok && !(cond)) { ok = false; why = (text); } } while (0)
     /* In the folder, whether or not the file is there yet. */
-    SH_ROOTED(scenarioHostScriptIsShippedTutorial(kIn), kIn);
-    SH_ROOTED(scenarioHostScriptIsShippedTutorial(
-                  "./" SH_POPUP_TUT_ROOT "/maps/../maps/./tutorials/x.lua"),
+    SH_ROOTED(scenarioHostScriptIsShippedTutorial(kIn), "the plain path");
+    snprintf(p, sizeof(p), "%s/maps/../maps/./tutorials/x.lua", s_popTutRoot);
+    SH_ROOTED(scenarioHostScriptIsShippedTutorial(p),
               "the path with . and ..");
-    SH_ROOTED(scenarioHostScriptIsShippedTutorial(
-                  SH_POPUP_TUT_ROOT "\\maps\\tutorials\\x.lua"),
+    snprintf(p, sizeof(p), "%s\\maps\\tutorials\\x.lua", s_popTutRoot);
+    SH_ROOTED(scenarioHostScriptIsShippedTutorial(p),
               "the path with back slashes");
+    /* The same folder named from the working directory, when the scratch
+     * folder is below it (it is when ctest runs the test). */
+    cwd = SDL_GetCurrentDirectory();
+    n = cwd != NULL ? strlen(cwd) : 0;
+    while (n > 0 && (cwd[n - 1] == '/' || cwd[n - 1] == '\\')) n--;
+    if (n > 0 && strncmp(s_popTutRoot, cwd, n) == 0 &&
+        s_popTutRoot[n] == '/') {
+        snprintf(p, sizeof(p), "./%s/maps/tutorials/x.lua",
+                 s_popTutRoot + n + 1);
+        SH_ROOTED(scenarioHostScriptIsShippedTutorial(p),
+                  "the path from the working directory");
+    }
+    SDL_free(cwd);
 #if defined(_WIN32) || defined(__APPLE__)
-    SH_ROOTED(scenarioHostScriptIsShippedTutorial(
-                  "SCNHOST_POPUP_TUT/MAPS/Tutorials/x.lua"),
+    /* The test's folder and the two below it in another case. */
+    snprintf(upper, sizeof(upper), "%s/MAPS/Tutorials/x.lua", s_popTutRoot);
+    {
+        char *leaf = strstr(upper, SH_POPUP_TUT_LEAF "/MAPS/");
+        size_t k;
+        for (k = 0; leaf != NULL && k < sizeof(SH_POPUP_TUT_LEAF) - 1; k++) {
+            leaf[k] = (char)SDL_toupper((unsigned char)leaf[k]);
+        }
+    }
+    SH_ROOTED(scenarioHostScriptIsShippedTutorial(upper),
               "the path in another case");
 #endif
     /* Not in the folder. */
     SH_ROOTED(!scenarioHostScriptIsShippedTutorial(NULL), "NULL");
     SH_ROOTED(!scenarioHostScriptIsShippedTutorial(""), "an empty path");
-    SH_ROOTED(!scenarioHostScriptIsShippedTutorial(SH_OTHER_DIR "/x.lua"),
+    snprintf(p, sizeof(p), "%s/x.lua", s_popOtherDir);
+    SH_ROOTED(!scenarioHostScriptIsShippedTutorial(p),
               "a maps/tutorials folder outside the data folder");
-    SH_ROOTED(!scenarioHostScriptIsShippedTutorial(
-                  SH_POPUP_TUT_ROOT "/../" SH_OTHER_DIR "/x.lua"),
+    snprintf(p, sizeof(p), "%s/../" SH_POPUP_OTHER_LEAF
+             "/maps/tutorials/x.lua", s_popTutRoot);
+    SH_ROOTED(!scenarioHostScriptIsShippedTutorial(p),
               "a .. out of the data folder");
-    SH_ROOTED(!scenarioHostScriptIsShippedTutorial(
-                  SH_POPUP_TUT_DIR "/sub/x.lua"),
+    snprintf(p, sizeof(p), "%s/sub/x.lua", s_popTutDir);
+    SH_ROOTED(!scenarioHostScriptIsShippedTutorial(p),
               "a folder below the tutorials folder");
-    SH_ROOTED(!scenarioHostScriptIsShippedTutorial(
-                  SH_POPUP_TUT_ROOT "/maps/x.lua"),
+    snprintf(p, sizeof(p), "%s/maps/x.lua", s_popTutRoot);
+    SH_ROOTED(!scenarioHostScriptIsShippedTutorial(p),
               "the maps folder itself");
     SH_ROOTED(!scenarioHostScriptIsShippedTutorial("maps/tutorials/x.lua"),
               "a bare maps/tutorials path");
 
     /* A trailing slash on the data folder makes no difference. */
-    scenarioHostSetDataRoot(SH_POPUP_TUT_ROOT "/");
+    snprintf(rootSlash, sizeof(rootSlash), "%s/", s_popTutRoot);
+    scenarioHostSetDataRoot(rootSlash);
     SH_ROOTED(scenarioHostScriptIsShippedTutorial(kIn),
               "the data folder with a trailing slash");
 
@@ -4548,9 +4612,7 @@ int run_scenario_host_shipped_tutorial_rooted(void) {
 #undef SH_ROOTED
 
     scenarioHostSetDataRoot(NULL);
-    (void)SDL_RemovePath(SH_OTHER_DIR);
-    (void)SDL_RemovePath(SH_OTHER_ROOT "/maps");
-    (void)SDL_RemovePath(SH_OTHER_ROOT);
+    shPopupRootDrop(s_popOtherRoot);
     shPopupDirsDrop();
     UT_ASSERT_MSG(ok, "the shipped-tutorial test was wrong for %s", why);
     return 0;
@@ -4592,16 +4654,17 @@ int run_scenario_host_popup_unsafe_unreachable(void) {
     int  rc;
     bool good;
 
+    UT_ASSERT(shPopupPaths());
     shScript(lua, sizeof(lua), kShPopupUnsafeBody);
     scenarioHostSetUnsafeScripts(true);
 
     /* Another map's own script. */
-    if (!shPut(SH_POPUP_MAP, lua)) {
+    if (!shPut(s_popMap, lua)) {
         scenarioHostSetUnsafeScripts(false);
-        UT_ASSERT_MSG(false, "could not write %s's script", SH_POPUP_MAP);
+        UT_ASSERT_MSG(false, "could not write %s's script", s_popMap);
     }
     rc = shPopupRun(shPopupAttachMap, got, sizeof(got));
-    shDrop(SH_POPUP_MAP);
+    shDrop(s_popMap);
     if (rc != 0) {
         scenarioHostSetUnsafeScripts(false);
         return rc;
@@ -4616,16 +4679,16 @@ int run_scenario_host_popup_unsafe_unreachable(void) {
                   "be nil on every route", got);
 
     /* A shipped tutorial's own script, on its own. */
-    if (!shPopupDirsMake() || !shPut(SH_POPUP_TUT_MAP, lua)) {
+    if (!shPopupDirsMake() || !shPut(s_popTutMap, lua)) {
         shPopupDirsDrop();
         scenarioHostSetUnsafeScripts(false);
         UT_ASSERT_MSG(false, "could not write the tutorial's script");
     }
-    scenarioHostSetDataRoot(SH_POPUP_TUT_ROOT);
+    scenarioHostSetDataRoot(s_popTutRoot);
     rc = shPopupRun(shPopupAttachTutorial, got, sizeof(got));
     scenarioHostSetDataRoot(NULL);
     scenarioHostSetUnsafeScripts(false);
-    shDrop(SH_POPUP_TUT_MAP);
+    shDrop(s_popTutMap);
     shPopupDirsDrop();
     if (rc != 0) return rc;
     UT_ASSERT_MSG(strstr(got, "top:env=function,pkg=function,"

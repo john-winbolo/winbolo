@@ -12,6 +12,8 @@
 #include <SDL3/SDL.h>
 
 #include "sdl3draw.h"             /* sdl3DrawGetRenderer, sdl3DrawGetWindow */
+#include "../../common/wb_log.h"
+#include "../../common/frame_fallback.h"
 
 /* The longest single wait when a slice function is given. */
 #define FRAME_LIMIT_SLICE_NS 5000000ULL
@@ -78,15 +80,14 @@ static void frameLimitClearSamples(void) {
  * that display's current mode. A rate the display does not report comes
  * back as 60. */
 static double frameLimitReadRefreshHz(void) {
-  double hz = 0.0;
-  SDL_Window *window = sdl3DrawGetWindow();
+  return framePacingRefreshHz(frameLimitWindowRefreshHz(sdl3DrawGetWindow()));
+}
+
+double frameLimitWindowRefreshHz(SDL_Window *window) {
   SDL_DisplayID display = window != NULL ? SDL_GetDisplayForWindow(window) : 0;
   const SDL_DisplayMode *mode =
       display != 0 ? SDL_GetCurrentDisplayMode(display) : NULL;
-  if (mode != NULL) {
-    hz = (double)mode->refresh_rate;
-  }
-  return framePacingRefreshHz(hz);
+  return mode != NULL ? (double)mode->refresh_rate : 0.0;
 }
 
 /* Returns true when the game's window is covered by other windows, minimised
@@ -98,6 +99,92 @@ static bool frameLimitWindowCovered(void) {
           (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) != 0;
 }
 
+/* Sets the swapchain's present mode after vsync has been turned off on
+ * renderer, when renderer is SDL's GPU renderer. Up to SDL 3.4.14 that
+ * renderer turned vsync off with the mailbox mode where the window has it;
+ * SDL 3.4.22 asks for the immediate mode first, which lets frames tear.
+ * The mailbox mode is set here again, so that a frame rate held by the
+ * pacer's waits is still shown without tearing: on Vulkan and Metal the
+ * mailbox mode does not wait.
+ *
+ * On the direct3d12 driver a mailbox present waits for the display's refresh
+ * in full screen, so frames that should not wait are held to the refresh
+ * rate there. With uncapped the immediate mode is set there in its place:
+ * Direct3D 12 then presents with tearing allowed and does not wait. On any
+ * other driver uncapped sets the mailbox mode as well. A window with no
+ * mailbox mode is left as SDL set it, and a renderer that is not the GPU
+ * renderer is left alone.
+ *
+ * The renderer remembers only the mode it set itself, so a later vsync off
+ * is skipped by it and keeps whichever mode this left, which is why every
+ * vsync off is followed by this; a later vsync on differs from what it
+ * remembers and is applied. Direct3D 12 keeps the mode when the
+ * window is resized or goes in or out of full screen. */
+static void frameLimitGpuPresentMode(SDL_Renderer *renderer, bool uncapped) {
+  SDL_PropertiesID props;
+  SDL_GPUDevice *device;
+  SDL_Window *window;
+  const char *driver;
+  SDL_GPUSwapchainComposition composition;
+  SDL_GPUPresentMode mode;
+  const char *modeName;
+  bool d3d12;
+
+  if (renderer == NULL) {
+    return;
+  }
+  props = SDL_GetRendererProperties(renderer);
+  device = (SDL_GPUDevice *)SDL_GetPointerProperty(
+      props, SDL_PROP_RENDERER_GPU_DEVICE_POINTER, NULL);
+  window = SDL_GetRenderWindow(renderer);
+  driver = device != NULL ? SDL_GetGPUDeviceDriver(device) : NULL;
+  if (window == NULL || driver == NULL) {
+    return;
+  }
+  d3d12 = SDL_strcmp(driver, "direct3d12") == 0;
+  if (uncapped && d3d12) {
+    mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
+    modeName = "immediate";
+  } else {
+    mode = SDL_GPU_PRESENTMODE_MAILBOX;
+    modeName = "mailbox";
+  }
+  if (!SDL_WindowSupportsGPUPresentMode(device, window, mode)) {
+    if (d3d12) {
+      WB_LOG_WARN(WB_LOG_CAT_GUI,
+                  "frame rate: the window has no %s present mode on "
+                  "Direct3D 12; the swapchain is left as it was", modeName);
+    }
+    return;
+  }
+  /* The composition the renderer made the swapchain with, which it takes
+   * from its output colour space (SDL's GPU_CreateRenderer). */
+  switch ((SDL_Colorspace)SDL_GetNumberProperty(
+      props, SDL_PROP_RENDERER_OUTPUT_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB)) {
+    case SDL_COLORSPACE_SRGB_LINEAR:
+      composition = SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR;
+      break;
+    case SDL_COLORSPACE_HDR10:
+      composition = SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084;
+      break;
+    case SDL_COLORSPACE_SRGB:
+    default:
+      composition = SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
+      break;
+  }
+  if (SDL_SetGPUSwapchainParameters(device, window, composition, mode)) {
+    WB_LOG_INFO(WB_LOG_CAT_GUI,
+                "frame rate: %s swapchain on the %s present mode%s", driver,
+                modeName,
+                mode == SDL_GPU_PRESENTMODE_IMMEDIATE ? ", tearing allowed"
+                                                      : "");
+  } else {
+    WB_LOG_WARN(WB_LOG_CAT_GUI,
+                "frame rate: the %s present mode could not be set on %s: %s",
+                modeName, driver, SDL_GetError());
+  }
+}
+
 /* Puts the choice into force: reads the refresh rate, sets vsync on or off
  * to suit the choice, and starts the pacer and the frame-time samples from
  * nothing. With no renderer there is nothing to turn off, so the way in
@@ -105,6 +192,7 @@ static bool frameLimitWindowCovered(void) {
 static void frameLimitApply(void) {
   SDL_Renderer *renderer = sdl3DrawGetRenderer();
   FramePacingPlan plan;
+  bool vsyncSet = false;
 
   sRefreshHz = frameLimitReadRefreshHz();
   plan = framePacingPlan(sChoice, sRefreshHz);
@@ -113,18 +201,29 @@ static void frameLimitApply(void) {
   sPacerHz = 0.0;
   if (renderer != NULL) {
     if (plan.mode == FRAME_PACE_VSYNC) {
-      SDL_SetRenderVSync(renderer, 1);
+      vsyncSet = SDL_SetRenderVSync(renderer, 1);
     } else if (SDL_SetRenderVSync(renderer, 0)) {
+      vsyncSet = true;
       sMode = plan.mode;
       if (plan.mode == FRAME_PACE_PACER) {
         sPacerHz = (double)plan.pacerHz;
       }
+      frameLimitGpuPresentMode(renderer, plan.mode == FRAME_PACE_NONE);
     } else {
       /* The renderer refused vsync off. The game stays at the display's
        * rate, and the pacer must not run on top of vsync. */
       SDL_SetRenderVSync(renderer, 1);
     }
   }
+  WB_LOG_INFO(WB_LOG_CAT_GUI,
+              "frame rate: choice %s, display at %.2f Hz: %s (pacer %d Hz), "
+              "vsync %s %s",
+              frameLimitToPref(sChoice), sRefreshHz,
+              plan.mode == FRAME_PACE_VSYNC ? "vsync"
+              : plan.mode == FRAME_PACE_PACER ? "pacer" : "no wait",
+              plan.pacerHz, plan.mode == FRAME_PACE_VSYNC ? "on" : "off",
+              renderer == NULL ? "not set (no renderer)"
+              : vsyncSet ? "accepted" : "refused");
 
   sPrevDeadlineNs = 0;
   sVsyncFallback = false;
@@ -212,6 +311,10 @@ static void frameLimitVsyncFrameEnd(void) {
     if (framePacingVsyncBroken(average, framePacingPeriodNs(sRefreshHz))) {
       SDL_Renderer *renderer = sdl3DrawGetRenderer();
       if (renderer != NULL && SDL_SetRenderVSync(renderer, 0)) {
+        frameLimitGpuPresentMode(renderer, false);
+        WB_LOG_INFO(WB_LOG_CAT_GUI,
+                    "frame rate: vsync was not holding frames back; vsync "
+                    "off and a wait at %.2f Hz", sRefreshHz);
         sMode = FRAME_PACE_PACER;
         sPacerHz = sRefreshHz;
         sPrevDeadlineNs = 0;
@@ -235,9 +338,14 @@ static bool frameLimitPacerWait(double hz, FrameLimitSliceFn slice, void *ctx) {
 /* The frame end of a loop that does not tick the game: a dialog or the Log
  * Viewer. unlimitedWaits says whether the choice Unlimited waits at the
  * display's refresh rate (a dialog, and the Log Viewer watching a game as a
- * spectator) or does not wait (the Log Viewer playing a recording). */
+ * spectator) or does not wait (the Log Viewer playing a recording).
+ * Where nothing here waits (not entered, or vsync in force) the fallback
+ * wait is made, which waits only when the present did not; where the choice
+ * Unlimited leaves the viewer unheld, it waits only while no window is
+ * shown (frame_fallback.h). */
 static void frameLimitNestedFrameEnd(bool unlimitedWaits) {
   if (!sEntered) {
+    frameFallbackWait(false);
     return;
   }
   frameLimitRetryVsync();
@@ -248,10 +356,13 @@ static void frameLimitNestedFrameEnd(bool unlimitedWaits) {
     case FRAME_PACE_NONE:
       if (unlimitedWaits) {
         (void)frameLimitPacerWait(sRefreshHz, NULL, NULL);
+      } else {
+        frameFallbackWait(true);
       }
       break;
     case FRAME_PACE_VSYNC:
     default:
+      frameFallbackWait(false);
       break;
   }
 }
@@ -296,6 +407,16 @@ void frameLimitLeave(void) {
 
 bool frameLimitIsEntered(void) {
   return sEntered;
+}
+
+void frameLimitPresentUncapped(SDL_Renderer *renderer) {
+  frameLimitGpuPresentMode(renderer, true);
+}
+
+void frameLimitPresentRestore(SDL_Renderer *renderer) {
+  if (sEntered && sMode != FRAME_PACE_VSYNC) {
+    frameLimitGpuPresentMode(renderer, sMode == FRAME_PACE_NONE);
+  }
 }
 
 void frameLimitSetChoice(FrameLimit limit) {

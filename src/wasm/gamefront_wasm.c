@@ -59,6 +59,9 @@
 #include "../gui/sdl3/build_cursor.h"
 #include "../gui/voice.h"
 #include "../common/prefs.h"
+#include "../gui/sdl3/view3d_detail.h"
+#include "../gui/sdl3/skin_source.h"  /* the skin's values, view3d_prefs.inc */
+#include "../gui/sdl3/key_claims.h"   /* keyDefaultGiveWay */
 #include "cJSON.h"
 #include "playername_validate.h"  /* playerNameValidate — the guest dialog's name check */
 #include "gamefront_wasm.h"
@@ -309,8 +312,8 @@ int gameFrontDialogX = -1;
 int gameFrontDialogY = -1;
 
 /* Lobby players/map divider offsets ([WINDOW] section on desktop). The wasm
- * build never persists window settings, but the shared lobby dialog code
- * (imgui_lobby.cpp) references the symbols. */
+ * build does not keep these between page loads, but the shared lobby dialog
+ * code (imgui_lobby.cpp) references the symbols. */
 float gameFrontLobbySplit = 0.0f;
 float gameFrontLobbySplitRecap = 0.0f;
 
@@ -327,9 +330,148 @@ bool  gameFrontOverviewFollow = TRUE;
 bool  gameFrontShowMapOverview = FALSE;
 bool  gameFrontFullScreen = FALSE;
 
+/* The 3D view's settings, their values until changed and their keys in the
+   WINDOW section, shared with the desktop's gamefront.c. */
+#include "../gui/sdl3/view3d_prefs.inc"
+
+/* ---- The 3D view's settings on this device ----
+   The WINDOW section is the device's own: it is neither sent to WinBolo.net
+   nor taken from it (prefs.c), and the page's preferences document lasts
+   only as long as the page. So the browser keeps the section's 3D view
+   keys itself, in its localStorage under VIEW3D_LOCAL_ITEM: they are put
+   into the document before the 3D settings are read from it, and kept
+   again whenever they are written. */
+#define VIEW3D_LOCAL_ITEM "wbView3dSettings"
+#define VIEW3D_LOCAL_PREFIX "3D View"
+
+/* The item's text, malloc'd, or NULL where there is none or the browser
+   keeps nothing for the page. */
+EM_JS(char *, wasmView3dLocalGetJs, (const char *item), {
+  try {
+    var v = window.localStorage.getItem(UTF8ToString(item));
+    if (!v) return 0;
+    var n = lengthBytesUTF8(v) + 1;
+    var p = _malloc(n);
+    if (p) stringToUTF8(v, p, n);
+    return p;
+  } catch (e) {
+    return 0;
+  }
+});
+
+/* Keeps text as the item, where it differs from what is kept. */
+EM_JS(void, wasmView3dLocalPutJs, (const char *item, const char *text), {
+  try {
+    var name = UTF8ToString(item);
+    var v = UTF8ToString(text);
+    if (window.localStorage.getItem(name) !== v) window.localStorage.setItem(name, v);
+  } catch (e) {
+  }
+});
+
+/* Puts the kept 3D view keys into the WINDOW section of the page's
+   document, before gameFrontView3dPrefsRead reads them. */
+static void wasmView3dLocalLoad(void) {
+  char *text = wasmView3dLocalGetJs(VIEW3D_LOCAL_ITEM);
+  cJSON *kept = text != NULL ? cJSON_Parse(text) : NULL;
+  cJSON *item;
+  free(text);
+  if (!cJSON_IsObject(kept)) {
+    cJSON_Delete(kept);
+    return;
+  }
+  prefsHoldWrites(true);
+  cJSON_ArrayForEach(item, kept) {
+    if (item->string == NULL || !cJSON_IsString(item) ||
+        strncmp(item->string, VIEW3D_LOCAL_PREFIX, strlen(VIEW3D_LOCAL_PREFIX)) != 0) {
+      continue;
+    }
+    prefsSetString("WINDOW", item->string, item->valuestring);
+  }
+  prefsHoldWrites(false);
+  prefsFlush();
+  cJSON_Delete(kept);
+}
+
+/* Keeps the WINDOW section's 3D view keys, as the document has them now. */
+static void wasmView3dLocalSave(void) {
+  size_t size = 0;
+  char *doc = SDL_LoadFile(WASM_PREFS_PATH, &size);
+  cJSON *root = doc != NULL ? cJSON_ParseWithLength(doc, size) : NULL;
+  cJSON *window = cJSON_GetObjectItemCaseSensitive(root, "WINDOW");
+  cJSON *kept = cJSON_CreateObject();
+  cJSON *item;
+  SDL_free(doc);
+  if (cJSON_IsObject(window) && kept != NULL) {
+    cJSON_ArrayForEach(item, window) {
+      if (item->string == NULL || !cJSON_IsString(item) ||
+          strncmp(item->string, VIEW3D_LOCAL_PREFIX, strlen(VIEW3D_LOCAL_PREFIX)) != 0) {
+        continue;
+      }
+      cJSON_AddStringToObject(kept, item->string, item->valuestring);
+    }
+    if (cJSON_GetArraySize(kept) > 0) {
+      char *text = cJSON_PrintUnformatted(kept);
+      if (text != NULL) wasmView3dLocalPutJs(VIEW3D_LOCAL_ITEM, text);
+      cJSON_free(text);
+    }
+  }
+  cJSON_Delete(kept);
+  cJSON_Delete(root);
+}
+
+/* ---- The 3D view's keys giving way to the player's ----
+   As on the desktop (gamefront.c): the 3D view's keys came after the
+   others, so a player's preferences may already give one of their defaults
+   to another action. Such a key, when the document does not name it, is
+   left unbound, and not written back while it stays unbound, so the default
+   is offered again once the key is free. */
+#define VIEW3D_WEB_KEY_COUNT 4
+static bool s_view3dKeyHeld[VIEW3D_WEB_KEY_COUNT];
+
+static int *wasmView3dKey(keyItems *keys, int i, const char **name, int *dflt) {
+  switch (i) {
+    case 0: *name = "3D View";            *dflt = DEFAULT_VIEW3D;            return &keys->kiView3d;
+    case 1: *name = "3D View Slide Up";   *dflt = DEFAULT_VIEW3D_SLIDE_UP;   return &keys->kiView3dSlideUp;
+    case 2: *name = "3D View Slide Down"; *dflt = DEFAULT_VIEW3D_SLIDE_DOWN; return &keys->kiView3dSlideDown;
+    case 3: *name = "3D View Straight Down"; *dflt = DEFAULT_VIEW3D_STRAIGHT_DOWN;
+            return &keys->kiView3dStraightDown;
+    default: *name = NULL;                *dflt = 0;                         return NULL;
+  }
+}
+
+void gameFrontWasmView3dKeysGiveWay(keyItems *keys, const cJSON *kSection) {
+  int i;
+  for (i = 0; i < VIEW3D_WEB_KEY_COUNT; i++) {
+    const char *name;
+    int dflt;
+    int *field = wasmView3dKey(keys, i, &name, &dflt);
+    bool named;
+    if (field == NULL) continue;
+    named = kSection != NULL && cJSON_GetObjectItemCaseSensitive(kSection, name) != NULL;
+    /* Only the default itself gives way: a key the player chose on this
+       page stays theirs. */
+    if (named || *field != dflt) continue;
+    if (keyDefaultGiveWay(keys, field, false)) {
+      s_view3dKeyHeld[i] = true;
+      printf("[WASM] Key \"%s\" left unbound: its default key is already bound "
+             "to another action\n", name);
+    }
+  }
+}
+
+/* True when the i'th key is one left unbound above and still is, so it is
+   not written. Once the player has bound it, it is written from then on as
+   any other key, unbound again included. */
+static bool wasmView3dKeyLeftOut(int i, int code) {
+  if (i < 0 || i >= VIEW3D_WEB_KEY_COUNT) return false;
+  if (code != 0) s_view3dKeyHeld[i] = false;
+  return s_view3dKeyHeld[i];
+}
+
 /* Scenario panel position, size and two opacities (-1 = never moved/resized/set;
- * [WINDOW] section on desktop). The wasm build never persists window
- * settings, but the shared scenario panel in sdl3imgui.cpp reads and writes
+ * [WINDOW] section on desktop). The wasm build does not keep these between
+ * page loads, but the shared scenario panel in sdl3imgui.cpp reads and writes
  * the symbols. */
 int gameFrontScnPanelX = -1;
 int gameFrontScnPanelY = -1;
@@ -479,6 +621,11 @@ static void gameFrontSetDefaultKeys(keyItems *keys) {
   keys->kiPushToTalk   = DEFAULT_PUSHTOTALK;
   keys->kiMuteMic      = DEFAULT_MUTEMIC;
   keys->kiPause        = DEFAULT_PAUSE;
+  keys->kiView3d          = DEFAULT_VIEW3D;
+  keys->kiView3dSlideUp   = DEFAULT_VIEW3D_SLIDE_UP;
+  keys->kiView3dSlideDown = DEFAULT_VIEW3D_SLIDE_DOWN;
+  keys->kiView3dStraightDown = DEFAULT_VIEW3D_STRAIGHT_DOWN;
+  keys->kiFrameGraph   = 0;  /* no frame-time graph in the web client */
   /* Smart-ping chord slots. The web client runs the same pie menu as the
      desktop (ping_overlay.cpp is in the wasm build and shared sdl3imgui.cpp
      drives it), so it starts on the same chords: Ctrl and Alt with the right
@@ -703,6 +850,22 @@ bool gameFrontWasmSetup(keyItems *keys) {
    * their synced settings) are applied afterwards by wasmApplyJoinPrefs, and
    * no game start seeds them again, so they last for the page. */
   gameFrontSetDefaultKeys(keys);
+
+  /* The 3D view's settings, from the page's preferences document with
+     what this browser kept of them put in first. A player
+     who has never chosen a 3D quality gets Low here (the desktop's Medium is
+     too much for most browsers); never chosen, it is not written, as on the
+     desktop. */
+  wasmView3dLocalLoad();
+  gameFrontView3dPrefsRead();
+  {
+    View3dQuality q;
+    gameFrontView3dQualityGet(&q);
+    if (!q.chosen) {
+      q.choice = SCENE3D_PRESET_LOW;
+      gameFrontView3dQualityPut(&q);
+    }
+  }
 
   langSetup();
   /* The browser's language, as a fresh desktop install picks it
@@ -1785,16 +1948,19 @@ static void wasmPrefsSetFloat(const char *section, const char *key,
 }
 
 /* Write the settings the web applies from a WinBolo.net prefs document
- * (wasmApplyJoinPrefs in main_wasm.c), one for one: every key that function
- * reads, this writes, under the desktop's section and name, and nothing
- * else. The
- * document lives on MEMFS for the page; wbPrefsPumpUpload sends it to
- * WinBolo.net when the player is signed in. A write that changes nothing
- * leaves the document clean, so calling this with no change uploads
- * nothing. */
+ * (wasmApplyJoinPrefs in main_wasm.c): every key that function reads, this
+ * writes, under the desktop's section and name, except a 3D view key left
+ * unbound for one of the player's own. It also writes the 3D view's settings,
+ * which this browser keeps. The document lives on MEMFS for the page;
+ * wbPrefsPumpUpload sends it to WinBolo.net when the player is signed in. A
+ * write that changes nothing leaves the document clean, so calling this with
+ * no change uploads nothing. */
 void gameFrontPutPrefs(keyItems *keys) {
   int i;
 
+  /* Every setting below in one write of the document (prefsFlush at the
+     end), not one for each that changed. */
+  if (s_wasmPrefsRecord == NULL) prefsHoldWrites(true);
   wasmPrefsSetInt("KEYS", "Forward",        keys->kiForward);
   wasmPrefsSetInt("KEYS", "Backwards",      keys->kiBackward);
   wasmPrefsSetInt("KEYS", "Left",           keys->kiLeft);
@@ -1879,6 +2045,26 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetFloat("VOICE", "Mic Gain",     voiceGetMicGain());
   wasmPrefsSetFloat("VOICE", "Voice Volume", voiceGetOutputVolume());
   wasmPrefsSetBool("VOICE", "Tank Icons", windowGetShowTankMicIcons());
+
+  /* The 3D view's own keys and settings, as the desktop writes them; a
+     default key left unbound for the player's own is not written while it
+     stays so. The WINDOW section is the device's own (prefs.c): it is
+     neither sent to WinBolo.net nor taken from it, so a snapshot leaves it
+     out, and this browser keeps it between page loads (wasmView3dLocalSave). */
+  if (!wasmView3dKeyLeftOut(0, keys->kiView3d))
+    wasmPrefsSetInt("KEYS", "3D View",            keys->kiView3d);
+  if (!wasmView3dKeyLeftOut(1, keys->kiView3dSlideUp))
+    wasmPrefsSetInt("KEYS", "3D View Slide Up",   keys->kiView3dSlideUp);
+  if (!wasmView3dKeyLeftOut(2, keys->kiView3dSlideDown))
+    wasmPrefsSetInt("KEYS", "3D View Slide Down", keys->kiView3dSlideDown);
+  if (!wasmView3dKeyLeftOut(3, keys->kiView3dStraightDown))
+    wasmPrefsSetInt("KEYS", "3D View Straight Down", keys->kiView3dStraightDown);
+  if (s_wasmPrefsRecord == NULL) {
+    gameFrontView3dPrefsWrite();
+    prefsHoldWrites(false);
+    prefsFlush();
+    wasmView3dLocalSave();
+  }
 }
 
 /* Write the current settings, with the key bindings the game holds. */

@@ -291,7 +291,6 @@ void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView,
     showCursor = buildCursorResolveReticle(cs, showCursor, cursorX, cursorY,
                                            &cursorX, &cursorY, &cursorFaint);
     sdl3DrawSetCursorFaint(cursorFaint);
-    sdl3DrawSetNetFailed(clientSimGetNetStatus(cs) == netFailed);
     sdl3DrawMainScreen(cs, value, mineView, tks, gs, sBullet, lgms,
                        NULL, showPillLabels, showBaseLabels,
                        srtDelay, isPillView, edgeX, edgeY,
@@ -305,6 +304,9 @@ void frontEndUpdateTankStatusBars(ClientSim *cs, BYTE shells, BYTE mines, BYTE a
   clientSimGetTankFullStats(cs, &fullShells, &fullMines, &fullArmour, &fullTrees);
   sdl3DrawStatusTankBars(0, 0, shells, mines, armour, trees,
                          fullShells, fullMines, fullArmour, fullTrees);
+  /* The same armour, for the smoke from the player's own tank in the 3D
+     view. */
+  sdl3DrawSetOwnArmour(armour, fullArmour);
 }
 
 void frontEndUpdateBaseStatusBars(ClientSim *cs, BYTE shells, BYTE mines, BYTE armour) {

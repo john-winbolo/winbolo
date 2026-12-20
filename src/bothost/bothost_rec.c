@@ -27,6 +27,11 @@
 #include "brain_record.h"
 #include "brain_record_host.h"
 #include "brain_lua_glue.h"     /* brainCoreReleaseLogFiles */
+#include "../common/wb_log.h"
+
+/* One line on stderr and in the log file (wb_log_console). */
+#define HOST_EVENT(...)  WB_CONSOLE_INFO(WB_LOG_CAT_NET, __VA_ARGS__)
+#define HOST_WARN(...)   WB_CONSOLE_WARN(WB_LOG_CAT_NET, __VA_ARGS__)
 
 /* Files up to 4 GiB are sent, and long is 32 bits on Windows. */
 #if defined(_WIN32)
@@ -304,8 +309,8 @@ static bool seatOpenFile(RecSeat *rs, RecSrv *sv) {
 
     snprintf(dir, sizeof(dir), "%s/%s", sv->root, sv->block);
     if (!recIsDir(dir) && !SDL_CreateDirectory(dir)) {
-        fprintf(stderr, "[bothost] cannot make %s (%s); bot %d is not "
-                        "recorded\n", dir, SDL_GetError(), (int)rs->slot);
+        HOST_WARN("[bothost] cannot make %s (%s); bot %d is not "
+                  "recorded", dir, SDL_GetError(), (int)rs->slot);
         return false;
     }
     /* A file of this seat can be in the block already: the brain was built
@@ -344,8 +349,8 @@ static bool seatOpenFile(RecSeat *rs, RecSrv *sv) {
     }
     if (!hostRecWriterOpen(&rs->w, path, &hdr,
                            (legend != NULL && legend[0] == '{') ? legend : "")) {
-        fprintf(stderr, "[bothost] cannot write %s; bot %d is not recorded\n",
-                path, (int)rs->slot);
+        HOST_WARN("[bothost] cannot write %s; bot %d is not recorded",
+                  path, (int)rs->slot);
         free(legend);
         return false;
     }
@@ -510,8 +515,8 @@ void hostRecSeatThink(int idx, int srv, uint8_t slot, uint16_t placeGen,
     }
     if (!rs->fileOpen && !seatOpenFile(rs, sv)) return;
     if (!hostRecWriterAppend(&rs->w, seq, estTick, s_body.data, s_body.len)) {
-        fprintf(stderr, "[bothost] write to the recording of bot %d failed; "
-                        "it stops for this block\n", (int)slot);
+        HOST_WARN("[bothost] write to the recording of bot %d failed; "
+                  "it stops for this block", (int)slot);
         seatCloseFile(rs);
         /* Keep it closed for this block. */
         SDL_strlcpy(rs->fileBlock, sv->block, sizeof(rs->fileBlock));
@@ -575,16 +580,16 @@ static void srvOpen(int srv, const ControlEvent *evt) {
     snprintf(dir, sizeof(dir), "%s/%s", sv->root, sv->block);
     if (s_diskLow) {
         sv->lowDisk = true;
-        fprintf(stderr, "[bothost] not recording %s for %s: low disk (%.1f GB "
-                        "free, %.1f GB wanted)\n", block, sv->key,
-                (double)freeB / 1e9, (double)s_minFree / 1e9);
+        HOST_WARN("[bothost] not recording %s for %s: low disk (%.1f GB "
+                  "free, %.1f GB wanted)", block, sv->key,
+                  (double)freeB / 1e9, (double)s_minFree / 1e9);
     } else if (!SDL_CreateDirectory(dir)) {
-        fprintf(stderr, "[bothost] cannot make %s (%s); this block is not "
-                        "recorded\n", dir, SDL_GetError());
+        HOST_WARN("[bothost] cannot make %s (%s); this block is not "
+                  "recorded", dir, SDL_GetError());
         sv->lowDisk = true;
     } else {
-        fprintf(stderr, "[bothost] recording the bots of %s into %s\n",
-                sv->key, dir);
+        HOST_EVENT("[bothost] recording the bots of %s into %s",
+                   sv->key, dir);
     }
     srvApplyPrint2(srv);
 }
@@ -595,7 +600,7 @@ static void srvClose(int srv) {
     srvCloseSeats(srv);
     sv->open = false;
     srvApplyPrint2(srv);
-    fprintf(stderr, "[bothost] block %s of %s finished\n", sv->block, sv->key);
+    HOST_EVENT("[bothost] block %s of %s finished", sv->block, sv->key);
 }
 
 /* ---- Uploads ----------------------------------------------------------------- */
@@ -688,8 +693,8 @@ static SDL_EnumerationResult SDLCALL upListEntry(void *userdata,
         return SDL_ENUM_CONTINUE;
     }
     if (pi.size > 0xFFFFFFFFull) {
-        fprintf(stderr, "[bothost] %s is too big to send; it stays here\n",
-                path);
+        HOST_WARN("[bothost] %s is too big to send; it stays here",
+                  path);
         return SDL_ENUM_CONTINUE;
     }
     nf = (RecUpFile *)realloc(sv->files, sizeof(RecUpFile) *
@@ -732,8 +737,8 @@ static void logzJoin(void) {
     s_logzThread = NULL;
     SDL_strlcpy(s_logzDoneDir, s_logzDir, sizeof(s_logzDoneDir));
     if (s_logzCount > 0) {
-        fprintf(stderr, "[bothost] compressed %d log file(s) in %s\n",
-                s_logzCount, s_logzDir);
+        HOST_EVENT("[bothost] compressed %d log file(s) in %s",
+                   s_logzCount, s_logzDir);
     }
 }
 
@@ -787,9 +792,9 @@ static bool upStart(int srv) {
         (uint32_t)sv->fileCount > BOT_HOST_REC_UPLOAD_MAX_FILES) {
         /* A server refuses it, so sending it would only be sent again at
          * each connection. It stays here, marked, and is not sent. */
-        fprintf(stderr, "[bothost] block %s is too large to send (%d files, "
-                        "%.1f MB); it stays here and is not sent\n", pc.found,
-                sv->fileCount, (double)sv->total / (1024.0 * 1024.0));
+        HOST_WARN("[bothost] block %s is too large to send (%d files, "
+                  "%.1f MB); it stays here and is not sent", pc.found,
+                  sv->fileCount, (double)sv->total / (1024.0 * 1024.0));
         recTouch(lc.dir, REC_TOOBIG_MARKER);
         upReset(sv);
         sv->retryAtMs = (uint32_t)SDL_GetTicks() + REC_STATE_MS;
@@ -797,9 +802,9 @@ static bool upStart(int srv) {
     }
     SDL_strlcpy(sv->upBlock, pc.found, sizeof(sv->upBlock));
     sv->active = true;
-    fprintf(stderr, "[bothost] sending block %s to %s: %d files, %.1f MB\n",
-            sv->upBlock, sv->key, sv->fileCount,
-            (double)sv->total / (1024.0 * 1024.0));
+    HOST_EVENT("[bothost] sending block %s to %s: %d files, %.1f MB",
+               sv->upBlock, sv->key, sv->fileCount,
+               (double)sv->total / (1024.0 * 1024.0));
     return true;
 }
 
@@ -811,12 +816,12 @@ static void upMarkUploaded(RecSrv *sv, const char *block, uint64_t bytes) {
     if (!recIsDir(dir)) return;
     recTouch(dir, REC_UPLOADED_MARKER);
     if (bytes > 0) {
-        fprintf(stderr, "[bothost] block %s copied to %s and kept here (%.1f "
-                        "MB in %s)\n", block, sv->key,
-                (double)bytes / (1024.0 * 1024.0), dir);
+        HOST_EVENT("[bothost] block %s copied to %s and kept here (%.1f "
+                   "MB in %s)", block, sv->key,
+                   (double)bytes / (1024.0 * 1024.0), dir);
     } else {
-        fprintf(stderr, "[bothost] block %s copied to %s and kept here (%s)\n",
-                block, sv->key, dir);
+        HOST_EVENT("[bothost] block %s copied to %s and kept here (%s)",
+                   block, sv->key, dir);
     }
 }
 
@@ -850,8 +855,8 @@ static void upPiece(int srv) {
         sv->fp = fopen(path, "rb");
         sv->fileOff = 0;
         if (sv->fp == NULL) {
-            fprintf(stderr, "[bothost] cannot read %s; the block is sent "
-                            "later\n", path);
+            HOST_WARN("[bothost] cannot read %s; the block is sent "
+                      "later", path);
             upReset(sv);
             sv->retryAtMs = (uint32_t)SDL_GetTicks() + REC_RETRY_MS;
             return;
@@ -913,34 +918,34 @@ static void srvAck(int srv, const ControlEvent *evt) {
     }
     if (res == BOT_HOST_REC_ACK_MERGED || res == BOT_HOST_REC_ACK_SAVED) {
         uint64_t bytes = sv->total;
-        fprintf(stderr, "[bothost] %s %s block %s\n", sv->key,
-                res == BOT_HOST_REC_ACK_MERGED ? "merged" : "kept", block);
+        HOST_EVENT("[bothost] %s %s block %s", sv->key,
+                   res == BOT_HOST_REC_ACK_MERGED ? "merged" : "kept", block);
         if (res == BOT_HOST_REC_ACK_MERGED &&
             evt->u.botHostRec.percent == BOT_HOST_REC_FAIL_NO_FILL) {
-            fprintf(stderr, "[bothost] note: %u host files of block %s "
-                            "filled no entry on %s (often: merged before); "
-                            "the server keeps them as they came\n",
-                    (unsigned)evt->u.botHostRec.botsTotal, block, sv->key);
+            HOST_EVENT("[bothost] note: %u host files of block %s "
+                       "filled no entry on %s (often: merged before); "
+                       "the server keeps them as they came",
+                       (unsigned)evt->u.botHostRec.botsTotal, block, sv->key);
         }
         upReset(sv);
         upMarkUploaded(sv, block, bytes);
         sv->fails = 0;
         return;
     }
-    fprintf(stderr, "[bothost] %s did not merge block %s: %s (%u host files "
-                    "could not be read, %u filled no entry); it stays here, "
-                    "not marked uploaded, and is sent again later\n", sv->key,
-            block, brainRecMergeFailText(evt->u.botHostRec.percent),
-            (unsigned)evt->u.botHostRec.botsDone,
-            (unsigned)evt->u.botHostRec.botsTotal);
+    HOST_WARN("[bothost] %s did not merge block %s: %s (%u host files "
+              "could not be read, %u filled no entry); it stays here, "
+              "not marked uploaded, and is sent again later", sv->key,
+              block, brainRecMergeFailText(evt->u.botHostRec.percent),
+              (unsigned)evt->u.botHostRec.botsDone,
+              (unsigned)evt->u.botHostRec.botsTotal);
     if (++sv->fails >= REC_MAX_FAILS) {
         if (sv->skipCount < 8) {
             SDL_strlcpy(sv->skipBlocks[sv->skipCount++], block,
                         sizeof(sv->skipBlocks[0]));
         }
         sv->fails = 0;
-        fprintf(stderr, "[bothost] block %s failed %d times; it waits for the "
-                        "next connection\n", block, REC_MAX_FAILS);
+        HOST_WARN("[bothost] block %s failed %d times; it waits for the "
+                  "next connection", block, REC_MAX_FAILS);
     }
     upReset(sv);
     sv->retryAtMs = (uint32_t)SDL_GetTicks() + REC_RETRY_MS;
@@ -1032,9 +1037,9 @@ static void srvClear(int srv, uint32_t id) {
     uint64_t total = 0;
     uint32_t files = 0;
     if (id != 0 && clearIdLoad(sv) == id) {
-        fprintf(stderr, "[bothost] %s: its recordings were cleared for this "
-                        "cleardebug already; the blocks recorded since are "
-                        "kept\n", sv->key);
+        HOST_EVENT("[bothost] %s: its recordings were cleared for this "
+                   "cleardebug already; the blocks recorded since are "
+                   "kept", sv->key);
         return;
     }
     if (sv->active) upReset(sv);
@@ -1052,9 +1057,9 @@ static void srvClear(int srv, uint32_t id) {
         }
     }
     sv->skipCount = 0;
-    fprintf(stderr, "[bothost] %s asked to clear its recordings: %.1f MB in "
-                    "%u files deleted\n", sv->key,
-            (double)total / (1024.0 * 1024.0), (unsigned)files);
+    HOST_EVENT("[bothost] %s asked to clear its recordings: %.1f MB in "
+               "%u files deleted", sv->key,
+               (double)total / (1024.0 * 1024.0), (unsigned)files);
     /* The id is stored after the delete. A crash before it is stored means
      * the same CLEAR is acted on again at the next connection, before that
      * connection's OPEN, so only blocks from before this clear are there to
@@ -1064,10 +1069,10 @@ static void srvClear(int srv, uint32_t id) {
      * either, so acting on this id again later has little newer to delete.
      * Not deleting would keep the blocks the operator asked to delete. */
     if (id != 0 && !clearIdStore(sv, id)) {
-        fprintf(stderr, "[bothost] cannot store which cleardebug of %s was "
-                        "done in %s; its next connection clears again, and "
-                        "blocks recorded before then are deleted\n",
-                sv->key, s_recRoot);
+        HOST_WARN("[bothost] cannot store which cleardebug of %s was "
+                  "done in %s; its next connection clears again, and "
+                  "blocks recorded before then are deleted",
+                  sv->key, s_recRoot);
     }
     recSendEvt(srv, BOT_HOST_REC_OP_CLEARED, 0, 0, 0, 0, 0,
                (uint32_t)(total & 0xFFFFFFFFu), (uint32_t)(total >> 32), NULL);
@@ -1139,8 +1144,8 @@ void hostRecOnEvent(int srv, const ControlEvent *evt) {
             if (sv->held) {
                 sv->held = false;
                 if (sv->active) {
-                    fprintf(stderr, "[bothost] %s: the game is over; block "
-                                    "%s goes on\n", sv->key, sv->upBlock);
+                    HOST_EVENT("[bothost] %s: the game is over; block "
+                               "%s goes on", sv->key, sv->upBlock);
                 }
                 /* The ACK wait starts again: the server merged nothing
                  * during the game. */
@@ -1154,8 +1159,8 @@ void hostRecOnEvent(int srv, const ControlEvent *evt) {
              * server sends HOLD at each game start. (An older server sent
              * it to slow the upload down; this host stops it.) */
             if (!sv->held && sv->active) {
-                fprintf(stderr, "[bothost] %s: a game starts; block %s "
-                                "waits for its end\n", sv->key, sv->upBlock);
+                HOST_EVENT("[bothost] %s: a game starts; block %s "
+                           "waits for its end", sv->key, sv->upBlock);
             }
             sv->held = true;
             break;
@@ -1214,9 +1219,9 @@ void hostRecService(uint32_t nowMs) {
         s_lastDiskMs = nowMs;
         s_diskChecked = true;
         if (low && !s_diskLow) {
-            fprintf(stderr, "[bothost] the brain cache disk has %.1f GB free "
-                            "(under %.1f GB): recording stops\n",
-                    (double)freeB / 1e9, (double)s_minFree / 1e9);
+            HOST_WARN("[bothost] the brain cache disk has %.1f GB free "
+                      "(under %.1f GB): recording stops",
+                      (double)freeB / 1e9, (double)s_minFree / 1e9);
             for (srv = 0; srv < REC_MAX_SERVERS; srv++) {
                 if (s_srv[srv].up && s_srv[srv].open) srvStopLowDisk(srv);
             }
@@ -1235,8 +1240,8 @@ void hostRecService(uint32_t nowMs) {
         }
         if (sv->active && sv->waitAck && !sv->held) {
             if ((int32_t)(nowMs - sv->ackDeadline) >= 0) {
-                fprintf(stderr, "[bothost] %s did not answer for block %s; it "
-                                "is sent again later\n", sv->key, sv->upBlock);
+                HOST_WARN("[bothost] %s did not answer for block %s; it "
+                          "is sent again later", sv->key, sv->upBlock);
                 upReset(sv);
                 sv->retryAtMs = nowMs + REC_RETRY_MS;
             }

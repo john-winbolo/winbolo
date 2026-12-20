@@ -15,8 +15,12 @@
    and the window does without it. Scancode 0 means "unbound", and is never
    claimed, so an unset binding cannot swallow a key.
 
-   Every field of keyItems is compared — a field added there and not added
-   here is a key the game owns and a second window silently steals. */
+   Every field of keyItems is compared but the two voice keys (kiPushToTalk
+   and kiMuteMic), which keyIsTakenByPlayer adds — any other field added
+   there and not added here is a key the game owns and a second window
+   silently steals. The 3D view's keys and the frame graph's are compared
+   only in the builds that have them; elsewhere the game has no action on
+   them. */
 static inline bool keyIsClaimedByGame(const keyItems *k, int scancode) {
     int i;
     if (!k || scancode <= 0) return false;
@@ -44,7 +48,45 @@ static inline bool keyIsClaimedByGame(const keyItems *k, int scancode) {
            scancode == k->kiAllyView     || scancode == k->kiBaseView     ||
            scancode == k->kiQuickTree    || scancode == k->kiQuickRoad    ||
            scancode == k->kiQuickWall    || scancode == k->kiQuickPillbox ||
-           scancode == k->kiQuickMine    || scancode == k->kiPause;
+           scancode == k->kiQuickMine    || scancode == k->kiPause
+#if defined(WINBOLO_SCENE3D)
+           /* The 3D view's keys, in the builds that have the view. */
+           || scancode == k->kiView3d
+           || scancode == k->kiView3dSlideUp || scancode == k->kiView3dSlideDown
+           || scancode == k->kiView3dStraightDown
+           || scancode == k->kiPhotoMode
+#endif
+#if defined(WINBOLO_FRAME_GRAPH)
+           || scancode == k->kiFrameGraph
+#endif
+           ;
+}
+
+/* True when `scancode` is already one of the player's bindings in `k`: any
+   key claimed above, or a voice key. Used on loading the preferences to keep
+   a default key that a newer build brought in off a key the player had
+   already given to something else. The caller clears the field it is
+   deciding about before asking, so it does not find itself. */
+static inline bool keyIsTakenByPlayer(const keyItems *k, int scancode) {
+    if (!k || scancode <= 0) return false;
+    return keyIsClaimedByGame(k, scancode) || scancode == k->kiPushToTalk ||
+           scancode == k->kiMuteMic;
+}
+
+/* Decides a key whose default a newer build brought in. `*field` is a field
+   of `k` holding that default, and `playerSet` says whether the player's
+   preferences named the key. A key the player set is kept as it is. A
+   default that another of the player's bindings already uses is cleared to 0
+   (unbound), so one press does not do two things; the player's own binding is
+   never changed. True when the default was cleared. */
+static inline bool keyDefaultGiveWay(keyItems *k, int *field, bool playerSet) {
+    int code;
+    if (!k || !field || playerSet) return false;
+    code = *field;
+    *field = 0;
+    if (keyIsTakenByPlayer(k, code)) return true;
+    *field = code;
+    return false;
 }
 
 #endif /* WINBOLO_KEY_CLAIMS_H */

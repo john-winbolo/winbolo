@@ -43,6 +43,7 @@
 
 #include "server_lifecycle.h"
 #include "server_dedicated_log.h"
+#include "../common/wb_log.h"
 
 /* Module-private log state, so the module is self-contained and linkable
  * outside WinBoloDS. The GUI client defines its own unrelated fileName[], so
@@ -240,10 +241,10 @@ static void serverDedicatedLogFlushPending(bool queued) {
             if (!queued ||
                 winbolonetThreadAddUpload(s_pendingUploadFile, key) == 0) {
                 if (queued) {
-                    fprintf(stderr,
-                            "WinBolo.net worker refused the round-log upload "
-                            "of %s; sending it on this thread\n",
-                            s_pendingUploadFile);
+                    WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                                    "WinBolo.net worker refused the round-log upload "
+                                    "of %s; sending it on this thread",
+                                    s_pendingUploadFile);
                 }
                 httpSendLogFile(s_pendingUploadFile, key, FALSE);
             }
@@ -328,7 +329,8 @@ static void serverDedicatedLogRenameForMap(ServerSim *sim) {
     if (SDL_RenamePath(s_logFileName, newFileName)) {
         strncpy(s_logFileName, newFileName, 512 - 1);
         s_logFileName[512 - 1] = '\0';
-        fprintf(stderr, "Renamed log to %s (played map)\n", s_logFileName);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Renamed log to %s (played map)", s_logFileName);
     }
 }
 
@@ -403,7 +405,8 @@ static void handleLobbyEnter(ServerSim *sim) {
                 }
             }
         }
-        fprintf(stderr, "Logging to %s (lobby)\n", s_logFileName);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Logging to %s (lobby)", s_logFileName);
     } else {
         /* logStart failed — drop the flag so a later no-lobby
          * handleGameStart logStart isn't poisoned. */
@@ -496,7 +499,7 @@ static void handleGameStart(ServerSim *sim) {
          * is written all the same, so a reader finds the round's map in one
          * place whether or not a lobby ran. */
         logAddMapName(sim);
-        fprintf(stderr, "Logging to %s\n", s_logFileName);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "Logging to %s", s_logFileName);
     }
 }
 

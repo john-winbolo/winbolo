@@ -97,6 +97,18 @@ void utilCalcDistanceHP(int32_t *xStep, int32_t *yStep, TURNTYPE angle, int spee
 BYTE utilGetDir(TURNTYPE value);
 
 /*********************************************************
+*NAME:          utilGetFineDir
+*PURPOSE:
+*  Converts BRadians to the 0-255 angle drawn for it: the
+*  angle rounded up, so that utilGetDir gives the same
+*  16 step direction for both.
+*
+*ARGUMENTS:
+*  value - The angle in brandians
+*********************************************************/
+BYTE utilGetFineDir(TURNTYPE value);
+
+/*********************************************************
 *NAME:          utilGet16Dir
 *AUTHOR:        John Morrison
 *CREATION DATE: 27/11/98

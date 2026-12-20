@@ -678,7 +678,7 @@ static void renderSpectatorGroup(ClientSim *cs, int myPlayerNum, float s) {
  * bots. Nothing is drawn when the server sends no
  * rows (a local game, or a server with Bot Hosts off). */
 /* WINBOLO_HIDE_LOBBY_BOT_HOSTS hides the whole Bot Hosts list below (rows,
- * Max bots boxes and the "this computer runs bots" line). The saved Max
+ * and Max bots boxes). The saved Max
  * bots still holds. System Info still shows every bot's host. */
 #ifndef WINBOLO_HIDE_LOBBY_BOT_HOSTS
 /* The text of a Max bots of Dynamic: "Dynamic (4)", with the number of
@@ -758,11 +758,11 @@ static bool renderBotHostReserveBox(int inUse) {
  * "Max bots [N]" box (the most bots the server may raise the host to, its
  * ceiling, Dynamic or 0 to 16) and the Keep CPU free box, both saved in
  * this client's config and told to the server at once. Values above the
- * bots its CPU estimate says fit show greyer, as in the Server max bots
- * row. On every other row the same two values are plain text: "Max bots:
- * 4   Keep CPU free: 25%". Under them, once the server has a reading, the
- * row's capacity ("Up to 3 bots can be run at full strength"). The
- * group's one orange warning is at its top. */
+ * bots its CPU estimate says fit show greyer. On every other row the same
+ * two values are plain text: "Max bots: 4   Keep CPU free: 25%". Under
+ * them, once the server has a reading, the row's capacity ("Up to 3 bots
+ * can be run at full strength"). The group's one orange warning is at its
+ * top. */
 static void renderBotHostLimits(int idx, const ClientBotHostRow *r,
                                 bool own) {
     int value = r->rowLimitsHave ? (int)r->limitCeiling : (int)r->slots;
@@ -809,20 +809,19 @@ static void renderBotHostLimits(int idx, const ClientBotHostRow *r,
          * away. */
         const int slotFloor = botHostMaxSlotsFloor(own, (int)r->slotFloor);
         char floorTip[256];
-        lobbySlotFloorTip(floorTip, sizeof(floorTip), false,
+        lobbySlotFloorTip(floorTip, sizeof(floorTip),
                           (int)r->slotFloorBots, slotFloor);
         /* The capacity bands: full up to fits, less up to the host
          * brain's "less capacity" top (none from an older server or
          * host). */
         const int less = (r->rowLimitsHave && r->limitLess > 0)
                              ? (int)r->limitLess : -1;
-        char lessTip[256], limitedTip[256];
-        lobbySlotsBandTips(NULL, lessTip, sizeof(lessTip), limitedTip,
-                           sizeof(limitedTip));
         const int v = lobbyBotSlotsCombo(
-            "##bothostmax", value, preview, fits, true,
+            "##bothostmax", value, preview, fits,
             autoNow ? langGetText(STR_DLGLOBBY_BOTHOST_MAX_DYNAMIC_TIP) : tip,
-            autoNow, overTip, slotFloor, floorTip, less, lessTip, limitedTip,
+            autoNow, overTip, slotFloor, floorTip, less,
+            langGetText(STR_DLGLOBBY_SLOTS_LESS),
+            langGetText(STR_DLGLOBBY_SLOTS_LIMITED),
             preview[0] != '\0' && autoNow
                 ? preview : langGetText(STR_DLGSETTINGS_BOTHOST_MAX_AUTO),
             autoNow);
@@ -926,48 +925,37 @@ static void botHostSummaryLine(int count, const char *names, float avail,
  * line. */
 static const ImVec4 kOwnNameColor(1.0f, 1.0f, 0.4f, 1.0f);
 
-/* The server's line: "Server max bots: 6" as plain text, or the Server
- * max bots box while this player may change it (the same box as in the
- * Server Settings). */
-static void renderBotHostServerLimits(ClientSim *cs, int myPlayerNum) {
+/* The server's line: "Server max bots: 6" as plain text. The server sets
+ * the number (its CPU speed test and bot brain, or -botcapacity). */
+static void renderBotHostServerLimits(ClientSim *cs) {
     ClientServerBotSlots sb;
     if (!clientSimIsUdpTransport(cs) || !clientSimGetServerBotSlots(cs, &sb)) {
         return;
     }
     ImGui::PushID("bothostserver");
-    /* A bullet, as the Bot Host rows have. With the box, the bullet sits
-     * on the box's text line. */
-    const bool editable = lobbyServerBotsEditable(cs, myPlayerNum);
-    if (editable) ImGui::AlignTextToFramePadding();
+    /* A bullet, as the Bot Host rows have. */
     ImGui::Bullet();
-    if (editable) {
-        lobbyRenderServerBotSlotsRow(cs, true);
+    char value[64];
+    if (sb.value >= 0) {
+        SDL_snprintf(value, sizeof(value), "%d", sb.value);
+    } else if (sb.value == -2) {
+        SDL_strlcpy(value, langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING),
+                    sizeof(value));
     } else {
-        char value[64];
-        if (sb.value >= 0) {
-            SDL_snprintf(value, sizeof(value), "%d", sb.value);
-        } else if (sb.value == -2) {
-            SDL_strlcpy(value,
-                        langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING),
-                        sizeof(value));
-        } else {
-            SDL_strlcpy(value, langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE),
-                        sizeof(value));
-        }
-        char tip[256] = "";
-        if (sb.locked) {
-            SDL_strlcpy(tip, langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED),
-                        sizeof(tip));
-        } else if (sb.recommended >= 0) {
-            MessageArgs ma = {};
-            ma.number = sb.recommended;
-            SDL_strlcpy(tip,
-                        langGetTextFmt(STR_DLGLOBBY_SERVER_BOT_SLOTS_TIP, &ma),
-                        sizeof(tip));
-        }
-        botHostLabelValue(langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS), value,
-                          tip);
+        SDL_strlcpy(value, langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE),
+                    sizeof(value));
     }
+    char tip[256] = "";
+    if (sb.locked) {
+        SDL_strlcpy(tip, langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED),
+                    sizeof(tip));
+    } else if (sb.recommended >= 0) {
+        MessageArgs ma = {};
+        ma.number = sb.recommended;
+        SDL_strlcpy(tip, langGetTextFmt(STR_DLGLOBBY_SERVER_BOT_SLOTS_TIP, &ma),
+                    sizeof(tip));
+    }
+    botHostLabelValue(langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS), value, tip);
     ImGui::PopID();
 }
 
@@ -1063,7 +1051,7 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         MessageArgs args = {};
         /* The server has no row line, only "Server max bots: N". */
         if (idx == CLIENT_BOT_HOST_SERVER_ROW) {
-            renderBotHostServerLimits(cs, myPlayerNum);
+            renderBotHostServerLimits(cs);
             continue;
         }
         switch (r->state) {
@@ -1281,22 +1269,6 @@ static void renderBotHostGroup(ClientSim *cs, int myPlayerNum) {
         /* An ID past every row index. */
         renderBotHostLimits(CLIENT_BOT_HOST_ROWS, &offRow, true);
     }
-#ifndef WINBOLO_HIDE_CLIENT_BOT_HOST_MSG
-    /* This computer's own Bot Host, under the rows. */
-    {
-        BotHostEmbedStatus st;
-        botHostEmbedGetStatus(&st);
-        /* None while the host is stopped: the server is on this computer,
-         * and its row says so. */
-        if (st.running && st.connected && !st.sameServer) {
-            MessageArgs args = {};
-            args.number = st.bots;
-            args.number2 = st.slots;
-            ImGui::TextDisabled("%s",
-                langGetTextFmt(STR_DLGLOBBY_CLIENT_BOTHOST_FMT, &args));
-        }
-    }
-#endif
     ImGui::TreePop();
     ImGui::PopID();
 }
@@ -1779,8 +1751,8 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
             bool addBtnClicked = false;
             ImVec2 addBtnPos = ImGui::GetCursorScreenPos();
             /* Off, with the reason on mouse-over, while the CPU speed test
-             * runs. Past the capacity it stays on: the warning is on the
-             * Server max bots box. */
+             * runs. Past the capacity it stays on, with the warning on
+             * mouse-over. */
             const char *addBtnOffReason = lobbyAddBotOffReason(cs);
             bool addBtnPending = lobbyAddBotPending(cs) || addBtnOffReason != NULL;
             if (botsAllowed) {
@@ -1846,11 +1818,18 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                 lobbySendAddBotDebounced(cs, effectivePool, (uint8_t)teamId);
             }
             if (botsAllowed && addBtnOffReason) {
-                lobbyAddBotOffTooltip(addBtnOffReason);
+                lobbyAddBotTooltip(addBtnOffReason);
             } else if (ImGui::IsItemHovered()) {
+                /* What the button does, then the capacity warning once the
+                 * bots reach the capacity. */
                 MessageArgs args = {};
                 args.number = teamId;
-                ImGui::SetTooltip("%s", langGetTextFmt(STR_DLGLOBBY_TOOLTIP_ADDBOT, &args));
+                char tip[256];
+                SDL_strlcpy(tip, langGetTextFmt(STR_DLGLOBBY_TOOLTIP_ADDBOT, &args),
+                            sizeof(tip));
+                const char *warn = botsAllowed ? lobbyAddBotWarning(cs) : NULL;
+                ImGui::SetTooltip("%s%s%s", tip, warn ? "\n" : "",
+                                  warn ? warn : "");
             }
             /* Pin the X to the right edge so it lines up across teams.
              * Use ImGui::CloseButton (imgui_internal.h) — the same

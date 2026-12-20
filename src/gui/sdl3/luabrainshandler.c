@@ -248,7 +248,8 @@ bool luaBrainsParseBotInitSpec(const char *spec, BotInitSlot *slots, int maxN) {
         char *endp = NULL;
         long lo = strtol(p, &endp, 10);
         if (endp == p) {
-            fprintf(stderr, "-bot-init: expected a player id near '%s'\n", p);
+            WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                            "-bot-init: expected a player id near '%s'", p);
             return false;
         }
         long hi = lo;
@@ -256,13 +257,15 @@ bool luaBrainsParseBotInitSpec(const char *spec, BotInitSlot *slots, int maxN) {
             const char *q = endp + 1;
             hi = strtol(q, &endp, 10);
             if (endp == q) {
-                fprintf(stderr, "-bot-init: expected end of id range near '%s'\n", q);
+                WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                                "-bot-init: expected end of id range near '%s'", q);
                 return false;
             }
         }
         while (*endp == ' ') endp++;
         if (*endp != '=') {
-            fprintf(stderr, "-bot-init: expected '=' after id range near '%s'\n", p);
+            WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                            "-bot-init: expected '=' after id range near '%s'", p);
             return false;
         }
 
@@ -291,9 +294,9 @@ bool luaBrainsParseBotInitSpec(const char *spec, BotInitSlot *slots, int maxN) {
              * bare token being the value "1". A pair that does not fit is
              * dropped with a warning rather than failing the whole spec. */
             if (!scnTableFromArgText(argbuf, &initTable)) {
-                fprintf(stderr,
-                        "-bot-init: dropped an init pair that does not fit in '%s'\n",
-                        argbuf);
+                WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                                "-bot-init: dropped an init pair that does not fit in '%s'",
+                                argbuf);
             }
             /* name= is the host's label for the bot, not a brain key: take
              * it out of both forms, so the brain's init is the same as
@@ -303,15 +306,17 @@ bool luaBrainsParseBotInitSpec(const char *spec, BotInitSlot *slots, int maxN) {
             }
         }
         if (vbuf[0] == '\0') {
-            fprintf(stderr, "-bot-init: empty path for id range %ld-%ld\n", lo, hi);
+            WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                            "-bot-init: empty path for id range %ld-%ld", lo, hi);
             return false;
         }
 
         if (lo > hi) { long t = lo; lo = hi; hi = t; }
         for (long id = lo; id <= hi; id++) {
             if (id < 0 || id >= maxN) {
-                fprintf(stderr, "-bot-init: id %ld out of range (0-%d), ignoring\n",
-                        id, maxN - 1);
+                WB_CONSOLE_WARN(WB_LOG_CAT_LUA,
+                                "-bot-init: id %ld out of range (0-%d), ignoring",
+                                id, maxN - 1);
                 continue;
             }
             SDL_strlcpy(slots[id].path, vbuf, sizeof(slots[id].path));
@@ -1141,6 +1146,8 @@ static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
    * via cpf.rebuild_edge_costs() — same map pointer set each tick. */
   if (inst->pathfinder) {
     brainPathfinderSetMap(inst->pathfinder, inst->bInfo.theWorld);
+    brainPathfinderSetHeights(inst->pathfinder, clientSimGetMapHeights(cs),
+                              clientSimGetHeightStepBlock(cs));
   }
   /* Seed math.random BEFORE brain.open runs. This ordering is the whole
    * point: GoalHunter draws replan_offset inside open (init.lua), and that
@@ -1212,6 +1219,9 @@ bool luaBrainInstanceTick(LuaBrainInstance *inst) {
   inst->worldPtr = inst->bInfo.theWorld;
   if (inst->pathfinder) {
     brainPathfinderSetMap(inst->pathfinder, inst->bInfo.theWorld);
+    brainPathfinderSetHeights(inst->pathfinder,
+                              clientSimGetMapHeights(inst->cs),
+                              clientSimGetHeightStepBlock(inst->cs));
   }
   if (inst->worldsim) {
     brainWorldSimSetMap(inst->worldsim, inst->bInfo.theWorld);

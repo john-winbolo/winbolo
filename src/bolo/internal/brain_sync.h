@@ -299,6 +299,15 @@ typedef struct {
     int      cacheOf[BRAIN_SYNC_MAX_BRAINS];
 } BrainSyncPlan;
 
+/* fn is called once for each file that brainSyncPlanCache,
+ * brainSyncPlanPacked and brainSyncCommitStage read (and for each other
+ * version folder a file is looked for in), so a caller that watches a
+ * thread for a stop can tell this work, which may read and hash hundreds
+ * of MB, from a thread that is stuck. NULL: nothing is called. Set it
+ * before the thread that runs those functions starts; fn may run on that
+ * thread. */
+void brainSyncSetProgressFn(void (*fn)(void));
+
 /* Check every file of every brain in m against the cache under root. A file
  * already in its version folder counts as held; a file with the same path,
  * size and hash in another version folder of the same brain is copied in;

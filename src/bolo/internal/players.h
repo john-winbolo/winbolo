@@ -91,6 +91,10 @@ typedef struct {
   WORLD fineX;
   WORLD fineY;
   bool fineSet;
+  /* The tank's full facing, 0-255, kept with the fine position and valid
+     while fineSet is true. frame is its 16 step version. A view that turns
+     a model reads it (playersMakeScreenTanks). */
+  BYTE fineAngle;
   BYTE frame;                       /* Animation frame */
   bool onBoat;                      /* Is this player on a boat ? */
   /* LGM Stuff */
@@ -304,6 +308,10 @@ void playersUpdate(players *plrs, BYTE playerNum, BYTE mx, BYTE my, BYTE px, BYT
 * worldY    - World Y, 256 to a square
 *********************************************************/
 void playersSetFinePosition(players *plrs, BYTE playerNum, WORLD worldX, WORLD worldY);
+
+/* Keeps a tank's full facing, 0-255, beside the fine position. Call it after
+   playersSetFinePosition; it does nothing for a tank with no fine position. */
+void playersSetFineAngle(players *plrs, BYTE playerNum, BYTE angle);
 
 /*********************************************************
 *NAME:          playersGameTickUpdate

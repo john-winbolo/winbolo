@@ -51,10 +51,14 @@ FrameLimit frameLimitFromPref(const char *newValue, int oldValue);
  * "unlimited". A value outside the enum gives "display". */
 const char *frameLimitToPref(FrameLimit limit);
 
-/* Returns the refresh rate to work with. A reported rate under 20 (0, a
- * negative number and NaN included) means the display did not say, and
- * gives 60.0; any other rate is returned unchanged. Every function below
- * that takes refreshHz passes it through this first. */
+/* Returns true when reportedHz is a refresh rate a display gave: 20 or
+ * above. A rate under 20 (0 and a negative number included) or NaN means the
+ * display did not say, and gives false. */
+bool framePacingRefreshKnown(double reportedHz);
+
+/* Returns the refresh rate to work with: reportedHz when
+ * framePacingRefreshKnown says it is known, otherwise 60.0. Every function
+ * below that takes refreshHz passes it through this first. */
 double framePacingRefreshHz(double reportedHz);
 
 /* Returns the length of one frame at hz, in nanoseconds (1e9 / hz). A rate
@@ -79,9 +83,13 @@ FramePacingPlan framePacingPlan(FrameLimit limit, double refreshHz);
 uint64_t framePacingNextDeadline(uint64_t prevNs, uint64_t nowNs,
                                  uint64_t periodNs);
 
+/* Returns true when frameNs is under 0.6 of one refresh period refreshNs:
+ * shorter than a frame held back by vsync could be. A refreshNs of 0 gives
+ * false. */
+bool framePacingFrameShort(uint64_t frameNs, uint64_t refreshNs);
+
 /* Returns true when vsync is not holding frames back: the average frame
- * time avgFrameNs is under 0.6 of one refresh period refreshNs. A
- * refreshNs of 0 gives false. */
+ * time avgFrameNs is short by framePacingFrameShort. */
 bool framePacingVsyncBroken(uint64_t avgFrameNs, uint64_t refreshNs);
 
 /* Returns true when vsync is to be tried again, after frames were found not

@@ -929,6 +929,27 @@ static bool botLoadMapFromServer(BotContext *bot, ServerSim *sim) {
 void botManagerSetSlowMoDebug(int on) { s_slowMoDebug = on ? 1 : 0; }
 int  botManagerGetSlowMoDebug(void)   { return s_slowMoDebug; }
 
+/* -bothostsonly (bot_manager.h): no brain is built in this process, and how
+ * long a seat may wait for a Bot Host in a running game. */
+static bool     s_noLocalBrains = false;
+static uint32_t s_noLocalWaitMs = BOT_NO_LOCAL_WAIT_DEFAULT_MS;
+
+void botManagerSetNoLocalBrains(bool on) { s_noLocalBrains = on; }
+bool botManagerNoLocalBrains(void)       { return s_noLocalBrains; }
+void botManagerSetNoLocalWaitMs(uint32_t ms) { s_noLocalWaitMs = ms; }
+uint32_t botManagerNoLocalWaitMs(void)   { return s_noLocalWaitMs; }
+
+/* With -bothostsonly a seat with no brain on a Bot Host waits for one: held,
+ * its tank braking, never built here. A seat that already waits keeps the
+ * time it has waited. */
+static void botNoLocalWait(BotContext *bot) {
+    bot->held = true;
+    if (!bot->waitHost) {
+        bot->waitHost = true;
+        bot->waitHostFrames = 0;
+    }
+}
+
 void botManagerSetBrainTierOverride(int tier) {
     s_brainTierOverride = (tier >= 1 && tier <= 10) ? tier : 0;
 }
@@ -1551,7 +1572,8 @@ static void botManagerStageInitArg(struct ServerSim *sim, BYTE playerNum,
      * to read. A brain's own print() goes nowhere in a headless game, so
      * this is the only confirmation the difficulty token landed — and the
      * server log is where anyone debugging a bot looks first. */
-    fprintf(stderr, "Bot %d: brain init arg '%s'\n", (int)playerNum, arg);
+    WB_CONSOLE_INFO(WB_LOG_CAT_LUA,
+                    "Bot %d: brain init arg '%s'", (int)playerNum, arg);
 }
 
 /* Extract a display name from a brain path. The path convention is
@@ -1620,6 +1642,16 @@ static bool botManagerReloadBrain(ServerSim *sim, BotContext *bot,
      * of SDL, so copy only when the path comes from elsewhere. */
     if (brainPath != bot->brainPath) {
         SDL_strlcpy(bot->brainPath, brainPath, sizeof(bot->brainPath));
+    }
+
+    if (s_noLocalBrains) {
+        /* -bothostsonly: no brain here. The seat waits for a Bot Host. */
+        botNoLocalWait(bot);
+        WB_LOG_INFO(WB_LOG_CAT_SIM,
+                "botManager: bot %d gets no brain in this process "
+                "(-bothostsonly); it waits for a Bot Host",
+                (int)bot->playerNum);
+        return false;
     }
 
     /* Hand the fresh brain the game clock so its own tick counter continues
@@ -2043,6 +2075,18 @@ static bool botBuildRunner(ServerSim *sim, BotContext *bot,
      * which sets brainMap to TERRAIN_UNKNOWN. The bot's sim.brainMap
      * pointer is already set. */
 
+    if (s_noLocalBrains) {
+        /* -bothostsonly: the runner is built without a brain. The seat waits
+         * for a Bot Host to take it, its tank braking. */
+        botNoLocalWait(bot);
+        bot->builtInit = bot->initTable;
+        sim->botMgr.runnerBuilds++;
+        WB_LOG_INFO(WB_LOG_CAT_SIM,
+                "botManager: bot %d has no brain in this process "
+                "(-bothostsonly); it waits for a Bot Host", (int)playerNum);
+        return true;
+    }
+
     /* Create the Lua brain instance. debug_mode comes from the static
      * default (host-controlled): BrainTest sets it to true; the release
      * game leaves it false so brains load from stripped opt/ source.
@@ -2095,6 +2139,8 @@ bool botManagerWarmRunner(ServerSim *sim, BYTE playerNum,
     bot = &sim->botMgr.bots[playerNum];
     /* Already has a runner, on the field or parked — nothing to build. */
     if (bot->active || bot->parked) return false;
+    /* -bothostsonly: a runner here has no brain to warm. */
+    if (s_noLocalBrains) return false;
 
     /* Built with the seat's own table, which is the template's, so a spawn
        naming this seat with that table or with none of its own matches and
@@ -3259,8 +3305,12 @@ void botManagerOnGameStart(ServerSim *sim) {
             continue;
         }
         /* A seat that waits for a Bot Host after the server's child was
-         * lost gets no brain here: it keeps its new tank and waits. */
-        if (bot->waitHost) continue;
+         * lost gets no brain here: it keeps its new tank and waits. With
+         * -bothostsonly its time to wait starts again at the game start. */
+        if (bot->waitHost) {
+            if (s_noLocalBrains) bot->waitHostFrames = 0;
+            continue;
+        }
         /* A seat on a Bot Host gets its fresh brain there. The hook sends
          * the host the reload; false means the seat is no longer on a host
          * and is rebuilt here like any other. */
@@ -3272,6 +3322,11 @@ void botManagerOnGameStart(ServerSim *sim) {
             }
             bot->remote = false;
             bot->remoteStatsValid = false;
+        }
+        if (s_noLocalBrains) {
+            /* -bothostsonly: it waits for a Bot Host, from this start. */
+            botNoLocalWait(bot);
+            continue;
         }
         if (!botManagerReloadBrain(sim, bot, bot->brainPath)) {
             if (bot->held) {
@@ -3520,8 +3575,9 @@ void botManagerRemoveBotKeepSeat(ServerSim *sim, BYTE playerNum) {
     }
     if (bot->remote && sim->botMgr.remoteHooks.noBrainHere != NULL &&
         sim->botMgr.remoteHooks.noBrainHere(sim->botMgr.remoteHooks.ctx)) {
-        /* The server's own child is away: no brain is built here for the
-         * park. The seat is held, so its runner goes below. */
+        /* No brain may be built here (the server's own child is away, or
+         * -bothostsonly): none is built for the park. The seat is held, so
+         * its runner goes below. */
         bot->remote           = false;
         bot->remoteStatsValid = false;
         bot->held             = true;
@@ -4411,8 +4467,8 @@ bool botManagerHoldRemote(ServerSim *sim, BYTE playerNum) {
     bot->waitHost         = true;
     bot->waitHostFrames   = 0;
     WB_LOG_INFO(WB_LOG_CAT_SIM,
-                "[bothost] bot %d held with no brain: the server's Bot Host "
-                "child is away", (int)playerNum);
+                "[bothost] bot %d held with no brain: it waits for a Bot "
+                "Host", (int)playerNum);
     return true;
 }
 
@@ -4426,6 +4482,13 @@ bool botManagerWaitedTooLong(const ServerSim *sim, BYTE playerNum) {
     if (!botManagerIsWaitingHost(sim, playerNum)) return false;
     return sim->botMgr.bots[playerNum].waitHostFrames >=
            BOT_WAIT_HOST_MAX_FRAMES;
+}
+
+bool botManagerNoLocalWaitedTooLong(const ServerSim *sim, BYTE playerNum) {
+    uint32_t frames;
+    if (!botManagerIsWaitingHost(sim, playerNum)) return false;
+    frames = s_noLocalWaitMs / (uint32_t)(GAME_TICK_LENGTH * 2);
+    return sim->botMgr.bots[playerNum].waitHostFrames >= frames;
 }
 
 bool botManagerBuildWaiting(ServerSim *sim, BYTE playerNum) {
@@ -4504,6 +4567,16 @@ bool botManagerClearRemote(ServerSim *sim, BYTE playerNum) {
  * False leaves the seat held until the next round start. */
 static bool botManagerBuildHere(ServerSim *sim, BotContext *bot,
                                 BYTE playerNum, const char *from) {
+    if (s_noLocalBrains) {
+        /* -bothostsonly: no brain is built here. The seat waits for a Bot
+           Host with its tank braking. */
+        botNoLocalWait(bot);
+        WB_LOG_INFO(WB_LOG_CAT_SIM,
+                    "[bothost] bot %d %s: no brain in this process "
+                    "(-bothostsonly); it waits for a Bot Host",
+                    (int)playerNum, from);
+        return false;
+    }
     /* The ClientSim pulled no snapshots while the seat had no brain here, so
        its world is as old as the hand-over. Bring it back the way a resumed
        runner comes back: the map, the own tank and the prediction state. */

@@ -97,6 +97,13 @@ struct BrainPathfinder {
   /* Terrain map pointer (set each tick, not owned) */
   const BYTE *map;
 
+  /* Ground heights and the height_step_block rule, from
+   * brainPathfinderSetHeights. heights is this pathfinder's own copy,
+   * [(x * 256) + y], and NULL until a game with the rule on gives it one.
+   * step_block 0 is the rule off: no edge is blocked by a step. */
+  BYTE *heights;
+  int   step_block;
+
   /* Spatial grids */
   uint16_t danger_grid[65536];        /* pill danger values */
   int16_t  overlay_grid[65536];       /* modder-extensible custom cost layer */
@@ -396,6 +403,12 @@ void brainPathfinderDestroy(BrainPathfinder *pf);
 void brainPathfinderSetMap(BrainPathfinder *pf, const BYTE *map);
 /* Coastal mask builds so far on this pathfinder (log only). */
 int brainPathfinderCoastalBuilds(const BrainPathfinder *pf);
+/* The ground heights, [(x * 256) + y], and the sim's height_step_block. With
+ * the rule above 0, a step between two squares taller than it is an edge no
+ * path crosses, as the sim will not let a tank cross it. Called each tick
+ * beside brainPathfinderSetMap; NULL heights or a rule of 0 turns it off. */
+void brainPathfinderSetHeights(BrainPathfinder *pf, const BYTE *heights,
+                               int stepBlock);
 
 /* Set the cooperative abort flag the inner A* / Dijkstra loops poll.
  * `flag` is an SDL_AtomicInt * (void * here so callers without SDL

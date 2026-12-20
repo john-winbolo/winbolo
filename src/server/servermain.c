@@ -568,9 +568,10 @@ void processKeys(bool isQuiet) {
            * touching the buffer, so the loop used to re-run whatever
            * command it read last, flat out and with no delay. Stop
            * reading and idle the way the -noinput path does. */
-          fprintf(stderr, "Console input has closed - no further commands "
+          WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                          "Console input has closed - no further commands "
                           "will be read. Use quit or Ctrl-C to stop the "
-                          "server.\n");
+                          "server.");
           consoleOpen = FALSE;
           saveBuff[0] = '\0';
           break;
@@ -693,9 +694,9 @@ static void processCmdStdin(CmdStdin *cs) {
                 keepGoing = false;
                 break;
             default:
-                fprintf(stderr,
-                        "cmd-stdin: line %d: op '%s' not valid in WinBoloDS mode\n",
-                        cmd.lineNumber, cmdOpName(cmd.op));
+                WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                                 "cmd-stdin: line %d: op '%s' not valid in WinBoloDS mode",
+                                 cmd.lineNumber, cmdOpName(cmd.op));
                 threadsReleaseMutex();
                 /* The child's thread ends first: the exit handler of the
                  * child client reads what that thread owns. */
@@ -852,6 +853,11 @@ void printArgs() {
   fprintf(stderr, "-randommapsize <N> - Side in tiles of the square of land a random map\n");
   fprintf(stderr, "                uses, from 24 to 215, or 0 for the whole map (the default).\n");
   fprintf(stderr, "                Only with -randommap.\n");
+#ifdef WINBOLO_HEIGHTS
+  fprintf(stderr, "-randommaphills <N> - Raise hills on a random map: 0 for flat ground (the\n");
+  fprintf(stderr, "                default), 1 to 10 for lower or taller hills. Only with\n");
+  fprintf(stderr, "                -randommap.\n");
+#endif
   fprintf(stderr, "-moddir <Dir> - Directory of mods and scenarios this server offers on their\n");
   fprintf(stderr, "                own, independently of any map: .scenario packages and loose\n");
   fprintf(stderr, "                .lua scripts. Read on top of the mods that ship with the\n");
@@ -1050,8 +1056,8 @@ void printArgs() {
   fprintf(stderr, "                lobby. With -ranked, -bots warns and adds no bots.\n");
   fprintf(stderr, "-botcapacity <N> - The most bots this server runs in its own process\n");
   fprintf(stderr, "                (0-16; with 0 it takes a bot only when no Bot Host can\n");
-  fprintf(stderr, "                run it). Skips the CPU speed test. Without it\n");
-  fprintf(stderr, "                the server runs the 2 s test the first time its lobby\n");
+  fprintf(stderr, "                run it; -bothostsonly for never). Skips the CPU speed test.\n");
+  fprintf(stderr, "                Without it the server runs the 2 s test the first time its lobby\n");
   fprintf(stderr, "                opens (once for each version; the result is stored, and\n");
   fprintf(stderr, "                WINBOLO_CPU_SPEED_FILE names the file) and asks the bot\n");
   fprintf(stderr, "                brain. A lobby \"Add Bot\" past the game's bot limit\n");
@@ -1181,6 +1187,18 @@ void printArgs() {
   fprintf(stderr, "-noplayerbothosts - do not let each player's client run this server's bots\n");
   fprintf(stderr, "                (on by default: a joining player's client offers the bots its\n");
   fprintf(stderr, "                computer can run, and gives them back when the player leaves).\n");
+  fprintf(stderr, "-bothostsonly - this server never runs bots itself: no bot brain in its process\n");
+  fprintf(stderr, "                and no Bot Host child process. Bots run on players' computers\n");
+  fprintf(stderr, "                or in WinBoloBotHost programs (-bothosts, -bothostkey,\n");
+  fprintf(stderr, "                -botpool), which can be on this computer. It is -botcapacity 0,\n");
+  fprintf(stderr, "                and -botcapacity or -maxbots above 0 with it is an error. A\n");
+  fprintf(stderr, "                lobby Add Bot when no Bot Host has room is refused. A bot with\n");
+  fprintf(stderr, "                no Bot Host waits with no brain, its tank braking: with no\n");
+  fprintf(stderr, "                limit in the lobby, and in a running game until\n");
+  fprintf(stderr, "                -bothostsonly-wait runs out, when it is dropped.\n");
+  fprintf(stderr, "-bothostsonly-wait <secs> - with -bothostsonly, how long a bot with no Bot Host\n");
+  fprintf(stderr, "                waits in a running game before it is dropped (0 to 3600,\n");
+  fprintf(stderr, "                0 = at once; default 30). Paused time does not count.\n");
   fprintf(stderr, "-bothost-small-slots <n> - a Bot Host with n slots or fewer fills a little later (default 2)\n");
   fprintf(stderr, "-bothost-small-bias <f> - how many slots fewer such a host counts, 0 to 1 (default 0.25)\n");
   fprintf(stderr, "-bothost-lag-ref-ms <ms> - lag counted in bot placement: a host scores 1 + lag / ms times more, 0 = lag not counted (default 100)\n");
@@ -1489,7 +1507,7 @@ static bool argIsFlag(const char *arg, const char *name) {
    the way an unknown -lock name is warned about. */
 static void serverModArgsSay(void *ctx, const char *line) {
   (void)ctx;
-  fprintf(stderr, "%s\n", line);
+  WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "%s", line);
 }
 
 /* The rows -mod, -mod-required and -mod-locked recorded, one console line
@@ -1645,7 +1663,7 @@ bool processArgs(int numArgs, char **argv, char *mapName, unsigned short *port, 
     /* -mapdir without -map: will pick random map after directory scan */
     strcpy(mapName, "-mapdir");
   } else {
-    fprintf(stderr, "Missing map file\n");
+    WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Missing map file");
     returnValue = FALSE;
   }
   
@@ -1654,7 +1672,7 @@ bool processArgs(int numArgs, char **argv, char *mapName, unsigned short *port, 
   if (argNum != ARG_NOT_FOUND) {
     *port = atoi((char *) argv[argNum]);
   } else {
-    fprintf(stderr, "Missing port Number\n");
+    WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Missing port Number");
     returnValue = FALSE;
   }
 
@@ -1673,10 +1691,10 @@ bool processArgs(int numArgs, char **argv, char *mapName, unsigned short *port, 
       *game = gameStrictTournament;
     } else {
       returnValue = FALSE;
-      fprintf(stderr, "Error in game type parameter\n");
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error in game type parameter");
     }
   } else {
-    fprintf(stderr, "Missing game type parameter\n");
+    WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Missing game type parameter");
     returnValue = FALSE;
   }
 
@@ -1711,7 +1729,7 @@ bool processArgs(int numArgs, char **argv, char *mapName, unsigned short *port, 
       *hiddenMines = FALSE;
     } else {
       returnValue = FALSE;
-      fprintf(stderr, "Error in hidden mines parameter\n");
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error in hidden mines parameter");
     }
   } else {
     *hiddenMines = TRUE;
@@ -1731,7 +1749,7 @@ bool processArgs(int numArgs, char **argv, char *mapName, unsigned short *port, 
       *ai = aiFull;
     } else {
       returnValue = FALSE;
-      fprintf(stderr, "Error in ai parameter\n");
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error in ai parameter");
     }
   } else {
     *ai = aiNone;
@@ -1947,8 +1965,8 @@ static void serverEmitFinalJson(ServerSim *sim, const char *dest,
   } else {
     f = fopen(dest, append ? "a" : "w");
     if (f == NULL) {
-      fprintf(stderr, "Error: cannot open %s file '%s'\n",
-              append ? "-snapjson" : "-finaljson", dest);
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error: cannot open %s file '%s'",
+                       append ? "-snapjson" : "-finaljson", dest);
       cJSON_free(out);
       return;
     }
@@ -2255,11 +2273,11 @@ int main(int argc, char **argv) {
   if ((argExist(argc, argv, "allow-unsafe-scripts") == TRUE) ||
       (argExist(argc, argv, "-allow-unsafe-scripts") == TRUE)) {
     scenarioHostSetUnsafeScripts(true);
-    fprintf(stderr,
-            "Note: -allow-unsafe-scripts — scenario scripts, including those "
-            "in uploaded maps, now run with the full Lua library and no memory "
-            "or time limits. Only run a server this way with content you "
-            "trust.\n");
+    WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                    "Note: -allow-unsafe-scripts — scenario scripts, including those "
+                    "in uploaded maps, now run with the full Lua library and no memory "
+                    "or time limits. Only run a server this way with content you "
+                    "trust.");
   }
 
   /* -cputest runs the CPU speed test and exits. Like -validate and -pack it
@@ -2318,6 +2336,8 @@ int main(int argc, char **argv) {
   char debugFileName[2048];
   int maxPlayers;
   int botCapacityOverride = -1; /* -botcapacity N, or -1 for none */
+  /* -bothostsonly: the server never runs bots itself. */
+  bool noLocalBots = argExist(argc, argv, "bothostsonly") == TRUE;
   int maxSpectators = 16;
   int specDelay = 90;
   char key[WINBOLONET_KEY_LEN]; /* WBN Key */
@@ -2347,7 +2367,7 @@ int main(int argc, char **argv) {
 #endif
 
   if (processArgs(argc, argv, mapName, &port, &game, &hiddenMines, &ai, &srtDelay, &gmeLen, trackerAddr, &trackerPort, &trackerUse, pass) == FALSE) {
-    fprintf(stderr, "Error in command line parameters\n");
+    WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error in command line parameters");
     printArgs();
     exit(0);
   }
@@ -2360,7 +2380,7 @@ int main(int argc, char **argv) {
      three flags and says so further down. */
   if (argExist(argc, argv, "noscenarios") != TRUE &&
       serverArgsModConflict(argc, (const char *const *)argv)) {
-    fprintf(stderr, "%s\n", SERVER_MOD_ARGS_CONFLICT_TEXT);
+    WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "%s", SERVER_MOD_ARGS_CONFLICT_TEXT);
     exit(1);
   }
 
@@ -2368,9 +2388,20 @@ int main(int argc, char **argv) {
      map at all it would be ignored, so say so and stop. */
   if (argExist(argc, argv, "randommapsize") == TRUE &&
       strncmp(mapName, "-randommap", 10) != 0) {
-    fprintf(stderr, "Error: -randommapsize works only with -randommap\n");
+    WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                     "Error: -randommapsize works only with -randommap");
     exit(1);
   }
+
+#ifndef WINBOLO_HEIGHTS
+  /* This build has no ground heights, so it has no hills to raise. Said
+     here rather than left unread, which would start a flat map without a
+     word. */
+  if (argExist(argc, argv, "randommaphills") == TRUE) {
+    fprintf(stderr, "Error: -randommaphills is not in this build, which has no ground heights\n");
+    exit(1);
+  }
+#endif
 
   /* The bot pool options. A bad value is a mistake in the command line,
      and a server that started without its pool would look as if it worked,
@@ -2385,14 +2416,15 @@ int main(int argc, char **argv) {
       int argNum = findArg(argc, argv, names[i]);
       vals[i] = argNum != ARG_NOT_FOUND ? (const char *)argv[argNum] : NULL;
       if (vals[i] == NULL && argExist(argc, argv, (char *)names[i]) == TRUE) {
-        fprintf(stderr, "Error: -%s needs a value\n", names[i]);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                         "Error: -%s needs a value", names[i]);
         exit(1);
       }
     }
     if (!botPoolServerOptsCheck(vals[0], vals[1], vals[2], vals[3],
                                 trackerUse, trackerAddr, trackerPort,
                                 &sBotPoolOpts, err, sizeof(err))) {
-      fprintf(stderr, "Error: %s\n", err);
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error: %s", err);
       exit(1);
     }
   }
@@ -2430,8 +2462,9 @@ int main(int argc, char **argv) {
   if (argExist(argc, argv, "botcapacity") == TRUE) {
     capName = "botcapacity";
     if (argExist(argc, argv, "maxbots") == TRUE) {
-      fprintf(stderr, "Note: -maxbots is another name for -botcapacity; "
-                      "both given, using -botcapacity\n");
+      WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                      "Note: -maxbots is another name for -botcapacity; "
+                      "both given, using -botcapacity");
     }
   } else if (argExist(argc, argv, "maxbots") == TRUE) {
     /* The alias takes only what brainCapacityParseOverride takes from 1 to
@@ -2443,11 +2476,12 @@ int main(int argc, char **argv) {
     bool mbClamped = false;
     int mb = brainCapacityParseOverride(mbText, &mbClamped);
     if (mb == BRAIN_CAPACITY_UNKNOWN || mb == 0 || mbClamped) {
-      fprintf(stderr, "Note: -maxbots %s sets nothing: only 1 to %d sets the "
+      WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                      "Note: -maxbots %s sets nothing: only 1 to %d sets the "
                       "host bot capacity, and any other value means no "
                       "limit, as it always did (use -botcapacity 0 for no "
-                      "bots in the server's own process)\n",
-              mbText, BRAIN_CAPACITY_MAX);
+                      "bots in the server's own process)",
+                      mbText, BRAIN_CAPACITY_MAX);
     } else {
       capName = "maxbots";
     }
@@ -2461,15 +2495,54 @@ int main(int argc, char **argv) {
           brainCapacityParseOverride((char *) argv[capArg], &capClamped);
     }
     if (botCapacityOverride == BRAIN_CAPACITY_UNKNOWN) {
-      fprintf(stderr, "Error: -%s needs a whole number from 0 to %d\n",
-              capName, BRAIN_CAPACITY_MAX);
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                       "Error: -%s needs a whole number from 0 to %d",
+                       capName, BRAIN_CAPACITY_MAX);
       return 1;
     }
     if (capClamped) {
-      fprintf(stderr, "Note: -%s is at most %d; using %d\n",
-              capName, BRAIN_CAPACITY_MAX, BRAIN_CAPACITY_MAX);
+      WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "Note: -%s is at most %d; using %d",
+                      capName, BRAIN_CAPACITY_MAX, BRAIN_CAPACITY_MAX);
     }
   }
+  }
+
+  /* -bothostsonly: the server never runs bots itself. It is -botcapacity 0
+   * (no CPU speed test, the lobby shows Server max bots: 0), and a
+   * -botcapacity or -maxbots above 0 is refused. The bot manager builds no
+   * brain in this process, and the Bot Host placement gives the server no
+   * bot. */
+  if (noLocalBots) {
+    uint32_t waitMs = BOT_NO_LOCAL_WAIT_DEFAULT_MS;
+    int waitArg = findArg(argc, argv, "bothostsonly-wait");
+    if (!serverArgsNoLocalBotsCapacity(botCapacityOverride,
+                                       &botCapacityOverride)) {
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                       "%s", SERVER_NO_LOCAL_BOTS_CONFLICT_TEXT);
+      return 1;
+    }
+    if (argExist(argc, argv, "bothostsonly-wait") == TRUE &&
+        (waitArg == ARG_NOT_FOUND ||
+         !serverArgsNoLocalBotsWait(argv[waitArg], &waitMs))) {
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                       "Error: -bothostsonly-wait needs a whole number of "
+                       "seconds from 0 to %d",
+                       SERVER_NO_LOCAL_BOTS_WAIT_MAX_SECS);
+      return 1;
+    }
+    botManagerSetNoLocalBrains(true);
+    botManagerSetNoLocalWaitMs(waitMs);
+    transportUdpServerSetNoLocalBots(true);
+    WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                    "-bothostsonly: this server never runs bots itself; they "
+                    "run on players' computers or in WinBoloBotHost programs, "
+                    "which can be on this computer. In a running game a bot "
+                    "that no Bot Host takes within %u s is dropped",
+                    (unsigned)(waitMs / 1000u));
+  } else if (argExist(argc, argv, "bothostsonly-wait") == TRUE) {
+    WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                    "Note: -bothostsonly-wait does nothing without "
+                    "-bothostsonly");
   }
 
   if (argExist(argc, argv, "maxspectators") == TRUE) {
@@ -2504,7 +2577,8 @@ int main(int argc, char **argv) {
     SDL_SetLogPriority(SDL_LOG_CATEGORY_SYSTEM, SDL_LOG_PRIORITY_WARN);
   }
   if (!SDL_Init(0)) {
-    fprintf(stderr, "Error starting SDL - %s\n", SDL_GetError());
+    WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                     "Error starting SDL - %s", SDL_GetError());
     exit(0);
   }
   if (sysQuieted) {
@@ -2548,7 +2622,8 @@ int main(int argc, char **argv) {
       /* "-randommap seed <seed>" — seed is in seedStr */
       cfg = mapGenDefaultConfig(MAPGEN_TOURNAMENT);
       if (!mapGenSeedToConfig(seedStr, &cfg)) {
-        fprintf(stderr, "Error: -randommap seed '%s' is not a valid map seed\n", seedStr);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                         "Error: -randommap seed '%s' is not a valid map seed", seedStr);
 #ifdef USING_SDL
         SDL_Quit();
 #endif
@@ -2573,8 +2648,9 @@ int main(int argc, char **argv) {
       if (seedStr[0] != '\0') {
         /* Type + seed */
         if (!mapGenSeedToConfig(seedStr, &cfg)) {
-          fprintf(stderr, "Error: -randommap %s: '%s' is not a valid map seed\n",
-                  typeStr, seedStr);
+          WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                           "Error: -randommap %s: '%s' is not a valid map seed",
+                           typeStr, seedStr);
 #ifdef USING_SDL
           SDL_Quit();
 #endif
@@ -2607,8 +2683,9 @@ int main(int argc, char **argv) {
         long v = strtol(text, &end, 10);
         if (end == text || *end != '\0' ||
             (v != MAPGEN_SIZE_FULL && (v < MAPGEN_SIZE_MIN || v > MAPGEN_SIZE_MAX))) {
-          fprintf(stderr, "Error: -randommapsize must be %d (the whole map) or from %d to %d, not '%s'\n",
-                  MAPGEN_SIZE_FULL, MAPGEN_SIZE_MIN, MAPGEN_SIZE_MAX, text);
+          WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                           "Error: -randommapsize must be %d (the whole map) or from %d to %d, not '%s'",
+                           MAPGEN_SIZE_FULL, MAPGEN_SIZE_MIN, MAPGEN_SIZE_MAX, text);
 #ifdef USING_SDL
           SDL_Quit();
 #endif
@@ -2622,6 +2699,25 @@ int main(int argc, char **argv) {
       mapGenClampConfig(&cfg);
     }
 
+#ifdef WINBOLO_HEIGHTS
+    /* -randommaphills raises hills on the generated map */
+    if (argExist(argc, argv, "randommaphills") == TRUE) {
+      int hillsArg = findArg(argc, argv, "randommaphills");
+      const char *text = hillsArg != ARG_NOT_FOUND ? argv[hillsArg] : "";
+      char *end = NULL;
+      long v = strtol(text, &end, 10);
+      if (end == text || *end != '\0' || v < 0 || v > MAPGEN_HILLS_MAX) {
+        fprintf(stderr, "Error: -randommaphills must be from 0 to %d, not '%s'\n",
+                MAPGEN_HILLS_MAX, text);
+#ifdef USING_SDL
+        SDL_Quit();
+#endif
+        return 1;
+      }
+      cfg.hills = (int)v;
+    }
+#endif
+
     /* Generate a random seed if none was provided */
     if (!hasFixedSeed) {
       cfg.seed = (uint32_t)time(NULL) ^ ((uint32_t)clock() << 16);
@@ -2634,7 +2730,7 @@ int main(int argc, char **argv) {
 
     serverSim = serverSimCreateRandomMap(&cfg, game, hiddenMines, srtDelay, gmeLen);
     if (serverSim == NULL) {
-      fprintf(stderr, "Error generating random map\n");
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error generating random map");
 #ifdef USING_SDL
       SDL_Quit();
 #endif
@@ -2664,7 +2760,8 @@ int main(int argc, char **argv) {
 #endif
     serverSim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island", game, hiddenMines, srtDelay, gmeLen);
     if (serverSim == NULL) {
-      fprintf(stderr, "Error starting server simulation (inbuilt map)\n");
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                       "Error starting server simulation (inbuilt map)");
 #ifdef USING_SDL
       SDL_Quit();
 #endif
@@ -2693,7 +2790,7 @@ int main(int argc, char **argv) {
       int i;
       for (i = 0; i < scannedCount; i++) SDL_free(scannedFiles[i]);
       free(scannedFiles);
-      fprintf(stderr, "Error starting server simulation\n");
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error starting server simulation");
 #ifdef USING_SDL
       SDL_Quit();
 #endif
@@ -2705,7 +2802,7 @@ int main(int argc, char **argv) {
     snprintf(scenarioMapPath, sizeof(scenarioMapPath), "%s", mapName);
     serverSim = serverSimCreate(mapName, game, hiddenMines, srtDelay, gmeLen);
     if (serverSim == NULL) {
-      fprintf(stderr, "Error starting server simulation\n");
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error starting server simulation");
 #ifdef USING_SDL
       SDL_Quit();
 #endif
@@ -2805,9 +2902,9 @@ int main(int argc, char **argv) {
   bool operatorModsDecided = FALSE;
   if (serverArgsModGiven(argc, (const char *const *)argv)) {
     if (argExist(argc, argv, "noscenarios") == TRUE) {
-      fprintf(stderr,
-              "Warning: -noscenarios turns scripts off; -mod, -mod-required "
-              "and -mod-locked are ignored\n");
+      WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                      "Warning: -noscenarios turns scripts off; -mod, -mod-required "
+                      "and -mod-locked are ignored");
     } else {
       (void)serverArgsApplyMods(serverSim, argc, (const char *const *)argv,
                                 serverModArgsSay, NULL);
@@ -2932,8 +3029,9 @@ int main(int argc, char **argv) {
       if (strcmp(optSnapJson, "-") != 0) {
         FILE *snapTrunc = fopen(optSnapJson, "w");
         if (snapTrunc == NULL) {
-          fprintf(stderr, "Error: cannot open -snapjson file '%s'\n",
-                  optSnapJson);
+          WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                           "Error: cannot open -snapjson file '%s'",
+                           optSnapJson);
           optSnapJson[0] = '\0';
         } else {
           fclose(snapTrunc);
@@ -2944,9 +3042,9 @@ int main(int argc, char **argv) {
                                  optSnapInterval);
       }
     } else if (optSnapJson[0] != '\0') {
-      fprintf(stderr,
-              "Warning: -snapjson given without a positive -snapinterval; "
-              "no snapshots will be written\n");
+      WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                      "Warning: -snapjson given without a positive -snapinterval; "
+                      "no snapshots will be written");
       optSnapJson[0] = '\0';
     }
   }
@@ -2969,7 +3067,7 @@ int main(int argc, char **argv) {
     memMins = serverMemReportPeriodFromArgs(given, value, deep,
                                             warn, sizeof(warn));
     if (warn[0] != '\0') {
-      fprintf(stderr, "%s\n", warn);
+      WB_CONSOLE_WARN(WB_LOG_CAT_SERVER, "%s", warn);
     }
     serverMemReportConfigure(memMins, deep);
   }
@@ -3009,8 +3107,9 @@ int main(int argc, char **argv) {
     char *end = NULL;
     long v = strtol(text, &end, 10);
     if (end == text || *end != '\0' || v < 0 || v > SIM_PAUSES_PER_PLAYER_MAX) {
-      fprintf(stderr, "Error: -playerpauses must be from 0 to %d, not '%s'\n",
-              SIM_PAUSES_PER_PLAYER_MAX, text);
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                       "Error: -playerpauses must be from 0 to %d, not '%s'",
+                       SIM_PAUSES_PER_PLAYER_MAX, text);
 #ifdef USING_SDL
       SDL_Quit();
 #endif
@@ -3087,13 +3186,13 @@ int main(int argc, char **argv) {
         else if (strcmp(lo, "positionalsound") == 0) serverLocks |= LOBBY_LOCK_POSITIONAL_SOUND;
         else if (strcmp(lo, "mappillheat") == 0) serverLocks |= LOBBY_LOCK_PILLS_HEATED;
         else {
-          fprintf(stderr,
-                  "Warning: unknown -lock name '%s' (valid: gametype, "
-                  "ai, mines, timelimit, autolock, password, ranked, "
-                  "openhost, map, pillview, baseview, allyview, "
-                  "classicmode, alliesintrees, overviewwindow, "
-                  "lineofsight, smartpings, mods, positionalsound, "
-                  "mappillheat)\n", lo);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "Warning: unknown -lock name '%s' (valid: gametype, "
+                          "ai, mines, timelimit, autolock, password, ranked, "
+                          "openhost, map, pillview, baseview, allyview, "
+                          "classicmode, alliesintrees, overviewwindow, "
+                          "lineofsight, smartpings, mods, positionalsound, "
+                          "mappillheat)", lo);
         }
       }
       /* Locking any visibility setting locks classicmode too, because
@@ -3102,11 +3201,11 @@ int main(int argc, char **argv) {
        * locked checkbox they never named. */
       uint32_t implied = serverSimAddImpliedLocks(serverLocks);
       if (implied != serverLocks) {
-        fprintf(stderr,
-                "Note: -lock of pillview / baseview / allyview / "
-                "alliesintrees / overviewwindow / lineofsight / "
-                "positionalsound also "
-                "locks classicmode, which writes those values.\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Note: -lock of pillview / baseview / allyview / "
+                        "alliesintrees / overviewwindow / lineofsight / "
+                        "positionalsound also "
+                        "locks classicmode, which writes those values.");
         serverLocks = implied;
       }
     }
@@ -3122,9 +3221,9 @@ int main(int argc, char **argv) {
      attached out of ranked, so -ranked beside operator mods does not hold.
      Said once here rather than left for the operator to find in the lobby. */
   if (ranked && serverSimGetOperatorModCount(serverSim) > 0) {
-    fprintf(stderr,
-            "Warning: -ranked: the -mod, -mod-required and -mod-locked "
-            "scripts keep the server out of ranked\n");
+    WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                    "Warning: -ranked: the -mod, -mod-required and -mod-locked "
+                    "scripts keep the server out of ranked");
   }
 
   /* -pillview / -baseview / -allyview and their decay values. Applied
@@ -3163,9 +3262,9 @@ int main(int argc, char **argv) {
         } else if (strcmp(modeStr, "off") == 0) {
           policy = viewPolicyOff;
         } else {
-          fprintf(stderr, "Unknown -%s '%s'; using %s\n",
-                  viewArgs[vi].modeArg, modeStr,
-                  viewPolicyArgWord(viewArgs[vi].stock));
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER, "Unknown -%s '%s'; using %s",
+                          viewArgs[vi].modeArg, modeStr,
+                          viewPolicyArgWord(viewArgs[vi].stock));
           policy = viewArgs[vi].stock;
         }
       }
@@ -3173,12 +3272,14 @@ int main(int argc, char **argv) {
       if (decayNum != ARG_NOT_FOUND) {
         secs = atoi((char *)argv[decayNum]);
         if (secs < VIEW_DECAY_MIN_SECS) {
-          fprintf(stderr, "-%s %d out of range; clamping to %d\n",
-                  viewArgs[vi].decayArg, secs, VIEW_DECAY_MIN_SECS);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-%s %d out of range; clamping to %d",
+                          viewArgs[vi].decayArg, secs, VIEW_DECAY_MIN_SECS);
           secs = VIEW_DECAY_MIN_SECS;
         } else if (secs > VIEW_DECAY_MAX_SECS) {
-          fprintf(stderr, "-%s %d out of range; clamping to %d\n",
-                  viewArgs[vi].decayArg, secs, VIEW_DECAY_MAX_SECS);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-%s %d out of range; clamping to %d",
+                          viewArgs[vi].decayArg, secs, VIEW_DECAY_MAX_SECS);
           secs = VIEW_DECAY_MAX_SECS;
         }
       }
@@ -3213,8 +3314,9 @@ int main(int argc, char **argv) {
       } else if (strcmp(modeStr, "none") == 0) {
         window = overviewWindowNone;
       } else {
-        fprintf(stderr, "Unknown -overviewwindow '%s'; using %s\n", modeStr,
-                overviewWindowArgWord(OVERVIEW_WINDOW_STOCK));
+        WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                        "Unknown -overviewwindow '%s'; using %s", modeStr,
+                        overviewWindowArgWord(OVERVIEW_WINDOW_STOCK));
         window = OVERVIEW_WINDOW_STOCK;
       }
     }
@@ -3289,20 +3391,22 @@ int main(int argc, char **argv) {
       serverSimSetPauseWhenEmpty(serverSim, true);
       serverSimSetPauseWhenEmptyNewGame(serverSim, newGame);
       bool quits = argExist(argc, argv, "autoclose") == TRUE && !mapRotate;
-      fprintf(stderr, "Pause when empty: the game starts when a human player "
-                      "joins. %d minute%s after the last human player leaves, %s\n",
-              emptyResetMins, emptyResetMins == 1 ? "" : "s",
-              quits     ? "the server quits (-autoclose)."
-              : newGame ? "a new game starts and waits."
+      WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                      "Pause when empty: the game starts when a human player "
+                      "joins. %d minute%s after the last human player leaves, %s",
+                      emptyResetMins, emptyResetMins == 1 ? "" : "s",
+                      quits     ? "the server quits (-autoclose)."
+                      : newGame ? "a new game starts and waits."
                         : "the game is paused (-noemptyreset).");
     } else {
-      fprintf(stderr, "-pausewhenempty does nothing on a lobby server: the lobby already waits for players.\n");
+      WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                      "-pausewhenempty does nothing on a lobby server: the lobby already waits for players.");
     }
   }
 
   /* -maprotate needs a -mapdir to rotate through. */
   if (mapRotate && findArg(argc, argv, "mapdir") == ARG_NOT_FOUND) {
-    fprintf(stderr, "Error: -maprotate requires -mapdir\n");
+    WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error: -maprotate requires -mapdir");
 #ifdef USING_SDL
     SDL_Quit();
 #endif
@@ -3318,7 +3422,8 @@ int main(int argc, char **argv) {
        * to rotate at). -maprotate is the exception: it is a no-lobby mode
        * built around rotating at each round end. */
       if (skipLobby && !mapRotate) {
-        fprintf(stderr, "Error: -mapdir requires lobby mode (incompatible with -nolobby)\n");
+        WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                         "Error: -mapdir requires lobby mode (incompatible with -nolobby)");
 #ifdef USING_SDL
         SDL_Quit();
 #endif
@@ -3380,14 +3485,16 @@ int main(int argc, char **argv) {
           bnValue = (const char *)argv[bnArg];
         } else {
           /* "-botnames -bots 4": the next word is a switch, not a value. */
-          fprintf(stderr, "Warning: -botnames given with no value; "
-                          "using every pool\n");
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "Warning: -botnames given with no value; "
+                          "using every pool");
         }
       }
       poolsLoaded = lobbyBotPoolsLoadFromArg(bnValue, NULL, stderr,
                                              &poolStats);
       if (poolsLoaded) {
-        fprintf(stderr, "Loaded %d bot name pool(s)\n", poolStats.poolsKept);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Loaded %d bot name pool(s)", poolStats.poolsKept);
       }
       /* The sim was made further up, before these pools were loaded, so
        * the catalogue copy it took then holds the built-in pools. Take it
@@ -3411,7 +3518,8 @@ int main(int argc, char **argv) {
           fclose(f);
           strncpy(brainPath, candidates[c], MAX_PATH - 1);
           brainPath[MAX_PATH - 1] = '\0';
-          fprintf(stderr, "Auto-discovered brain: %s\n", brainPath);
+          WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                          "Auto-discovered brain: %s", brainPath);
           break;
         }
       }
@@ -3440,12 +3548,13 @@ int main(int argc, char **argv) {
       if (argNum != ARG_NOT_FOUND) {
         int tier = atoi((char *)argv[argNum]);
         if (tier < 1 || tier > 10) {
-          fprintf(stderr, "-brain-tier must be 1..10 (got %d)\n", tier);
+          WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                           "-brain-tier must be 1..10 (got %d)", tier);
           return 0;
         }
         botManagerSetBrainTierOverride(tier);
-        fprintf(stderr, "Brain capacity tier pinned to %d "
-                        "(dynamic controller disabled)\n", tier);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "Brain capacity tier pinned to %d "
+                                           "(dynamic controller disabled)", tier);
       }
       /* -brain-tier-player <player>:<tier>, repeatable (test only): pin one
        * player's tier for the whole game. Wins over -brain-tier and over the
@@ -3469,7 +3578,8 @@ int main(int argc, char **argv) {
       if (argNum != ARG_NOT_FOUND) {
         long ls = strtol((char *)argv[argNum], NULL, 0);
         botManagerSetBrainLuaSeed(ls);
-        fprintf(stderr, "Brain math.random seeded from %ld (+ player number)\n", ls);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Brain math.random seeded from %ld (+ player number)", ls);
       }
       argNum = findArg(argc, argv, "brain-lag-ms");
       if (argNum != ARG_NOT_FOUND) {
@@ -3497,8 +3607,9 @@ int main(int argc, char **argv) {
          * dependent instruction. Still finite, so a genuinely hung brain is
          * aborted rather than hanging the server. */
         botManagerSetSlowMoDebug(1);
-        fprintf(stderr, "Brain budget kill disabled (1000 ms per-bot budget); "
-                        "consecutive-crash kick also suppressed\n");
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Brain budget kill disabled (1000 ms per-bot budget); "
+                        "consecutive-crash kick also suppressed");
       }
       argNum = findArg(argc, argv, "brain-sim-reserve");
       if (argNum != ARG_NOT_FOUND) {
@@ -3545,7 +3656,7 @@ int main(int argc, char **argv) {
       }
     }
     if (!botManagerInit(threadsArg)) {
-      fprintf(stderr, "Error initializing bot manager\n");
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error initializing bot manager");
 #ifdef USING_SDL
       SDL_Quit();
 #endif
@@ -3577,7 +3688,8 @@ int main(int argc, char **argv) {
         } else if (strcmp(policyStr, "persist") == 0) {
           uploadPolicy = UPLOAD_POLICY_PERSIST;
         } else {
-          fprintf(stderr, "Unknown -uploadpolicy '%s'; using allow\n", policyStr);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "Unknown -uploadpolicy '%s'; using allow", policyStr);
           uploadPolicy = UPLOAD_POLICY_ALLOW;
         }
       }
@@ -3587,10 +3699,12 @@ int main(int argc, char **argv) {
       if (filesArg != ARG_NOT_FOUND) {
         int v = atoi((char *)argv[filesArg]);
         if (v < 1) {
-          fprintf(stderr, "-uploadmaxfiles %d out of range; clamping to 1\n", v);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-uploadmaxfiles %d out of range; clamping to 1", v);
           v = 1;
         } else if (v > 255) {
-          fprintf(stderr, "-uploadmaxfiles %d out of range; clamping to 255\n", v);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-uploadmaxfiles %d out of range; clamping to 255", v);
           v = 255;
         }
         uploadMaxFiles = (uint8_t)v;
@@ -3603,10 +3717,12 @@ int main(int argc, char **argv) {
       if (storageArg != ARG_NOT_FOUND) {
         int v = atoi((char *)argv[storageArg]);
         if (v < 1) {
-          fprintf(stderr, "-uploadmaxstorage %d out of range; clamping to 1\n", v);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-uploadmaxstorage %d out of range; clamping to 1", v);
           v = 1;
         } else if (v > 4095) {
-          fprintf(stderr, "-uploadmaxstorage %d out of range; clamping to 4095\n", v);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-uploadmaxstorage %d out of range; clamping to 4095", v);
           v = 4095;
         }
         uploadMaxStorageBytes = (uint32_t)v * 1024u * 1024u;
@@ -3629,10 +3745,12 @@ int main(int argc, char **argv) {
       if (filesArg != ARG_NOT_FOUND) {
         int v = atoi((char *)argv[filesArg]);
         if (v < 1) {
-          fprintf(stderr, "-scriptuploadmaxfiles %d out of range; clamping to 1\n", v);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-scriptuploadmaxfiles %d out of range; clamping to 1", v);
           v = 1;
         } else if (v > 255) {
-          fprintf(stderr, "-scriptuploadmaxfiles %d out of range; clamping to 255\n", v);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-scriptuploadmaxfiles %d out of range; clamping to 255", v);
           v = 255;
         }
         scriptUploadMaxFiles = (uint8_t)v;
@@ -3645,10 +3763,12 @@ int main(int argc, char **argv) {
       if (storageArg != ARG_NOT_FOUND) {
         int v = atoi((char *)argv[storageArg]);
         if (v < 1) {
-          fprintf(stderr, "-scriptuploadmaxstorage %d out of range; clamping to 1\n", v);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-scriptuploadmaxstorage %d out of range; clamping to 1", v);
           v = 1;
         } else if (v > 4095) {
-          fprintf(stderr, "-scriptuploadmaxstorage %d out of range; clamping to 4095\n", v);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-scriptuploadmaxstorage %d out of range; clamping to 4095", v);
           v = 4095;
         }
         scriptUploadMaxStorageBytes = (uint32_t)v * 1024u * 1024u;
@@ -3681,7 +3801,6 @@ int main(int argc, char **argv) {
     instCfg.skipLobby           = skipLobby;
     instCfg.teamSidesNoLobby    = skipLobby && teamSidesNoLobby;
     instCfg.emptyResetEnabled   = emptyResetEnabled;
-    instCfg.randomStartSides    = true;
     instCfg.hasPassword         = (pass[0] != '\0');
     instCfg.botBrainPath        = (brainPath[0] != '\0') ? brainPath : NULL;
     instCfg.botAiType           = (BYTE)ai;
@@ -3717,7 +3836,8 @@ int main(int argc, char **argv) {
         } else if (strcmp(voiceStr, "proximity") == 0) {
           instCfg.voiceMode = serverVoiceProximity;
         } else {
-          fprintf(stderr, "Unknown -voice '%s'; using on\n", voiceStr);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "Unknown -voice '%s'; using on", voiceStr);
           instCfg.voiceMode = serverVoiceOn;
         }
       }
@@ -3782,7 +3902,7 @@ int main(int argc, char **argv) {
        more than 20 ms is not late for anything: no log_SlowTick records. */
     serverLifecycleSetSlowTickRecord(!isAsap);
     if (serverInstanceStartup(serverSim, &instCfg) == FALSE) {
-      fprintf(stderr, "Error creating network transport\n");
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error creating network transport");
       scenarioHostDetach(scenarioHost);
       serverSimDestroy(serverSim);
 #ifdef USING_SDL
@@ -3797,15 +3917,18 @@ int main(int argc, char **argv) {
       int argNum = findArg(argc, argv, "bothostkey");
       if (argNum != ARG_NOT_FOUND) {
         if (!transportUdpServerSetBotHostKey(serverSim, argv[argNum])) {
-          fprintf(stderr, "Bot Host key not used\n");
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER, "Bot Host key not used");
         }
       }
       argNum = findArg(argc, argv, "bothosts");
       if (argNum != ARG_NOT_FOUND) {
         if (!transportUdpServerSetBotHostList(serverSim, argv[argNum])) {
-          fprintf(stderr, "Bot Host list not used\n");
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER, "Bot Host list not used");
         }
       }
+      /* For the -bothostsonly warning below: the options are cleared once
+       * the transport has its copy. */
+      bool botPoolOn = sBotPoolOpts.on;
       /* The bot pool: this server registers with the tracker, and the
        * pool's hosts may join. Only these options turn it on. */
       if (sBotPoolOpts.on) {
@@ -3814,13 +3937,22 @@ int main(int argc, char **argv) {
                                           &sBotPoolOpts.key,
                                           sBotPoolOpts.keyId,
                                           sBotPoolOpts.region)) {
-          fprintf(stderr, "Bot pool not used\n");
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER, "Bot pool not used");
         }
         /* The transport holds its own copy. */
         memset(&sBotPoolOpts, 0, sizeof(sBotPoolOpts));
       }
       transportUdpServerSetPlayerBotHosts(
           serverSim, !argExist(argc, argv, "noplayerbothosts"));
+      if (noLocalBots && argExist(argc, argv, "noplayerbothosts") &&
+          findArg(argc, argv, "bothostkey") == ARG_NOT_FOUND &&
+          findArg(argc, argv, "bothosts") == ARG_NOT_FOUND &&
+          !botPoolOn) {
+        WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                        "Warning: -bothostsonly with -noplayerbothosts and no "
+                        "-bothostkey, -bothosts or -botpool: no Bot Host can "
+                        "join, so no bot can run in this game");
+      }
       {
         int smallSlots = -1; /* -1: the default */
         double bias = -1.0;
@@ -3943,10 +4075,20 @@ int main(int argc, char **argv) {
               argExist(argc, argv, "brain-lua-seed") == TRUE,
               argExist(argc, argv, "brain-no-budget-kill") == TRUE);
           if (run == 0 && d.dynamic != 0) {
-            fprintf(stderr, "[bothost] dynamic slots are off in a "
-                            "determinism run\n");
+            WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                            "[bothost] dynamic slots are off in a "
+                            "determinism run");
           }
           d.dynamic = run;
+        }
+        if (noLocalBots) {
+          /* The server's own limit stays 0, dynamic slots or not. */
+          if (d.serverMax > 0) {
+            WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                            "Note: -botcapacity-max is 0 with -bothostsonly; "
+                            "the server runs no bot itself");
+          }
+          d.serverMax = 0;
         }
         transportUdpServerSetBotHostDynamic(&d);
       }
@@ -3970,8 +4112,9 @@ int main(int argc, char **argv) {
           if (SDL_strcasecmp(argv[a], "custom") == 0) {
             custom = true;
           } else if (SDL_strcasecmp(argv[a], "official") != 0) {
-            fprintf(stderr, "-bothost-code: \"%s\" is not official or "
-                            "custom; official is used\n", argv[a]);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "-bothost-code: \"%s\" is not official or "
+                            "custom; official is used", argv[a]);
           }
         }
         transportUdpServerSetBotHostCode(custom);
@@ -3989,14 +4132,17 @@ int main(int argc, char **argv) {
           char err[160];
           if (!argIsFlag(argv[k], "bothost-slots")) continue;
           if (k + 1 >= argc) {
-            fprintf(stderr, "-bothost-slots: no name=N after it; ignored\n");
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "-bothost-slots: no name=N after it; ignored");
             break;
           }
           if (!transportUdpServerAddBotHostSlots(argv[k + 1], err,
                                                  sizeof(err))) {
-            fprintf(stderr, "-bothost-slots: %s; ignored\n", err);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "-bothost-slots: %s; ignored", err);
           } else {
-            fprintf(stderr, "-bothost-slots: %s\n", argv[k + 1]);
+            WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                            "-bothost-slots: %s", argv[k + 1]);
           }
           k++;
         }
@@ -4005,22 +4151,23 @@ int main(int argc, char **argv) {
     /* Say what the finder will show, after the sanitising, so an operator
      * sees a name that came out shorter or cleaner than typed. */
     if (serverSimGetServerName(serverSim)[0] != '\0') {
-      fprintf(stderr, "Server name: %s\n", serverSimGetServerName(serverSim));
+      WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                      "Server name: %s", serverSimGetServerName(serverSim));
     }
     if (serverSimGetServerDescription(serverSim)[0] != '\0') {
       size_t descLen = strlen(serverSimGetServerDescription(serverSim));
       size_t descRoom = infoReplyServerDescRoom(serverSim);
-      fprintf(stderr, "Server description: %s\n",
-              serverSimGetServerDescription(serverSim));
+      WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "Server description: %s",
+                      serverSimGetServerDescription(serverSim));
       /* The reply is capped at one 1024-byte packet, and a long scenario
        * and mod list leave less room for the description. Checked against
        * the scripts this round starts with; a later pick can change it. */
       if (descLen > descRoom) {
-        fprintf(stderr,
-                "Note: the game finder gets at most the first %u of the "
-                "description's %u bytes; the scenario and mod names fill "
-                "the rest of the reply.\n",
-                (unsigned)descRoom, (unsigned)descLen);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Note: the game finder gets at most the first %u of the "
+                        "description's %u bytes; the scenario and mod names fill "
+                        "the rest of the reply.",
+                        (unsigned)descRoom, (unsigned)descLen);
       }
     }
 
@@ -4064,9 +4211,9 @@ int main(int argc, char **argv) {
         } else if (strcmp(serveVal, "off") == 0) {
           serverDedicatedLogSetServeMode(ROUND_LOG_SERVE_OFF);
         } else {
-          fprintf(stderr,
-                  "-servelog: expected \"on\" or \"off\", got \"%s\" - using the default\n",
-                  serveVal);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "-servelog: expected \"on\" or \"off\", got \"%s\" - using the default",
+                          serveVal);
         }
       }
     }
@@ -4125,8 +4272,9 @@ int main(int argc, char **argv) {
      * them (LST_RANKED). Read from the sim, not -ranked: operator mods or
      * an attached scenario have already taken the lobby out of ranked. */
     if (numBots > 0 && serverSimGetRanked(serverSim)) {
-      fprintf(stderr, "Warning: -bots %d ignored: a ranked game has no "
-                      "bots\n", numBots);
+      WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                      "Warning: -bots %d ignored: a ranked game has no "
+                      "bots", numBots);
       numBots = 0;
     }
     if (brainPath[0] != '\0') {
@@ -4162,11 +4310,11 @@ int main(int argc, char **argv) {
        * debug/profile flag (not -allow-unsafe-brains itself) has just had the
        * brain sandbox turned OFF as a side effect, so say so explicitly. */
       if (!allowUnsafeExplicit && (profileLog || brainDebug)) {
-        fprintf(stderr,
-                "Note: %s implies -allow-unsafe-brains — the Lua brain sandbox "
-                "is now OFF (brains get the full standard library, needed to "
-                "write logs into debug_sessions/). Only run trusted brains.\n",
-                profileLog ? "-brain-profile-log" : "-brain-debug");
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Note: %s implies -allow-unsafe-brains — the Lua brain sandbox "
+                        "is now OFF (brains get the full standard library, needed to "
+                        "write logs into debug_sessions/). Only run trusted brains.",
+                        profileLog ? "-brain-profile-log" : "-brain-debug");
       }
       /* -brain-debug: turn BRAIN_DEBUG_MODE on for every bot (set BEFORE they're
        * created so each brain constructs with debug on → un-stripped brain +
@@ -4234,16 +4382,19 @@ int main(int argc, char **argv) {
             fclose(tf);
             strncpy(brainPath, optPath, MAX_PATH - 1);
             brainPath[MAX_PATH - 1] = '\0';
-            fprintf(stderr, "-brain-profile-log: profiling opt/ brain '%s'\n", brainPath);
+            WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                            "-brain-profile-log: profiling opt/ brain '%s'", brainPath);
           } else {
-            fprintf(stderr, "-brain-profile-log: opt brain '%s' not found — profiling "
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "-brain-profile-log: opt brain '%s' not found — profiling "
                             "base brain '%s' (timings include debug/print2 "
-                            "overhead)\n", optPath, brainPath);
+                            "overhead)", optPath, brainPath);
           }
         }
-        fprintf(stderr, "Profiling ON: BRAIN_PROFILE + optimize.log/"
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Profiling ON: BRAIN_PROFILE + optimize.log/"
                         "performance.ticks.log in debug_sessions/<TS>_<N>/; "
-                        "brainrec.btr recorded for BrainTest.\n");
+                        "brainrec.btr recorded for BrainTest.");
       } else if (brainDebug) {
         serverSimSetBotDefaultDebugMode(serverSim, true);
         /* Selective debug streams: -brain-debug implies ALL of viz recording,
@@ -4283,17 +4434,19 @@ int main(int argc, char **argv) {
               if (SDL_strcasecmp(v, "json") == 0) {
                 fmt = BRAINREC_POOL_FORMAT_JSON;
               } else if (SDL_strcasecmp(v, "raw") != 0) {
-                fprintf(stderr, "-bd-pool-format: unknown value '%s' (use raw or json); using raw\n", v);
+                WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                                "-bd-pool-format: unknown value '%s' (use raw or json); using raw", v);
               }
             }
             brainRecordSetPoolFormat(fmt);
           }
-          fprintf(stderr, "-brain-debug streams: viz=%s pool=%s pool_format=%s print2=%s jsonl=%s\n",
-                  bdNoViz ? "OFF" : "on",
-                  bdNoPool ? "OFF" : (bdPoolRR ? "round-robin (1 bot/tick)"
+          WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                          "-brain-debug streams: viz=%s pool=%s pool_format=%s print2=%s jsonl=%s",
+                          bdNoViz ? "OFF" : "on",
+                          bdNoPool ? "OFF" : (bdPoolRR ? "round-robin (1 bot/tick)"
                                                : "full (every bot every tick)"),
-                  (brainRecordGetPoolFormat() == BRAINREC_POOL_FORMAT_JSON) ? "json" : "raw",
-                  bdNoPrint2 ? "OFF" : "on", bdNoJsonl ? "OFF" : "on");
+                          (brainRecordGetPoolFormat() == BRAINREC_POOL_FORMAT_JSON) ? "json" : "raw",
+                          bdNoPrint2 ? "OFF" : "on", bdNoJsonl ? "OFF" : "on");
         }
         /* print2 is stripped from the opt/ brain SOURCE, so running an opt/
          * -brain path under -braindebug yields brainrec.btr but zero
@@ -4307,16 +4460,18 @@ int main(int argc, char **argv) {
                          optSeg[-1] == '/' || optSeg[-1] == '\\')) {
             /* Splice out the 4-char "opt/" (or "opt\") segment in place. */
             memmove(optSeg, optSeg + 4, strlen(optSeg + 4) + 1);
-            fprintf(stderr, "-brain-debug: redirected opt/ brain to base path "
-                            "'%s' (print2 is stripped from opt/)\n", brainPath);
+            WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                            "-brain-debug: redirected opt/ brain to base path "
+                            "'%s' (print2 is stripped from opt/)", brainPath);
           }
         }
         brainRecordSetEnabled(true);   /* arm; dir + file open at game start */
-        fprintf(stderr, "Bot brain debug mode ON (print2 + brainrec.btr; a fresh "
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Bot brain debug mode ON (print2 + brainrec.btr; a fresh "
                         "debug_sessions/<TS>_<N>/ per game, rolled into blocks "
                         "(_1,_2,...) and renamed <TS>_1_part<K>of<N> when the "
                         "game ends. Use a base -brain path, not opt/, so "
-                        "print2 isn't stripped)\n");
+                        "print2 isn't stripped)");
       }
       /* 0 = no allying; 1 to MAX_TANKS - 1 = team to place bots on. Team
        * numbers stop one short of MAX_TANKS: serverSimSetTeamBatch turns
@@ -4330,9 +4485,10 @@ int main(int argc, char **argv) {
           if (t >= 1 && t <= MAX_TANKS - 1) {
             allyTeam = t;
           } else {
-            fprintf(stderr, "Warning: -allybots team must be 1-%d (got '%s'); "
-                            "putting the bots on team 1\n",
-                    MAX_TANKS - 1, (const char *)argv[aArg]);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "Warning: -allybots team must be 1-%d (got '%s'); "
+                            "putting the bots on team 1",
+                            MAX_TANKS - 1, (const char *)argv[aArg]);
           }
         }
       }
@@ -4354,7 +4510,8 @@ int main(int argc, char **argv) {
             while (*p && numTeamSizes < MAX_TANKS) {
               int sz = atoi(p);
               if (sz < 1) {
-                fprintf(stderr, "Warning: -teams: each team size must be >= 1 (got '%s'); ignoring -teams\n", tv);
+                WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                                "Warning: -teams: each team size must be >= 1 (got '%s'); ignoring -teams", tv);
                 numTeamSizes = 0;
                 break;
               }
@@ -4371,9 +4528,10 @@ int main(int argc, char **argv) {
               int before = 0;
               for (int t = 0; t < MAX_TANKS - 1; t++) before += teamSizes[t];
               if (before < numBots) {
-                fprintf(stderr, "Warning: -teams %s: teams run 1-%d; the bots "
-                                "in block %d go on team 1\n",
-                        tv, MAX_TANKS - 1, MAX_TANKS);
+                WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                                "Warning: -teams %s: teams run 1-%d; the bots "
+                                "in block %d go on team 1",
+                                tv, MAX_TANKS - 1, MAX_TANKS);
               }
             }
           } else {
@@ -4383,17 +4541,20 @@ int main(int argc, char **argv) {
             /* Round-robin into MAX_TANKS teams puts the 16th bot on team
              * MAX_TANKS, which serverSimStartBotTeams turns into team 1. */
             if (numTeams >= MAX_TANKS && numBots >= MAX_TANKS) {
-              fprintf(stderr, "Warning: -teams %s: teams run 1-%d; the bot "
-                              "that would be on team %d goes on team 1\n",
-                      tv, MAX_TANKS - 1, MAX_TANKS);
+              WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                              "Warning: -teams %s: teams run 1-%d; the bot "
+                              "that would be on team %d goes on team 1",
+                              tv, MAX_TANKS - 1, MAX_TANKS);
             }
           }
         } else {
-          fprintf(stderr, "Warning: -teams given with no value; ignoring\n");
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "Warning: -teams given with no value; ignoring");
         }
       }
       if (numTeams > 0 && allyTeam > 0) {
-        fprintf(stderr, "Warning: -teams overrides -allybots\n");
+        WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                        "Warning: -teams overrides -allybots");
         allyTeam = 0;
       }
       /* -mode / -difficulty: the mode and difficulty every -bots bot is
@@ -4416,14 +4577,16 @@ int main(int argc, char **argv) {
         if (mArg != ARG_NOT_FOUND && argv[mArg][0] != '-') {
           int found = brainModesFindMode(&botModes, (const char *)argv[mArg]);
           if (found < 0) {
-            fprintf(stderr, "Warning: -mode '%s' is not a mode this brain declares; using '%s'\n",
-                    (const char *)argv[mArg], botModes.modes[botMode].key);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "Warning: -mode '%s' is not a mode this brain declares; using '%s'",
+                            (const char *)argv[mArg], botModes.modes[botMode].key);
           } else {
             botMode = (uint8_t)found;
           }
         } else {
-          fprintf(stderr, "Warning: -mode given with no value; using '%s'\n",
-                  botModes.modes[botMode].key);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "Warning: -mode given with no value; using '%s'",
+                          botModes.modes[botMode].key);
         }
       }
       /* The mode's own default level — "hard" for the default mode, which
@@ -4444,13 +4607,15 @@ int main(int argc, char **argv) {
                      legacy < (uint8_t)botModes.modes[botMode].levelCount) {
             botDifficulty = legacy;
           } else {
-            fprintf(stderr, "Warning: -difficulty '%s' is not a level of mode '%s'; using '%s'\n",
-                    (const char *)argv[dArg], botModes.modes[botMode].key,
-                    botModes.modes[botMode].levels[botDifficulty].key);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "Warning: -difficulty '%s' is not a level of mode '%s'; using '%s'",
+                            (const char *)argv[dArg], botModes.modes[botMode].key,
+                            botModes.modes[botMode].levels[botDifficulty].key);
           }
         } else {
-          fprintf(stderr, "Warning: -difficulty given with no value; using '%s'\n",
-                  botModes.modes[botMode].levels[botDifficulty].key);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "Warning: -difficulty given with no value; using '%s'",
+                          botModes.modes[botMode].levels[botDifficulty].key);
         }
       }
       /* -bot-init: per-player-id brain/init.lua paths (+ optional [arg]). Every
@@ -4468,11 +4633,13 @@ int main(int argc, char **argv) {
         int biArg = findArg(argc, argv, "bot-init");
         if (biArg != ARG_NOT_FOUND && argv[biArg][0] != '-') {
           if (!luaBrainsParseBotInitSpec((char *)argv[biArg], botInit, MAX_TANKS)) {
-            fprintf(stderr, "Warning: -bot-init spec rejected; using -brain '%s' for all bots\n",
-                    brainPath);
+            WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                            "Warning: -bot-init spec rejected; using -brain '%s' for all bots",
+                            brainPath);
           }
         } else {
-          fprintf(stderr, "Warning: -bot-init given with no value; ignoring\n");
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                          "Warning: -bot-init given with no value; ignoring");
         }
       }
       /* Draw themed names so a -bots server gets varied names instead of
@@ -4510,9 +4677,10 @@ int main(int argc, char **argv) {
         if (botInit[i].covered) {
           char initText[256];
           scnTableFormat(&botInit[i].init, initText, sizeof(initText));
-          fprintf(stderr, "Bot %d: -bot-init brain '%s'%s%s name '%s'\n", i,
-                  botInit[i].path, initText[0] ? " init=" : "", initText,
-                  botNames[i]);
+          WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                          "Bot %d: -bot-init brain '%s'%s%s name '%s'", i,
+                          botInit[i].path, initText[0] ? " init=" : "", initText,
+                          botNames[i]);
         }
         /* Mode and difficulty have to be in the slot's config BEFORE the
          * brain is created: botManagerAddBot reads them from there to build
@@ -4527,7 +4695,7 @@ int main(int argc, char **argv) {
         if (!botManagerAddBot(serverSim, (BYTE)i, botInit[i].path, botNames[i], ai, game,
                               hiddenMines, SERVER_SIM_BOT_TEAM_DEFAULT,
                               &botInit[i].init)) {
-          fprintf(stderr, "Warning: failed to add bot %d\n", i);
+          WB_CONSOLE_WARN(WB_LOG_CAT_SERVER, "Warning: failed to add bot %d", i);
         } else if (allyTeam > 0) {
           /* Shared non-zero team for every bot — server_sim's start-of-round
            * pass converts matching teamNumber into alliances, and the lobby
@@ -4550,26 +4718,37 @@ int main(int argc, char **argv) {
           }
         }
         serverSimReapplyTeamAlliances(serverSim);
-        fprintf(stderr, "Added %d bot(s) with brain '%s' (teams, sizes",
-                numBots, brainPath);
-        for (int t = 0; t < numTeamSizes; t++)
-          fprintf(stderr, "%s%d", t ? "," : " ", teamSizes[t]);
-        fprintf(stderr, ")\n");
+        {
+          /* The sizes first, so the line is printed in one call. */
+          char sizes[MAX_TANKS * 12 + 1];
+          size_t len = 0;
+          sizes[0] = '\0';
+          for (int t = 0; t < numTeamSizes && len < sizeof(sizes); t++) {
+            len += (size_t)snprintf(sizes + len, sizeof(sizes) - len, "%s%d",
+                                    t ? "," : " ", teamSizes[t]);
+          }
+          WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                          "Added %d bot(s) with brain '%s' (teams, sizes%s)",
+                          numBots, brainPath, sizes);
+        }
       } else if (numTeams >= 2) {
         for (i = 0; i < numBots; i++) {
           serverSimSetTeamBatch(serverSim, (BYTE)i, (BYTE)botTeam[i]);
         }
         serverSimReapplyTeamAlliances(serverSim);
-        fprintf(stderr, "Added %d bot(s) with brain '%s' (%d teams, round-robin)\n",
-                numBots, brainPath, numTeams);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Added %d bot(s) with brain '%s' (%d teams, round-robin)",
+                        numBots, brainPath, numTeams);
       } else if (allyTeam > 0) {
         serverSimReapplyTeamAlliances(serverSim);
-        fprintf(stderr, "Added %d bot(s) with brain '%s' (allied on team %d)\n",
-                numBots, brainPath, allyTeam);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Added %d bot(s) with brain '%s' (allied on team %d)",
+                        numBots, brainPath, allyTeam);
       } else {
         serverSimReapplyTeamAlliances(serverSim);
-        fprintf(stderr, "Added %d bot(s) with brain '%s' (teams by the join rule)\n",
-                numBots, brainPath);
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Added %d bot(s) with brain '%s' (teams by the join rule)",
+                        numBots, brainPath);
       }
       /* Each bot reserved a lobby start as it was added, on its join-rule
        * team; -allybots and -teams then moved it with the batch
@@ -4589,14 +4768,15 @@ int main(int argc, char **argv) {
                         "pair for this map\n");
       }
     } else if (numBots > 0) {
-      fprintf(stderr, "Warning: -bots specified but no -brain path given, and "
+      WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                      "Warning: -bots specified but no -brain path given, and "
                       "no default brain (Brains/GoalHunter/init.lua) was "
-                      "found; no bots added. Use -brain <path> to name one\n");
+                      "found; no bots added. Use -brain <path> to name one");
     }
   }
 
   if (threadsCreate(TRUE) == FALSE) {
-    fprintf(stderr, "Error starting Thread Manager\n");
+    WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER, "Error starting Thread Manager");
     threadsDestroy();
     serverInstanceShutdown(serverSim);
     scenarioHostDetach(scenarioHost);
@@ -4616,10 +4796,11 @@ int main(int argc, char **argv) {
   g_serverTickLock = SDL_CreateMutex();
   oldTick = SDL_GetTicks();
   if (isAsap) {
-    fprintf(stderr, "ASAP mode: ticks run back-to-back\n");
+    WB_CONSOLE_INFO(WB_LOG_CAT_SERVER, "ASAP mode: ticks run back-to-back");
     serverAsapThread = SDL_CreateThread(serverAsapLoop, "wb-asap-tick", NULL);
     if (serverAsapThread == NULL) {
-      fprintf(stderr, "Error: -asap could not start the tick thread\n");
+      WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                       "Error: -asap could not start the tick thread");
       return 0;
     }
   } else {
@@ -4631,8 +4812,9 @@ int main(int argc, char **argv) {
   }
 
   /* The server's bots in a sandboxed child Bot Host (ds_bot_child.h), on
-   * a thread of its own. */
-  {
+   * a thread of its own. Not with -bothostsonly: the server then never
+   * runs bots itself, in its process or in a child. */
+  if (!noLocalBots) {
     DsBotChildConfig dcfg;
     int a;
     memset(&dcfg, 0, sizeof(dcfg));
@@ -4667,10 +4849,11 @@ int main(int argc, char **argv) {
       int waitMs = atoi((char *)argv[a]);
       transportUdpServerSetLockstepWaitMs(waitMs);
       if (waitMs != transportUdpServerGetLockstepWaitMs()) {
-        fprintf(stderr, "Note: -bothost-child-wait-ms is 0 to %d (below the "
-                        "20 ms tick); using %d\n",
-                TRANSPORT_UDP_LOCKSTEP_WAIT_MS_MAX,
-                transportUdpServerGetLockstepWaitMs());
+        WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,
+                        "Note: -bothost-child-wait-ms is 0 to %d (below the "
+                        "20 ms tick); using %d",
+                        TRANSPORT_UDP_LOCKSTEP_WAIT_MS_MAX,
+                        transportUdpServerGetLockstepWaitMs());
       }
     }
     dcfg.serverAddr = useAddr;
@@ -4684,8 +4867,9 @@ int main(int argc, char **argv) {
     if (cmdArg != ARG_NOT_FOUND) {
       cmdStream = cmdStdinOpen((char *)argv[cmdArg]);
       if (cmdStream == NULL) {
-        fprintf(stderr, "Error: failed to open -cmd-stdin file '%s'\n",
-                (char *)argv[cmdArg]);
+        WB_CONSOLE_ERROR(WB_LOG_CAT_SERVER,
+                         "Error: failed to open -cmd-stdin file '%s'",
+                         (char *)argv[cmdArg]);
         /* The child's thread first, as at the normal end below: it takes
          * the server mutex and reads the sim, which this path frees. */
         dsBotChildStop();
