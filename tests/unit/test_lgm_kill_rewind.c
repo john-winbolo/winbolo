@@ -134,7 +134,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include <time.h>
 
 #include <SDL3/SDL.h>
 
@@ -722,23 +721,24 @@ static void lkr_trail_add(LkrRun *r, BYTE owner, LkrTrail *t, int *n) {
 
 /* ── recording, as test_lgm_under_fire.c does it ────────────────────────── */
 
+/* debug_sessions/<tag>/: one folder per test, not per run, with the last
+ * run's files removed first, so a build dir holds the last run of each test
+ * and no more. The name has no time of the run in it: a name that did would
+ * leave a new folder behind on every run, and give two runs in one second the
+ * same one. */
 static void lkr_session_start(const char *tag, char *dirOut, size_t cap) {
-    time_t    now = time(NULL);
-    struct tm tmv;
-    char      stamp[32];
+    char path[600];
 
-    dirOut[0] = '\0';
-#ifdef _WIN32
-    if (localtime_s(&tmv, &now) != 0) {
-        return;
-    }
-#else
-    if (localtime_r(&now, &tmv) == NULL) {
-        return;
-    }
-#endif
-    strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tmv);
-    snprintf(dirOut, cap, "%s/%s_%s", WB_TEST_DEBUG_SESSION_DIR, tag, stamp);
+    snprintf(dirOut, cap, "%s/%s", WB_TEST_DEBUG_SESSION_DIR, tag);
+
+    /* SDL_RemovePath takes a file or an empty dir, so the files go first; a
+     * dir that is not there is not an error. */
+    snprintf(path, sizeof(path), "%s/brainrec.btr", dirOut);
+    SDL_RemovePath(path);
+    snprintf(path, sizeof(path), "%s/braindbg_perf.log", dirOut);
+    SDL_RemovePath(path);
+    SDL_RemovePath(dirOut);
+
     SDL_CreateDirectory(WB_TEST_DEBUG_SESSION_DIR);
     if (!SDL_CreateDirectory(dirOut)) {
         fprintf(stderr, "  session: COULD NOT create %s (%s) — the run goes "
