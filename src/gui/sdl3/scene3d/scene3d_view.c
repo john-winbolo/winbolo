@@ -3547,11 +3547,10 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
         v->cloudsOverhead ? scene3dCameraCloudsOverhead(cam) : 0.0f;
     frame->cloudLevel = scene3dCameraCloudLevel(cam);
     frame->cloudSize = scene3dCameraCloudSize();
-    if (v->topDown > 0.0f) {
-      float keep = v->topDown < 1.0f ? 1.0f - v->topDown : 0.0f;
-      frame->clouds *= keep;
-      frame->cloudsOverhead *= keep;
-    }
+    /* None in a 2D view's picture drawn in 3D, nor kept to a window. */
+    float keep = scene3dCameraCloudsShare(v->topDown, v->window.on);
+    frame->clouds *= keep;
+    frame->cloudsOverhead *= keep;
   }
   if (v->lightSet) {
     viewFrameHostLight(&v->light, frame);

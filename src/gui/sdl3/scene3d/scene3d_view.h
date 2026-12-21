@@ -412,7 +412,8 @@ void scene3dViewCrossFade(struct SDL_Renderer *renderer,
 /* Whether little clouds drift between the eye and the ground when the
  * camera is slid far enough towards straight down to stand above them
  * (scene3dCameraClouds in scene3d_camera.h). On unless set; a view a
- * map is edited in turns them off. Low quality has none either way. Off,
+ * map is edited in turns them off. Low quality has none either way, and
+ * nor has a picture kept to a window (scene3dCameraCloudsShare). Off,
  * there are none overhead either and the sky is drawn with its own. */
 void scene3dViewSetClouds(Scene3dView *v, bool on);
 

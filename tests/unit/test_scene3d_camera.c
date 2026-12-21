@@ -2534,3 +2534,32 @@ int run_view3d_layout_classic(void) {
     UT_ASSERT(!view3dLayoutIsClassic(true, false, true, true));
     return 0;
 }
+
+/* A picture kept to the classic view's fifteen squares has no clouds. The
+ * camera alone would draw them at full strength there, with the eye less
+ * than half as far above their sheet as the sheet is above the ground, so
+ * each cloud would lie over several of the fifteen squares. Elsewhere the
+ * clouds are kept, and go as the picture becomes a 2D view's from straight
+ * down (scene3dCameraCloudsShare). */
+int run_scene3d_camera_clouds_window(void) {
+    Scene3dCamera cam;
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 720.0f, 720.0f);
+    scene3dCameraOverSquares(&cam, 100.5f, 100.5f, 0.0f, 15.0f);
+    float level = scene3dCameraCloudLevel(&cam);
+    UT_ASSERT(scene3dCameraClouds(&cam) == 1.0f);
+    UT_ASSERT(cam.eye[1] > level);
+    UT_ASSERT(cam.eye[1] - level < 0.5f * SCENE3D_CAM_CLOUDS_HEIGHT);
+
+    UT_ASSERT(scene3dCameraCloudsShare(0.0f, true) == 0.0f);
+    UT_ASSERT(scene3dCameraCloudsShare(0.5f, true) == 0.0f);
+    UT_ASSERT(scene3dCameraCloudsShare(1.0f, true) == 0.0f);
+    /* Not kept to a window: all of them, less as the picture goes to
+       straight down, and none there. */
+    UT_ASSERT(scene3dCameraCloudsShare(0.0f, false) == 1.0f);
+    UT_ASSERT(fabsf(scene3dCameraCloudsShare(0.25f, false) - 0.75f) < 1e-6f);
+    UT_ASSERT(scene3dCameraCloudsShare(1.0f, false) == 0.0f);
+    UT_ASSERT(scene3dCameraCloudsShare(2.0f, false) == 0.0f);
+    UT_ASSERT(scene3dCameraCloudsShare(-1.0f, false) == 1.0f);
+    return 0;
+}

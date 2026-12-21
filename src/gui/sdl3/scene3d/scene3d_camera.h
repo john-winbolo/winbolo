@@ -650,7 +650,14 @@ float scene3dCameraZoomStep(float zoom, int steps, float slide);
  * the same for the eye under the sheet: nothing at or above it, coming in
  * over the first SCENE3D_CAM_CLOUDS_FADE squares below it.
  * scene3dCameraCloudSize is how far apart the clouds are, in squares; each
- * is a part of that across. */
+ * is a part of that across.
+ * scene3dCameraCloudsShare is how much of both a picture keeps, 0..1.
+ * topDown is how far the picture is on its way to a 2D view's own, drawn
+ * from straight down (0 not at all, 1 there): the clouds go as it comes.
+ * windowed is a picture kept to the squares the classic view shows
+ * (scene3dCameraOverSquares), which has none: the eye is only a few squares
+ * above the sheet there, so one cloud would hide a large part of the few
+ * squares the player is given to see. */
 #define SCENE3D_CAM_CLOUDS_HEIGHT 20.0f
 #define SCENE3D_CAM_CLOUDS_FADE   5.0f
 #define SCENE3D_CAM_CLOUDS_SIZE   3.5f
@@ -658,6 +665,7 @@ float scene3dCameraClouds(const Scene3dCamera *cam);
 float scene3dCameraCloudsOverhead(const Scene3dCamera *cam);
 float scene3dCameraCloudLevel(const Scene3dCamera *cam);
 float scene3dCameraCloudSize(void);
+float scene3dCameraCloudsShare(float topDown, bool windowed);
 
 /* The ray through view pixel (px, py), measured from the view's top left:
  * it starts on the near plane and dir is unit length. Both are worked out
