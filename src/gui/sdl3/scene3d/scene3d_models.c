@@ -3555,11 +3555,13 @@ bool scene3dModelScaffold(Scene3dMesh *out, int param) {
 
   if (param & SCENE3D_SCAFFOLD_TOP) {
     /* Boards laid across the top, every other one a shade darker, and a post
-       standing up at each corner. */
+       standing up at each corner. Round a pillbox only the posts: its top is
+       open, so that from above the pillbox shows and is not taken for a
+       wall. */
     const float deck = SCENE3D_SCAFFOLD_DECK;
-    const int boards = 5;
-    float wide = 2.0f * half / (float)boards;
+    const int boards = (param & SCENE3D_SCAFFOLD_SMALL) ? 0 : 5;
     for (i = 0; i < boards && ok; i++) {
+      float wide = 2.0f * half / (float)boards;
       float x0 = -half + wide * (float)i;
       if (i & 1) {
         darken(col, kBoard, 0.12f);

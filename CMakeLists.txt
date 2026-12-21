@@ -10783,6 +10783,8 @@ set(_unit_test_names
     scene3d_camera_manual
     scene3d_camera_manual_ease
     scene3d_camera_manual_wreck
+    scene3d_camera_bubble_game
+    view3d_wheel_press_pan
     scene3d_entities_heading
     scene3d_entities_lists
     scene3d_wreck_halves
