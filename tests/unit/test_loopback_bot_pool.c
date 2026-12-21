@@ -579,39 +579,42 @@ int run_bot_pool_label_team_picks_only_chosen(void) {
  * "Numbered Bots"; with two pools it got it half the time; with the 14
  * shipped pools about one game in seven had a numbered team. */
 
-#define DS_POOL_ONE_FILE "test_bot_names_ds_one_tmp.json"
-#define DS_POOL_TWO_FILE "test_bot_names_ds_two_tmp.json"
-
-static bool writeDsPoolFile(const char *path, const char *text) {
-    FILE *f = fopen(path, "wb");
+/* Write text as a pool file, load it, and remove it. The file goes in the
+ * calling test's own scratch folder (utScratchPath). It used to be one fixed
+ * name in the working directory, shared by every test here, and in a parallel
+ * ctest run one test truncated or removed the file while another was reading
+ * it: "invalid JSON" and a failed setup. */
+static bool loadDsPoolText(const char *leaf, const char *text) {
+    char path[1024];
+    FILE *f;
     size_t n;
+    bool ok;
+
+    if (!utScratchPath(path, sizeof(path), leaf)) return false;
+    f = fopen(path, "wb");
     if (f == NULL) return false;
     n = fwrite(text, 1, strlen(text), f);
     fclose(f);
-    return n == strlen(text);
-}
-
-static bool loadDsOnePoolFile(void) {
-    bool ok = writeDsPoolFile(DS_POOL_ONE_FILE,
-        "{ \"pools\": [ { \"label\": \"Solo\", \"names\": "
-        "[\"Alpha\", \"Bravo\", \"Charlie\", \"Delta\", \"Echo\", "
-        "\"Foxtrot\", \"Golf\", \"Hotel\"] } ] }\n");
-    ok = ok && lobbyBotPoolsLoadFromFile(DS_POOL_ONE_FILE, NULL);
-    remove(DS_POOL_ONE_FILE);
+    ok = n == strlen(text) && lobbyBotPoolsLoadFromFile(path, NULL);
+    remove(path);
     return ok;
 }
 
+static bool loadDsOnePoolFile(void) {
+    return loadDsPoolText("bot_names_one.json",
+        "{ \"pools\": [ { \"label\": \"Solo\", \"names\": "
+        "[\"Alpha\", \"Bravo\", \"Charlie\", \"Delta\", \"Echo\", "
+        "\"Foxtrot\", \"Golf\", \"Hotel\"] } ] }\n");
+}
+
 static bool loadDsTwoPoolFile(void) {
-    bool ok = writeDsPoolFile(DS_POOL_TWO_FILE,
+    return loadDsPoolText("bot_names_two.json",
         "{ \"pools\": [\n"
         "  { \"label\": \"Solo\", \"names\": [\"Alpha\", \"Bravo\", \"Charlie\", "
         "\"Delta\", \"Echo\", \"Foxtrot\"] },\n"
         "  { \"label\": \"Duo\", \"names\": [\"Uno\", \"Dos\", \"Tres\", "
         "\"Cuatro\", \"Cinco\", \"Seis\"] }\n"
         "] }\n");
-    ok = ok && lobbyBotPoolsLoadFromFile(DS_POOL_TWO_FILE, NULL);
-    remove(DS_POOL_TWO_FILE);
-    return ok;
 }
 
 /* On one sim, pick a pool for teams 1..numTeams with this choice, as the
