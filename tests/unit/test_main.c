@@ -4088,6 +4088,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_camera_rig_hold",               run_scene3d_camera_rig_hold                 },
     { "scene3d_camera_rig_drive",              run_scene3d_camera_rig_drive                },
     { "scene3d_camera_rig_reset",              run_scene3d_camera_rig_reset                },
+    { "view3d_layout_classic",                 run_view3d_layout_classic                   },
     { "scene3d_entities_heading",              run_scene3d_entities_heading                },
     { "scene3d_entities_lists",                run_scene3d_entities_lists                  },
     { "scene3d_wreck_halves",                  run_scene3d_wreck_halves                    },

@@ -106,6 +106,7 @@ extern "C" {
 #include "scene3d/scene3d_prep.h"
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
+#include "view3d_rules.h"    /* the 3D view's layout rule */
 #include "settings_shortcut.h"  /* the Settings key, Ctrl+comma / Cmd+comma */
 #include "key_claims.h"     /* keyIsClaimedByGame */
 #include "tileloader.h"
@@ -1667,17 +1668,11 @@ static bool s_noOverview = false;
 
 static bool overviewSuppressed(void) { return s_noOverview; }
 
-/* Whether the 3D view is up in the running game (s_view3dApplied). Where the
- * server withholds the overview the 3D view is still offered, kept to the
- * classic view's squares (sdl3DrawIsScene3dWindowed), and while it is up the
- * full screen key moves it between the classic window and the full screen
- * layout as it does anywhere else: the full screen map itself stays
- * withheld. */
-static bool view3dIsApplied(void);
-#if !defined(WINBOLO_SCENE3D)
-/* Without the desktop's 3D view nothing here puts it up. */
-static bool view3dIsApplied(void) { return false; }
-#endif
+/* Where the server withholds the overview the 3D view is still offered,
+ * kept to the classic view's squares (sdl3DrawIsScene3dWindowed), and always
+ * in the classic window with its full HUD round it: such a game needs the
+ * HUD, so the full screen key moves the window, as it does in 2D there, and
+ * never takes the 3D view to the full screen layout (view3dLayoutSync). */
 
 /* The overview is the one pop-out whose geometry is remembered, so every
  * place that opens it comes through here rather than calling popOutCreate
@@ -1837,9 +1832,10 @@ static FullScreenKeyAction fullScreenActionNow(ClientSim *cs) {
     const bool windowOwnsFlag = !uiModeIsTablet() && !uiModeIsSteamDeck() &&
                                 !overviewLeavesWindowAlone(s_window);
 #endif
+    /* A server that withholds the map withholds the full screen layout
+       under the 3D view too: the game needs the classic HUD. */
     return fullScreenKeyAction(cs != nullptr && clientSimIsRunning(cs),
-                               overviewSuppressed() && !view3dIsApplied(),
-                               windowOwnsFlag);
+                               overviewSuppressed(), windowOwnsFlag);
 }
 
 /* Turn the in-window overview on or off. The mode takes the main window
@@ -1938,8 +1934,10 @@ static void overviewInWindowChoose(bool on) {
        has to work, or a player already in the map view when they joined
        would be stuck in it.
        Ahead of the assignment below on purpose: gameFrontFullScreen is the
-       player's own preference and must survive such a server. */
-    if (on && overviewSuppressed() && !view3dIsApplied()) return;
+       player's own preference and must survive such a server. Refused
+       with the 3D view up as well: there it would take the view out of the
+       classic window and its HUD, which such a game needs. */
+    if (on && overviewSuppressed()) return;
     SDL_Window *win = sdl3DrawGetWindow();
     const bool flagIsChoice = fullScreenFlagIsMapChoice(win);
     if (flagIsChoice) gameFrontFullScreen = on;
@@ -2032,7 +2030,6 @@ extern "C" bool sdl3ImguiFramePointerOnScene(void) {
 #define VIEW3D_INSET_WEDGE_ARC 13    /* points along the wedge's far edge */
 
 static bool        s_view3dApplied     = false;
-static bool view3dIsApplied(void) { return s_view3dApplied; }
 /* The 3D view is up where the server withholds the overview, so its picture
  * is kept to the classic view's squares from straight above
  * (sdl3DrawIsScene3dWindowed): its camera is the window's, and nothing the
@@ -2328,7 +2325,10 @@ static void view3dLatchForget(void);
  * classic view and the full screen map in 2D (overviewInWindowChoose). So
  * either layout shows either view. */
 static void view3dLayoutSync(bool on, bool classic) {
-    classic = on && classic && !uiModeIsTablet();
+    /* A game whose server withholds the overview needs the classic HUD, so
+       the view is in the classic window there whatever was asked. */
+    classic = view3dLayoutIsClassic(on, classic, overviewSuppressed(),
+                                    uiModeIsTablet());
     if (classic != s_view3dClassic) {
         /* The square held under a resting pointer and the corner map belong
            to the place the scene was drawn in. */
@@ -3221,11 +3221,9 @@ static void view3dFrame(ClientSim *cs) {
         } else if (gameFrontView3dOpen == VIEW3D_OPEN_TOP_DOWN) {
             gameFrontView3dSlide = 1.0f;
         }
-        /* And straight down, at once, as the last game ended. Not where the
-           window is kept to the classic view's squares, where the key does
-           nothing, and not for the debug pictures, which set the slide they
-           want. */
-        if (s_view3dOverheadOpens && !overviewSuppressed() &&
+        /* And straight down, at once, as the last game ended. Not for the
+           debug pictures, which set the slide they want. */
+        if (s_view3dOverheadOpens &&
             debugSwitchGet("WINBOLO_DEBUG_SHOTS") == nullptr) {
             view3dOverheadOn(cs, false);
         }
@@ -3242,8 +3240,12 @@ static void view3dFrame(ClientSim *cs) {
         view3dOverheadOff(cs, false);
         /* The player leaving the 3D view turns it off for the next game
            too. The view going down as the game ends does not: the next
-           game comes up with it on. */
-        if (!gameFrontView3d) gameFrontView3dStraightDown = false;
+           game comes up with it on. Nor does a game whose server withholds
+           the overview, where the key's state is this game's alone
+           (view3dOverheadPress). */
+        if (!gameFrontView3d && !overviewSuppressed()) {
+            gameFrontView3dStraightDown = false;
+        }
     }
     if (want != s_view3dApplied) {
         if (want) {
@@ -3253,6 +3255,15 @@ static void view3dFrame(ClientSim *cs) {
         }
         view3dApply(want);
         s_view3dApplied = want;
+    }
+    /* Up in the full screen layout in a game that needs the classic HUD (a
+       server's classic mode or overview window None read after the view
+       came up, or a layout carried in from before): back to the classic
+       window. */
+    if (s_view3dApplied && !s_view3dClassic &&
+        view3dLayoutIsClassic(true, false, overviewSuppressed(),
+                              uiModeIsTablet())) {
+        view3dLayoutSync(true, true);
     }
     {
         float step = io.DeltaTime / VIEW3D_OVERHEAD_TURN_S;
@@ -4707,8 +4718,13 @@ static void view3dOverheadOff(ClientSim *cs, bool eased) {
    key on; while the view is on its way up it changes which way it comes up.
    In the 3D view it goes on or off. From the full screen map the camera
    handed over to by zooming out it goes on at once, over the map's own
-   camera as the player left it. Nothing while the picture is kept to the
-   classic view's squares: such a press is lost. */
+   camera as the player left it. Kept to the classic view's squares the
+   picture is already the 2D view's from straight above, in the classic
+   window with its HUD, so the press goes on or off at once for this game
+   alone and the picture stays as it is: with nothing on screen to show for
+   it, the saved setting (gameFrontView3dStraightDown) is left as it was.
+   In such a game the saved setting is left alone from the 2D view too, and
+   when the 3D view is turned off (view3dFrame). */
 static void view3dOverheadPress(ClientSim *cs) {
     if (!s_view3dApplied) {
         if (!gameFrontView3d) view3dToggle();
@@ -4718,10 +4734,21 @@ static void view3dOverheadPress(ClientSim *cs) {
         } else {
             view3dOverheadOn(cs, false);
         }
-        gameFrontView3dStraightDown = s_view3dOverhead.on;
+        /* Where the server withholds the overview the key's state is this
+           game's alone, as below. */
+        if (!overviewSuppressed()) {
+            gameFrontView3dStraightDown = s_view3dOverhead.on;
+        }
         return;
     }
-    if (view3dKeptToWindow()) return;
+    if (view3dKeptToWindow()) {
+        if (s_view3dOverhead.on) {
+            view3dOverheadOff(cs, false);
+        } else {
+            view3dOverheadOn(cs, false);
+        }
+        return;
+    }
     if (scene3dHandoverActive(&s_view3dMap.h)) {
         /* The map's camera is the picture's from here, as the player has
            it: it is not put back as it was before the change. */
@@ -4738,14 +4765,10 @@ static void view3dOverheadPress(ClientSim *cs) {
 }
 
 /* Whether the straight down press does anything now, for the menu's item:
-   where the key is read (view3dFrame), and not where the press above is
-   lost. */
+   where the key is read (view3dFrame). */
 static bool view3dOverheadOffered(ClientSim *cs) {
-    if (cs == nullptr || !clientSimIsRunning(cs) || !view3dOffered() ||
-        sdl3ImguiPhotoModeOn()) {
-        return false;
-    }
-    return !s_view3dApplied || !view3dKeptToWindow();
+    return cs != nullptr && clientSimIsRunning(cs) && view3dOffered() &&
+           !sdl3ImguiPhotoModeOn();
 }
 
 /* The 3D camera's keys, in the full screen map's terms: the arrows and the
@@ -12549,9 +12572,9 @@ static void renderMenuBar(ClientSim *cs) {
                 ImGui::SetTooltip("%s", langGetText(STR_MENU_CLASSIC_MODE_TIP));
             /* No shortcut label while classic mode greys the item out:
                Alt+Enter then toggles the window's full screen instead
-               (fullscreen_key.h), not this item. With the 3D view up it
-               moves the 3D view between the two layouts there too. */
-            const bool layoutOffered = !noOverviewMenu || s_view3dApplied;
+               (fullscreen_key.h), not this item. With the 3D view up as
+               well: the 3D view stays in the classic window there. */
+            const bool layoutOffered = !noOverviewMenu;
             if (ImGui::MenuItem(langGetText(STR_MENU_OVERVIEW_IN_WINDOW),
                                 layoutOffered ? "Alt+Enter" : nullptr,
                                 sdl3ImguiIsOverviewInWindowOpen(),
@@ -14857,7 +14880,7 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
                              !gameFrontFullScreen && !overviewSuppressed());
     s->overviewInWindow        = sdl3ImguiIsOverviewInWindowOpen();
     s->overviewInWindowEnabled = (cs != nullptr && clientSimIsRunning(cs) &&
-                                  (!overviewSuppressed() || s_view3dApplied));
+                                  !overviewSuppressed());
     s->fullScreenOn            = gameFrontFullScreen;
 
     int dispW = 99999, dispH = 99999;

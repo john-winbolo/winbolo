@@ -26,6 +26,7 @@
 #include "test_harness.h"
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_ground.h"
+#include "view3d_rules.h"
 #include "tilenum.h"
 
 #define PI_F 3.14159265359f
@@ -2166,5 +2167,25 @@ int run_scene3d_camera_rig_reset(void) {
         UT_ASSERT(cam.lookYaw == 0.0f);
         UT_ASSERT(cam.yaw == cam.followYaw);
     }
+    return 0;
+}
+
+/* In a game whose server withholds the overview the 3D view is always in
+ * the classic window, with its HUD, whatever layout was asked for
+ * (view3dLayoutIsClassic); elsewhere the layout asked for, and never the
+ * classic window on a tablet or with the view down. */
+int run_view3d_layout_classic(void) {
+    /* Overview offered: the layout asked for. */
+    UT_ASSERT(view3dLayoutIsClassic(true, true, false, false));
+    UT_ASSERT(!view3dLayoutIsClassic(true, false, false, false));
+    /* Overview withheld: the classic window, even when the full screen
+       layout was asked for (the full screen key, the View menu, a layout
+       carried in). */
+    UT_ASSERT(view3dLayoutIsClassic(true, false, true, false));
+    UT_ASSERT(view3dLayoutIsClassic(true, true, true, false));
+    /* The view down, or a tablet layout: never. */
+    UT_ASSERT(!view3dLayoutIsClassic(false, true, true, false));
+    UT_ASSERT(!view3dLayoutIsClassic(true, true, true, true));
+    UT_ASSERT(!view3dLayoutIsClassic(true, false, true, true));
     return 0;
 }
