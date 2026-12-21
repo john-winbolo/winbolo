@@ -1198,6 +1198,9 @@ void scene3dViewReset(Scene3dView *v) {
   scene3dEntitiesResetIn(v->entities);
   v->camera.placed = false;
   v->camera.fireFollowed = false;
+  /* Under Manual the last game's facing would otherwise be this game's
+     first: it starts behind the tank's aim. */
+  scene3dCameraManualForget(&v->camera);
   v->haveLast = false;
   v->trackCount = 0;
   v->lastRenderNs = 0;
@@ -5328,6 +5331,16 @@ void scene3dViewSetCameraHeadingMode(Scene3dView *v, int mode) {
   if (v != NULL) {
     scene3dCameraSetHeadingMode(&v->camera, mode);
   }
+}
+
+void scene3dViewCameraManualToAim(Scene3dView *v) {
+  if (v != NULL) {
+    scene3dCameraManualToAim(&v->camera);
+  }
+}
+
+bool scene3dViewCameraManualOffAim(const Scene3dView *v) {
+  return v != NULL && scene3dCameraManualOffAim(&v->camera);
 }
 
 void scene3dViewForgetEffects(Scene3dView *v) {

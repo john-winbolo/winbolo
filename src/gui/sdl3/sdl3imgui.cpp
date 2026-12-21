@@ -2256,6 +2256,8 @@ static void view3dRigToNone(void) {
     s_view3dCam.panAhead  = 0.0f;
     s_view3dCam.panUp     = 0.0f;
     view3dLookToNone();
+    /* Under Manual the player's facing goes back to behind the aim too. */
+    scene3dViewCameraManualToAim(sdl3DrawScene3dView());
 }
 
 /* The pan drawn this frame: the pan itself, or part way to it from where
@@ -4825,10 +4827,17 @@ static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
             if (follow || alive) {
                 view3dCameraBack(alive);
                 view3dLookToNone();
+                scene3dViewCameraManualToAim(view);
             }
-        } else if (home || view3dRigStanding(view)) {
+        } else if (home || view3dRigStanding(view) ||
+                   scene3dViewCameraManualOffAim(view)) {
             /* Following, both take the rig back to the tank first: the pan,
-               the raise and the look round. */
+               the raise and the look round, and under Manual the player's
+               facing back to behind the aim. The tank turning after the
+               facing is back does not make it off the aim again, only the
+               player turning the camera does (scene3dCameraManualOffAim),
+               so until then the next press lets the camera go, as in the
+               other modes. */
             view3dRigToNone();
         } else {
             view3dCameraLetGo(view);

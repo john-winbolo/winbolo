@@ -2366,8 +2366,14 @@ static void view3dKeyNameInto(int code, char *out, size_t cap) {
 
 /* The line naming a Scene3dCamHeadingMode in the Camera heading picker. */
 static langid view3dHeadingName(int mode) {
-    return mode == SCENE3D_CAM_HEADING_BUBBLE ? STR_DLG3D_HEADING_BUBBLE
-                                              : STR_DLG3D_HEADING_FOLLOW;
+    switch (mode) {
+    case SCENE3D_CAM_HEADING_BUBBLE:
+        return STR_DLG3D_HEADING_BUBBLE;
+    case SCENE3D_CAM_HEADING_MANUAL:
+        return STR_DLG3D_HEADING_MANUAL;
+    default:
+        return STR_DLG3D_HEADING_FOLLOW;
+    }
 }
 
 /* The switch that turns the 3D view on. The game reads the view's setting
@@ -2489,15 +2495,30 @@ static void view3dCameraSection() {
         gameFrontSaveCurrentPrefs();
     }
     /* How the camera behind the tank picks its facing: the first is
-       straight behind the aim. */
+       straight behind the aim. The web's camera has no look round and no
+       Home, so Manual is not offered there, its tip there leaves Manual
+       out, and a Manual saved on the desktop shows, and acts (web3d.c), as
+       Follow Aim. */
+#if defined(__EMSCRIPTEN__)
+    const bool manualShown = false;
+    const langid headingTipId = STR_DLG3D_HEADING_TIP_WEB;
+#else
+    const bool manualShown = true;
+    const langid headingTipId = STR_DLG3D_HEADING_TIP;
+#endif
+    int headingNow = gameFrontView3dCamHeading;
+    if (headingNow < 0 || headingNow >= VIEW3D_CAM_HEADING_COUNT ||
+        (!manualShown && headingNow == VIEW3D_CAM_HEADING_MANUAL)) {
+        headingNow = VIEW3D_CAM_HEADING_FOLLOW;
+    }
     {
-        const char *headingTip = langGetText(STR_DLG3D_HEADING_TIP);
-        int heading = gameFrontView3dCamHeading;
-        if (heading < 0 || heading >= VIEW3D_CAM_HEADING_COUNT) heading = 0;
+        const char *headingTip = langGetText(headingTipId);
+        int heading = headingNow;
         settingsRowLabel(langGetText(STR_DLG3D_HEADING), headingTip, 1);
         if (ImGui::BeginCombo("##view3dCamHeading",
                               langGetText(view3dHeadingName(heading)))) {
             for (int i = 0; i < VIEW3D_CAM_HEADING_COUNT; i++) {
+                if (!manualShown && i == VIEW3D_CAM_HEADING_MANUAL) continue;
                 /* The index as the ID: the name changes with the language. */
                 ImGui::PushID(i);
                 bool picked = ImGui::Selectable(langGetText(view3dHeadingName(i)),
@@ -2517,8 +2538,7 @@ static void view3dCameraSection() {
     float turnTime = gameFrontView3dTurnTime;
     /* Greys out, name and all, under any camera heading but Follow Aim,
        which turns its own way. */
-    ImGui::BeginDisabled(gameFrontView3dCamHeading !=
-                         VIEW3D_CAM_HEADING_FOLLOW);
+    ImGui::BeginDisabled(headingNow != VIEW3D_CAM_HEADING_FOLLOW);
     settingsRowLabel(langGetText(STR_DLG3D_TURN), turnTip, 1);
     if (ImGui::SliderFloat("##view3dTurnTime", &turnTime,
                            0.0f, VIEW3D_TURN_TIME_MAX, "%.2f s",
