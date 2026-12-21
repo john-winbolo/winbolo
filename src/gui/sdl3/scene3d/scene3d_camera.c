@@ -954,6 +954,12 @@ float scene3dCameraCloudSize(void) {
   return SCENE3D_CAM_CLOUDS_SIZE;
 }
 
+float scene3dCameraCloudsShare(float topDown, bool windowed) {
+  if (windowed) return 0.0f;
+  if (!(topDown > 0.0f)) return 1.0f;
+  return topDown < 1.0f ? 1.0f - topDown : 0.0f;
+}
+
 void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
                          float heading, float dt) {
   /* Behind a tank while the slide is low, and north up once it is past
