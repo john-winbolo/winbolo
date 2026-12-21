@@ -3212,8 +3212,8 @@ list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/spectator_drain_stub\\.
 # seam for the standalone (which carries spectatorRun but links no gui-tier
 # gamepad module); the WinBolo client links the real src/gui/sdl3/spectator_input.c.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/spectator_input_stub\\.c$")
-# lv_embed_stubs.c is for clients that embed only the reel (iOS, the web
-# client); the standalone viewer has the real bodies in logviewer.c and its
+# lv_embed_stubs.c is for programs that embed only the reel (iOS, the web
+# client, WbvRender); the standalone viewer has the real bodies in logviewer.c and its
 # ImGui panels, so the stubs would collide with them.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_embed_stubs\\.c$")
 
@@ -3463,6 +3463,149 @@ else()
         COMMENT "Copying LogViewer data files to output directory"
     )
 endif()
+
+# ---------------------------------------------------------------------------
+# WbvRender — draws a round log (.wbv) to PNG frames or raw rgb24 on stdout,
+# with no window, so ffmpeg can make video clips of a game. A console host
+# for the log viewer's embedded reel (lv_embed.c): the decoder and the
+# renderer are the reel's own, the same set the lobby recap and the web
+# client link (IOS_LOGVIEWER_SOURCES above), so there is no second renderer.
+# SDL runs on its dummy video driver with a software renderer.
+# EXCLUDE_FROM_ALL: built on demand, never part of a normal build.
+#   MSBuild build/WbvRender.vcxproj, then build/WbvRender.exe (docs/TOOLS.md)
+# ---------------------------------------------------------------------------
+# The shared helpers (prefs, logging, md5) the decoder reaches, as the
+# LogViewer target globs them.
+file(GLOB WBV_RENDER_COMMON_SOURCES src/common/*.c)
+if(NOT WIN32)
+    list(FILTER WBV_RENDER_COMMON_SOURCES EXCLUDE REGEX ".*common/util\\.c$")
+endif()
+add_executable(WbvRender EXCLUDE_FROM_ALL
+    src/tools/wbv_render.c
+    src/tools/wbv_render_args.c
+    src/logviewer/lv_embed.c
+    src/logviewer/lv_embed_stubs.c
+    src/logviewer/blocks.c
+    src/logviewer/lv_attribution.c
+    src/logviewer/snapshot.c
+    src/logviewer/screen.c
+    src/logviewer/spec_seed_load.c
+    src/logviewer/lv_spec_feed.c
+    src/logviewer/players.c
+    src/logviewer/shells.c
+    src/logviewer/allience.c
+    src/logviewer/pillbox.c
+    src/logviewer/bases.c
+    src/logviewer/bolo_map.c
+    src/logviewer/starts.c
+    src/logviewer/labels.c
+    src/logviewer/messages.c
+    src/logviewer/sounddist.c
+    src/logviewer/global.c
+    src/logviewer/util.c
+    src/logviewer/draw.c
+    # draw.c's way to the game's sprite drawers in mapview.c.
+    src/logviewer/lv_mapdraw.c
+    src/logviewer/game_view_stubs.c
+    src/logviewer/clientmutex.c
+    src/logviewer/dns.c
+    src/logviewer/spectator_drain_stub.c
+    src/logviewer/platform/platform_config.c
+    src/logviewer/platform/platform_dialogs.c
+    ${WBV_RENDER_COMMON_SOURCES}
+    # The same helpers the standalone viewer compiles in for draw.c and the
+    # decoder; see the LogViewer target above.
+    src/bolo/spectator_replay.c
+    src/bolo/round_stats_derive.c
+    src/bolo/sim_rules.c
+    src/bolo/scenario_panel.c
+    # The game's tile joining and its shell, tank and builder lists, the
+    # allocator their New / Dispose use, utilGetDir and the word filter, as
+    # the LogViewer target compiles them in.
+    src/bolo/screencalc.c
+    src/bolo/screenbullet.c
+    src/bolo/screentank.c
+    src/bolo/screenlgm.c
+    src/bolo/global.c
+    src/bolo/util_dir.c
+    src/bolo/word_filter.c
+    src/gui/sdl3/lang.c
+    src/gui/sdl3/sim_rules_phrase.c
+    src/gui/sdl3/mapview.c
+    # The ground of the map view, which draw.c draws through.
+    src/gui/sdl3/map_terrain.c
+    src/gui/sdl3/tank_label.c
+    # frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+    src/client_frontend/frame_pacing.c
+    # The game's names that mapview.c and tank_label.c call, answered from
+    # the replay, as in the standalone viewer.
+    src/logviewer/bolo_shim.c
+    src/gui/sdl3/gamefront_stubs.c
+    # The scenario panel's colours, which the map markers are drawn in.
+    src/gui/sdl3/scenario_panel_draw.cpp
+    src/gui/sdl3/ping_icons.c
+    src/gui/sdl3/ping_marker.c
+    src/gui/sdl3/ring_band.c
+    src/gui/sdl3/sdl_bmp.c
+    src/gui/sdl3/sprite_positions.c
+    src/gui/sdl3/tileloader.c
+    src/gui/sdl3/skin_source.c
+    src/gui/sdl3/skin_scene3d.c
+    src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/gfx_prefs.c
+    src/gui/sdl3/map_colours.c
+    src/gui/sdl3/map_markers.c
+    src/gui/sdl3/window_colours.c
+    src/gui/ui_mode.c
+    src/steam/steam_wrapper_stub.c
+    src/third_party/stb/stb_image_write_impl.c
+)
+target_compile_definitions(WbvRender PRIVATE
+    WINBOLO_VERSION="${WINBOLO_VERSION}"
+    WINBOLO_DISPLAY_VERSION="${WINBOLO_DISPLAY_VERSION}"
+    BOLO_VERSION_MAJOR=${BOLO_VERSION_MAJOR}
+    BOLO_VERSION_MINOR=${BOLO_VERSION_MINOR}
+    BOLO_VERSION_REVISION=${BOLO_VERSION_REVISION}
+    PREFERENCE_FILE="WinBolo.ini"
+)
+target_include_directories(WbvRender PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/logviewer
+    ${CMAKE_SOURCE_DIR}/src/logviewer/imgui
+    ${CMAKE_SOURCE_DIR}/src/logviewer/platform
+    ${CMAKE_SOURCE_DIR}/src/tools
+    ${cjson_SOURCE_DIR}
+)
+bolo_apply_include_rules(WbvRender runtime_only)
+bolo_grant_internal_source_access(WbvRender
+    src/bolo/sim_rules.c)
+target_link_libraries(WbvRender PRIVATE
+    minizip SDL3::SDL3 SDL3_ttf::SDL3_ttf imgui_backends nanosvg stb_image cjson)
+if(WIN32)
+    target_link_libraries(WbvRender PRIVATE ws2_32)
+endif()
+if(MATH_LIB)
+    target_link_libraries(WbvRender PRIVATE ${MATH_LIB})
+endif()
+# macOS: lv_embed.c calls macOSPinchZoomInit, so the pinch file and AppKit are
+# linked as for LogViewer. The LogViewer menu bar shim (mac_menubar.mm) is not:
+# it calls the standalone viewer's window and panel functions, which this
+# target does not compile. lv_embed_stubs.c has a no-op
+# lv_mac_menubar_uninstall in its place.
+if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    target_sources(WbvRender PRIVATE src/gui/sdl3/macos_pinch.m)
+    target_link_libraries(WbvRender PRIVATE "-framework AppKit")
+endif()
+set_flat_output(WbvRender "${CMAKE_BINARY_DIR}")
+add_custom_command(TARGET WbvRender POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:SDL3::SDL3>" "$<TARGET_FILE_DIR:WbvRender>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:SDL3_ttf::SDL3_ttf>" "$<TARGET_FILE_DIR:WbvRender>"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:WbvRender>/data"
+    COMMENT "Copying SDL3 libraries and data files beside WbvRender"
+)
 
 # ---------------------------------------------------------------------------
 # wbvsummary: a recording described as JSON, for WinBolo.net
@@ -6567,6 +6710,14 @@ else()
 endif()
 
 add_executable(WinBoloUnitTests ${WINBOLO_UNITTESTS_SOURCES})
+# WbvRender's command line and frame timing: plain C, no SDL.
+target_sources(WinBoloUnitTests PRIVATE
+    src/tools/wbv_render_args.c
+    tests/unit/test_wbv_render_args.c)
+set_source_files_properties(src/tools/wbv_render_args.c
+    tests/unit/test_wbv_render_args.c
+    TARGET_DIRECTORY WinBoloUnitTests
+    PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/src/tools")
 # The bothost_child_* tests start WinBoloBotHost from the tests' folder.
 if(TARGET WinBoloBotHost)
     add_dependencies(WinBoloUnitTests WinBoloBotHost)
@@ -7642,6 +7793,7 @@ set(_unit_test_names
     log_roundtrip_ping
     log_roundtrip_snapshot_tank_stocks
     log_roundtrip_tank_stock_record
+    wbv_render_args_and_frame_ticks
     pause_record_codec
     log_roundtrip_pause_records
     log_pause_record_at_close

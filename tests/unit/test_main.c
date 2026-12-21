@@ -1134,6 +1134,7 @@ static const UnitTestEntry s_tests[] = {
     { "log_roundtrip_ping",                      run_log_roundtrip_ping                      },
     { "log_roundtrip_snapshot_tank_stocks",      run_log_roundtrip_snapshot_tank_stocks      },
     { "log_roundtrip_tank_stock_record",         run_log_roundtrip_tank_stock_record         },
+    { "wbv_render_args_and_frame_ticks",         run_wbv_render_args_and_frame_ticks         },
     { "pause_record_codec",                      run_pause_record_codec                      },
     { "log_roundtrip_pause_records",             run_log_roundtrip_pause_records             },
     { "log_pause_record_at_close",               run_log_pause_record_at_close               },

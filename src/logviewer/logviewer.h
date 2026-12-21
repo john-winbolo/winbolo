@@ -385,6 +385,17 @@ void lvEmbedSeekToClip(uint32_t roundRelMs, int mapX, int mapY);
 void lvEmbedSeekToTime(uint32_t roundRelMs);
 void lvEmbedStepTicks(int ticks);
 void lvEmbedSetSelfName(const char *name);
+/* true: the errors the reel would show in a message box are written to stderr
+ * instead, for a host that has no screen and must never open a window
+ * (WbvRender). Set it before lvEmbedBegin. */
+void lvEmbedSetErrorsToStderr(bool on);
+/* Makes the camera follow the named player's tank. False when no player has
+ * that name or the player has no tank now. */
+bool lvEmbedFocusPlayerByName(const char *name);
+/* Puts the top-left corner of the view on map square (mapX, mapY) and stops
+ * the camera following a tank. The screen code keeps the view on the map, so
+ * a square too near the right or bottom edge is moved back. */
+void lvEmbedSetViewTopLeft(int mapX, int mapY);
 
 /* Modal host for the live delayed spectator feed. Borrows the caller's
  * window/renderer and drives the decoder from records drained off the bolo-world
