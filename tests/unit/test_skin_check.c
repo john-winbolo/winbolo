@@ -259,7 +259,14 @@ int run_skin_crosshair(void) {
       UT_CHECK(writeText(dir, name, "broken PNG"));
     } else {
       UT_CHECK(SDL_RemovePath(path));
-      UT_CHECK(writeText(dir, "gunsight.png", "legacy slot only"));
+      for (int n = 1; n <= 2; n++) {
+        snprintf(path, sizeof path, "%s/gunsight%s.png", dir,
+                 n == 1 ? "" : "@2x");
+        image = SDL_CreateSurface(16 * n, 16 * n, SDL_PIXELFORMAT_RGBA32);
+        UT_CHECK(image && SDL_SavePNG(image, path));
+        SDL_DestroySurface(image);
+        image = NULL;
+      }
     }
     src = skinSourceOpen(dir);
     UT_CHECK(src);
@@ -280,6 +287,9 @@ int run_skin_crosshair(void) {
       /* The old name still goes into the sheet, where nothing draws it. */
       UT_CHECK(lineWith(&report, SKIN_CHECK_AREA_2D, "gunsight.png",
                         SKIN_CHECK_WARNING));
+      UT_CHECK(lineWith(&report, SKIN_CHECK_AREA_2D, "gunsight@2x.png",
+                        SKIN_CHECK_WARNING));
+      UT_CHECK(report.problems == 0);
     }
     skinCheckFree(&report);
   }

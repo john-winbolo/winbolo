@@ -1524,6 +1524,11 @@ static void checkTwoD(SkinCheckReport *r, SkinSource *src, TwoD *d) {
       int w = 0, h = 0;
       snprintf(at, sizeof at, "%s@%dx.png", e->name, n);
       if (!skinSourceExists(src, at)) continue;
+      if (strcmp(e->name, "gunsight") == 0) {
+        addLine(r, SKIN_CHECK_AREA_2D, at, SKIN_CHECK_WARNING, 1,
+                "never drawn: the 2D gunsight comes from %s",
+                SKIN_CROSSHAIR_FILE);
+      }
       if (!imageSize(src, at, &w, &h)) {
         addLine(r, SKIN_CHECK_AREA_2D, at, SKIN_CHECK_PROBLEM, 1,
                 "does not read as a PNG; the game falls to the next art in "
