@@ -1669,12 +1669,6 @@ static bool s_noOverview = false;
 
 static bool overviewSuppressed(void) { return s_noOverview; }
 
-/* Where the server withholds the overview the 3D view is still offered,
- * kept to the classic view's squares (sdl3DrawIsScene3dWindowed), and always
- * in the classic window with its full HUD round it: such a game needs the
- * HUD, so the full screen key moves the window, as it does in 2D there, and
- * never takes the 3D view to the full screen layout (view3dLayoutSync). */
-
 /* The overview is the one pop-out whose geometry is remembered, so every
  * place that opens it comes through here rather than calling popOutCreate
  * with a fixed size. A saved size below 200 px is treated as junk and
@@ -2035,7 +2029,11 @@ static bool        s_view3dApplied     = false;
  * is kept to the classic view's squares from straight above
  * (sdl3DrawIsScene3dWindowed): its camera is the window's, and nothing the
  * player does turns, tilts, zooms or moves it. The classic scroll places the
- * window as it does for the classic view. */
+ * window as it does for the classic view. The view is always in the classic
+ * window there, with its full HUD round it, because such a game needs the
+ * HUD: the full screen key toggles the window's full screen, as it does in
+ * 2D there, and never takes the 3D view to the full screen layout
+ * (view3dLayoutSync). */
 static bool view3dKeptToWindow(void) {
     return s_view3dApplied && overviewSuppressed();
 }
@@ -2158,9 +2156,11 @@ static void view3dMapFrame(bool shown);
    and the next brings it back to the player's camera as it was. The look
    round left standing when it went on is kept (lookYaw, lookPitch) and
    given back. It belongs to this game; whether it is on carries to the next
-   game (gameFrontView3dStraightDown): opens says this game's 3D view comes
-   up with it on, read as the game starts. The key is read on its edge every
-   frame (keyWas). */
+   game (gameFrontView3dStraightDown), except from a game whose server
+   withholds the overview, which leaves that saved setting as it was
+   (view3dOverheadPress): opens says this game's 3D view comes up with it
+   on, read as the game starts. The key is read on its edge every frame
+   (keyWas). */
 #define VIEW3D_OVERHEAD_TURN_S 0.45f /* seconds to the picture and back */
 static struct {
     bool  on;
@@ -2326,7 +2326,8 @@ static void view3dLatchForget(void);
  * layout; the full screen key (Alt+Enter) and the View menu's full screen item
  * move between the two with the 3D view staying on, as they move between the
  * classic view and the full screen map in 2D (overviewInWindowChoose). So
- * either layout shows either view. */
+ * either layout shows either view, except where the server withholds the
+ * overview: there the 3D view is always in the classic window. */
 static void view3dLayoutSync(bool on, bool classic) {
     /* A game whose server withholds the overview needs the classic HUD, so
        the view is in the classic window there whatever was asked. */
