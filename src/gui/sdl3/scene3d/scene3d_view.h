@@ -734,6 +734,10 @@ void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds);
 /* How the chase camera picks its facing from the aim: a
  * Scene3dCamHeadingMode (scene3dCameraSetHeadingMode). */
 void scene3dViewSetCameraHeadingMode(Scene3dView *v, int mode);
+/* Manual heading: back to behind the aim (scene3dCameraManualToAim), and
+ * whether the facing is off it (scene3dCameraManualOffAim). */
+void scene3dViewCameraManualToAim(Scene3dView *v);
+bool scene3dViewCameraManualOffAim(const Scene3dView *v);
 
 /* Drops the tracks, scorch marks, wrecks and other effects remembered from
  * earlier frames and keeps the ground: for a jump in time, where what is

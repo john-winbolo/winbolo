@@ -802,3 +802,104 @@ int run_scene3d_camera_fire_follow(void) {
     free(om);
     return 0;
 }
+
+/* An angle the short way round, in -pi to pi. */
+static float manualWrapF(float a) {
+    return atan2f(sinf(a), cosf(a));
+}
+
+/* One frame of the camera under Manual, on the fireball or not. */
+static void manualWreckFrame(Scene3dCamera *cam, float x, float z, float aim,
+                             float dt, bool fire) {
+    scene3dCameraSetSlide(cam, 0.38f);
+    scene3dCameraSetTopDown(cam, false);
+    scene3dCameraSetTurnTime(cam, 0.0f);
+    scene3dCameraSetHeadingMode(cam, SCENE3D_CAM_HEADING_MANUAL);
+    scene3dCameraSetOffTank(cam, false);
+    scene3dCameraLookStay(cam, true);
+    cam->rigSet = false;
+    cam->fireFollowed = fire;
+    scene3dCameraUpdate(cam, x, 0.0f, z, aim, dt);
+}
+
+/* Manual, a fireball death and a respawn close by (inside
+ * SCENE3D_CAM_CUT_DISTANCE, so no cut): while the wreck holds the camera
+ * its facing is held, and is not yet the player's, so the ease back to the
+ * player's facing waits. Once the camera is back on the tank it eases from
+ * the real gap at the rate a look let go eases back, not in one frame. */
+int run_scene3d_camera_manual_wreck(void) {
+    const float dt = 1.0f / 60.0f;
+    const float share = expf(-SCENE3D_CAM_LOOK_RETURN_RATE * dt);
+    screenTanks tanks;
+    struct screenBulletsObj fire;
+    screenBullets bullets;
+    static Scene3dPlacement out[256];
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    Scene3dCamera cam;
+    float wreck[3], age, mine, held, gap0, gap1;
+    const float aim = 0.7f, fireAim = 0.7f + 2.2f;
+    int i;
+
+    UT_ASSERT(om != NULL);
+    memset(om->tile, GRASS, sizeof(om->tile));
+    memset(&tanks, 0, sizeof(tanks));
+    tanks.numTanksScreen = 1;
+    tanks.pos[0].mx = 100;
+    tanks.pos[0].my = 100;
+    tanks.pos[0].frame = TANK_SELF_0;
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 256, &tanks, NULL, NULL, om, NULL);
+
+    /* Manual, on the tank at (100.5, 100.5). */
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1920.0f, 1080.0f);
+    manualWreckFrame(&cam, 100.5f, 100.5f, aim, 0.0f, false);
+    for (i = 0; i < 30; i++) {
+        manualWreckFrame(&cam, 100.5f, 100.5f, aim, dt, false);
+    }
+    mine = cam.manualYaw;
+    UT_ASSERT(cam.manualValid && fabsf(manualWrapF(cam.followYaw - mine)) < 1e-4f);
+
+    /* The tank blows up there: the camera goes on the fireball, which
+       sets Manual aside and turns the camera its own way. */
+    tanks.pos[0].frame = TANK_TRANSPARENT;
+    halvesFire(&fire, 100.52f, 100.5f);
+    bullets = &fire;
+    scene3dEntitiesAdvance(0.02f);
+    scene3dEntitiesBuild(out, 256, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(scene3dEntitiesSelfWreck(wreck, &age));
+    for (i = 0; i < 60; i++) {
+        manualWreckFrame(&cam, 100.5f, 100.5f, fireAim, dt, true);
+    }
+    UT_ASSERT(cam.manualAside);
+    gap0 = manualWrapF(cam.followYaw - mine);
+    UT_ASSERT_MSG(fabsf(gap0) > 0.5f, "gap %f", (double)gap0);
+
+    /* Off the fireball, the wreck still there: the camera stays on it,
+       its facing held, and Manual stays set aside. */
+    held = cam.followYaw;
+    for (i = 0; i < 20; i++) {
+        manualWreckFrame(&cam, 100.5f, 100.5f, aim, dt, false);
+        UT_ASSERT_MSG(cam.manualAside, "wreck frame %d", i);
+        UT_ASSERT_MSG(fabsf(manualWrapF(cam.followYaw - held)) < 1e-5f,
+                      "wreck frame %d", i);
+    }
+
+    /* The wreck gone and the tank back three squares off: no cut, and the
+       facing eases back from the real gap. */
+    scene3dEntitiesReset();
+    UT_ASSERT(3.0f < SCENE3D_CAM_CUT_DISTANCE);
+    manualWreckFrame(&cam, 103.5f, 100.5f, aim, dt, false);
+    gap1 = manualWrapF(cam.followYaw - mine);
+    UT_ASSERT_MSG(fabsf(gap1 - gap0 * share) < 1e-3f, "gap0 %f gap1 %f",
+                  (double)gap0, (double)gap1);
+    for (i = 0; i < 240; i++) {
+        manualWreckFrame(&cam, 103.5f, 100.5f, aim, dt, false);
+    }
+    UT_ASSERT(!cam.manualAside);
+    UT_ASSERT(fabsf(manualWrapF(cam.followYaw - mine)) < 1e-6f);
+
+    scene3dEntitiesReset();
+    free(om);
+    return 0;
+}

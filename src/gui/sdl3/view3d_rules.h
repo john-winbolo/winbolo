@@ -17,8 +17,14 @@
 
 /*********************************************************
  * Name:          view3d_rules.h
- * Purpose:       One of the desktop 3D view's layout rules
+ * Purpose:       Two of the desktop 3D view's rules
  *                (sdl3imgui.cpp), apart from ImGui and SDL.
+ *
+ *   A middle button drag pans the camera, but only once the
+ *   press has become a drag. Any pan at all is a rig left
+ *   standing, and a rig holds Bubble off, so a press of the
+ *   wheel with a pixel's slip in it used to leave the camera
+ *   turning with the aim, with nothing to show why.
  *
  *   A game whose server withholds the overview (classic mode,
  *   or an overview window of None) needs the classic HUD, so
@@ -32,6 +38,20 @@
 #define VIEW3D_RULES_H
 
 #include <stdbool.h>
+
+/* Whether a frame of a held middle button moves the pan.
+   inItem: an item view has the camera.
+   dx, dy: the pointer's move this frame, in pixels.
+   dragMaxDistSqr: the square of the farthest the pointer has been from
+   where the button went down (ImGui's io.MouseDragMaxDistanceSqr).
+   dragThreshold: how far that has to be for a drag (io.MouseDragThreshold),
+   as ImGui::IsMouseDragging counts one. */
+static inline bool view3dPanDragMoves(bool inItem, float dx, float dy,
+                                      float dragMaxDistSqr,
+                                      float dragThreshold) {
+  if (inItem || (dx == 0.0f && dy == 0.0f)) return false;
+  return dragMaxDistSqr >= dragThreshold * dragThreshold;
+}
 
 /* Whether the 3D view is drawn in the classic window rather than the full
    screen layout.
