@@ -167,6 +167,51 @@ static int windowMaskMap(void) {
     return 0;
 }
 
+/* Every seen square the window covers, and the margin round it, is marked
+ * in sight, without the mark that lets what moves on it be drawn; a square
+ * never seen, a square hidden and a square outside are left as they were. */
+static int windowLightMap(void) {
+    OverviewMap *map = calloc(1, sizeof *map);
+    UT_ASSERT(map != NULL);
+    memset(map->tile, 7, sizeof map->tile);
+    /* Fifteen whole squares in sight, as the game marks them, and the window
+       half a square on: it covers a sixteenth column and row. */
+    for (int x = 11; x <= 25; x++) {
+        for (int y = 21; y <= 35; y++) {
+            map->flags[x][y] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+        }
+    }
+    map->flags[26][30] = OVERVIEW_F_MINE;
+    map->tile[26][31] = OVERVIEW_UNSEEN;
+    /* A hidden square as the game marks it: without the mark for in sight. */
+    map->flags[20][30] = OVERVIEW_F_HIDDEN;
+    map->flags[26][32] = OVERVIEW_F_HIDDEN | OVERVIEW_F_MINE;
+    Scene3dWindow w = scene3dWindowFromOffset(10, 20, 0.5f, 0.5f, 15);
+    UT_ASSERT(w.x0 == 11 && w.x1 == 26 && w.y0 == 21 && w.y1 == 36);
+    scene3dWindowLightMap(&w, 2, map);
+    /* The sixteenth column and row, and the margin. */
+    UT_ASSERT(map->flags[26][25] == OVERVIEW_F_LIVE);
+    UT_ASSERT(map->flags[15][36] == OVERVIEW_F_LIVE);
+    UT_ASSERT(map->flags[28][38] == OVERVIEW_F_LIVE);
+    UT_ASSERT(map->flags[9][19] == OVERVIEW_F_LIVE);
+    UT_ASSERT(map->flags[26][30] == (OVERVIEW_F_LIVE | OVERVIEW_F_MINE));
+    /* Left as they were. */
+    UT_ASSERT(map->flags[26][31] == 0);
+    UT_ASSERT(map->flags[20][30] == OVERVIEW_F_HIDDEN);
+    UT_ASSERT(map->flags[26][32] == (OVERVIEW_F_HIDDEN | OVERVIEW_F_MINE));
+    UT_ASSERT(map->flags[15][25] == (OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT));
+    UT_ASSERT(map->flags[29][30] == 0 && map->flags[8][30] == 0);
+    UT_ASSERT(map->flags[15][39] == 0 && map->flags[15][18] == 0);
+
+    /* The window off: nothing. */
+    Scene3dWindow off;
+    memset(&off, 0, sizeof off);
+    scene3dWindowLightMap(&off, 2, map);
+    UT_ASSERT(map->flags[40][40] == 0);
+    free(map);
+    return 0;
+}
+
 /* A camera that was behind a turning tank, zoomed and looked round with. */
 static void busyCamera(Scene3dCamera *cam, float w, float h) {
     scene3dCameraInit(cam);
@@ -276,6 +321,7 @@ int run_scene3d_window(void) {
     failed |= windowHas();
     failed |= windowEdges();
     failed |= windowMaskMap();
+    failed |= windowLightMap();
     failed |= windowCameraSquare();
     failed |= windowCameraShapes();
     failed |= windowCameraPick();

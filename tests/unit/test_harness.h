@@ -6927,6 +6927,7 @@ int run_map_preview_label_place(void);
  * and ground built for a drawer that colours remembered ground itself
  * (test_scene3d_ground.c). */
 int run_scene3d_reveal_settles(void);
+int run_scene3d_reveal_settle_outside(void);
 int run_scene3d_reveal_rates(void);
 int run_scene3d_reveal_spread(void);
 int run_scene3d_reveal_waits(void);

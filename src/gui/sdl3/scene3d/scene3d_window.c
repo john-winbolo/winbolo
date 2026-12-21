@@ -102,3 +102,18 @@ void scene3dWindowMaskMap(const Scene3dWindow *w, int margin,
   }
   out->seenCount = seen;
 }
+
+void scene3dWindowLightMap(const Scene3dWindow *w, int margin,
+                           OverviewMap *map) {
+  if (w == NULL || !w->on || map == NULL) return;
+  if (margin < 0) margin = 0;
+  for (int x = clampSquare(w->x0 - margin); x <= clampSquare(w->x1 + margin);
+       x++) {
+    for (int y = clampSquare(w->y0 - margin);
+         y <= clampSquare(w->y1 + margin); y++) {
+      if (map->tile[x][y] == OVERVIEW_UNSEEN) continue;
+      if (map->flags[x][y] & OVERVIEW_F_HIDDEN) continue;
+      map->flags[x][y] |= OVERVIEW_F_LIVE;
+    }
+  }
+}

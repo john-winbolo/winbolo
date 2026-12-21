@@ -218,6 +218,35 @@ void scene3dRevealSettle(Scene3dReveal *r) {
   r->moveX1 = r->moveY1 = -1;
 }
 
+void scene3dRevealSettleOutside(Scene3dReveal *r, int x0, int y0, int x1,
+                                int y1) {
+  int fromX0, fromY0, fromX1, fromY1, x, y;
+  if (r == NULL || !scene3dRevealMoving(r)) return;
+  fromX0 = r->moveX0;
+  fromY0 = r->moveY0;
+  fromX1 = r->moveX1;
+  fromY1 = r->moveY1;
+  r->moveX0 = r->moveY0 = 0;
+  r->moveX1 = r->moveY1 = -1;
+  for (x = fromX0; x <= fromX1; x++) {
+    for (y = fromY0; y <= fromY1; y++) {
+      bool want = (r->state[x][y] & REVEAL_WANT) != 0;
+      float end = want ? 1.0f : 0.0f;
+      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) {
+        /* Inside: still on its way if it was. */
+        if (r->lit[x][y] != end) {
+          growRect(&r->moveX0, &r->moveY0, &r->moveX1, &r->moveY1, x, y);
+        }
+        continue;
+      }
+      r->wait[x][y] = 0.0f;
+      if (r->lit[x][y] == end) continue;
+      r->lit[x][y] = end;
+      growDirty(r, x, y);
+    }
+  }
+}
+
 bool scene3dRevealMoving(const Scene3dReveal *r) {
   return r != NULL && r->moveX1 >= r->moveX0;
 }
