@@ -333,7 +333,8 @@ typedef struct Scene3dCamera {
    * manualAim is the aim at the last update. manualBack is set once the
    * facing has been sent back to behind the aim, so the tank's own turns
    * after that do not count as the facing being off it
-   * (scene3dCameraManualOffAim). manualAside is set while something else
+   * (scene3dCameraManualOffAim); the player turning the camera again
+   * (scene3dCameraLookBy) clears it. manualAside is set while something else
    * has the camera's facing (straight down, an item view, a camera off the
    * tank, the player's own fireball, a slide past following): the facing
    * then eases back to the player's at the rate a look let go eases back,
@@ -458,9 +459,10 @@ void scene3dCameraSetHeadingMode(Scene3dCamera *cam, int mode);
 void scene3dCameraManualToAim(Scene3dCamera *cam);
 /* Manual: whether the facing is the player's own and away from behind the
  * aim, or on its way back there. Once the facing has been sent back
- * (scene3dCameraManualToAim) the tank turning under it does not count, so
- * one press of the follow key brings it back and the next lets the camera
- * go, as in the other modes. False in the other modes. */
+ * (scene3dCameraManualToAim) the tank turning under it does not count until
+ * the player turns the camera again, so a press of the follow key brings it
+ * back and the next lets the camera go, as in the other modes. False in the
+ * other modes. */
 bool scene3dCameraManualOffAim(const Scene3dCamera *cam);
 
 /* Bubble, alone: starts it on the tank at (x, z), the camera facing yaw. */

@@ -2496,24 +2496,29 @@ static void view3dCameraSection() {
     }
     /* How the camera behind the tank picks its facing: the first is
        straight behind the aim. The web's camera has no look round and no
-       Home, so Manual is not offered there, and a Manual saved on the
-       desktop shows, and acts (web3d.c), as Follow Aim. */
+       Home, so Manual is not offered there, its tip there leaves Manual
+       out, and a Manual saved on the desktop shows, and acts (web3d.c), as
+       Follow Aim. */
 #if defined(__EMSCRIPTEN__)
-    const int headingsShown = VIEW3D_CAM_HEADING_MANUAL;
+    const bool manualShown = false;
+    const langid headingTipId = STR_DLG3D_HEADING_TIP_WEB;
 #else
-    const int headingsShown = VIEW3D_CAM_HEADING_COUNT;
+    const bool manualShown = true;
+    const langid headingTipId = STR_DLG3D_HEADING_TIP;
 #endif
     int headingNow = gameFrontView3dCamHeading;
-    if (headingNow < 0 || headingNow >= headingsShown) {
+    if (headingNow < 0 || headingNow >= VIEW3D_CAM_HEADING_COUNT ||
+        (!manualShown && headingNow == VIEW3D_CAM_HEADING_MANUAL)) {
         headingNow = VIEW3D_CAM_HEADING_FOLLOW;
     }
     {
-        const char *headingTip = langGetText(STR_DLG3D_HEADING_TIP);
+        const char *headingTip = langGetText(headingTipId);
         int heading = headingNow;
         settingsRowLabel(langGetText(STR_DLG3D_HEADING), headingTip, 1);
         if (ImGui::BeginCombo("##view3dCamHeading",
                               langGetText(view3dHeadingName(heading)))) {
-            for (int i = 0; i < headingsShown; i++) {
+            for (int i = 0; i < VIEW3D_CAM_HEADING_COUNT; i++) {
+                if (!manualShown && i == VIEW3D_CAM_HEADING_MANUAL) continue;
                 /* The index as the ID: the name changes with the language. */
                 ImGui::PushID(i);
                 bool picked = ImGui::Selectable(langGetText(view3dHeadingName(i)),

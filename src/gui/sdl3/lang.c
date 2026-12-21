@@ -3834,6 +3834,7 @@ static const LangEntry langTable[] = {
     {4847, "{string1}, {string2}: tilt; arrows: move; {string3}, Home: back"},
     {4848, "{string1}, {string2}: tilt; scroll keys: move; {string3}, Home: back"},
     {4849, "Manual"},
+    {4850, "How the camera behind your tank chooses its direction. Follow Aim (default): always straight behind where the tank aims. Bubble: the camera stays still while the tank moves inside an invisible area round it. When the tank drives slowly against the edge, the area and camera move with it; driving towards the camera also zooms out a little until you drive forward again. When the tank drives fast through the edge, the camera quickly swings round behind the tank. If you look round or move the camera and leave it there, the camera stays on your tank and turns with its aim until Home or the follow key moves it back."},
     {4724, "This tool works in the flat view: press {string1} to go back to it"},
     {4725, "This tool works in the flat view"},
     {4726, "The 3D view needs the GPU renderer."},

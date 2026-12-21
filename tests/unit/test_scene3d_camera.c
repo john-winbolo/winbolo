@@ -2356,6 +2356,23 @@ int run_scene3d_camera_manual(void) {
        aim again: the follow key's next press lets the camera go, as in the
        other modes, and does not turn it back each time the tank turns. */
     UT_ASSERT(!scene3dCameraManualOffAim(&cam));
+    /* The player turns the camera again: the facing is theirs and off the
+       aim, so the follow key brings it back once more, and with the look
+       gone back the tank's turns still do not count. */
+    scene3dCameraLookHold(&cam, true);
+    scene3dCameraLookBy(&cam, 0.4f, 0.0f);
+    manualFrame(&cam, x, z, aim, dt, true);
+    scene3dCameraLookHold(&cam, false);
+    UT_ASSERT(scene3dCameraManualOffAim(&cam));
+    scene3dCameraManualToAim(&cam);
+    for (i = 0; i < 240; i++) manualFrame(&cam, x, z, aim, dt, false);
+    UT_ASSERT(!scene3dCameraManualOffAim(&cam));
+    UT_ASSERT(offAngle(cam.yaw, aim) < 1e-4f);
+    for (i = 0; i < 60; i++) {
+        aim = wrapPiF(aim + 1.5f * dt);
+        manualFrame(&cam, x, z, aim, dt, true);
+    }
+    UT_ASSERT(!scene3dCameraManualOffAim(&cam));
     /* Home does nothing in the other modes. */
     scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_BUBBLE);
     scene3dCameraManualToAim(&cam);

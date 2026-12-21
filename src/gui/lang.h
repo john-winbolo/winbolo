@@ -4698,6 +4698,8 @@
 #define STR_VIEW3D_HINT_SHORT_KEYS_ARROWS        4847
 #define STR_VIEW3D_HINT_SHORT_KEYS_SCROLL        4848
 #define STR_DLG3D_HEADING_MANUAL                 4849
+/* The Camera heading tip on the web, which does not offer Manual. */
+#define STR_DLG3D_HEADING_TIP_WEB                4850
 
 /* The 3D view's keys and controls */
 /* Key Setup's rows for the 3D view's keys and the controller's rows for

@@ -257,6 +257,10 @@ void scene3dCameraLookBy(Scene3dCamera *cam, float yaw, float pitch) {
   cam->lookYaw = wrapPi(cam->lookYaw + yaw);
   cam->lookPitch += pitch;
   cam->lookTurned = true;
+  /* Manual: the player turning the camera again moves it off behind the
+     aim, so the follow key brings it back once more
+     (scene3dCameraManualOffAim). */
+  if (yaw != 0.0f || pitch != 0.0f) cam->manualBack = false;
 }
 
 void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep) {
@@ -965,7 +969,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
                          !cam->offTank;
   const float lookFacing = cam->followYaw + cam->lookYaw;
   float dx, dy, dz, wreck[3], taken;
-  bool cut, bubbled, manual;
+  bool cut, bubbled, manual, onWreck = false;
 
   /* A place or a heading that is not a number would stay in the camera for
      good, since nothing compares with it: the camera keeps what it had. */
@@ -1020,6 +1024,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
       y = wreck[1];
       z = wreck[2];
       wantYaw = cam->followYaw;
+      onWreck = true;
     }
   }
   if (cam->fireFollowed) {
@@ -1064,7 +1069,9 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
          the rate a look let go eases back, and exactly there at the end. */
       float gap = wrapPi(cam->followYaw - wantYaw);
       gap *= expf(-SCENE3D_CAM_LOOK_RETURN_RATE * dt);
-      if (fabsf(gap) < 0.0005f) {
+      /* While the player's wreck holds the camera the facing is held too,
+         and is not yet the player's: the ease waits for the tank. */
+      if (!onWreck && fabsf(gap) < 0.0005f) {
         gap = 0.0f;
         cam->manualAside = false;
       }

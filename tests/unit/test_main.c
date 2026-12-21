@@ -4091,6 +4091,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_camera_bubble_game",            run_scene3d_camera_bubble_game              },
     { "scene3d_camera_manual",                 run_scene3d_camera_manual                   },
     { "scene3d_camera_manual_ease",            run_scene3d_camera_manual_ease              },
+    { "scene3d_camera_manual_wreck",           run_scene3d_camera_manual_wreck             },
     { "view3d_wheel_press_pan",                run_view3d_wheel_press_pan                  },
     { "view3d_layout_classic",                 run_view3d_layout_classic                   },
     { "scene3d_entities_heading",              run_scene3d_entities_heading                },

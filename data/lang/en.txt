@@ -3827,6 +3827,7 @@ STR_VIEW3D_HINT_SHORT_MOUSE_WHEEL=Right drag: turn the camera; wheel: zoom
 STR_VIEW3D_HINT_SHORT_KEYS_ARROWS={string1}, {string2}: tilt; arrows: move; {string3}, Home: back
 STR_VIEW3D_HINT_SHORT_KEYS_SCROLL={string1}, {string2}: tilt; scroll keys: move; {string3}, Home: back
 STR_DLG3D_HEADING_MANUAL=Manual
+STR_DLG3D_HEADING_TIP_WEB=How the camera behind your tank chooses its direction. Follow Aim (default): always straight behind where the tank aims. Bubble: the camera stays still while the tank moves inside an invisible area round it. When the tank drives slowly against the edge, the area and camera move with it; driving towards the camera also zooms out a little until you drive forward again. When the tank drives fast through the edge, the camera quickly swings round behind the tank. If you look round or move the camera and leave it there, the camera stays on your tank and turns with its aim until Home or the follow key moves it back.
 
 # The 3D view's keys and controls
 STR_DLGKEYSETUP_VIEW3D=3D view on / off

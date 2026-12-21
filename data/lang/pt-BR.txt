@@ -3581,6 +3581,7 @@ STR_DLG3D_HEADING_TIP=Como a câmera atrás do seu tanque escolhe sua direção.
 STR_DLG3D_HEADING_FOLLOW=Seguir a mira
 STR_DLG3D_HEADING_BUBBLE=Bolha
 STR_DLG3D_HEADING_MANUAL=Manual
+STR_DLG3D_HEADING_TIP_WEB=Como a câmera atrás do seu tanque escolhe sua direção. Seguir a mira (padrão): sempre bem atrás de onde o tanque mira. Bolha: a câmera fica parada enquanto o tanque se move dentro de uma área invisível ao redor dele. Quando o tanque anda devagar contra a borda, a área e a câmera se movem com ele; andar em direção à câmera também afasta um pouco o zoom até você andar para a frente de novo. Quando o tanque anda rápido através da borda, a câmera gira rapidamente para trás do tanque. Se você olhar ao redor ou mover a câmera e deixá-la ali, a câmera fica no seu tanque e gira com a mira dele até Home ou a tecla de seguir a trazer de volta.
 STR_DLG3D_TURN=Suavizar as curvas da câmera
 STR_DLG3D_TURN_TIP=Quanto tempo a câmera atrás do seu tanque leva para girar quando o tanque gira. Padrão 0: ela gira com o tanque na hora. Mais alto: ela começa e para suavemente, e a visão gira depois do tanque.
 STR_DLG3D_TOP_ANGLE=Ângulo de cima

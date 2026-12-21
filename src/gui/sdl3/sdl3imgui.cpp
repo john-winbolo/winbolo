@@ -3242,8 +3242,12 @@ static void view3dFrame(ClientSim *cs) {
         view3dOverheadOff(cs, false);
         /* The player leaving the 3D view turns it off for the next game
            too. The view going down as the game ends does not: the next
-           game comes up with it on. */
-        if (!gameFrontView3d) gameFrontView3dStraightDown = false;
+           game comes up with it on. Nor does a game whose server withholds
+           the overview, where the key's state is this game's alone
+           (view3dOverheadPress). */
+        if (!gameFrontView3d && !overviewSuppressed()) {
+            gameFrontView3dStraightDown = false;
+        }
     }
     if (want != s_view3dApplied) {
         if (want) {
@@ -4720,7 +4724,9 @@ static void view3dOverheadOff(ClientSim *cs, bool eased) {
    picture is already the 2D view's from straight above, in the classic
    window with its HUD, so the press goes on or off at once for this game
    alone and the picture stays as it is: with nothing on screen to show for
-   it, the saved setting (gameFrontView3dStraightDown) is left as it was. */
+   it, the saved setting (gameFrontView3dStraightDown) is left as it was.
+   In such a game the saved setting is left alone from the 2D view too, and
+   when the 3D view is turned off (view3dFrame). */
 static void view3dOverheadPress(ClientSim *cs) {
     if (!s_view3dApplied) {
         if (!gameFrontView3d) view3dToggle();
@@ -4730,7 +4736,11 @@ static void view3dOverheadPress(ClientSim *cs) {
         } else {
             view3dOverheadOn(cs, false);
         }
-        gameFrontView3dStraightDown = s_view3dOverhead.on;
+        /* Where the server withholds the overview the key's state is this
+           game's alone, as below. */
+        if (!overviewSuppressed()) {
+            gameFrontView3dStraightDown = s_view3dOverhead.on;
+        }
         return;
     }
     if (view3dKeptToWindow()) {

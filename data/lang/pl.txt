@@ -3577,6 +3577,7 @@ STR_DLG3D_HEADING_TIP=Jak kamera za twoim czołgiem wybiera swój kierunek. Pod�
 STR_DLG3D_HEADING_FOLLOW=Podążaj za celowaniem
 STR_DLG3D_HEADING_BUBBLE=Bańka
 STR_DLG3D_HEADING_MANUAL=Ręczny
+STR_DLG3D_HEADING_TIP_WEB=Jak kamera za twoim czołgiem wybiera swój kierunek. Podążaj za celowaniem (domyślnie): zawsze prosto za tym, gdzie celuje czołg. Bańka: kamera stoi nieruchomo, gdy czołg porusza się wewnątrz niewidocznego obszaru wokół niego. Gdy czołg jedzie wolno przy krawędzi, obszar i kamera przesuwają się razem z nim; jazda w stronę kamery też trochę oddala widok, dopóki nie pojedziesz znów do przodu. Gdy czołg jedzie szybko przez krawędź, kamera szybko obraca się za czołg. Jeśli rozejrzysz się lub przesuniesz kamerę i ją zostawisz, kamera zostaje przy twoim czołgu i obraca się razem z jego celowaniem, dopóki Home lub klawisz podążania jej nie przywróci.
 STR_DLG3D_TURN=Wygładź obroty kamery
 STR_DLG3D_TURN_TIP=Jak długo kamera za twoim czołgiem obraca się, gdy czołg skręca. Domyślnie 0: obraca się z czołgiem od razu. Więcej: zaczyna i kończy płynnie, a widok obraca się po czołgu.
 STR_DLG3D_TOP_ANGLE=Kąt z wysoka
