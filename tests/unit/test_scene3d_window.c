@@ -183,7 +183,9 @@ static int windowLightMap(void) {
     }
     map->flags[26][30] = OVERVIEW_F_MINE;
     map->tile[26][31] = OVERVIEW_UNSEEN;
-    map->flags[20][30] = OVERVIEW_F_LIVE | OVERVIEW_F_HIDDEN;
+    /* A hidden square as the game marks it: without the mark for in sight. */
+    map->flags[20][30] = OVERVIEW_F_HIDDEN;
+    map->flags[26][32] = OVERVIEW_F_HIDDEN | OVERVIEW_F_MINE;
     Scene3dWindow w = scene3dWindowFromOffset(10, 20, 0.5f, 0.5f, 15);
     UT_ASSERT(w.x0 == 11 && w.x1 == 26 && w.y0 == 21 && w.y1 == 36);
     scene3dWindowLightMap(&w, 2, map);
@@ -195,7 +197,8 @@ static int windowLightMap(void) {
     UT_ASSERT(map->flags[26][30] == (OVERVIEW_F_LIVE | OVERVIEW_F_MINE));
     /* Left as they were. */
     UT_ASSERT(map->flags[26][31] == 0);
-    UT_ASSERT(map->flags[20][30] == (OVERVIEW_F_LIVE | OVERVIEW_F_HIDDEN));
+    UT_ASSERT(map->flags[20][30] == OVERVIEW_F_HIDDEN);
+    UT_ASSERT(map->flags[26][32] == (OVERVIEW_F_HIDDEN | OVERVIEW_F_MINE));
     UT_ASSERT(map->flags[15][25] == (OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT));
     UT_ASSERT(map->flags[29][30] == 0 && map->flags[8][30] == 0);
     UT_ASSERT(map->flags[15][39] == 0 && map->flags[15][18] == 0);

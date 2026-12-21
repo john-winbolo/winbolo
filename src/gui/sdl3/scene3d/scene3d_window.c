@@ -112,6 +112,7 @@ void scene3dWindowLightMap(const Scene3dWindow *w, int margin,
     for (int y = clampSquare(w->y0 - margin);
          y <= clampSquare(w->y1 + margin); y++) {
       if (map->tile[x][y] == OVERVIEW_UNSEEN) continue;
+      if (map->flags[x][y] & OVERVIEW_F_HIDDEN) continue;
       map->flags[x][y] |= OVERVIEW_F_LIVE;
     }
   }

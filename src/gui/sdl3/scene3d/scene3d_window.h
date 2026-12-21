@@ -85,9 +85,9 @@ void scene3dWindowMaskMap(const Scene3dWindow *w, int margin,
                           struct OverviewMap *out);
 
 /* Makes every square of `map` within `margin` squares of those the window
- * covers that has been seen and is not marked in sight a square in sight
- * (OVERVIEW_F_LIVE), so its ground is drawn lit. Nothing is done with the
- * window off.
+ * covers that has been seen, and is marked neither in sight nor hidden, a
+ * square in sight (OVERVIEW_F_LIVE), so its ground is drawn lit. A square
+ * never seen is left out. Nothing is done with the window off.
  *
  * The squares the game marks in sight for a classic view are fifteen whole
  * squares from that view's offset. Part way through a scroll the window
@@ -98,7 +98,8 @@ void scene3dWindowMaskMap(const Scene3dWindow *w, int margin,
  *
  * OVERVIEW_F_SIGHT is not set, so nothing that moves is drawn on such a
  * square that the game has not put in sight. A square the game has marked
- * hidden is in sight already and is left as it is. */
+ * hidden (OVERVIEW_F_HIDDEN) is left as it is: its ground stays dim, and a
+ * pillbox on it is not taken to be in sight. */
 void scene3dWindowLightMap(const Scene3dWindow *w, int margin,
                            struct OverviewMap *map);
 
