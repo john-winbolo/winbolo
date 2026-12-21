@@ -338,7 +338,9 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
       -- go and the brain plans by itself.
       local pin = C.TEST_FORCE_PT2_DEG
       local any_ban = state.banned_pill_angles and next(state.banned_pill_angles) ~= nil
-      if pin and pin ~= "" and not any_ban then
+      -- TEST_FORCE_GOAL_RELEASE (force_goal.lua): the pin also lets go once
+      -- the pinned take reached aim or shoot_pill.
+      if pin and pin ~= "" and not any_ban and not state._test_pins_released then
         local px, py, pd = pin:match("^(%d+):(%d+):([%d%.]+)$")
         if px then
           if curA.mx ~= tonumber(px) or curA.my ~= tonumber(py) then return true end
@@ -952,6 +954,14 @@ local function finish(a, inp, res, cost)
     end
     print2(string.format("PT2_FINISH_IN_TAKE t=%d n=%d sub=%s kept=%s", a.now,
       goal._pt2_finish_in_take, tostring(goal.substate), sq_list(kept)))
+  end
+  -- C.BLOCKER_BUILD_CLOSEST_FIRST: the background walls go up closest to
+  -- the pill first (the take's pill: goal.mx/my, after a retarget)
+  if C.BLOCKER_BUILD_CLOSEST_FIRST and goal._pt2_bg and goal.mx then
+    local bgw = goal._pt2_bg.walls
+    local sorted, changed = PC.order_closest_first(bgw, goal.mx, goal.my)
+    if changed then PC.log_blocker_order(a.now, goal.mx, goal.my, "bg_walls", bgw, sorted) end
+    goal._pt2_bg.walls = sorted
   end
   -- BLITZ_BLOCKER_STANDING_COVER (2026-12-16): the pick builds nothing and
   -- the standing cover on its A ray meets the need. The blitz blocker reads
@@ -1756,6 +1766,12 @@ function M.start_now_check(goal, world, info, now, list, state)
     local seen = false
     for _, m in ipairs(walls) do if m.mx == w.mx and m.my == w.my then seen = true end end
     if not seen then merged[#merged + 1] = w end
+  end
+  -- C.BLOCKER_BUILD_CLOSEST_FIRST: the walls left go up closest to the pill first
+  if C.BLOCKER_BUILD_CLOSEST_FIRST and goal.mx then
+    local sorted, changed = PC.order_closest_first(merged, goal.mx, goal.my)
+    if changed then PC.log_blocker_order(now, goal.mx, goal.my, "start_while_building", merged, sorted) end
+    merged = sorted
   end
   bg.walls = merged
   bg.go = true

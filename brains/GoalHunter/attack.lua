@@ -11177,6 +11177,38 @@ local function update_attack_substate_body(goal, state, world, info)
       -- pill go AFTER the rest (they were already penalised in the scan;
       -- here they simply get built last, so a carried pill lands on a
       -- slot that adds cover before one that mostly adds exposure).
+      if C.BLOCKER_BUILD_CLOSEST_FIRST then
+        -- C.BLOCKER_BUILD_CLOSEST_FIRST (Andrew, 2026-12-20): the PT2
+        -- extra cover walls (goal._pt2_bg, PT2_EXTRA_COVER_WALLS) join
+        -- this queue, so every blocker of the take goes up closest to the
+        -- pill first. Before, an extra wall closer than the plan walls
+        -- went up last, as a background trip with the take firing (hvm23
+        -- r01_g05_chew p0 t=4365: builder dead at (123,110)).
+        local before = {}
+        for i, p in ipairs(sorted) do before[i] = p end
+        local bg = goal._pt2 and goal._pt2_bg
+        if bg and bg.walls then
+          for _, w in ipairs(bg.walls) do
+            local seen = false
+            for _, p in ipairs(sorted) do
+              if p.mx == w.mx and p.my == w.my then seen = true; break end
+            end
+            if not seen then
+              local e = { mx = w.mx, my = w.my, kind = "empty", pt2_kind = "wall",
+                          xcover = true,
+                          adj_friendly = shield.adjacent_friendly_pill(world, w.mx, w.my) or nil }
+              sorted[#sorted + 1] = e
+              before[#before + 1] = e
+            end
+          end
+        end
+        local PCo = require("pill_cover")
+        local changed
+        sorted, changed = PCo.order_closest_first(sorted, pmx, pmy, true)
+        if changed or #before ~= #pots then
+          PCo.log_blocker_order(now, pmx, pmy, "build_walls", before, sorted)
+        end
+      else
       table.sort(sorted, function(a, b)
         local aa = a.adj_friendly and 1 or 0
         local ab = b.adj_friendly and 1 or 0
@@ -11185,6 +11217,7 @@ local function update_attack_substate_body(goal, state, world, info)
         local db = (b.mx - pmx) * (b.mx - pmx) + (b.my - pmy) * (b.my - pmy)
         return da < db
       end)
+      end
       goal._wall_build_list  = sorted
       goal._wall_build_idx   = 1
       goal._wall_build_start = now
@@ -11526,7 +11559,12 @@ local function update_attack_substate_body(goal, state, world, info)
       end
       local missing = 0
       for _, p in ipairs(live) do
-        if PC.slot_cover_shots(world, p.mx, p.my, U.ttype(p.mx, p.my)) <= 0 then missing = missing + 1 end
+        -- C.BLOCKER_BUILD_CLOSEST_FIRST: an extra cover wall in the queue
+        -- (p.xcover) stays optional, as in its background list: not missing
+        if not p.xcover
+           and PC.slot_cover_shots(world, p.mx, p.my, U.ttype(p.mx, p.my)) <= 0 then
+          missing = missing + 1
+        end
       end
       built_enough, cover_enough = false, false
       goal._last_wall_early = nil

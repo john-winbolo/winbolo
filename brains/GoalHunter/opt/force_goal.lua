@@ -28,6 +28,11 @@
 --   ours, or in a tank         -> no forced goal: the normal brain runs (it
 --                                 places the pill). If the pill turns hostile
 --                                 again the attack resumes.
+-- C.TEST_FORCE_GOAL_RELEASE (test only, default false): the order lets go
+-- for good the first time the pinned take is seen in its aim or shoot_pill
+-- substate (the walls are up, the take has started). It sets
+-- state._test_pins_released, which also frees TEST_FORCE_PT2_DEG
+-- (pt2_attack bind()), and logs TEST_FORCE_GOAL ... released.
 -- No C mirror: goal selection is Lua only (c/ has no pick_goal).
 local bit = require("bitcompat")
 local C = require("constants")
@@ -73,13 +78,34 @@ local function find_pill(s, world)
   return nil
 end
 
--- The goal the order wants this think, or nil (no order, or the pill is ours).
+local in_chain
+
+-- TEST_FORCE_GOAL_RELEASE: true once the pinned take reached aim or
+-- shoot_pill (this think or before). The goal counts as the pinned take
+-- when it is attack_pill on the ordered pill or on a chain that holds it.
+local function released(state, s, p, id)
+  if s.released then return true end
+  if not C.TEST_FORCE_GOAL_RELEASE then return false end
+  local g = state.goal
+  if not (g and g.kind == "attack_pill") then return false end
+  local sub = g.substate
+  if sub ~= "aim" and sub ~= "shoot_pill" then return false end
+  if not ((g.mx == p.mx and g.my == p.my) or in_chain(g, id)) then return false end
+  s.released = true
+  state._test_pins_released = true
+  return true
+end
+
+-- The goal the order wants this think, or nil (no order, the pill is ours,
+-- or the order was released).
 function M.want(state, world)
   if (C.TEST_FORCE_GOAL or "") == "" then return nil end
   local s = S(state)
   if not s.kind then return nil end
+  if s.released then return nil end
   local p, id = find_pill(s, world)
   if not p then return nil end
+  if released(state, s, p, id) then return nil end
   local own = p.owner
   if own ~= "hostile" and own ~= "neutral" then return nil end
   local kind = (p.health or 0) > 0 and "attack_pill" or "capture_pill"
@@ -90,7 +116,7 @@ end
 -- A pill take whose planned chain holds the ordered pill also obeys the
 -- order: a double take may aim at its chain partner first, and moves to the
 -- next chain pill when one dies (refit_dbl_no_blocker, Dec 18).
-local function in_chain(g, id)
+function in_chain(g, id)
   local ch = g._pt2
   if not (id and ch and ch.ids) then return false end
   for _, cid in ipairs(ch.ids) do if cid == id then return true end end

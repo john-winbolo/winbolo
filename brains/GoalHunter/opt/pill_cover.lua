@@ -18,6 +18,7 @@
 -- =========================================================================
 
 local C = require("constants")
+local print2 = require("print2")
 
 local M = {}
 
@@ -111,6 +112,44 @@ end
 function M.slot_blocker(world, mx, my, tt)
   if tt == C.T_BUILDING or tt == C.T_PILLBOX then return true end
   return M.square_walls(world, mx, my) > 0
+end
+
+-- C.BLOCKER_BUILD_CLOSEST_FIRST (Andrew, 2026-12-20): "we should build
+-- blockers from closest to pill to outer". Returns a new list: the squares
+-- of `list` (entries with mx, my; other fields kept) sorted by squared
+-- Euclidean distance to the pill square (pmx, pmy), closest first. A tie
+-- keeps the list order. adj_last = true puts an entry with adj_friendly
+-- after every entry without it (the build_walls rule). The second return
+-- is true when the order changed. The caller checks the knob.
+function M.order_closest_first(list, pmx, pmy, adj_last)
+  local tmp = {}
+  for i, p in ipairs(list or {}) do
+    local dx, dy = p.mx - pmx, p.my - pmy
+    tmp[i] = { p = p, i = i, d = dx * dx + dy * dy,
+               a = (adj_last and p.adj_friendly) and 1 or 0 }
+  end
+  table.sort(tmp, function(x, y)
+    if x.a ~= y.a then return x.a < y.a end
+    if x.d ~= y.d then return x.d < y.d end
+    return x.i < y.i
+  end)
+  local out, changed = {}, false
+  for k, e in ipairs(tmp) do
+    out[k] = e.p
+    if e.i ~= k then changed = true end
+  end
+  return out, changed
+end
+
+local function sq_text(list)
+  local t = {}
+  for i, p in ipairs(list or {}) do t[i] = string.format("(%d,%d)", p.mx, p.my) end
+  return "[" .. table.concat(t, ",") .. "]"
+end
+M._sq_text = sq_text
+
+-- The BLOCKER_ORDER line (print2): one per list the knob reorders.
+function M.log_blocker_order(now, pmx, pmy, where, before, after)
 end
 
 return M
