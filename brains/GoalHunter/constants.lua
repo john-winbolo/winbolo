@@ -10542,6 +10542,27 @@ M.BUILDER_POOL_TOPUP_MIN_MISSING_SMALL = 2
 -- Log: REPAIR_SPLIT ... KEEP small_topup missing=N min=M.
 -- false = the old hand-off. PRESETS.mast and PRESETS.keel = false.
 M.REPAIR_SPLIT_TOPUP_MIN_ALWAYS = true
+-- REPAIR_SPLIT_FALLBACK (Andrew, Dec 20 2026, HELM; REFIT refit_repairsplit).
+-- The repair_pill split (goals.lua pool 5) takes the tank goal's row to INF
+-- when the builder can walk to the pill from the tank's square (builder_can).
+-- But the builder pool can still refuse that job. With the knob on, a pool
+-- refusal of this pill's topup / rebuild row in the last
+-- REPAIR_SPLIT_FALLBACK_TICKS brain ticks gives the row back to the tank
+-- goal: the split does not reject, so repair_pill can win, drive in close and
+-- send the builder from there. Only for refusals that a closer tank can fix
+-- (builder_pool.SPLIT_FALLBACK_WHY): out_of_leash, below_min_score,
+-- trip_race, trip_limit, reserve, unreachable. Each of these grows with the
+-- walk back to a tank that drives away. The hard refusals (friendly fire,
+-- take blocker, ally repairing or capturing, no wood, enemy keep-out, pill
+-- shot, shell gate) keep the old split. The pool still checks every send.
+-- Case: hvm23 r01_g19_chew p0, pill #15 at (123,124), 11/15, brain t=16280.
+-- The split rejected (builder_can, leash 11, eta 187), then the pool denied
+-- the topup 15 times (below_min_score, trip_race, out_of_leash) while p0
+-- drove to base (126,109). Nobody repaired the pill.
+-- Log: REPAIR_SPLIT_FALLBACK t=.. pill=(x,y) deny=<reason>.
+-- false = the old split. PRESETS.mast and PRESETS.keel = false.
+M.REPAIR_SPLIT_FALLBACK = true
+M.REPAIR_SPLIT_FALLBACK_TICKS = 150   -- brain ticks (3 s; brain 3,000 = 1 min): a deny this fresh counts
 
 -- ── Trip and danger: what the job COSTS ──────────────────────────────────
 --   cost = TRIP_W * round_trip_ticks + DANGER_W * threat_at_target
@@ -14155,6 +14176,8 @@ M.PRESETS = {
     HAUL_FLEE_NEAR_BASE = false,
     -- 2026-12-10: the repair split handed a pill missing < 4 hp to a pool with no row for it (old rule).
     REPAIR_SPLIT_TOPUP_MIN_ALWAYS = false,
+    -- 2026-12-20: the repair split kept its reject when the builder pool refused the job (old rule).
+    REPAIR_SPLIT_FALLBACK = false,
     -- 2026-12-10: the refuel base choice kept no current base; the cheapest base won (old rule).
     REFUEL_BASE_STICK_MARGIN = 0,
     -- 2026-12-14: the refuel base pick used the plain cost; no extra travel weight (old rule).
@@ -15311,6 +15334,7 @@ M.PRESETS.mast = {
   HAUL_FLEE_REFUEL_STICKY           = false,  -- 2.2.1: the haul flee did not keep the refuel base
   HAUL_FLEE_NEAR_BASE               = false,  -- 2026-12-14: 2.2.1 picked the haul flee base by route score, then kept it on ties
   REPAIR_SPLIT_TOPUP_MIN_ALWAYS     = false,  -- 2.2.1: the repair split handed small topups to a pool with no row
+  REPAIR_SPLIT_FALLBACK             = false,  -- 2026-12-20: 2.2.1: the repair split kept its reject when the pool refused the job
   REFUEL_BASE_STICK_MARGIN          = 0,      -- 2.2.1: the refuel base choice kept no current base; the cheapest won
   REFUEL_TRAVEL_WEIGHT              = 1.0,    -- 2026-12-14: 2.2.1 picked the refuel base on the plain cost
   REFUEL_SINGLE_PILL_FREE           = false,  -- 2026-12-14: 2.2.1 charged one pill on the pad its danger and x1.33
