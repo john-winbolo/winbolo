@@ -39,6 +39,7 @@
 
 #include "stb_image.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -506,6 +507,44 @@ static bool decodePNG(const void *data, size_t len, int w, int h,
     }
     stbi_image_free(img);
     return true;
+}
+
+/* Reject an off-size override before decoding it. Resampling a sight can
+   move the centre dot, and a skin can supply an arbitrarily large image. */
+static SDL_Surface *decodeCrosshair(const void *data, size_t len) {
+    int w, h;
+    if (!data || len < 8 || len > INT_MAX ||
+        memcmp(data, "\x89PNG\r\n\x1a\n", 8) != 0 ||
+        !stbi_info_from_memory(data, (int)len, &w, &h, NULL) ||
+        w != SKIN_CROSSHAIR_PX || h != SKIN_CROSSHAIR_PX) return NULL;
+
+    SDL_Surface *surface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
+    if (surface && !decodePNG(data, len, w, h, surface->pixels)) {
+        SDL_DestroySurface(surface);
+        return NULL;
+    }
+    return surface;
+}
+
+SDL_Surface *tileLoaderLoadCrosshair(struct SkinSource *skin, bool *fromSkin) {
+    void *data = NULL;
+    size_t len = 0;
+    SDL_Surface *surface = NULL;
+    if (skinSourceRead(skin, SKIN_CROSSHAIR_FILE, &data, &len)) {
+        surface = decodeCrosshair(data, len);
+        SDL_free(data);
+    }
+    if (fromSkin) *fromSkin = surface != NULL;
+    if (!surface) {
+        const char *base = SDL_GetBasePath();
+        char path[1024];
+        SDL_snprintf(path, sizeof(path), "%sdata/" SKIN_CROSSHAIR_FILE,
+                     base ? base : "./");
+        data = SDL_LoadFile(path, &len);
+        surface = decodeCrosshair(data, len);
+        SDL_free(data);
+    }
+    return surface;
 }
 
 /* Try loading an SVG file and rasterizing it at the given size.

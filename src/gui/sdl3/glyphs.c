@@ -18,7 +18,7 @@
  * silent — callers (tutorial renderer) handle NULL by drawing a
  * procedural fallback.
  *
- * PNG decode mirrors the crosshair load at sdl3draw.c:951-982:
+ * PNG decoding goes:
  * SDL_IOFromFile -> SDL_GetIOSize -> SDL_ReadIO -> stbi_load_from_memory
  * -> SDL_CreateSurfaceFrom -> SDL_CreateTextureFromSurface.
  */

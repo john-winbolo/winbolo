@@ -35,6 +35,15 @@ extern "C" {
 
 struct SkinSource;
 
+/* The 2D gunsight sits outside the tile sheet. Its middle pixel is the
+   aim point, so it needs one more pixel than the legacy 16x16 slot. */
+#define SKIN_CROSSHAIR_FILE "crosshairs_17x17.png"
+#define SKIN_CROSSHAIR_PX   17
+
+/* Read the skin's gunsight, falling back to data/ for a missing or bad
+   override. The caller owns the surface. fromSkin may be NULL. */
+SDL_Surface *tileLoaderLoadCrosshair(struct SkinSource *skin, bool *fromSkin);
+
 /*********************************************************
  * NAME:          tileLoaderBuildSheet
  * PURPOSE:

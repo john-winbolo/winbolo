@@ -452,8 +452,9 @@ in place rather than recreating it:
 - **Zoom** — `sdl3DrawReconfigureZoom` rebuilds every zoom-dependent
   resource (tile atlas, fonts, status caches, man-status render target,
   and game render target) against the live renderer.
-- **Skin** — `sdl3DrawReloadTiles` rebuilds only the tile atlas from the
-  on-disk skin assets.
+- **Skin** — `sdl3DrawReloadTiles` rebuilds the tile atlas and the 2D
+  gunsight. The pop-out map overview uses the tile generation to refresh
+  both textures on its own renderer.
 
 Neither path may call `sdl3DrawCleanup` + `sdl3DrawSetup`, which destroy
 and recreate the window/renderer. Those two remain the building blocks for

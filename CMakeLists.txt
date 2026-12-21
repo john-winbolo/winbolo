@@ -1227,7 +1227,7 @@ set(IOS_DATA_BMP
     ${CMAKE_SOURCE_DIR}/data/logo.bmp
     ${CMAKE_SOURCE_DIR}/data/base.bmp
     ${CMAKE_SOURCE_DIR}/data/pillbox.bmp
-    # The gunsight image sdl3draw.c decodes, and the themed bot names the
+    # The built-in gunsight image and the themed bot names the
     # lobby's bot pools read; both are looked up as data/<name>.
     ${CMAKE_SOURCE_DIR}/data/crosshairs_17x17.png
     ${CMAKE_SOURCE_DIR}/data/bot_names.json
@@ -8977,6 +8977,7 @@ set(_unit_test_names
     skin_check_material_words
     skin_check_key_names
     skin_check_broken
+    skin_crosshair
     skin_check_birds_rule
     skin_scene3d_palette
     scene3d_palette_built_in
