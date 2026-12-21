@@ -580,10 +580,10 @@ int run_bot_pool_label_team_picks_only_chosen(void) {
  * shipped pools about one game in seven had a numbered team. */
 
 /* Write text as a pool file, load it, and remove it. The file goes in the
- * calling test's own scratch folder (utScratchPath). It used to be one fixed
- * name in the working directory, shared by every test here, and in a parallel
- * ctest run one test truncated or removed the file while another was reading
- * it: "invalid JSON" and a failed setup. */
+ * calling test's own scratch folder (utScratchPath). A fixed name in the
+ * working directory would be shared by every test here, and in a parallel
+ * ctest run one test would truncate or remove the file while another was
+ * reading it: "invalid JSON" and a failed setup. */
 static bool loadDsPoolText(const char *leaf, const char *text) {
     char path[1024];
     FILE *f;

@@ -723,9 +723,9 @@ static void lkr_trail_add(LkrRun *r, BYTE owner, LkrTrail *t, int *n) {
 
 /* debug_sessions/<tag>/: one folder per test, not per run, with the last
  * run's files removed first, so a build dir holds the last run of each test
- * and no more. The folder name used to end in the time of the run, which left
- * a new folder behind on every run and gave two runs in one second the same
- * one. */
+ * and no more. The name has no time of the run in it: a name that did would
+ * leave a new folder behind on every run, and give two runs in one second the
+ * same one. */
 static void lkr_session_start(const char *tag, char *dirOut, size_t cap) {
     char path[600];
 
