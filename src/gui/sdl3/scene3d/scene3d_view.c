@@ -2631,6 +2631,11 @@ static const OverviewMap *viewWindowMap(Scene3dView *v, const OverviewMap *om) {
     memcpy(v->windowMapped, covered, sizeof covered);
   }
   scene3dWindowMaskMap(&v->window, VIEW_WINDOW_MAP_MARGIN, om, v->windowMap);
+  /* And every square left is drawn lit, as the classic view draws every
+     square it shows: the row a scroll is part way on to as well, which the
+     game does not mark in sight until the scroll has reached it. With the
+     margin lit too, a square is lit before any of it is in the picture. */
+  scene3dWindowLightMap(&v->window, VIEW_WINDOW_MAP_MARGIN, v->windowMap);
   v->windowMap->generation = v->windowGeneration;
   return v->windowMap;
 }
