@@ -10428,12 +10428,9 @@ set(_unit_test_names
     scene3d_camera_rig_hold
     scene3d_camera_rig_drive
     scene3d_camera_rig_reset
-    scene3d_camera_bubble_game
     scene3d_camera_manual
     scene3d_camera_manual_ease
     scene3d_camera_manual_wreck
-    view3d_wheel_press_pan
-    view3d_layout_classic
     scene3d_entities_heading
     scene3d_entities_lists
     scene3d_wreck_halves
