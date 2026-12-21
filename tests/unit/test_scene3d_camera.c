@@ -2280,6 +2280,16 @@ int run_scene3d_camera_manual(void) {
         manualFrame(&cam, x, z, aim, dt, true);
     }
     UT_ASSERT(!scene3dCameraManualOffAim(&cam));
+    /* A new game (scene3dViewReset: the camera not placed, the facing
+       forgotten): the facing starts behind the new tank's aim, not where
+       the last game left it, and the mode is still Manual. */
+    aim = wrapPiF(cam.yaw + 2.0f);
+    cam.placed = false;
+    scene3dCameraManualForget(&cam);
+    UT_ASSERT(cam.headingMode == SCENE3D_CAM_HEADING_MANUAL);
+    manualFrame(&cam, 20.5f, 30.5f, aim, dt, true);
+    UT_ASSERT(offAngle(cam.yaw, aim) < 1e-4f);
+    UT_ASSERT(!scene3dCameraManualOffAim(&cam));
     /* Home does nothing in the other modes. */
     scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_BUBBLE);
     scene3dCameraManualToAim(&cam);

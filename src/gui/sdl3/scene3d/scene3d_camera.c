@@ -483,6 +483,13 @@ bool scene3dCameraManualOffAim(const Scene3dCamera *cam) {
            wrapPi(cam->manualYaw - cam->manualAim) != 0.0f));
 }
 
+void scene3dCameraManualForget(Scene3dCamera *cam) {
+  cam->manualValid = false;
+  cam->manualToAim = false;
+  cam->manualBack = false;
+  cam->manualAside = false;
+}
+
 /* Manual, in the rig: the player's facing. Taken from where the camera
    faces now when the mode is first used, so choosing it does not swing the
    camera; behind the aim if the camera has not been placed. */
@@ -960,7 +967,9 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
                               scene3dCameraFollowWeight(cam->slide);
   /* The player's rig, a pan, a raise or a look round, is in the tank's own
      frame: the camera then stands on the tank and turns with its aim, and
-     the rig's own way of facing (Bubble) waits until it is back to none. */
+     the rig's own way of facing (Bubble) waits until it is back to none.
+     Manual is the exception: it keeps the player's facing with a rig or
+     none, and does not turn with the aim. */
   const bool rigged = cam->rigSet || cam->lookYaw != 0.0f ||
                       cam->lookPitch != 0.0f;
   /* While the player is turning a look on the tank, the way the camera

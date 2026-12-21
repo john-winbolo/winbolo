@@ -328,7 +328,8 @@ typedef struct Scene3dCamera {
   /* Manual (SCENE3D_CAM_HEADING_MANUAL): the rig's own facing, which a look
    * round goes on top of. manualValid is false until the first update in
    * Manual after the mode is chosen; it lasts through a respawn, straight
-   * down, an item view and a camera off the tank. manualToAim is set while
+   * down, an item view and a camera off the tank, and a new game starts it
+   * again behind the aim (scene3dCameraManualForget). manualToAim is set while
    * the facing eases back to behind the aim (scene3dCameraManualToAim), and
    * manualAim is the aim at the last update. manualBack is set once the
    * facing has been sent back to behind the aim, so the tank's own turns
@@ -449,7 +450,8 @@ void scene3dCameraSetTurnTime(Scene3dCamera *cam, float seconds);
  * SCENE3D_CAM_HEADING_FOLLOW. Straight down, an item and a camera
  * off the tank are the same whatever the mode. A look round or a pan
  * left standing (rigSet) puts the camera on the tank's own aim until it is
- * back to none, whatever the mode. Under BUBBLE the bubble's own turn is the
+ * back to none under FOLLOW and BUBBLE; under MANUAL the facing stays the
+ * player's, with a look round on top of it. Under BUBBLE the bubble's own turn is the
  * smoothing, and the turn time (scene3dCameraSetTurnTime) is not used. */
 void scene3dCameraSetHeadingMode(Scene3dCamera *cam, int mode);
 
@@ -464,6 +466,10 @@ void scene3dCameraManualToAim(Scene3dCamera *cam);
  * back and the next lets the camera go, as in the other modes. False in the
  * other modes. */
 bool scene3dCameraManualOffAim(const Scene3dCamera *cam);
+/* Manual: the player's facing is forgotten, for a new game: the next update
+ * in Manual takes it again, behind the aim for a camera not yet placed. The
+ * mode itself stays. */
+void scene3dCameraManualForget(Scene3dCamera *cam);
 
 /* Bubble, alone: starts it on the tank at (x, z), the camera facing yaw. */
 void scene3dCameraBubbleReset(Scene3dCamBubble *b, float x, float z,
