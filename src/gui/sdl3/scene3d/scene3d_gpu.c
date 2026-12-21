@@ -82,8 +82,27 @@
 #include "scene3d_shaders_wgsl.inc"
 #else
 #include "scene3d_shaders.inc"
+#if defined(SDL_PLATFORM_APPLE)
+/* Metal draws the scene with its fragment shader built as three, each
+ * drawing its own materials: everything but water and white water, water,
+ * and white water (the top of scene3d.frag.hlsl says why). Scene3dGpu.splits
+ * is 3 on a device that takes MSL, and a range of triangles is then drawn
+ * once with each (scene3dDrawRange). */
+#define SCENE3D_SPLIT_METAL 1
+#include "scene3d_shaders_metal.inc"
+#endif
 #endif
 #include "scene3d_vram.h"
+
+/* The most fragment shaders the scene's own is built as (Scene3dGpu.splits),
+ * and how many pieces of a drawer's making the pipelines of those after the
+ * first are: for each, the three sets of SCENE3D_PIPELINE_COUNT. */
+#define SCENE3D_SPLITS 3
+#if defined(SCENE3D_SPLIT_METAL)
+#define SCENE3D_SPLIT_PIECES ((SCENE3D_SPLITS - 1) * 3 * 4)
+#else
+#define SCENE3D_SPLIT_PIECES 0
+#endif
 
 /* Pipelines are picked by the draw's flags: bit 0 two-sided, bit 1 blend. */
 #define SCENE3D_PIPELINE_COUNT 4
@@ -345,7 +364,10 @@ typedef struct Scene3dFragmentUniforms {
   float dirtBed[4];
   float dirtSeaBed[4];
   /* x: the shadow map's side in pixels, which the sun's shadow test allows
-   * half a pixel of for a surface the light meets at a slant. */
+   * half a pixel of for a surface the light meets at a slant. y: 1 has
+   * Metal's shader for everything but water (SCENE3D_SPLIT_REST) keep
+   * water's pixels, for the shadow map, which it draws alone; no other
+   * shader reads it. */
   float shadowMapSize[4];
 } Scene3dFragmentUniforms;
 
@@ -596,6 +618,16 @@ struct Scene3dGpu {
    * as well, at ultra quality (NULL where that image cannot be drawn into
    * with this many samples). */
   SDL_GPUGraphicsPipeline *pipelines[3][SCENE3D_PIPELINE_COUNT];
+  /* How many fragment shaders the scene's own is built as: 1, or
+   * SCENE3D_SPLITS on Metal, where `pipelines` are those of the first
+   * (everything but water and white water) and splitPipelines those of the
+   * rest (water, then white water), set for set. Depth alone, the cut mask
+   * and the shadow map are drawn with the first's alone: the first two leave
+   * water out before the shader comes to its materials, and for the shadow
+   * map the shader is told to keep it (shadowMapSize[1]). */
+  int                      splits;
+  SDL_GPUGraphicsPipeline *splitPipelines[SCENE3D_SPLITS - 1][3]
+                                         [SCENE3D_PIPELINE_COUNT];
   SDL_GPUGraphicsPipeline *skyPipelines[3];
   /* What finishes a frame. NULL on a device that cannot draw into the
    * bright format with this many samples; frames then go straight into the
@@ -1650,7 +1682,8 @@ enum {
   MAKE_BRIGHT_SKY = MAKE_BRIGHT_THIN + 2,
   MAKE_EXACT, /* pipelines[2][i], then thinPipelines[2][i] */
   MAKE_EXACT_SKY = MAKE_EXACT + SCENE3D_PIPELINE_COUNT + 2,
-  MAKE_EXACT_SETTLE,
+  MAKE_SPLIT, /* splitPipelines, one each; none where there is no split */
+  MAKE_EXACT_SETTLE = MAKE_SPLIT + SCENE3D_SPLIT_PIECES,
   MAKE_BLOOM,
   MAKE_FINAL,
   MAKE_SOFT,
@@ -1681,6 +1714,10 @@ struct Scene3dGpuMaking {
   bool           exactAll; /* every pipeline with distances is there */
   SDL_GPUShader *vertex, *fragment, *screen, *sky, *bloom, *final, *contact,
                 *fragmentDistance, *outline;
+  /* The scene's fragment shader's other builds where it is split
+   * (Scene3dGpu.splits): `fragment` and `fragmentDistance` are the first. */
+  SDL_GPUShader *splitFragment[SCENE3D_SPLITS - 1];
+  SDL_GPUShader *splitFragmentDistance[SCENE3D_SPLITS - 1];
   SDL_GPUShaderFormat format;
   Uint64         workNs;   /* time spent in the pieces */
   int            calls;    /* scene3dGpuMakingStep calls that made some */
@@ -1777,6 +1814,29 @@ static bool makingShaders(Scene3dGpuMaking *m) {
       SCENE3D_SHADER_CODE(kScene3dOutlineFrag, 1, 1);
   static const Scene3dShaderCode kFragDistanceCode =
       SCENE3D_SHADER_CODE(kScene3dFragDistance, SCENE3D_FRAG_SAMPLERS, 2);
+  const Scene3dShaderCode *fragCode = &kFragCode;
+  const Scene3dShaderCode *fragDistanceCode = &kFragDistanceCode;
+  gpu->splits = 1;
+#if defined(SCENE3D_SPLIT_METAL)
+  /* The three Metal draws with, in MSL alone: [0] takes the place of the
+   * one above. */
+#define SCENE3D_SPLIT_CODE(stem)                                         \
+  { NULL, NULL, stem##Msl, 0, 0, sizeof stem##Msl, SCENE3D_FRAG_SAMPLERS, 2 }
+  static const Scene3dShaderCode kSplitCode[SCENE3D_SPLITS] = {
+      SCENE3D_SPLIT_CODE(kScene3dFragRest),
+      SCENE3D_SPLIT_CODE(kScene3dFragWater),
+      SCENE3D_SPLIT_CODE(kScene3dFragWhite)};
+  static const Scene3dShaderCode kSplitDistanceCode[SCENE3D_SPLITS] = {
+      SCENE3D_SPLIT_CODE(kScene3dFragRestDistance),
+      SCENE3D_SPLIT_CODE(kScene3dFragWaterDistance),
+      SCENE3D_SPLIT_CODE(kScene3dFragWhiteDistance)};
+#undef SCENE3D_SPLIT_CODE
+  if (format == SDL_GPU_SHADERFORMAT_MSL) {
+    gpu->splits = SCENE3D_SPLITS;
+    fragCode = &kSplitCode[0];
+    fragDistanceCode = &kSplitDistanceCode[0];
+  }
+#endif
 
   /* Whether frames can be drawn bright and finished afterwards. */
   m->bright =
@@ -1789,7 +1849,7 @@ static bool makingShaders(Scene3dGpuMaking *m) {
   m->vertex = scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_VERTEX,
                                   &kVertCode);
   m->fragment = scene3dCreateShader(
-      device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kFragCode);
+      device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, fragCode);
   m->screen = scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_VERTEX,
                                   &kScreenCode);
   m->sky = scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_FRAGMENT,
@@ -1812,12 +1872,25 @@ static bool makingShaders(Scene3dGpuMaking *m) {
       SDL_GPUTextureSupportsSampleCount(device, SCENE3D_DISTANCE_FORMAT, count);
   m->fragmentDistance =
       exact ? scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_FRAGMENT,
-                                  &kFragDistanceCode)
+                                  fragDistanceCode)
             : NULL;
   m->ok = (m->vertex != NULL && m->fragment != NULL);
   m->all = true;
   /* The pipelines with distances are made all or none. */
   m->exactAll = m->fragmentDistance != NULL && m->sky != NULL;
+#if defined(SCENE3D_SPLIT_METAL)
+  for (int s = 1; s < gpu->splits; s++) {
+    m->splitFragment[s - 1] = scene3dCreateShader(
+        device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kSplitCode[s]);
+    m->splitFragmentDistance[s - 1] =
+        exact ? scene3dCreateShader(device, format,
+                                    SDL_GPU_SHADERSTAGE_FRAGMENT,
+                                    &kSplitDistanceCode[s])
+              : NULL;
+    m->ok = m->ok && m->splitFragment[s - 1] != NULL;
+    m->exactAll = m->exactAll && m->splitFragmentDistance[s - 1] != NULL;
+  }
+#endif
   return true;
 }
 
@@ -1832,6 +1905,11 @@ static void makingDropShaders(Scene3dGpuMaking *m) {
   SDL_ReleaseGPUShader(m->device, m->contact);
   SDL_ReleaseGPUShader(m->device, m->fragmentDistance);
   SDL_ReleaseGPUShader(m->device, m->outline);
+  for (int s = 0; s < SCENE3D_SPLITS - 1; s++) {
+    SDL_ReleaseGPUShader(m->device, m->splitFragment[s]);
+    SDL_ReleaseGPUShader(m->device, m->splitFragmentDistance[s]);
+    m->splitFragment[s] = m->splitFragmentDistance[s] = NULL;
+  }
   m->vertex = m->fragment = m->screen = m->sky = NULL;
   m->bloom = m->final = m->contact = m->fragmentDistance = NULL;
   m->outline = NULL;
@@ -2056,11 +2134,43 @@ static void makingPiece(Scene3dGpuMaking *m) {
           gpu, m->screen, m->sky, SCENE3D_BRIGHT_FORMAT, true, true);
       m->exactAll = gpu->skyPipelines[2] != NULL;
     }
+  } else if (piece >= MAKE_SPLIT && piece < MAKE_EXACT_SETTLE) {
+    /* The same three sets again for each of the scene's fragment shader's
+     * other builds, where it is split: a frame is drawn with all of them
+     * or not at all. */
+    int k = piece - MAKE_SPLIT;
+    int s = k / (3 * SCENE3D_PIPELINE_COUNT);
+    int set = k / SCENE3D_PIPELINE_COUNT % 3;
+    uint32_t i = (uint32_t)(k % SCENE3D_PIPELINE_COUNT);
+    if (s + 1 < gpu->splits) {
+      SDL_GPUGraphicsPipeline **made = &gpu->splitPipelines[s][set][i];
+      if (set == 0 && m->ok) {
+        *made = scene3dCreatePipeline(gpu, m->vertex, m->splitFragment[s], i,
+                                      false, SCENE3D_COLOUR_FORMAT, false,
+                                      false);
+        m->ok = *made != NULL;
+      } else if (set == 1 && brightOn) {
+        *made = scene3dCreatePipeline(gpu, m->vertex, m->splitFragment[s], i,
+                                      false, SCENE3D_BRIGHT_FORMAT, true,
+                                      false);
+        m->all = m->all && *made != NULL;
+      } else if (set == 2 && brightOn && m->exactAll) {
+        *made = scene3dCreatePipeline(gpu, m->vertex,
+                                      m->splitFragmentDistance[s], i, false,
+                                      SCENE3D_BRIGHT_FORMAT, true, true);
+        m->exactAll = *made != NULL;
+      }
+    }
   } else if (piece == MAKE_EXACT_SETTLE) {
     if (brightOn && !m->exactAll) {
       for (int i = 0; i < SCENE3D_PIPELINE_COUNT; i++) {
         SDL_ReleaseGPUGraphicsPipeline(device, gpu->pipelines[2][i]);
         gpu->pipelines[2][i] = NULL;
+        for (int s = 0; s < SCENE3D_SPLITS - 1; s++) {
+          SDL_ReleaseGPUGraphicsPipeline(device,
+                                         gpu->splitPipelines[s][2][i]);
+          gpu->splitPipelines[s][2][i] = NULL;
+        }
       }
       for (int i = 0; i < 2; i++) {
         SDL_ReleaseGPUGraphicsPipeline(device, gpu->thinPipelines[2][i]);
@@ -2233,6 +2343,12 @@ static void scene3dGpuReleaseBuilt(Scene3dGpu *gpu) {
     SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->pipelines[0][i]);
     SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->pipelines[1][i]);
     SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->pipelines[2][i]);
+    for (int s = 0; s < SCENE3D_SPLITS - 1; s++) {
+      for (int set = 0; set < 3; set++) {
+        SDL_ReleaseGPUGraphicsPipeline(gpu->device,
+                                       gpu->splitPipelines[s][set][i]);
+      }
+    }
   }
   for (int i = 0; i < 2; i++) {
     SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->thinPipelines[0][i]);
@@ -2489,6 +2605,9 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   gpu->device = device;
   gpu->shared = s;
   SDL_memcpy(gpu->pipelines, built->pipelines, sizeof gpu->pipelines);
+  gpu->splits = built->splits;
+  SDL_memcpy(gpu->splitPipelines, built->splitPipelines,
+             sizeof gpu->splitPipelines);
   SDL_memcpy(gpu->skyPipelines, built->skyPipelines, sizeof gpu->skyPipelines);
   gpu->bloomPipeline = built->bloomPipeline;
   gpu->finalPipeline = built->finalPipeline;
@@ -3930,6 +4049,9 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   SDL_memcpy(gpu->shadowVertexUniforms.pushTail, gpu->vertexUniforms.pushTail,
              sizeof gpu->shadowVertexUniforms.pushTail);
   SDL_zero(gpu->shadowFragmentUniforms);
+  /* Where the scene's fragment shader is split, the shadow map is drawn
+   * with the first alone, which keeps water's pixels for it. */
+  gpu->shadowFragmentUniforms.shadowMapSize[1] = 1.0f;
   /* Trees thinned round a tank or a builder cast little on it, so it is not
    * lost in their shade: what is more than a fifth thinned casts nothing. */
   SDL_memcpy(gpu->shadowFragmentUniforms.fade, fu->fade, sizeof fu->fade);
@@ -5389,6 +5511,7 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
                              SDL_GPUBufferBinding *indexBinding) {
   int pipeline =
       (int)((draw->flags | blend) & (SCENE3D_PIPELINE_COUNT - 1));
+  bool split = false;
   if (gpu->masking > 0) {
     SDL_BindGPUGraphicsPipeline(
         gpu->pass, gpu->cutPipelines[gpu->masking - 1]
@@ -5405,10 +5528,15 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
       SDL_BindGPUGraphicsPipeline(gpu->pass, gpu->halfLobePipelines[sides]);
       gpu->boundPipeline = SCENE3D_PIPELINE_COUNT + sides;
     }
-  } else if (pipeline != gpu->boundPipeline) {
-    SDL_BindGPUGraphicsPipeline(gpu->pass,
-                                gpu->pipelines[gpu->drawSet][pipeline]);
-    gpu->boundPipeline = pipeline;
+  } else {
+    /* Where the scene's fragment shader is split the range is drawn once
+     * with each, below; this is the first. */
+    split = true;
+    if (pipeline != gpu->boundPipeline) {
+      SDL_BindGPUGraphicsPipeline(gpu->pass,
+                                  gpu->pipelines[gpu->drawSet][pipeline]);
+      gpu->boundPipeline = pipeline;
+    }
   }
   if (gpu->thinning && blend == 0) {
     scene3dThinnedAdd(gpu, draw, first, count);
@@ -5507,6 +5635,21 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   }
   gpu->stats.draws++;
   gpu->stats.triangles += count / 3;
+  /* The same again with the scene's fragment shader's other builds, where
+   * it is split: each draws its own materials' pixels of the range and
+   * discards the rest, so every pixel is drawn once. What is bound stays
+   * bound from one pipeline to the next. */
+  for (int s = 1; split && s < gpu->splits; s++) {
+    SDL_BindGPUGraphicsPipeline(
+        gpu->pass, gpu->splitPipelines[s - 1][gpu->drawSet][pipeline]);
+    gpu->boundPipeline = -1;
+    if (draw->mesh == NULL) {
+      SDL_DrawGPUPrimitives(gpu->pass, count, 1, first, 0);
+    } else {
+      SDL_DrawGPUIndexedPrimitives(gpu->pass, count, 1, first, 0, 0);
+    }
+    gpu->stats.draws++;
+  }
 }
 
 /* Keeps part of a draw for the end of the frame. centre and radius are the
