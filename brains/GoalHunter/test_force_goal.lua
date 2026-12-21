@@ -32,6 +32,12 @@ for name, p in pairs(C.PRESETS) do
   if type(p) == "table" and p.TEST_FORCE_GOAL ~= nil then set_in = name end
 end
 check("no preset sets it", set_in == nil, set_in)
+check("release off by default", C.TEST_FORCE_GOAL_RELEASE == false)
+set_in = nil
+for name, p in pairs(C.PRESETS) do
+  if type(p) == "table" and p.TEST_FORCE_GOAL_RELEASE ~= nil then set_in = name end
+end
+check("no preset sets release", set_in == nil, set_in)
 
 print("parse")
 local k, x, y = TFG.parse("attack_pill:122:131")
@@ -97,6 +103,38 @@ check("followed by id after a move", st.goal.kind == "attack_pill" and st.goal.m
 C.TEST_FORCE_GOAL = "bogus"
 st = mkstate()
 check("bad spec = no lock", TFG.lock(st, mkworld("hostile", 15), {}, 206) == false)
+C.TEST_FORCE_GOAL = ""
+
+-- TEST_FORCE_GOAL_RELEASE: the pin lets go for good at aim or shoot_pill
+-- of the pinned take (refit_blockorder_on, Dec 20).
+print("release")
+C.TEST_FORCE_GOAL = "attack_pill:122:131"
+st = mkstate()
+st.goal = { kind = "attack_pill", mx = 122, my = 131, substate = "aim" }
+check("release off: aim keeps the pin", TFG.pick(st, mkworld("hostile", 9), {}, true) == st.goal
+      and not st._test_pins_released)
+C.TEST_FORCE_GOAL_RELEASE = true
+st = mkstate()
+st.goal = { kind = "attack_pill", mx = 122, my = 131, substate = "build_walls" }
+check("release on: build_walls still pinned", TFG.pick(st, mkworld("hostile", 9), {}, true) == st.goal
+      and not st._test_pins_released)
+st.goal = { kind = "attack_pill", mx = 140, my = 90, substate = "aim" }
+check("release on: aim on another pill keeps the pin",
+      (TFG.pick(st, mkworld("hostile", 9), {}, true) or {}).mx == 122 and not st._test_pins_released)
+st.goal = { kind = "attack_pill", mx = 122, my = 131, substate = "aim" }
+check("release on: aim lets go", TFG.pick(st, mkworld("hostile", 9), {}, true) == nil
+      and st._test_pins_released == true)
+st.goal = { kind = "defend_pill", mx = 5, my = 5 }
+check("released: dead pill no capture lock", TFG.lock(st, mkworld("hostile", 0), {}, 210) == false
+      and st.goal.kind == "defend_pill")
+check("released: pick stays nil", TFG.pick(st, mkworld("hostile", 15), {}, true) == nil)
+-- A double take on its chain partner: shoot_pill lets go too.
+st = mkstate()
+st.goal = { kind = "attack_pill", mx = 121, my = 132, substate = "shoot_pill", _pt2 = { ids = { 10, 13 } } }
+check("release on: chain shoot_pill lets go", TFG.lock(st, mkworld("hostile", 9), {}, 211) == false
+      and st._test_pins_released == true)
+check("released: chain pill dead, no capture", TFG.pick(st, mkworld("hostile", 0), {}, true) == nil)
+C.TEST_FORCE_GOAL_RELEASE = false
 C.TEST_FORCE_GOAL = ""
 
 -- TEST_GOAL_SAY: off = nothing; on = each goal change queued and said.
