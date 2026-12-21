@@ -4432,6 +4432,7 @@ int run_skin_scene3d_points(void);
 int run_skin_check_material_words(void);
 int run_skin_check_key_names(void);
 int run_skin_check_broken(void);
+int run_skin_crosshair(void);
 int run_skin_check_birds_rule(void);
 /* A skin's look of the 3D view's world: [Scene3dPalette], the built-in
  * palette, the named materials and the view's blurs
@@ -6722,6 +6723,8 @@ int run_scene3d_camera_rig_reset(void);
 int run_scene3d_camera_manual(void);
 int run_scene3d_camera_manual_ease(void);
 int run_scene3d_camera_manual_wreck(void);
+int run_scene3d_camera_bubble_game(void);
+int run_view3d_wheel_press_pan(void);
 int run_scene3d_entities_heading(void);
 int run_scene3d_entities_lists(void);
 /* A tank that blows up with a fireball breaks in two

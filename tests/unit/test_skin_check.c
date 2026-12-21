@@ -31,6 +31,7 @@
 #include "skin_check.h"
 #include "skin_scene3d.h"
 #include "skin_source.h"
+#include "tileloader.h"
 #include "scene3d/scene3d_gltf.h"
 #include "scene3d/scene3d_mesh.h"
 #include "scene3d/scene3d_models.h"
@@ -201,6 +202,103 @@ int run_skin_check_key_names(void) {
     UT_ASSERT(skinScene3dCoverCount(&s) == 1);
   }
   return 0;
+}
+
+/* A gunsight alone is a 2D skin, in a folder or a wrapped archive. Check
+ * the actual decoded alpha as well as the picker's and checker's verdicts. */
+int run_skin_crosshair(void) {
+  const char *name = "crosshairs_17x17.png";
+  char dir[1024], zip[1024], path[1100];
+  SkinCheckReport report = {0};
+  SDL_Surface *image = NULL, *builtin = NULL;
+  SkinSource *src = NULL;
+  bool supplied;
+  Uint8 r, g, b, a;
+  int rc = 0;
+
+  UT_CHECK(utScratchPath(dir, sizeof dir, "sight"));
+  UT_CHECK(utScratchPath(zip, sizeof zip, "sight.wsf"));
+  UT_CHECK(SDL_CreateDirectory(dir));
+  snprintf(path, sizeof path, "%s/%s", dir, name);
+  image = SDL_CreateSurface(17, 17, SDL_PIXELFORMAT_RGBA32);
+  UT_CHECK(image && SDL_WriteSurfacePixel(image, 8, 8, 27, 64, 191, 255));
+  UT_CHECK(SDL_WriteSurfacePixel(image, 2, 5, 0, 0, 0, 128));
+  UT_CHECK(SDL_SavePNG(image, path));
+  SDL_DestroySurface(image);
+  image = NULL;
+  UT_CHECK(skinSourceZipDirectory(dir, zip, "wrapped"));
+  for (int i = 0; i < 2; i++) {
+    const char *skin = i ? zip : dir;
+    src = skinSourceOpen(skin);
+    UT_CHECK(src && skinSourceContent(src) == SKIN_CONTENT_2D);
+    image = tileLoaderLoadCrosshair(src, &supplied);
+    UT_CHECK(supplied && image && image->w == 17 && image->h == 17);
+    UT_CHECK(SDL_ReadSurfacePixel(image, 8, 8, &r, &g, &b, &a));
+    UT_CHECK(r == 27 && g == 64 && b == 191 && a == 255);
+    UT_CHECK(SDL_ReadSurfacePixel(image, 2, 5, &r, &g, &b, &a) && a == 128);
+    SDL_DestroySurface(image);
+    image = NULL;
+    skinSourceClose(src);
+    src = NULL;
+    UT_CHECK(skinCheckRun(skin, &report));
+    UT_CHECK(strcmp(report.kind, "2D only") == 0 && report.problems == 0);
+    UT_CHECK(lineWith(&report, SKIN_CHECK_AREA_2D, name, SKIN_CHECK_SUPPLIED));
+    skinCheckFree(&report);
+  }
+
+  /* Unit-only builds may have no game data beside the executable. */
+  builtin = tileLoaderLoadCrosshair(NULL, &supplied);
+  UT_CHECK(!supplied);
+  for (int i = 0; i < 3; i++) {
+    if (i == 0) {
+      image = SDL_CreateSurface(16, 16, SDL_PIXELFORMAT_RGBA32);
+      UT_CHECK(image && SDL_SavePNG(image, path));
+      SDL_DestroySurface(image);
+      image = NULL;
+    } else if (i == 1) {
+      UT_CHECK(writeText(dir, name, "broken PNG"));
+    } else {
+      UT_CHECK(SDL_RemovePath(path));
+      for (int n = 1; n <= 2; n++) {
+        snprintf(path, sizeof path, "%s/gunsight%s.png", dir,
+                 n == 1 ? "" : "@2x");
+        image = SDL_CreateSurface(16 * n, 16 * n, SDL_PIXELFORMAT_RGBA32);
+        UT_CHECK(image && SDL_SavePNG(image, path));
+        SDL_DestroySurface(image);
+        image = NULL;
+      }
+    }
+    src = skinSourceOpen(dir);
+    UT_CHECK(src);
+    image = tileLoaderLoadCrosshair(src, &supplied);
+    UT_CHECK(!supplied && (image != NULL) == (builtin != NULL));
+    if (builtin) {
+      UT_CHECK(image->w == 17 && image->h == 17);
+      UT_CHECK(memcmp(image->pixels, builtin->pixels, 17 * 17 * 4) == 0);
+    }
+    SDL_DestroySurface(image);
+    image = NULL;
+    skinSourceClose(src);
+    src = NULL;
+    UT_CHECK(skinCheckRun(dir, &report));
+    if (i < 2) {
+      UT_CHECK(lineWith(&report, SKIN_CHECK_AREA_2D, name, SKIN_CHECK_PROBLEM));
+    } else {
+      /* The old name still goes into the sheet, where nothing draws it. */
+      UT_CHECK(lineWith(&report, SKIN_CHECK_AREA_2D, "gunsight.png",
+                        SKIN_CHECK_WARNING));
+      UT_CHECK(lineWith(&report, SKIN_CHECK_AREA_2D, "gunsight@2x.png",
+                        SKIN_CHECK_WARNING));
+      UT_CHECK(report.problems == 0);
+    }
+    skinCheckFree(&report);
+  }
+done:
+  skinCheckFree(&report);
+  skinSourceClose(src);
+  SDL_DestroySurface(image);
+  SDL_DestroySurface(builtin);
+  return rc;
 }
 
 /* A skin with one of each fault: each is reported as the game treats it. */

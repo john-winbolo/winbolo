@@ -1081,7 +1081,7 @@ bool skinSourceIs2dOnly(SkinSource *src) {
     return keys <= 0 && !skinSourceHasFolder(src, "3d");
 }
 
-/* True when the skin holds any file the 2D view draws with: a whole sheet or
+/* True when the skin holds any file the 2D view draws with: a gunsight, sheet or
  * a background by the names tileloader.c and sdl3draw.c read them under, or
  * a sprite of gTileMap[] in any form the sheet is built from. Index lookups
  * only, and the first file found ends it. */
@@ -1090,6 +1090,7 @@ static bool holds2dArt(SkinSource *src) {
                                         "background.bmp", "screen.bmp" };
     char name[SKIN_PATH_MAX];
     int i, n;
+    if (skinSourceExists(src, SKIN_CROSSHAIR_FILE)) return true;
     for (i = 0; i < (int)(sizeof(bmps) / sizeof(bmps[0])); i++) {
         if (skinSourceExists(src, bmps[i])) return true;
     }

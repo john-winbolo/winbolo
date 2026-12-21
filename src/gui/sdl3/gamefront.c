@@ -4332,7 +4332,7 @@ void gameFrontHandleUrlOpen(char *url) {
   }
 }
 
-/* Picks up a skin change: rebuilds the tile atlas, drops the cached
+/* A skin change rebuilds the tile atlas and gunsight, drops the cached
  * background so the next frame reads it again, and reloads the sound set.
  * The renderer, window, fonts and zoom are left alone. */
 void gameFrontReloadSkins(void) {

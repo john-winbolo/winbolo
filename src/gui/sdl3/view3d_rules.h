@@ -1,0 +1,52 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ * Name:          view3d_rules.h
+ * Purpose:       One of the desktop 3D view's input rules
+ *                (sdl3imgui.cpp), apart from ImGui and SDL.
+ *
+ *   A middle button drag pans the camera, but only once the
+ *   press has become a drag. Any pan at all is a rig left
+ *   standing, and a rig holds Bubble off, so a press of the
+ *   wheel with a pixel's slip in it used to leave the camera
+ *   turning with the aim, with nothing to show why.
+ *
+ *   Logic only, no SDL, so it compiles into the unit test
+ *   binary.
+ *********************************************************/
+
+#ifndef VIEW3D_RULES_H
+#define VIEW3D_RULES_H
+
+#include <stdbool.h>
+
+/* Whether a frame of a held middle button moves the pan.
+   inItem: an item view has the camera.
+   dx, dy: the pointer's move this frame, in pixels.
+   dragMaxDistSqr: the square of the farthest the pointer has been from
+   where the button went down (ImGui's io.MouseDragMaxDistanceSqr).
+   dragThreshold: how far that has to be for a drag (io.MouseDragThreshold),
+   as ImGui::IsMouseDragging counts one. */
+static inline bool view3dPanDragMoves(bool inItem, float dx, float dy,
+                                      float dragMaxDistSqr,
+                                      float dragThreshold) {
+  if (inItem || (dx == 0.0f && dy == 0.0f)) return false;
+  return dragMaxDistSqr >= dragThreshold * dragThreshold;
+}
+
+#endif /* VIEW3D_RULES_H */

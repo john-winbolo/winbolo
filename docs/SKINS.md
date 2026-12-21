@@ -37,7 +37,7 @@ shows which beside each skin's name:
 
 | Label | What the skin has | What the other view shows |
 |---|---|---|
-| **2D** | Sprites, a sheet or a background | The 3D view keeps its own built-in look |
+| **2D** | Sprites, a sheet, a [gunsight](#the-2d-gunsight) or a background | The 3D view keeps its own built-in look |
 | **3D** | Files in its `3d/` folder, or 3D settings in `skin.ini` | The 2D view shows the classic sprites |
 | **2D + 3D** | Both | |
 
@@ -198,6 +198,29 @@ value becomes part of the value: `InGameRotate=1` is right, and
 Drop in `<name>.png` or `<name>.svg` using the sprite names below. PNGs use their
 own alpha channel for transparency. Draw each sprite at its native size — see
 [Sprite names and sizes](#sprite-names-and-sizes).
+
+### The 2D gunsight
+
+To turn the diagonal sight into a plus sign, you only need one file.
+Put a **17 × 17** PNG at the top level of a new skin folder.
+
+```
+skins/Orthogonal/
+    crosshairs_17x17.png
+```
+
+The centre pixel (column 9, row 9) is the aim point. On a transparent
+background, draw a white dot there and four short white arms along that row
+and column. Leave a gap around the dot so you can see the target. A black
+outline at 50% opacity helps the arms stand out on light ground.
+
+Pick **Orthogonal** in **Settings → Skin**. Both the 2D view and the map overview
+use the new sight immediately. If the PNG is missing, unreadable or the wrong
+size, the game uses the built-in sight. The 3D sight stays the same.
+
+The gunsight is separate from the sprite sheet. Only the exact filename above
+is used, with no SVG or `@Nx` variants. The legacy 16 × 16 `gunsight` slot in
+the sheet has no effect on the sight you see in play.
 
 ### A whole sheet
 
@@ -507,8 +530,10 @@ These are drawn on the status panel and the build cursor rather than on the map:
 `status_pill_evil`, `status_pill_tankgood`, `status_pill_tankallie`,
 `status_pill_tankevil`
 
-`indent_on`, `indent_off`, `indent_dot_on`, `indent_dot_off`, `gunsight`,
+`indent_on`, `indent_off`, `indent_dot_on`, `indent_dot_off`,
 `mouse_square`, `tank_icon`, `tank_transparent`, `static`
+
+For the aiming mark, see [The 2D gunsight](#the-2d-gunsight).
 
 Interface art is excluded from the coverage calculation described below, so a
 skin that redraws every map tile but no interface art still counts as complete.

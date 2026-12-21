@@ -154,7 +154,8 @@ typedef enum Scene3dModelKind {
  * is a course of darker boards, so that courses stacked one on another can be
  * told apart. SCENE3D_SCAFFOLD_TOP is the boarded top laid over the courses
  * instead: SCENE3D_SCAFFOLD_DECK thick, with a post standing up at each
- * corner. */
+ * corner; with SCENE3D_SCAFFOLD_SMALL it is the posts alone, so that a
+ * pillbox shows from above. */
 #define SCENE3D_SCAFFOLD_SHADE      1
 #define SCENE3D_SCAFFOLD_TOP        2
 #define SCENE3D_SCAFFOLD_SMALL      4
@@ -605,7 +606,8 @@ bool scene3dModelWreckSplit(Scene3dMesh *out, uint32_t firstVert,
                             uint32_t firstIndex, int part);
 
 /* Boarding round a wall or a pillbox while it is being built: a course of
- * boards, or the boarded top, as SCENE3D_MODEL_SCAFFOLD's param says. */
+ * boards, or the top (boarded for a wall, open for a pillbox), as
+ * SCENE3D_MODEL_SCAFFOLD's param says. */
 bool scene3dModelScaffold(Scene3dMesh *out, int param);
 
 /* A few short sparks flying out and up from the origin, glowing, which fly

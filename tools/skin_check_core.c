@@ -1512,12 +1512,23 @@ static void checkTwoD(SkinCheckReport *r, SkinSource *src, TwoD *d) {
               "fit",
               pw, ph, e->width, e->height);
     }
+    /* The sheet keeps this slot for 1.x sheets, but nothing draws from it. */
+    if (strcmp(e->name, "gunsight") == 0 && (svgThere || pngThere)) {
+      addLine(r, SKIN_CHECK_AREA_2D, svgThere ? svg : png, SKIN_CHECK_WARNING,
+              1, "never drawn: the 2D gunsight comes from %s",
+              SKIN_CROSSHAIR_FILE);
+    }
     /* The sharper art, read only when the game draws above 1x. */
     for (n = 2; n <= SKIN_DENSITY_MAX; n++) {
       char at[160];
       int w = 0, h = 0;
       snprintf(at, sizeof at, "%s@%dx.png", e->name, n);
       if (!skinSourceExists(src, at)) continue;
+      if (strcmp(e->name, "gunsight") == 0) {
+        addLine(r, SKIN_CHECK_AREA_2D, at, SKIN_CHECK_WARNING, 1,
+                "never drawn: the 2D gunsight comes from %s",
+                SKIN_CROSSHAIR_FILE);
+      }
       if (!imageSize(src, at, &w, &h)) {
         addLine(r, SKIN_CHECK_AREA_2D, at, SKIN_CHECK_PROBLEM, 1,
                 "does not read as a PNG; the game falls to the next art in "
@@ -1618,7 +1629,7 @@ static void checkTwoD(SkinCheckReport *r, SkinSource *src, TwoD *d) {
               missing.count, list);
     } else if (given == 0) {
       addLine(r, SKIN_CHECK_AREA_2D, "sprites", SKIN_CHECK_MISSING, 1,
-              "no 2D sprites: the 2D view draws the built-in art");
+              "the tile sheet uses only built-in sprites");
     }
     {
       char dens[256];
@@ -1682,6 +1693,21 @@ static void checkTwoD(SkinCheckReport *r, SkinSource *src, TwoD *d) {
   namesFree(&missing);
   namesFree(&craterGiven);
   namesFree(&craterMissing);
+}
+
+static void checkCrosshair(SkinCheckReport *r, SkinSource *src, TwoD *d) {
+  if (!skinSourceExists(src, SKIN_CROSSHAIR_FILE)) return;
+  bool supplied;
+  SDL_Surface *surface = tileLoaderLoadCrosshair(src, &supplied);
+  if (surface) SDL_DestroySurface(surface);
+  if (supplied) {
+    d->any = true;
+    addLine(r, SKIN_CHECK_AREA_2D, SKIN_CROSSHAIR_FILE, SKIN_CHECK_SUPPLIED,
+            1, "the gunsight in the 2D view and map overview");
+  } else {
+    addLine(r, SKIN_CHECK_AREA_2D, SKIN_CROSSHAIR_FILE, SKIN_CHECK_PROBLEM,
+            1, "expected a readable 17x17 PNG. The built-in gunsight is used");
+  }
 }
 
 static bool checkBackground(SkinCheckReport *r, SkinSource *src, TwoD *d) {
@@ -2458,7 +2484,8 @@ static bool twoDName(const char *name) {
   char base[160];
   const char *at;
   int i;
-  if (strcmp(name, "skin.ini") == 0) return true;
+  if (strcmp(name, "skin.ini") == 0 || strcmp(name, SKIN_CROSSHAIR_FILE) == 0)
+    return true;
   if (strchr(name, '/') != NULL) return false;
   snprintf(base, sizeof base, "%s", name);
   at = strrchr(base, '@');
@@ -2488,6 +2515,7 @@ static void allNames(Names *out) {
   namesAdd(out, "skin.ini");
   namesAdd(out, "tiles.bmp");
   namesAdd(out, "background.bmp");
+  namesAdd(out, SKIN_CROSSHAIR_FILE);
   for (i = 0; gTileMap[i].name != NULL; i++) {
     snprintf(buf, sizeof buf, "%s.png", gTileMap[i].name);
     namesAdd(out, buf);
@@ -2751,6 +2779,7 @@ bool skinCheckRun(const char *path, SkinCheckReport *out) {
   snprintf(out->skinName, sizeof out->skinName, "%s", info.name);
   snprintf(out->author, sizeof out->author, "%s", info.author);
   checkTwoD(out, src, &twoD);
+  checkCrosshair(out, src, &twoD);
   has2D = checkBackground(out, src, &twoD) || twoD.any;
   sounds = checkSounds(out, src, &twoD, &soundRead) > 0;
 

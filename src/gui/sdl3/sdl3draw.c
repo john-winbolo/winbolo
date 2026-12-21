@@ -1175,7 +1175,7 @@ static void sdl3DrawAssertTilesSampler(void) {
   if (gSpritesTex != NULL) SDL_SetTextureScaleMode(gSpritesTex, mode);
 }
 
-/* Rebuilds only the tile atlas in place (for a skin change) by re-reading
+/* Rebuilds the tile atlas and gunsight in place (for a skin change) by re-reading
  * the skin assets from disk.  Does not touch the renderer, window, fonts,
  * or zoom.  Bumps the generation whether or not the build succeeds: the art
  * has changed either way, and a consumer that rebuilds against it will see
@@ -1186,6 +1186,8 @@ void sdl3DrawReloadTiles(void) {
   sdl3DrawStatusSetAtlas(NULL, 1);
   gTilesGeneration++;
   sdl3LoadTiles();
+  if (gCrosshairTex) SDL_DestroyTexture(gCrosshairTex);
+  gCrosshairTex = sdl3DrawCreateCrosshairTexture(gRenderer);
 }
 
 /* Drops the cached background (for a skin change) so the next frame reads it
@@ -2063,43 +2065,20 @@ static void sdl3DrawSetWindowIcon(SDL_Window *window) {
   stbi_image_free(pixels);
 }
 
-/* Decode data/crosshairs_17x17.png onto the given renderer. Returns NULL if
- * the file is missing or anything in the decode fails; the caller owns the
- * texture and destroys it. */
+/* Each window needs the active skin's gunsight on its own renderer. */
 SDL_Texture *sdl3DrawCreateCrosshairTexture(SDL_Renderer *r) {
-  SDL_Texture *tex = NULL;
-
   if (!r) return NULL;
 
-  const char *basePath = SDL_GetBasePath();
-  if (!basePath) basePath = "./";
-  char path[1024];
-  SDL_snprintf(path, sizeof(path), "%sdata/crosshairs_17x17.png", basePath);
-  SDL_IOStream *io = SDL_IOFromFile(path, "rb");
-  if (io) {
-    Sint64 sz = SDL_GetIOSize(io);
-    if (sz > 0) {
-      unsigned char *buf = (unsigned char *)SDL_malloc((size_t)sz);
-      if (buf) {
-        SDL_ReadIO(io, buf, (size_t)sz);
-        int imgW, imgH, ch;
-        unsigned char *pix = stbi_load_from_memory(buf, (int)sz, &imgW, &imgH, &ch, 4);
-        SDL_free(buf);
-        if (pix) {
-          SDL_Surface *surf = SDL_CreateSurfaceFrom(imgW, imgH, SDL_PIXELFORMAT_RGBA32, pix, imgW * 4);
-          if (surf) {
-            tex = SDL_CreateTextureFromSurface(r, surf);
-            SDL_DestroySurface(surf);
-            if (tex) {
-              SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-              SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-            }
-          }
-          stbi_image_free(pix);
-        }
-      }
-    }
-    SDL_CloseIO(io);
+  skinSourceLock();
+  SDL_Surface *surface = tileLoaderLoadCrosshair(skinGetActiveSource(), NULL);
+  skinSourceUnlock();
+  if (!surface) return NULL;
+
+  SDL_Texture *tex = SDL_CreateTextureFromSurface(r, surface);
+  SDL_DestroySurface(surface);
+  if (tex) {
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
   }
   return tex;
 }
@@ -6544,7 +6523,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
         ov.gsPixelY      = gs->pixelY;
       }
       ov.crosshairTex      = gCrosshairTex;
-      ov.crosshairPx       = 17;
+      ov.crosshairPx       = SKIN_CROSSHAIR_PX;
       ov.labelCache        = sdl3DrawGetTankLabelCache();
       ov.labelFont         = gFontMsg;
       ov.labelDisplayScale = 1.0f;

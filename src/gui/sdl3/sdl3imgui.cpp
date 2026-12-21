@@ -106,6 +106,7 @@ extern "C" {
 #include "scene3d/scene3d_prep.h"
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
+#include "view3d_rules.h"    /* the 3D view's pan drag rule */
 #include "settings_shortcut.h"  /* the Settings key, Ctrl+comma / Cmd+comma */
 #include "key_claims.h"     /* keyIsClaimedByGame */
 #include "tileloader.h"
@@ -1151,6 +1152,7 @@ static SpriteAtlas  *s_overviewAtlas         = nullptr;
 /* The gunsight sprite, on the pop-out's renderer for the same reason. */
 static SDL_Texture  *s_overviewCrosshair         = nullptr;
 static SDL_Renderer *s_overviewCrosshairRenderer = nullptr;
+static unsigned int  s_overviewCrosshairGen      = 0;
 /* Last frame's running state, so the start of a game can be told from the
    middle of one — see the auto-hide/reopen in sdl3ImguiPumpAndRender. */
 static bool          s_overviewWasRunning    = false;
@@ -1251,14 +1253,13 @@ static SDL_Texture *overviewEnsureTiles(SDL_Renderer *r) {
     return s_overviewTiles;
 }
 
-/* The pop-out's own crosshair. Keyed on the renderer alone — the PNG has one
-   size, so there is nothing here matching the tile sheet's scale. Like the
-   sheet, the attempt is recorded before it is made so a failed load is not
-   retried every frame. */
+/* The pop-out's crosshair follows the same skin changes as the sheet.
+   The PNG has one size, so zoom changes need no reload. */
 static SDL_Texture *overviewEnsureCrosshair(SDL_Renderer *r) {
     if (!r) return nullptr;
 
-    if (s_overviewCrosshairRenderer == r) {
+    unsigned int gen = sdl3DrawGetTilesGeneration();
+    if (s_overviewCrosshairRenderer == r && s_overviewCrosshairGen == gen) {
         return s_overviewCrosshair;
     }
 
@@ -1267,6 +1268,7 @@ static SDL_Texture *overviewEnsureCrosshair(SDL_Renderer *r) {
         s_overviewCrosshair = nullptr;
     }
     s_overviewCrosshairRenderer = r;
+    s_overviewCrosshairGen = gen;
 
     s_overviewCrosshair = sdl3DrawCreateCrosshairTexture(r);
     if (!s_overviewCrosshair) {
@@ -5282,7 +5284,17 @@ static void view3dPanInput(ClientSim *cs, Scene3dView *view,
         clientMutexRelease();
     }
     float dx = io.MouseDelta.x, dy = io.MouseDelta.y;
-    if (inItem || (dx == 0.0f && dy == 0.0f)) return;
+    /* Only once the press has become a drag, as ImGui counts one, as for a
+       look round: a press of the wheel, and the hand's tremble in it, move
+       nothing. Any pan at all is a rig left standing, and a rig holds
+       Bubble off (scene3dCameraUpdate), so a pixel's slip under a wheel
+       press used to leave the camera turning with the aim unseen
+       (view3d_rules.h). */
+    if (!view3dPanDragMoves(inItem, dx, dy,
+                            io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Middle],
+                            io.MouseDragThreshold)) {
+        return;
+    }
     /* The ground points under the pointer a frame ago and now, in the last
        picture. */
     float toX = io.MousePos.x - rx, toY = io.MousePos.y - ry;
