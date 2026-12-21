@@ -269,7 +269,9 @@ cbuffer FragmentUniforms : register(b0, space3) {
    * river's (RiverBed) and the deep sea's (SeaBed). */
   float4   uDirtBed;
   float4   uDirtSeaBed;
-  /* x: the shadow map's side in pixels (sunReaching); yzw: not used. */
+  /* x: the shadow map's side in pixels (sunReaching); y: 1 has Metal's
+   * SCENE3D_SPLIT_REST build keep water's pixels (see below); zw: not
+   * used. */
   float4   uShadowMapSize;
 };
 
@@ -333,6 +335,21 @@ cbuffer PaletteUniforms : register(b1, space3) {
 #define uRich float4(uRich.x, 0.0, uRich.z, uRich.w)
 #endif
 #endif
+
+/* For Metal alone the shader is built as three in place of the one
+ * (scene3d_shaders_metal.inc; scene3d_gpu.c draws with all three there, one
+ * after another): Apple's compiler for its own GPUs stops while it builds the
+ * one, with water and white water at ultra quality in it beside everything
+ * else. Each draws the pixels of its own materials and discards the rest:
+ *   SCENE3D_SPLIT_REST   everything but water and white water, whose code is
+ *                        left out;
+ *   SCENE3D_SPLIT_WATER  water (SCENE3D_MATERIAL_WATER) alone;
+ *   SCENE3D_SPLIT_WHITE  white water (SCENE3D_MATERIAL_BOW_WAVE and
+ *                        SCENE3D_MATERIAL_FOAM, which this shader draws
+ *                        alike) alone.
+ * The last two read the material as a fixed number, which every compiler
+ * then leaves the other materials out for. Without any of the three defined
+ * the shader is the same as it always was. */
 
 /* Built a third time with SCENE3D_LOBES_ALONE defined (kScene3dFragLobes in
  * scene3d_shaders.inc), for the half-size image of smoke and fire
@@ -3589,6 +3606,33 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
    * the other materials out for. */
   material = 21.0;
 #endif
+#if defined(SCENE3D_SPLIT_REST) || defined(SCENE3D_SPLIT_WATER) || \
+    defined(SCENE3D_SPLIT_WHITE)
+  /* One of Metal's three (see the top of the file): only its own materials'
+   * pixels are drawn. */
+  {
+    bool splitWater = material > 1.5 && material < 2.5;
+    bool splitWhite = (material > 11.5 && material < 12.5) ||
+                      (material > 17.5 && material < 18.5);
+#if defined(SCENE3D_SPLIT_REST)
+    /* Kept for the shadow map, which this one draws alone: there a pixel
+     * of water is only its depth, and its own code is not missed. */
+    if ((splitWater || splitWhite) && uShadowMapSize.y < 0.5) {
+      discard;
+    }
+#elif defined(SCENE3D_SPLIT_WATER)
+    if (!splitWater) {
+      discard;
+    }
+    material = 2.0;
+#else
+    if (!splitWhite) {
+      discard;
+    }
+    material = 18.0;
+#endif
+  }
+#endif
   float3 normal = normalLength > 0.001 ? input.normal / normalLength
                                        : float3(0.0, 1.0, 0.0);
   float3 toCamera = uCameraPos.xyz - input.worldPos;
@@ -4076,6 +4120,7 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
       colour.rgb *= lerp(0.972, pattern, show) *
                     (0.97 + 0.06 * lerp(0.5, fine, saturate(1.0 - pixel * 12.0)));
     }
+#ifndef SCENE3D_SPLIT_REST
   } else if (material > 1.5 && material < 2.5 && uRich.x > 0.5) {
     /* Water at ultra quality: a moving surface of ripples over a swell,
      * lively on open sea and calm on rivers and in the shallows; the sky
@@ -4498,6 +4543,7 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
         lightNormal = normalize(float3(-lean.x * swell, 1.0, -lean.y * swell));
       }
     }
+#endif
   } else if (material > 7.5 && material < 8.5 && input.uv.x <= -0.5) {
     /* Track: a dark gap between each link and the next, where it has no
      * texture to show its own. The links smear
@@ -4516,6 +4562,7 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
     float clump = valueNoise(p * 1.7 + 11.0);
     float leaf = lerp(0.5, valueNoise(p * 5.3 + 3.0), saturate(1.0 - pixel * 7.0));
     colour.rgb *= 0.80 + 0.40 * (clump * 0.6 + leaf * 0.4);
+#ifndef SCENE3D_SPLIT_REST
   } else if ((material > 11.5 && material < 12.5) ||
              (material > 17.5 && material < 18.5)) {
     /* Bow wave and foam: white water lying on the surface, its alpha how
@@ -4551,6 +4598,7 @@ float4 SCENE3D_SHADE(FragmentInput input) : SV_Target0 {
                                max(rough, 0.6), input.worldPos.xz, uShadow.z);
       waterDone = true;
     }
+#endif
   }
   if (builtIn < 1.0 && !imageDrawn) {
     /* Any other surface with a skin's image: the image over its colour,

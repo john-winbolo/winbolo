@@ -240,7 +240,8 @@ together. Each mode writes one file:
 
 | Mode | Writes | Needs |
 |------|--------|-------|
-| (none) | `src/gui/sdl3/scene3d/scene3d_shaders.inc`: SPIR-V, DXIL and MSL for the desktop | `glslc`, `dxc`, `spirv-cross` |
+| (none) | `src/gui/sdl3/scene3d/scene3d_shaders.inc`: SPIR-V, DXIL and MSL for the desktop, and `scene3d_shaders_metal.inc` as `--metal` does | `glslc`, `dxc`, `spirv-cross` |
+| `--metal` | `src/gui/sdl3/scene3d/scene3d_shaders_metal.inc` alone: the scene's fragment shader as Metal draws with it, built as three (everything but water, water, white water) | `glslc`, `spirv-cross` |
 | `--gles` | `src/gui/sdl3/scene3d/scene3d_shaders_gles.inc`: GLSL ES 3.00 for WebGL2 | `glslc`, `spirv-cross` |
 | `--wgsl-inc` | `src/wasm/scene3d_shaders_wgsl.inc`: WGSL, which the web build's 3D view uses | `glslc`, `naga` |
 | `--wgsl` | `src/wasm/web/js/webshader_wgsl.js`: GLSL and WGSL of every shader and of the shader test's own smaller builds, for `webshader.html` alone | `glslc`, `spirv-cross`, `naga` |
@@ -250,6 +251,11 @@ together. Each mode writes one file:
 python3 tools/build_scene3d_shaders.py --wgsl-inc            # regenerate
 python3 tools/build_scene3d_shaders.py --wgsl-inc --check    # verify without writing
 ```
+
+Apple's compiler for its own GPUs has stopped on MSL this script wrote without
+complaint, which no other platform's build shows. After a change to either
+file's MSL, build on a Mac and run `ctest -R scene3d_metal_pipelines`, which
+makes every pipeline of the 3D view on the Mac's GPU.
 
 Each tool is taken from the `GLSLC`, `DXC`, `SPIRV_CROSS` or `NAGA`
 environment variable, then `PATH`, then the usual install places (the Android

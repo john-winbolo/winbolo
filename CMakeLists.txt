@@ -4655,6 +4655,20 @@ add_test(NAME warmup.unittests COMMAND $<TARGET_FILE:WinBoloUnitTests> --list)
 set_tests_properties(warmup.headless warmup.ds warmup.unittests
                      PROPERTIES FIXTURES_SETUP warm_binaries TIMEOUT 60)
 
+# Apple's compiler for its own GPUs has stopped on Metal shader source that
+# tools/build_scene3d_shaders.py wrote without complaint: 2.3.0's 3D view
+# could not be made on a Mac. Scene3dShot's self-test makes every pipeline of
+# the 3D view on the Mac's own GPU, and SDL logs each one that could not be
+# made, which fails the test. Run it after the shaders' MSL changes.
+if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND TARGET Scene3dShot)
+    add_test(NAME scene3d_metal_pipelines
+             COMMAND $<TARGET_FILE:Scene3dShot> --selftest
+                     --out ${CMAKE_BINARY_DIR}/scene3d_metal_pipelines.png)
+    set_tests_properties(scene3d_metal_pipelines PROPERTIES
+        FAIL_REGULAR_EXPRESSION "scene3d: [a-z ]*(shader|pipeline)|smoke cannot be drawn"
+        TIMEOUT 300)
+endif()
+
 # The brains a build ships are found with no list to edit: a brain folder
 # added to brains/ is in the table of shipped files and in the copy step on
 # the next run (cmake/brain_folders.cmake). A CMake script, no binary.
