@@ -1912,6 +1912,21 @@ M.PT2_EXTRA_COVER_WALLS = 1
 -- square (the short builder trip). false = the old extra walls. MAST:
 -- false.
 M.PT2_EXTRA_COVER_SKIP_PILL_LINE = true
+-- BLOCKER_BUILD_CLOSEST_FIRST (Andrew, 2026-12-20, HELM): "we should build
+-- blockers from closest to pill to outer". Every blocker list of a pill
+-- attack is built closest to the target pill first, outer last (squared
+-- Euclidean distance to the pill square; a tie keeps the list order):
+--   - the build_walls queue (attack.lua) takes in the PT2 extra cover walls
+--     (PT2_EXTRA_COVER_WALLS) too, so a close extra wall is not left to a
+--     background trip after the outer walls, when the pills are angry;
+--   - the background wall lists (pt2_attack.lua: a new plan's walls and
+--     the early start merge, PT2_START_WHILE_BUILDING).
+-- The build_walls rule that puts a slot by a friendly pill last stays.
+-- hvm23 r01_g05_chew p0 t=4365: walls (122,109), (121,108) first, then the
+-- extra wall (123,110), the closest, in substate aim; neutral pill (125,111)
+-- killed the builder there. Arena refit_blockorder_off / _on. Log:
+-- BLOCKER_ORDER. false = the old order. KEEL / MAST: false.
+M.BLOCKER_BUILD_CLOSEST_FIRST = true
 -- PT2_QUICK_SIDE_FIRST (Nov 24, Andrew, run_c13 gap_e: "do a double take
 -- originating east hitting the west most pill, don't drive all the way
 -- over, it's a waste of time"): v2 and its C port. The place keys that
@@ -7211,6 +7226,13 @@ M.TEST_SHOT_SOURCE_SAY    = false
 -- cfg=TEST_FORCE_GOAL=attack_pill:122:131 (':' not ',' --
 -- the token parser splits on ',').  "" = off, in every preset.
 M.TEST_FORCE_GOAL         = ""
+-- TEST_FORCE_GOAL_RELEASE (test only, 2026-12-20): when true, the
+-- TEST_FORCE_GOAL pin (and TEST_FORCE_PT2_DEG with it) lets go for good the
+-- first think the pinned take is in its aim or shoot_pill substate: the
+-- walls are up and the take has started, so the bot plays the rest by
+-- itself (refit_blockorder_on: the pin turned a half-done double take into
+-- a lethal capture of the dead pill). false = the pins hold, in every preset.
+M.TEST_FORCE_GOAL_RELEASE = false
 -- TEST_CLEAR_PATH / TEST_TRIP_MEET (test only, 2026-12-19): one-shot state
 -- requests a scenario sends with game.bot_init({ cfg = ... }) (test_staging.lua).
 -- TEST_CLEAR_PATH="<id>" clears the tank's route memory (a teleported tank
@@ -14093,6 +14115,8 @@ M.PRESETS = {
     PT2_START_ANGER_RISE = false,
     PT2_EXTRA_COVER_WALLS = 0,
     PT2_EXTRA_COVER_SKIP_PILL_LINE = false,
+    -- 2026-12-20: blockers were built plan walls first, the extra cover walls after (old order).
+    BLOCKER_BUILD_CLOSEST_FIRST = false,
     PT2_QUICK_SIDE_FIRST = false,
     PT2_MIRROR_SAFE_TIE = false,
     PT2_LEEWAY = false,
@@ -15090,6 +15114,7 @@ M.PRESETS.mast = {
   PT2_START_ANGER_RISE              = false,  -- 2.2.1 counted round(anger / bump) hits
   PT2_EXTRA_COVER_WALLS             = 0,      -- 2.2.1 had no pill take v2
   PT2_EXTRA_COVER_SKIP_PILL_LINE    = false,  -- 2.2.1 had no pill take v2
+  BLOCKER_BUILD_CLOSEST_FIRST       = false,  -- 2026-12-20: 2.2.1: plan walls first, extra cover walls after
   PT2_QUICK_SIDE_FIRST              = false,  -- 2.2.1 had no pill take v2
   PT2_MIRROR_SAFE_TIE               = false,  -- 2.2.1 had no pill take v2
   PT2_LEEWAY                        = false,
