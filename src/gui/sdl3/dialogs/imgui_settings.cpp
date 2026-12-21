@@ -2495,15 +2495,25 @@ static void view3dCameraSection() {
         gameFrontSaveCurrentPrefs();
     }
     /* How the camera behind the tank picks its facing: the first is
-       straight behind the aim. */
+       straight behind the aim. The web's camera has no look round and no
+       Home, so Manual is not offered there, and a Manual saved on the
+       desktop shows, and acts (web3d.c), as Follow Aim. */
+#if defined(__EMSCRIPTEN__)
+    const int headingsShown = VIEW3D_CAM_HEADING_MANUAL;
+#else
+    const int headingsShown = VIEW3D_CAM_HEADING_COUNT;
+#endif
+    int headingNow = gameFrontView3dCamHeading;
+    if (headingNow < 0 || headingNow >= headingsShown) {
+        headingNow = VIEW3D_CAM_HEADING_FOLLOW;
+    }
     {
         const char *headingTip = langGetText(STR_DLG3D_HEADING_TIP);
-        int heading = gameFrontView3dCamHeading;
-        if (heading < 0 || heading >= VIEW3D_CAM_HEADING_COUNT) heading = 0;
+        int heading = headingNow;
         settingsRowLabel(langGetText(STR_DLG3D_HEADING), headingTip, 1);
         if (ImGui::BeginCombo("##view3dCamHeading",
                               langGetText(view3dHeadingName(heading)))) {
-            for (int i = 0; i < VIEW3D_CAM_HEADING_COUNT; i++) {
+            for (int i = 0; i < headingsShown; i++) {
                 /* The index as the ID: the name changes with the language. */
                 ImGui::PushID(i);
                 bool picked = ImGui::Selectable(langGetText(view3dHeadingName(i)),
@@ -2523,8 +2533,7 @@ static void view3dCameraSection() {
     float turnTime = gameFrontView3dTurnTime;
     /* Greys out, name and all, under any camera heading but Follow Aim,
        which turns its own way. */
-    ImGui::BeginDisabled(gameFrontView3dCamHeading !=
-                         VIEW3D_CAM_HEADING_FOLLOW);
+    ImGui::BeginDisabled(headingNow != VIEW3D_CAM_HEADING_FOLLOW);
     settingsRowLabel(langGetText(STR_DLG3D_TURN), turnTip, 1);
     if (ImGui::SliderFloat("##view3dTurnTime", &turnTime,
                            0.0f, VIEW3D_TURN_TIME_MAX, "%.2f s",

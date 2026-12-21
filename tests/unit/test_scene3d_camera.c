@@ -26,6 +26,7 @@
 #include "test_harness.h"
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_ground.h"
+#include "view3d_rules.h"
 #include "tilenum.h"
 
 #define PI_F 3.14159265359f
@@ -2189,8 +2190,8 @@ static void bubbleGameFrame(Scene3dCamera *cam, float x, float z, float hull,
     if (pan != 0.0f) scene3dCameraShift(cam, pan, 0.0f, 0.0f);
 }
 
-/* Bubble through the game's whole camera path, at Andrew's settings (slide
- * 0.38, turn time 0, a look let go stays): a tank turning on the spot, by
+/* Bubble through the game's whole camera path, at slide 0.38, turn time 0,
+ * a look let go stays: a tank turning on the spot, by
  * its hull or by its turret alone (Hull Follows Travel), at uneven frame
  * times, leaves the camera's facing and place as they were. A pan left
  * standing, however small, holds Bubble off and the camera turns with the
@@ -2351,9 +2352,158 @@ int run_scene3d_camera_manual(void) {
         manualFrame(&cam, x, z, aim, dt, true);
     }
     UT_ASSERT(offAngle(cam.yaw, yaw0) < 1e-4f);
+    /* Sent back once, the tank's turns since do not make the facing off the
+       aim again: the follow key's next press lets the camera go, as in the
+       other modes, and does not turn it back each time the tank turns. */
+    UT_ASSERT(!scene3dCameraManualOffAim(&cam));
     /* Home does nothing in the other modes. */
     scene3dCameraSetHeadingMode(&cam, SCENE3D_CAM_HEADING_BUBBLE);
     scene3dCameraManualToAim(&cam);
     UT_ASSERT(!cam.manualToAim && !scene3dCameraManualOffAim(&cam));
+    return 0;
+}
+
+/* One frame under Manual with straight down, the camera off the tank, or
+ * neither, as the game gives them. */
+static void manualAsideFrame(Scene3dCamera *cam, float x, float z, float aim,
+                             float dt, bool topDown, bool offTank,
+                             float offFacing) {
+    scene3dCameraSetSlide(cam, 0.38f);
+    scene3dCameraSetTopDown(cam, topDown);
+    scene3dCameraSetTurnTime(cam, 0.0f);
+    scene3dCameraSetHeadingMode(cam, SCENE3D_CAM_HEADING_MANUAL);
+    scene3dCameraSetOffTank(cam, offTank);
+    scene3dCameraLookStay(cam, true);
+    cam->rigSet = false;
+    scene3dCameraUpdate(cam, x, 0.0f, z, offTank ? offFacing : aim, dt);
+    scene3dCameraZoom(cam, 2.0f);
+}
+
+/* Manual, coming back from what sets it aside: straight down, and a camera
+ * off the tank. The facing eases back to the player's at the rate a look
+ * let go eases back (SCENE3D_CAM_LOOK_RETURN_RATE), not in one frame, and
+ * is exactly the player's at the end. */
+int run_scene3d_camera_manual_ease(void) {
+    const float dt = 1.0f / 60.0f;
+    const float share = expf(-SCENE3D_CAM_LOOK_RETURN_RATE * dt);
+    const float x = 60.5f, z = 70.5f;
+    Scene3dCamera cam;
+    float aim = degF(40.0f), mine, gap0, gap1;
+    int i, round;
+
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1920.0f, 1080.0f);
+    manualAsideFrame(&cam, x, z, aim, 0.0f, false, false, 0.0f);
+    /* The tank turns well away under the player's facing. */
+    for (i = 0; i < 90; i++) {
+        aim = wrapPiF(aim + 1.5f * dt);
+        manualAsideFrame(&cam, x, z, aim, dt, false, false, 0.0f);
+    }
+    mine = cam.manualYaw;
+    UT_ASSERT(offAngle(cam.followYaw, mine) < 1e-4f);
+
+    for (round = 0; round < 2; round++) {
+        const bool topDown = round == 0;
+        const bool offTank = round == 1;
+        const float offFacing = wrapPiF(mine + degF(150.0f));
+        /* Set aside long enough for its own facing to take over. */
+        for (i = 0; i < 120; i++) {
+            manualAsideFrame(&cam, x, z, aim, dt, topDown, offTank, offFacing);
+        }
+        UT_ASSERT_MSG(cam.manualAside, "round %d", round);
+        UT_ASSERT_MSG(offAngle(cam.manualYaw, mine) < 1e-6f, "round %d",
+                      round);
+        gap0 = wrapPiF(cam.followYaw - mine);
+        UT_ASSERT_MSG(fabsf(gap0) > 0.5f, "round %d gap %f", round,
+                      (double)gap0);
+        /* Back: one frame closes the look's share of the gap, not all
+           of it. */
+        manualAsideFrame(&cam, x, z, aim, dt, false, false, 0.0f);
+        gap1 = wrapPiF(cam.followYaw - mine);
+        UT_ASSERT_MSG(fabsf(gap1 - gap0 * share) < 1e-3f,
+                      "round %d gap0 %f gap1 %f", round, (double)gap0,
+                      (double)gap1);
+        /* And exactly the player's facing at the end, which then stays as
+           the tank turns. */
+        for (i = 0; i < 240; i++) {
+            manualAsideFrame(&cam, x, z, aim, dt, false, false, 0.0f);
+        }
+        UT_ASSERT_MSG(!cam.manualAside, "round %d", round);
+        UT_ASSERT_MSG(offAngle(cam.followYaw, mine) < 1e-6f, "round %d",
+                      round);
+        for (i = 0; i < 60; i++) {
+            aim = wrapPiF(aim - 1.0f * dt);
+            manualAsideFrame(&cam, x, z, aim, dt, false, false, 0.0f);
+        }
+        UT_ASSERT_MSG(offAngle(cam.followYaw, mine) < 1e-6f, "round %d",
+                      round);
+    }
+    return 0;
+}
+
+/* A press of the mouse wheel (a middle button press) pans only once it has
+ * become a drag (view3dPanDragMoves). A press with a few pixels' tremble in
+ * it moves nothing, so it leaves no rig standing and does not hold Bubble
+ * off: the camera keeps its facing as the tank turns under it. */
+int run_view3d_wheel_press_pan(void) {
+    const float thr = 6.0f; /* ImGui's io.MouseDragThreshold default */
+    const float x = 80.5f, z = 90.5f;
+    Scene3dCamera cam;
+    float hull = degF(30.0f), yaw0, pan = 0.0f;
+    int i;
+
+    /* No move, or an item view: nothing, dragged or not. */
+    UT_ASSERT(!view3dPanDragMoves(false, 0.0f, 0.0f, 100.0f, thr));
+    UT_ASSERT(!view3dPanDragMoves(true, 3.0f, 0.0f, 100.0f, thr));
+    /* A press with the hand's tremble in it: under the threshold. */
+    UT_ASSERT(!view3dPanDragMoves(false, 1.0f, 0.0f, 1.0f, thr));
+    UT_ASSERT(!view3dPanDragMoves(false, 0.0f, -2.0f, 5.0f * 5.0f, thr));
+    /* A real drag: at or past the threshold, and still a drag when the
+       pointer comes back towards where the press began. */
+    UT_ASSERT(view3dPanDragMoves(false, 1.0f, 0.0f, thr * thr, thr));
+    UT_ASSERT(view3dPanDragMoves(false, -1.0f, 1.0f, 40.0f * 40.0f, thr));
+
+    /* Through the camera: a wheel press whose pointer slips a pixel a
+       frame for a few frames, as the game would feed it. */
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1920.0f, 1080.0f);
+    scene3dCameraLookStay(&cam, true);
+    bubbleGameFrame(&cam, x, z, hull, 0.0f, 0.0f, 0.0f);
+    for (i = 0; i < 30; i++) {
+        bubbleGameFrame(&cam, x, z, hull, 0.0f, 1.0f / 60.0f, 0.0f);
+    }
+    UT_ASSERT(cam.bubble.valid);
+    yaw0 = cam.yaw;
+    for (i = 0; i < 120; i++) {
+        const float slip = (float)(i % 5) * 0.5f; /* pixels from the press */
+        hull = wrapPiF(hull + 2.0f / 60.0f);
+        if (view3dPanDragMoves(false, 0.5f, 0.0f, slip * slip, thr)) {
+            pan += 0.01f;
+        }
+        bubbleGameFrame(&cam, x, z, hull, 0.0f, 1.0f / 60.0f, pan);
+        UT_ASSERT_MSG(cam.bubble.valid, "frame %d", i);
+        UT_ASSERT_MSG(offAngle(cam.yaw, yaw0) < 1e-4f, "frame %d", i);
+    }
+    UT_ASSERT(pan == 0.0f);
+    return 0;
+}
+
+/* In a game whose server withholds the overview the 3D view is always in
+ * the classic window, with its HUD, whatever layout was asked for
+ * (view3dLayoutIsClassic); elsewhere the layout asked for, and never the
+ * classic window on a tablet or with the view down. */
+int run_view3d_layout_classic(void) {
+    /* Overview offered: the layout asked for. */
+    UT_ASSERT(view3dLayoutIsClassic(true, true, false, false));
+    UT_ASSERT(!view3dLayoutIsClassic(true, false, false, false));
+    /* Overview withheld: the classic window, even when the full screen
+       layout was asked for (the full screen key, the View menu, a layout
+       carried in). */
+    UT_ASSERT(view3dLayoutIsClassic(true, false, true, false));
+    UT_ASSERT(view3dLayoutIsClassic(true, true, true, false));
+    /* The view down, or a tablet layout: never. */
+    UT_ASSERT(!view3dLayoutIsClassic(false, true, true, false));
+    UT_ASSERT(!view3dLayoutIsClassic(true, true, true, true));
+    UT_ASSERT(!view3dLayoutIsClassic(true, false, true, true));
     return 0;
 }

@@ -106,6 +106,7 @@ extern "C" {
 #include "scene3d/scene3d_prep.h"
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
+#include "view3d_rules.h"    /* the 3D view's pan drag and layout rules */
 #include "settings_shortcut.h"  /* the Settings key, Ctrl+comma / Cmd+comma */
 #include "key_claims.h"     /* keyIsClaimedByGame */
 #include "tileloader.h"
@@ -2328,7 +2329,8 @@ static void view3dLatchForget(void);
 static void view3dLayoutSync(bool on, bool classic) {
     /* A game whose server withholds the overview needs the classic HUD, so
        the view is in the classic window there whatever was asked. */
-    classic = on && (classic || overviewSuppressed()) && !uiModeIsTablet();
+    classic = view3dLayoutIsClassic(on, classic, overviewSuppressed(),
+                                    uiModeIsTablet());
     if (classic != s_view3dClassic) {
         /* The square held under a resting pointer and the corner map belong
            to the place the scene was drawn in. */
@@ -3256,8 +3258,9 @@ static void view3dFrame(ClientSim *cs) {
        server's classic mode or overview window None read after the view
        came up, or a layout carried in from before): back to the classic
        window. */
-    if (s_view3dApplied && overviewSuppressed() && !s_view3dClassic &&
-        !uiModeIsTablet()) {
+    if (s_view3dApplied && !s_view3dClassic &&
+        view3dLayoutIsClassic(true, false, overviewSuppressed(),
+                              uiModeIsTablet())) {
         view3dLayoutSync(true, true);
     }
     {
@@ -4715,8 +4718,9 @@ static void view3dOverheadOff(ClientSim *cs, bool eased) {
    handed over to by zooming out it goes on at once, over the map's own
    camera as the player left it. Kept to the classic view's squares the
    picture is already the 2D view's from straight above, in the classic
-   window with its HUD, so the press goes on or off at once and the picture
-   stays as it is. */
+   window with its HUD, so the press goes on or off at once for this game
+   alone and the picture stays as it is: with nothing on screen to show for
+   it, the saved setting (gameFrontView3dStraightDown) is left as it was. */
 static void view3dOverheadPress(ClientSim *cs) {
     if (!s_view3dApplied) {
         if (!gameFrontView3d) view3dToggle();
@@ -4735,7 +4739,6 @@ static void view3dOverheadPress(ClientSim *cs) {
         } else {
             view3dOverheadOn(cs, false);
         }
-        gameFrontView3dStraightDown = s_view3dOverhead.on;
         return;
     }
     if (scene3dHandoverActive(&s_view3dMap.h)) {
@@ -4841,7 +4844,10 @@ static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
                    scene3dViewCameraManualOffAim(view)) {
             /* Following, both take the rig back to the tank first: the pan,
                the raise and the look round, and under Manual the player's
-               facing back to behind the aim. */
+               facing back to behind the aim. Under Manual that counts once:
+               the tank turning after the facing is back does not make it
+               off the aim again (scene3dCameraManualOffAim), so the next
+               press lets the camera go, as in the other modes. */
             view3dRigToNone();
         } else {
             view3dCameraLetGo(view);
@@ -5288,14 +5294,15 @@ static void view3dPanInput(ClientSim *cs, Scene3dView *view,
         clientMutexRelease();
     }
     float dx = io.MouseDelta.x, dy = io.MouseDelta.y;
-    if (inItem || (dx == 0.0f && dy == 0.0f)) return;
     /* Only once the press has become a drag, as ImGui counts one, as for a
        look round: a press of the wheel, and the hand's tremble in it, move
        nothing. Any pan at all is a rig left standing, and a rig holds
        Bubble off (scene3dCameraUpdate), so a pixel's slip under a wheel
-       press used to leave the camera turning with the aim unseen. */
-    if (!ImGui::IsMouseDragging(ImGuiMouseButton_Middle) ||
-        ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+       press used to leave the camera turning with the aim unseen
+       (view3d_rules.h). */
+    if (!view3dPanDragMoves(inItem, dx, dy,
+                            io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Middle],
+                            io.MouseDragThreshold)) {
         return;
     }
     /* The ground points under the pointer a frame ago and now, in the last

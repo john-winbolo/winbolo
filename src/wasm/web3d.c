@@ -1035,7 +1035,13 @@ static void applySettings(void) {
   scene3dViewSetCameraTopDown(s_view, s_overhead.on);
   scene3dViewSetCameraTopPitch(s_view, gameFrontView3dTopAngle);
   scene3dViewSetCameraTurnTime(s_view, gameFrontView3dTurnTime);
-  scene3dViewSetCameraHeadingMode(s_view, gameFrontView3dCamHeading);
+  /* Manual needs a look round and Home to turn the camera, which the web's
+     camera does not have: a Manual saved on the desktop is Follow Aim here,
+     and the Settings picker does not offer it. */
+  scene3dViewSetCameraHeadingMode(
+      s_view, gameFrontView3dCamHeading == VIEW3D_CAM_HEADING_MANUAL
+                  ? VIEW3D_CAM_HEADING_FOLLOW
+                  : gameFrontView3dCamHeading);
   scene3dViewSetClouds(s_view, gameFrontView3dClouds);
   scene3dViewSetCloudsOverhead(s_view, gameFrontView3dCloudsOverhead);
   Scene3dViewBlurs blurs;
