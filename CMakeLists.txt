@@ -3197,8 +3197,8 @@ list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/spectator_drain_stub\\.
 # seam for the standalone (which carries spectatorRun but links no gui-tier
 # gamepad module); the WinBolo client links the real src/gui/sdl3/spectator_input.c.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/spectator_input_stub\\.c$")
-# lv_embed_stubs.c is for clients that embed only the reel (iOS, the web
-# client); the standalone viewer has the real bodies in logviewer.c and its
+# lv_embed_stubs.c is for programs that embed only the reel (iOS, the web
+# client, WbvRender); the standalone viewer has the real bodies in logviewer.c and its
 # ImGui panels, so the stubs would collide with them.
 list(FILTER LOGVIEWER_SOURCES EXCLUDE REGEX ".*logviewer/lv_embed_stubs\\.c$")
 
@@ -3517,7 +3517,11 @@ add_executable(WbvRender EXCLUDE_FROM_ALL
     src/gui/sdl3/lang.c
     src/gui/sdl3/sim_rules_phrase.c
     src/gui/sdl3/mapview.c
+    # The ground of the map view, which draw.c draws through.
+    src/gui/sdl3/map_terrain.c
     src/gui/sdl3/tank_label.c
+    # frame_fallback.c in src/common uses the refresh-rate rules in frame_pacing.c.
+    src/client_frontend/frame_pacing.c
     # The game's names that mapview.c and tank_label.c call, answered from
     # the replay, as in the standalone viewer.
     src/logviewer/bolo_shim.c

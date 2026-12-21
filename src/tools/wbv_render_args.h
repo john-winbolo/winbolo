@@ -31,7 +31,6 @@
 #include <stdint.h>
 
 /* One log entry is one game tick, 20 ms of play. */
-#define WBV_RENDER_TICK_MS        20u
 #define WBV_RENDER_TICKS_PER_SEC  50u
 
 /* What the view shows when neither -view nor -follow is given, and the size
@@ -63,8 +62,8 @@ typedef struct {
 } WbvRenderArgs;
 
 /* Fills out from argv (argv[0] is the program). Returns true on success. On
- * failure writes a one-line reason into err and returns false. "-h" and
- * "-help" also return false, with an empty err. */
+ * failure writes a one-line reason into err and returns false. "-h",
+ * "-help" and "--help" also return false, with an empty err. */
 bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
                         char *err, size_t errLen);
 

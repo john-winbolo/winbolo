@@ -841,6 +841,17 @@ void lvEmbedPanDelta(float dxScreenPx, float dyScreenPx) {
     g_lv->wantScreenUpdate = TRUE;
 }
 
+void lvEmbedSetViewTopLeft(int mapX, int mapY) {
+    if (!s_embedActive || g_lv == NULL) {
+        return;
+    }
+    lv_clientMutexWaitFor();
+    g_lv->centredTank = FALSE;
+    lv_screenPanToTotalPixels(mapX * TILE_SIZE_X, mapY * TILE_SIZE_Y);
+    lv_clientMutexRelease();
+    g_lv->wantScreenUpdate = TRUE;
+}
+
 /* The 2D view as the reel had it before the host's player moved it: the zoom
  * step, the place in whole map pixels and whether it was following a tank.
  * lvEmbedViewKeep writes it, lvEmbedViewPutBack puts the view back to it. */

@@ -217,18 +217,6 @@ static bool followFirstTank(char *dest, size_t destLen) {
     return false;
 }
 
-/* Puts the view's top-left at map square (x, y) and stops the camera
- * following anyone, under the lock, as lvEmbedPanDelta does. */
-static void setFixedView(int x, int y) {
-    LogViewerState *lv = lv_screenGetState();
-    lv_clientMutexWaitFor();
-    lv->centredTank = FALSE;
-    lv_drawDirtyScreen();
-    lv_screenPanToTotalPixels(x * TILE_SIZE_X, y * TILE_SIZE_Y);
-    lv_clientMutexRelease();
-    lv_windowNeedRedraw();
-}
-
 /* Draws the visible slice of the reel's texture into frame (a render target
  * of outW by outH) with nearest-pixel scaling, puts the tank names over it as
  * the GIF export does, and copies the result into rgb (three bytes a
@@ -427,7 +415,7 @@ int main(int argc, char **argv) {
     }
 
     if (args.haveView) {
-        setFixedView(args.viewX, args.viewY);
+        lvEmbedSetViewTopLeft(args.viewX, args.viewY);
     }
 
     if (args.rawOut) {
