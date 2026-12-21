@@ -3826,8 +3826,6 @@ STR_VIEW3D_HINT_SHORT_MOUSE=Right drag: turn the camera; {string1}+wheel: zoom
 STR_VIEW3D_HINT_SHORT_MOUSE_WHEEL=Right drag: turn the camera; wheel: zoom
 STR_VIEW3D_HINT_SHORT_KEYS_ARROWS={string1}, {string2}: tilt; arrows: move; {string3}, Home: back
 STR_VIEW3D_HINT_SHORT_KEYS_SCROLL={string1}, {string2}: tilt; scroll keys: move; {string3}, Home: back
-STR_DLG3D_SHOW_BUBBLE=Show camera bubble
-STR_DLG3D_SHOW_BUBBLE_TIP=Draws the Bubble camera's bubble on the ground: a circle round its middle, with a dot there. It turns orange while your tank pushes on its edge and flashes red when the tank punches through and the camera swings round. Nothing shows while a look round or a move of the camera is left standing, since the bubble waits until Home or the follow key brings the camera back.
 STR_DLG3D_HEADING_MANUAL=Manual
 
 # The 3D view's keys and controls

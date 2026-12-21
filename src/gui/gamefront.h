@@ -1268,9 +1268,6 @@ extern bool  gameFrontView3dStraightDown;
 #define VIEW3D_CAM_HEADING_MANUAL 2
 #define VIEW3D_CAM_HEADING_COUNT  3
 extern int   gameFrontView3dCamHeading;
-/* A debug aid: under Bubble the bubble is drawn on the ground (Show
-   Camera Bubble, scene3dViewSetCameraBubbleShown). Off unless set. */
-extern bool  gameFrontView3dShowBubble;
 extern float gameFrontView3dTopAngle;
 extern float gameFrontView3dTurnTime;
 /* The 3D view's little drifting clouds: whether there are any, and whether
