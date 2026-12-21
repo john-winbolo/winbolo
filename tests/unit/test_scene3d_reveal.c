@@ -523,3 +523,64 @@ int run_scene3d_reveal_front(void) {
     free(om);
     return 0;
 }
+
+/* Settling outside some squares puts every square outside them at its end at
+ * once and leaves those inside on their way: what a view kept to a window
+ * does with the squares a scroll brings into its map
+ * (scene3dRevealSettleOutside). */
+int run_scene3d_reveal_settle_outside(void) {
+    OverviewMap *om = makeMap();
+    Scene3dReveal *r = (Scene3dReveal *)malloc(sizeof(*r));
+    int x, y;
+
+    UT_ASSERT(om != NULL && r != NULL);
+    liveBlock(om, 10, 10, 20, 20, 15, 15);
+    scene3dRevealReset(r);
+    scene3dRevealAim(r, om);
+    UT_ASSERT(!scene3dRevealMoving(r));
+
+    /* The block moves five squares east, as a window scrolled five squares
+       takes five new columns in and leaves five out. One square in both,
+       (18, 15), goes out of sight at the same aim. */
+    for (x = 10; x <= 20; x++) {
+        for (y = 10; y <= 20; y++) om->flags[x][y] = 0;
+    }
+    om->liveCount = 0;
+    liveBlock(om, 15, 10, 25, 20, 20, 15);
+    om->flags[18][15] = LIVE | OVERVIEW_F_HIDDEN;
+    scene3dRevealAim(r, om);
+    UT_ASSERT(scene3dRevealMoving(r));
+    /* Outside the squares both blocks cover, 15..20 across: the columns
+       brought in are lit and the columns left out are dark, at once. */
+    scene3dRevealSettleOutside(r, 15, 10, 20, 20);
+    for (y = 10; y <= 20; y++) {
+        for (x = 21; x <= 25; x++) UT_ASSERT(scene3dRevealLitAt(r, x, y) == 1.0f);
+        for (x = 10; x <= 14; x++) UT_ASSERT(scene3dRevealLitAt(r, x, y) == 0.0f);
+    }
+    /* The square in both is still on its way out of sight, and gets there. */
+    UT_ASSERT(scene3dRevealMoving(r));
+    UT_ASSERT(scene3dRevealLitAt(r, 18, 15) == 1.0f);
+    UT_ASSERT(scene3dRevealStep(r, FRAME));
+    UT_ASSERT(scene3dRevealLitAt(r, 18, 15) < 1.0f);
+    UT_ASSERT(scene3dRevealLitAt(r, 18, 15) > 0.0f);
+    UT_ASSERT(runOut(r, 5.0f) < 5.0f);
+    UT_ASSERT(scene3dRevealLitAt(r, 18, 15) == 0.0f);
+    UT_ASSERT(scene3dRevealLitAt(r, 22, 15) == 1.0f);
+
+    /* With no squares inside, every square is settled. */
+    om->flags[18][15] = LIVE;
+    om->flags[30][15] = LIVE;
+    scene3dRevealAim(r, om);
+    UT_ASSERT(scene3dRevealMoving(r));
+    scene3dRevealSettleOutside(r, 0, 0, -1, -1);
+    UT_ASSERT(!scene3dRevealMoving(r));
+    UT_ASSERT(scene3dRevealLitAt(r, 18, 15) == 1.0f);
+    UT_ASSERT(scene3dRevealLitAt(r, 30, 15) == 1.0f);
+    /* And with nothing on its way it does nothing. */
+    scene3dRevealSettleOutside(r, 0, 0, -1, -1);
+    UT_ASSERT(!scene3dRevealMoving(r));
+
+    free(r);
+    free(om);
+    return 0;
+}

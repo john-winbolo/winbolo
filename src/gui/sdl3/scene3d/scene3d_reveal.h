@@ -138,6 +138,15 @@ bool scene3dRevealStepAt(Scene3dReveal *r, float dt, float speed);
  * and not fade into it. */
 void scene3dRevealSettle(Scene3dReveal *r);
 
+/* The same for every square outside the squares x0..x1 and y0..y1, both
+ * ends in; those inside go on as they are. With x1 < x0 or y1 < y0 no square
+ * is inside. For a view drawn from a part of the map that has moved: the
+ * squares that part has just taken in were dark because the view had left
+ * them out, not because the player could not see them, so they do not fade
+ * in, and the squares in the part both before and after still do. */
+void scene3dRevealSettleOutside(Scene3dReveal *r, int x0, int y0, int x1,
+                                int y1);
+
 /* Whether any square is still on its way. */
 bool scene3dRevealMoving(const Scene3dReveal *r);
 

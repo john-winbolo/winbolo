@@ -4223,6 +4223,7 @@ static const UnitTestEntry s_tests[] = {
     { "map_preview_edge_mines",                run_map_preview_edge_mines                  },
     { "map_preview_label_place",               run_map_preview_label_place                 },
     { "scene3d_reveal_settles",                run_scene3d_reveal_settles                  },
+    { "scene3d_reveal_settle_outside",         run_scene3d_reveal_settle_outside           },
     { "scene3d_reveal_rates",                  run_scene3d_reveal_rates                    },
     { "scene3d_reveal_spread",                 run_scene3d_reveal_spread                   },
     { "scene3d_reveal_waits",                  run_scene3d_reveal_waits                    },

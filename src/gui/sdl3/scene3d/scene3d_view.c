@@ -476,6 +476,11 @@ struct Scene3dView {
   float           windowColour[3];
   OverviewMap    *windowMap;
   int             windowMapped[4];
+  /* The squares the window covered when the reveal was last aimed, where
+   * they have changed since (windowMoved): what viewSyncGround tells the
+   * squares a scroll has just brought in by. */
+  int             windowAimed[4];
+  bool            windowMoved;
   unsigned        windowFrom, windowGeneration;
 
   Scene3dCamera camera;
@@ -2159,6 +2164,38 @@ static void viewFlagsStep(Scene3dView *v, const OverviewMap *om, float dt) {
   }
 }
 
+/* How many squares round those a window covers the map it is drawn from
+ * keeps. The picture is cut to the window to the pixel by the drawer, and
+ * ground already built round it means a scroll, which the smooth scroll keys
+ * make many squares a second, never shows squares whose ground is still
+ * being built. */
+#define VIEW_WINDOW_MAP_MARGIN 2
+
+/* After the reveal is aimed at the map of a window that has moved since it
+ * was last aimed: the squares the move brought into the map are shown as
+ * the map has them at once, as the classic view shows the squares a scroll
+ * brings in. They were out of the map because the window was elsewhere, not
+ * because the player could not see them, so there is nothing to fade in.
+ * The squares in the map both before and after go on as they were: one of
+ * those coming into sight or going out of it still fades. */
+static void viewRevealWindowMove(Scene3dView *v) {
+  if (!v->windowMoved) return;
+  v->windowMoved = false;
+  if (!v->window.on) return;
+  /* No squares before the first window: all are settled. */
+  int x0 = 0, y0 = 0, x1 = -1, y1 = -1;
+  if (v->windowAimed[0] >= 0) {
+    /* What both windows cover, and the margin the map keeps round it. */
+    const int *was = v->windowAimed;
+    const Scene3dWindow *now = &v->window;
+    x0 = (was[0] > now->x0 ? was[0] : now->x0) - VIEW_WINDOW_MAP_MARGIN;
+    y0 = (was[1] > now->y0 ? was[1] : now->y0) - VIEW_WINDOW_MAP_MARGIN;
+    x1 = (was[2] < now->x1 ? was[2] : now->x1) + VIEW_WINDOW_MAP_MARGIN;
+    y1 = (was[3] < now->y1 ? was[3] : now->y1) + VIEW_WINDOW_MAP_MARGIN;
+  }
+  scene3dRevealSettleOutside(v->reveal, x0, y0, x1, y1);
+}
+
 static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
                            const uint8_t *heights) {
   /* The generation says when the memory changed. It restarts with a new
@@ -2199,6 +2236,7 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
     viewFlagsFindBases(v, om);
   }
   scene3dRevealAim(v->reveal, om);
+  viewRevealWindowMove(v);
   scene3dGroundPaceDone(&v->pace, om->generation);
 }
 
@@ -2563,13 +2601,6 @@ static void viewLiftEye(const Scene3dView *v, Scene3dCamera *cam,
   }
 }
 
-/* How many squares round those a window covers the map it is drawn from
- * keeps. The picture is cut to the window to the pixel by the drawer, and
- * ground already built round it means a scroll, which the smooth scroll keys
- * make many squares a second, never shows squares whose ground is still
- * being built. */
-#define VIEW_WINDOW_MAP_MARGIN 2
-
 /* The map the picture is drawn from while it is kept to a window: om with
  * every square more than VIEW_WINDOW_MAP_MARGIN from the window taken out,
  * so nothing on them is built, placed, smoked over or labelled. Its
@@ -2588,6 +2619,11 @@ static const OverviewMap *viewWindowMap(Scene3dView *v, const OverviewMap *om) {
      crosses into the next one, and the ground is built again only then. */
   const int covered[4] = {v->window.x0, v->window.y0, v->window.x1,
                           v->window.y1};
+  if (memcmp(covered, v->windowMapped, sizeof covered) != 0 &&
+      !v->windowMoved) {
+    memcpy(v->windowAimed, v->windowMapped, sizeof v->windowAimed);
+    v->windowMoved = true;
+  }
   if (om->generation != v->windowFrom ||
       memcmp(covered, v->windowMapped, sizeof covered) != 0) {
     v->windowGeneration++;
