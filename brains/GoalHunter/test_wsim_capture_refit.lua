@@ -341,6 +341,13 @@ do
   check("send_refused refuses a farm", B._send_refused(st, nil, intank, 7751, "onpath_farm", 134, 143)
         and st._builder_no_dispatch and tostring(st._builder_no_dispatch.why):find("capture_free_no_trips") ~= nil,
         st._builder_no_dispatch and st._builder_no_dispatch.why)
+  st._bp_job = { type = "topup", phase = "outbound", free_exempt = "repair_low_hp" }
+  check("CAPTURE_FREE_TRIP_REPAIR_HP: low-hp topup job goes", CKB.free_trip_block(st, intank) == nil)
+  st._bp_job = { type = "topup", phase = "outbound", hp_at_dispatch = 3 }
+  check("CAPTURE_FREE_TRIP_REPAIR_HP: topup sent before the free check goes", CKB.free_trip_block(st, intank) == nil)
+  st._bp_job = { type = "topup", phase = "outbound", hp_at_dispatch = 9 }
+  check("CAPTURE_FREE_TRIP_REPAIR_HP: hp 9 topup still held", CKB.free_trip_block(st, intank) ~= nil)
+  st._bp_job = nil
   check("builder out: not held (his protection stays)",
         CKB.free_trip_block(st, { man_status = C.LGM_INTANK + 1 }) == nil)
   st.capture_route[141 * 256 + 127].free_t = nil

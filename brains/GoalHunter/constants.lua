@@ -414,6 +414,11 @@ M.CAPTURE_FREE_PILL_CLUSTER_TICKS = true
 -- already out keeps all his protection. capture_keep_builder.free_trip_block.
 -- false = trips as before. KEEL / MAST: false.
 M.CAPTURE_FREE_NO_BUILDER_TRIPS = true
+-- CAPTURE_FREE_TRIP_REPAIR_HP (Andrew, 2026-12-22, sweepwall j40 t=52): an
+-- exception to CAPTURE_FREE_NO_BUILDER_TRIPS. A topup of a friendly pill at
+-- this hp or less (of 15) still goes on a free capture: "That's a valuable &
+-- worthwhile repair." BP_DISPATCH ends why=repair_low_hp. 0 = off (KEEL, MAST).
+M.CAPTURE_FREE_TRIP_REPAIR_HP = 8
 -- BUILDER_POOL_STARTUP_HOLD (2026-12-22, sweepwall p40 t=51): init.lua
 -- zeroes every LGM order while the brain's age is STARTUP_HOLD_TICKS or less,
 -- but the builder pool could open a job then. The order never went out, the
@@ -14460,6 +14465,7 @@ M.PRESETS = {
     CAPTURE_FREE_PILL_CAP_TOTAL = false,
     CAPTURE_FREE_PILL_CLUSTER_TICKS = false,
     CAPTURE_FREE_NO_BUILDER_TRIPS = false,
+    CAPTURE_FREE_TRIP_REPAIR_HP = 0,
     BUILDER_POOL_STARTUP_HOLD = false,
     CLIFF_MASK_FINAL_KEYS = false,  -- 2026-12-22: kill_lgm aim could drive into deep sea
     CAPTURE_FREE_SEA_JOBS = false,
@@ -15613,6 +15619,7 @@ M.PRESETS.mast = {
   CAPTURE_FREE_PILL_CAP_TOTAL       = false,  -- 2026-12-16: 2.2.1 has no free-pill cap
   CAPTURE_FREE_PILL_CLUSTER_TICKS   = false,  -- 2026-12-16: 2.2.1 has no free-pill check
   CAPTURE_FREE_NO_BUILDER_TRIPS     = false,  -- 2026-12-16: 2.2.1 sends trips on capture
+  CAPTURE_FREE_TRIP_REPAIR_HP       = 0,      -- 2026-12-22: 2.2.1 had no free trip block
   BUILDER_POOL_STARTUP_HOLD         = false,  -- 2026-12-22: 2.2.1 opened pool jobs in the startup hold
   CLIFF_MASK_FINAL_KEYS             = false,  -- 2026-12-22: kill_lgm aim could drive into deep sea
   CAPTURE_FREE_SEA_JOBS             = false,  -- 2026-12-19: 2.2.1 had no free trip block
