@@ -371,6 +371,21 @@ int  lvEmbedTankLabelCount(float pxPerSourcePx);
 bool lvEmbedTankLabel(int index, void **outTexture, int *outX, int *outY,
                       int *outW, int *outH);
 void lvEmbedDrawTankLabels(const float src[4], const float dst[4]);
+/* The scenario's panel square, status line and announcement over the reel's
+ * picture, as the followed player had them (lv_scn_overlay.cpp). Off by
+ * default and again after lvEmbedEnd; lvEmbedSetShowPanels turns them on.
+ * While on, lvEmbedDrawPanelsImGui draws them into the host's current ImGui
+ * window over its image of the picture, whose top-left is (x, y) and size w
+ * by h in that window's coordinates, and lvEmbedDrawPanels draws them onto
+ * the renderer's current target over the rect dst (x, y, w, h in the
+ * target's pixels) through an ImGui context of the reel's own, for a host
+ * with no ImGui frame. Both draw nothing while off. lvEmbedPanelsShutdown is
+ * lvEmbedEnd's: it turns them off and frees that context. */
+void lvEmbedSetShowPanels(bool on);
+bool lvEmbedShowPanels(void);
+void lvEmbedDrawPanelsImGui(float x, float y, float w, float h);
+bool lvEmbedDrawPanels(const float dst[4]);
+void lvEmbedPanelsShutdown(void);
 void lvEmbedPlay(void);
 void lvEmbedPause(void);
 bool lvEmbedIsPlaying(void);

@@ -177,6 +177,9 @@ set(LV_IMGUI_SOURCES
     ${LV_ROOT}/imgui/imgui_dialogs.cpp
     ${LV_ROOT}/imgui/imgui_game_viewport.cpp
     ${LV_ROOT}/imgui/imgui_scenario_panel.cpp
+    # The playhead reads the Scenario Panel window shares with the embedded
+    # reel (lv_scn_overlay.h); lv_embed.c, in the glob above, calls it.
+    ${LV_ROOT}/lv_scn_overlay.cpp
     # The sidebars and the HUD, Overview and Tank panels, which main_wasm.c
     # draws as the desktop viewer does. lv_host_dock.c (in the glob above)
     # fits the map beside the sidebars for both.

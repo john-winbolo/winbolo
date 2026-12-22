@@ -1835,6 +1835,8 @@ target_compile_definitions(WinBoloIOS PRIVATE WINBOLO_VOICE=1 WINBOLO_VOICE_AEC=
 set(IOS_LOGVIEWER_SOURCES
     src/logviewer/lv_embed.c
     src/logviewer/lv_embed_stubs.c
+    # The scenario panels over the reel's picture (lv_scn_overlay.h).
+    src/logviewer/lv_scn_overlay.cpp
     src/logviewer/blocks.c
     src/logviewer/lv_attribution.c
     src/logviewer/snapshot.c
@@ -2518,6 +2520,9 @@ endif()
 set(LOGVIEWER_LIB_SOURCES
     src/logviewer/logviewer.c
     src/logviewer/lv_embed.c
+    # The scenario panels over the reel's picture, and the playhead reads
+    # the Scenario Panel window shares with them (lv_scn_overlay.h).
+    src/logviewer/lv_scn_overlay.cpp
     # The map beside the sidebars and the first view of a log, which
     # logviewer.c shares with the web viewer (src/logviewer/wasm).
     src/logviewer/lv_host_dock.c
@@ -3228,6 +3233,9 @@ set(LOGVIEWER_IMGUI_SOURCES
     src/logviewer/imgui/imgui_dialogs.cpp
     src/logviewer/imgui/imgui_game_viewport.cpp
     src/logviewer/imgui/imgui_scenario_panel.cpp
+    # The playhead reads the Scenario Panel window shares with the
+    # embedded reel (lv_scn_overlay.h); lv_embed.c, in the glob, calls it.
+    src/logviewer/lv_scn_overlay.cpp
     src/logviewer/imgui/imgui_dock.cpp
     src/logviewer/imgui/imgui_hud.cpp
     src/logviewer/imgui/imgui_overview.cpp
@@ -3485,6 +3493,8 @@ add_executable(WbvRender EXCLUDE_FROM_ALL
     src/tools/wbv_render_args.c
     src/logviewer/lv_embed.c
     src/logviewer/lv_embed_stubs.c
+    # The scenario panels over the reel's picture (lv_scn_overlay.h).
+    src/logviewer/lv_scn_overlay.cpp
     src/logviewer/blocks.c
     src/logviewer/lv_attribution.c
     src/logviewer/snapshot.c

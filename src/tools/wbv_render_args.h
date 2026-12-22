@@ -59,6 +59,8 @@ typedef struct {
     const char *self;       /* player whose side the round is drawn from */
     int         scale;      /* whole-number pixel scale of the output */
     bool        quiet;      /* no progress lines on stderr */
+    bool        panels;     /* draw the scenario's panel, status line and
+                               announcement over the frames */
 } WbvRenderArgs;
 
 /* Fills out from argv (argv[0] is the program). Returns true on success. On

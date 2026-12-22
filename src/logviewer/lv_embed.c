@@ -531,6 +531,9 @@ void lvEmbedEnd(void) {
         lv_specSeedControlClear();
         s_embedSpectating = false;
     }
+    /* The panels' context holds a texture on the renderer the host is about
+     * to take back. */
+    lvEmbedPanelsShutdown();
     lvHostTeardownCommon(false);
     /* lv_decoderDestroy rather than the standalone path's bare free(): it
      * closes the log and clears the decoder's active-state pointer, which

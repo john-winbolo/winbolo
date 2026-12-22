@@ -1730,6 +1730,8 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
             lobbyReelDrawTankLabels(imgMin, rect, srcX, srcY,
                                     zoom > 0.0f ? zoom : 1.0f);
         }
+        /* The scenario's panels, while a host has turned them on. */
+        lvEmbedDrawPanelsImGui(imgMin.x, imgMin.y, rect.x, rect.y);
     } else if (have2d) {
         /* The tile grid is fitted to the rect by rounding to whole tiles, so
          * the slice it reports rarely lands on the rect exactly. Trim the
@@ -1764,6 +1766,8 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
         ImGui::Image((ImTextureID)tex, imgSize, uv0, uv1);
         imguiPopNearestSampling();
         lobbyReelDrawTankLabels(imgMin, imgSize, srcX, srcY, zoom);
+        /* The scenario's panels, while a host has turned them on. */
+        lvEmbedDrawPanelsImGui(imgMin.x, imgMin.y, imgSize.x, imgSize.y);
         if (gifTakes2d) {
             const char *note = langGetText(STR_DLGLOBBY_REEL_GIF_2D);
             ImVec2 size = ImGui::CalcTextSize(note);

@@ -257,6 +257,8 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
             }
         } else if (strcmp(a, "-quiet") == 0) {
             out->quiet = true;
+        } else if (strcmp(a, "-panels") == 0) {
+            out->panels = true;
         } else if (a[0] == '-' && a[1] != '\0') {
             ARG_FAIL("unknown option %s", a);
         } else if (out->inPath == NULL) {

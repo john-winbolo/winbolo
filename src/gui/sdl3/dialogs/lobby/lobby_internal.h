@@ -1040,6 +1040,11 @@ int  lvEmbedTankLabelCount(float pxPerSourcePx);
 bool lvEmbedTankLabel(int index, void **outTexture, int *outX, int *outY,
                       int *outW, int *outH);
 void lvEmbedDrawTankLabels(const float src[4], const float dst[4]);
+/* The scenario's panels over the reel's picture; off until turned on and
+ * after lvEmbedEnd (logviewer.h has the rest). */
+void lvEmbedSetShowPanels(bool on);
+bool lvEmbedShowPanels(void);
+void lvEmbedDrawPanelsImGui(float x, float y, float w, float h);
 void lvEmbedPlay(void);
 void lvEmbedPause(void);
 bool lvEmbedIsPlaying(void);

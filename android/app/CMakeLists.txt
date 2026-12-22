@@ -649,6 +649,8 @@ set(ANDROID_SOURCES
     # the reel instead. Rounds are recorded by server_round_log_static.
     ${PROJ_ROOT}/src/logviewer/lv_embed.c
     ${PROJ_ROOT}/src/logviewer/lv_embed_stubs.c
+    # The scenario panels over the reel's picture (lv_scn_overlay.h).
+    ${PROJ_ROOT}/src/logviewer/lv_scn_overlay.cpp
     ${PROJ_ROOT}/src/logviewer/blocks.c
     ${PROJ_ROOT}/src/logviewer/lv_attribution.c
     ${PROJ_ROOT}/src/logviewer/snapshot.c

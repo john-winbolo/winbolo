@@ -36,6 +36,9 @@
  *   player who has a tank.
  *     -self <name>   draw the round from this player's side
  *     -scale <n>     make each pixel n by n (default 1)
+ *     -panels        draw the scenario's panel square, status line and
+ *                    announcement over the frames, as the followed player
+ *                    had them (lv_scn_overlay.h)
  *     -quiet         no progress lines on stderr
  *
  *   Times are seconds ("75", "75.5" or "1:15.5") from the start of the
@@ -106,6 +109,8 @@ static void printUsage(void) {
         "  -size w h      view size in squares when not -view (default %d %d)\n"
         "  -self <name>   draw the round from this player's side\n"
         "  -scale <n>     make each pixel n by n (default 1)\n"
+        "  -panels        draw the scenario's panel, status line and\n"
+        "                 announcement over the frames\n"
         "  -quiet         no progress lines on stderr\n"
         "With neither -view nor -follow the view follows the lowest-numbered\n"
         "player who has a tank.\n",
@@ -260,6 +265,8 @@ static bool readFrame(SDL_Renderer *renderer, SDL_Texture *frame, int scale,
         s[0] = src.x; s[1] = src.y; s[2] = src.w; s[3] = src.h;
         d[0] = dst.x; d[1] = dst.y; d[2] = dst.w; d[3] = dst.h;
         lvEmbedDrawTankLabels(s, d);
+        /* Nothing unless -panels turned them on. */
+        lvEmbedDrawPanels(d);
         raw = SDL_RenderReadPixels(renderer, NULL);
     } else {
         raw = NULL;
@@ -389,6 +396,7 @@ int main(int argc, char **argv) {
     if (args.self != NULL) {
         lvEmbedSetSelfName(args.self);
     }
+    lvEmbedSetShowPanels(args.panels);
 
     lvEmbedSeekToTime(args.fromMs);
     lvEmbedGetProgress(&startMs, &totalMs);
