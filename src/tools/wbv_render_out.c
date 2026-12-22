@@ -157,6 +157,12 @@ WbvOut *wbvOutFfmpeg(const char *const *command, const char *path, int w, int h,
     snprintf(err, errLen, "a video needs an even width and height, not %dx%d", w, h);
     return NULL;
   }
+  if (outNameOf(path)[0] == '-') {
+    /* ffmpeg is given the file's name alone, and reads such a name as an
+       option. */
+    snprintf(err, errLen, "a video's file name cannot start with -: %s", path);
+    return NULL;
+  }
   if (strlen(path) >= sizeof(out->video)) {
     snprintf(err, errLen, "the video's path is too long");
     return NULL;
@@ -192,10 +198,6 @@ WbvOut *wbvOutFfmpeg(const char *const *command, const char *path, int w, int h,
     return NULL;
   }
   return out;
-}
-
-int wbvOutKind(const WbvOut *out) {
-  return out->kind;
 }
 
 bool wbvOutGone(const WbvOut *out) {

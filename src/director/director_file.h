@@ -28,7 +28,22 @@
  *  One item a line. A line whose first character other
  *  than a space is # is a note. Words are split on spaces
  *  and tabs; a path or a player's name is the rest of the
- *  line, and may be put in double quotes.
+ *  line, and may be put in double quotes. "center" and
+ *  "color" are read as "centre" and "colour" wherever
+ *  those words are.
+ *
+ *  A script is trusted, as a shell script is: it names the
+ *  files that are read, written and (videoframes delete)
+ *  removed, anywhere its user may, and its ffmpeg line names
+ *  a program that is run. Do not draw a script from someone
+ *  else without reading it.
+ *
+ *  WbvRender reads and checks every line below, but does not
+ *  draw 3d shots or shots with a change: it stops on them,
+ *  or leaves them out with -script-skip-unbuilt. What is
+ *  said below of the 3D view (view 3d, skin3d, quality,
+ *  own3d, mines, camera and change lines) is what those
+ *  lines ask for.
  *
  *  For the whole run, before the first shot:
  *    log PATH            the recording (.wbv) of every shot
@@ -39,8 +54,8 @@
  *                        the shot's name, {frame} its frame
  *                        number from 0 in five digits.
  *                        Default frames/{shot}_{frame}.png
- *    size W H            the pictures' size in pixels,
- *                        default 1920 1080
+ *    size W H            the pictures' size in pixels, each
+ *                        1 to 16384, default 1920 1080
  *    fit centre|exact    centre: the view at the largest
  *                        whole zoom that fits, in the middle
  *                        of the backdrop (the default);
@@ -57,7 +72,7 @@
  *                        Viewer shows them, fractions
  *                        allowed, each taken to the nearest
  *                        20 ms entry. NAME is letters,
- *                        digits, - and _.
+ *                        digits, - and _, at most 47.
  *    log PATH            after a shot line: the recording
  *                        that shot is drawn from, in place of
  *                        the file's. The run opens a shot's
@@ -91,7 +106,8 @@
  *                        FROM is played, not drawn, so the
  *                        camera, and in a 3d shot the smoke,
  *                        wrecks, tracks and water, are under
- *                        way at FROM; default 5. The classic
+ *                        way at FROM; 0 to 600, default 5.
+ *                        The classic
  *                        window's newswire is played from the
  *                        recording's start whatever this is
  *    skin3d NAME|PATH    the skin a 3d shot is drawn in, named
@@ -129,8 +145,7 @@
  *                        rest red; the map and the classic
  *                        view draw them from that player's
  *                        side as well, with no team colours.
- *                        With no own line a shot is coloured
- *                        as before this line existed: the
+ *                        With no own line: the
  *                        3D view and the map take player 0 as
  *                        the own, a map shot and the 3D part
  *                        of a shot with a change draw every
@@ -289,7 +304,8 @@
  *  end cards and the logo:
  *    card NAME SECONDS   starts a card SECONDS long (0.02 to
  *                        3600). It takes backdrop, image, text,
- *                        textstyle and the join lines below,
+ *                        textstyle, fadein, fadeout and
+ *                        crossfade lines,
  *                        and no view, camera or recording line.
  *                        A file whose shots are all cards needs
  *                        no log line.
@@ -303,7 +319,8 @@
  *  Over any shot, after its shot or card line:
  *    text FROM TO "WORDS" [OPTIONS]
  *                        WORDS shown from FROM to TO, UTF-8, in
- *                        double quotes; \n in them breaks the
+ *                        double quotes (one word needs none);
+ *                        \n in them breaks the
  *                        line, \" is a quote and \\ a
  *                        backslash. At most 16 a shot, any
  *                        number at once. OPTIONS, in any order:
@@ -398,7 +415,8 @@
  *                        pixels it is copied exactly.
  *
  *    fadein S [C]        the shot starts from colour C (black)
- *    fadeout S [C]       and ends in it, over S seconds; these
+ *    fadeout S [C]       and ends in it, over S seconds (at
+ *                        most 3600, as crossfade's); these
  *                        two may be set before the first shot
  *                        for every shot
  *    crossfade S         the shot fades into the next over S
@@ -530,13 +548,10 @@ extern "C" {
 #define LV_DIR_QUALITY_ULTRA  3
 #define LV_DIR_DEFAULT_QUALITY LV_DIR_QUALITY_HIGH
 
-/* The camera of a 3d shot with no camera line: the 3D view's own chase
- * camera's tilt and zoom (bench3d_play.h's defaults). */
-#define LV_DIR_DEFAULT_TILT 0.30f
-#define LV_DIR_DEFAULT_CAM_ZOOM 1.0f
-
 /* Whose tank a shot draws as the player's own (the own line). */
-#define LV_DIR_OWN_UNSET  0   /* no own line: the view's colours as they were */
+#define LV_DIR_OWN_UNSET  0   /* no own line: player 0's side for the map and
+                                 3D view, the followed player's for the
+                                 classic view */
 #define LV_DIR_OWN_FOLLOW 1   /* the shot's followed player */
 #define LV_DIR_OWN_SLOT   2   /* a player by number */
 #define LV_DIR_OWN_NAME   3   /* a player by name */

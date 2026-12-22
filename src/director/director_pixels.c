@@ -85,6 +85,10 @@ bool lvDirPixPlace(LvDirPic *dst, const uint8_t *src, int sw, int sh, int spitch
   bool ok = false;
 
   if (sw < 1 || sh < 1 || !(scale > 0.0) || !(alpha > 0.0f)) return true;
+  /* Smaller than a ten thousandth of its size nothing of it shows, and
+     dirSpans' shares are counted in an int. */
+  if (scale < 1e-4) return true;
+  if ((bytes != 3 && bytes != 4) || spitch < sw * bytes) return false;
   ox0 = (int)floor(x0);
   oy0 = (int)floor(y0);
   ox1 = (int)ceil(x0 + (double)sw * scale);

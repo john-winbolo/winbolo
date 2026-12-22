@@ -79,11 +79,16 @@ SDL_Process *wbvProgramStart(const char *const *args, const char *folder, bool i
   SDL_PropertiesID props = SDL_CreateProperties();
   SDL_Process *proc;
 #ifdef _WIN32
-  SDL_IOStream *out = output ? dirStdStream(STD_OUTPUT_HANDLE) : NULL;
-  SDL_IOStream *errs = output ? dirStdStream(STD_ERROR_HANDLE) : NULL;
+  SDL_IOStream *out = NULL, *errs = NULL;
 #endif
 
   if (props == 0) return NULL;
+#ifdef _WIN32
+  if (output) {
+    out = dirStdStream(STD_OUTPUT_HANDLE);
+    errs = dirStdStream(STD_ERROR_HANDLE);
+  }
+#endif
   SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
   if (folder != NULL && folder[0] != '\0') {
     SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, folder);
@@ -178,21 +183,6 @@ bool wbvProgramWait(SDL_Process *proc, Uint32 limitMs, const char *name, int *co
   }
 }
 
-void wbvFullSpeed(void) {
-#if defined(_WIN32) && defined(PROCESS_POWER_THROTTLING_EXECUTION_SPEED)
-  PROCESS_POWER_THROTTLING_STATE state;
-
-  memset(&state, 0, sizeof(state));
-  state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
-  state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
-#ifdef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
-  state.ControlMask |= PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
-#endif
-  state.StateMask = 0;
-  SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
-#endif
-}
-
 /* SDL gives the program's input as a pipe that does not wait, so a write
    puts in only what fits; it is made one that waits, so each write goes in
    whole while the program reads. */
@@ -214,8 +204,10 @@ static void dirPipeWait(SDL_IOStream *in) {
 #endif
 }
 
-/* Writes len bytes, waiting while the pipe is full. */
-static bool dirPipeWrite(WbvPipe *p, const Uint8 *data, size_t len) {
+/* Writes len bytes, waiting while the pipe is full. False with the reason in
+   why, the writing thread's own: p->why is written under the lock alone. */
+static bool dirPipeWrite(WbvPipe *p, const Uint8 *data, size_t len, char *why,
+                         size_t whyLen) {
   while (len > 0) {
     size_t n = SDL_WriteIO(p->in, data, len);
     if (n == 0) {
@@ -223,8 +215,7 @@ static bool dirPipeWrite(WbvPipe *p, const Uint8 *data, size_t len) {
         SDL_Delay(1);
         continue;
       }
-      snprintf(p->why, sizeof(p->why), "the program stopped reading the pictures: %s",
-               SDL_GetError());
+      snprintf(why, whyLen, "the program stopped reading the pictures: %s", SDL_GetError());
       return false;
     }
     data += n;
@@ -233,19 +224,20 @@ static bool dirPipeWrite(WbvPipe *p, const Uint8 *data, size_t len) {
   return true;
 }
 
-static bool dirPipeWritePicture(WbvPipe *p, SDL_Surface *pic) {
+static bool dirPipeWritePicture(WbvPipe *p, SDL_Surface *pic, char *why, size_t whyLen) {
   size_t row = (size_t)pic->w * 3;
   int y;
 
   if (pic->format != SDL_PIXELFORMAT_RGB24) {
-    snprintf(p->why, sizeof(p->why), "a picture is not RGB24");
+    snprintf(why, whyLen, "a picture is not RGB24");
     return false;
   }
   if ((size_t)pic->pitch == row) {
-    return dirPipeWrite(p, (const Uint8 *)pic->pixels, row * (size_t)pic->h);
+    return dirPipeWrite(p, (const Uint8 *)pic->pixels, row * (size_t)pic->h, why, whyLen);
   }
   for (y = 0; y < pic->h; y++) {
-    if (!dirPipeWrite(p, (const Uint8 *)pic->pixels + (size_t)y * (size_t)pic->pitch, row)) {
+    if (!dirPipeWrite(p, (const Uint8 *)pic->pixels + (size_t)y * (size_t)pic->pitch, row, why,
+                      whyLen)) {
       return false;
     }
   }
@@ -259,7 +251,8 @@ static int SDLCALL dirPipeThread(void *data) {
 
   for (;;) {
     SDL_Surface *pic;
-    bool ok = true;
+    char why[sizeof(p->why)];
+    bool ok = true, failed;
     Uint64 t0;
 
     SDL_LockMutex(p->lock);
@@ -272,16 +265,23 @@ static int SDLCALL dirPipeThread(void *data) {
     p->head = (p->head + 1) % DIR_PIPE_QUEUE;
     p->count--;
     p->inWrite = true;
+    failed = p->failed;
     SDL_BroadcastCondition(p->changed);
     SDL_UnlockMutex(p->lock);
 
+    why[0] = '\0';
     t0 = SDL_GetPerformanceCounter();
-    if (!p->failed) ok = dirPipeWritePicture(p, pic);
+    if (!failed) ok = dirPipeWritePicture(p, pic, why, sizeof(why));
     p->writing += SDL_GetPerformanceCounter() - t0;
     SDL_DestroySurface(pic);
     SDL_LockMutex(p->lock);
     p->inWrite = false;
-    if (!ok) p->failed = true;
+    /* The first fault's reason is kept: a write that fails because the
+       program was stopped for taking no picture leaves that reason. */
+    if (!ok && !p->failed) {
+      p->failed = true;
+      snprintf(p->why, sizeof(p->why), "%s", why);
+    }
     SDL_BroadcastCondition(p->changed);
     SDL_UnlockMutex(p->lock);
   }

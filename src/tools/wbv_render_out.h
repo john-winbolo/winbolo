@@ -54,9 +54,6 @@ extern "C" {
 #define WBV_OUT_PATH_MAX 1024
 /* The most words of the command ffmpeg is run as. */
 #define WBV_OUT_COMMAND_WORDS_MAX 16
-/* ffmpeg's defaults: libx264's quality and speed. */
-#define WBV_OUT_DEFAULT_CRF    18
-#define WBV_OUT_DEFAULT_PRESET "slow"
 
 typedef struct WbvOut WbvOut;
 
@@ -80,9 +77,6 @@ WbvOut *wbvOutRaw(char *err, size_t errLen);
  * and h must be even. NULL with err written when it cannot be started. */
 WbvOut *wbvOutFfmpeg(const char *const *command, const char *path, int w, int h,
                      int rate, int crf, const char *preset, char *err, size_t errLen);
-
-/* The kind of output, WBV_OUT_*. */
-int wbvOutKind(const WbvOut *out);
 
 /* Hands over one frame, an RGB24 surface the writer takes and frees (also on
  * a fault): written as frame number frame of shot (NULL or "" for none). False

@@ -473,7 +473,7 @@ static bool s_embedSpectating = false;
 static bool s_embedFixedClock = false;
 
 /* With the fixed clock on, the drawing's clock set to where the recording
- * stands now. Called after everything that moves the recording. */
+ * stands now. Called after every step and seek. */
 static void lvEmbedClockFollow(void) {
     if (s_embedFixedClock && g_lv != NULL) {
         lv_drawSetFixedClock(true, lv_screenGetTimeRunning());

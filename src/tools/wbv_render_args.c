@@ -217,6 +217,7 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
     int i;
     bool haveSize = false;
     bool plainOnly = false;  /* an option -script does not take */
+    bool videoOnly = false;  /* an option that goes with -video alone */
     int sizeW = WBV_RENDER_DEFAULT_W, sizeH = WBV_RENDER_DEFAULT_H;
 
     if (err != NULL && errLen > 0) {
@@ -269,6 +270,7 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
             }
         } else if (strcmp(a, "-crf") == 0) {
             plainOnly = true;
+            videoOnly = true;
             NEED(1);
             if (!parseInt(argv[++i], 0, WBV_RENDER_MAX_CRF, &out->crf)) {
                 ARG_FAIL("-crf: '%s' is not a number from 0 to %d", argv[i],
@@ -276,6 +278,7 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
             }
         } else if (strcmp(a, "-preset") == 0) {
             plainOnly = true;
+            videoOnly = true;
             NEED(1);
             out->preset = argv[++i];
             if (!wbvRenderPresetOk(out->preset)) {
@@ -402,6 +405,12 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
     if (out->video != NULL && (out->rawOut || out->outDir != NULL)) {
         if (err != NULL && errLen > 0) {
             snprintf(err, errLen, "-video and -out cannot be used together");
+        }
+        return false;
+    }
+    if (out->video == NULL && videoOnly) {
+        if (err != NULL && errLen > 0) {
+            snprintf(err, errLen, "-crf and -preset go with -video");
         }
         return false;
     }

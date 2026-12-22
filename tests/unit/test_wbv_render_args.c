@@ -181,6 +181,11 @@ int run_wbv_render_args_and_frame_ticks(void) {
     UT_ASSERT(!parse(&a, err, sizeof(err), 6, "in.wbv", "-video", "c.mp4",
                      "-preset", "quick"));
     UT_ASSERT(err[0] != '\0');
+    /* -crf and -preset are refused without -video. */
+    UT_ASSERT(!parse(&a, err, sizeof(err), 6, "in.wbv", "-out", "d", "-crf", "20"));
+    UT_ASSERT(strstr(err, "-video") != NULL);
+    UT_ASSERT(!parse(&a, err, sizeof(err), 6, "in.wbv", "-out", "-", "-preset", "fast"));
+    UT_ASSERT(strstr(err, "-video") != NULL);
 
     /* -script needs no input file and takes only -video, -quiet and
      * -script-skip-unbuilt; -script-skip-unbuilt goes only with it. */

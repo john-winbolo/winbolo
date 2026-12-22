@@ -32,7 +32,8 @@ typedef struct WbvScriptArgs {
   const char *script;    /* the script's path */
   const char *video;     /* -video: the whole run as one video, NULL for the script's */
   bool        quiet;     /* no progress lines on stderr */
-  bool        skipUnbuilt;  /* leave out shots in a view this build does not draw */
+  bool        skipUnbuilt;  /* leave out 3d shots and shots with a change,
+                            which WbvRender does not draw */
 } WbvScriptArgs;
 
 /* Draws the script's shots. SDL's video (on its dummy driver) and SDL_ttf are

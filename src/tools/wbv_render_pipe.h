@@ -65,12 +65,6 @@ SDL_Process *wbvProgramStart(const char *const *args, const char *folder, bool i
  * stopped. */
 bool wbvProgramWait(SDL_Process *proc, Uint32 limitMs, const char *name, int *code);
 
-/* Asks Windows to run this program at full speed though it shows no window:
- * a program with no window in sight is otherwise taken for background work
- * and run slower, on the processor's efficiency cores where it has them.
- * Nothing elsewhere. */
-void wbvFullSpeed(void);
-
 /* Starts the program args (ending in NULL) as wbvProgramStart does, its
  * standard input a pipe that pictures are written to. NULL with err written
  * when it cannot be started. */

@@ -24,8 +24,8 @@
  *   viewer's own options fixed, the skin, the players by
  *   name and slot, where each tank is, and the land. They
  *   go through the reel (lv_embed.c) like every other
- *   embedded call, so one host API serves WbvRender and a
- *   clip player in the game alike. See logviewer.h.
+ *   embedded call. WbvRender is their caller. See
+ *   logviewer.h.
  *********************************************************/
 
 #include <stdio.h>
@@ -69,20 +69,6 @@ bool lvEmbedSetMapCamera(int pictureW, int pictureH, float zoom, float leftPx,
   ok = lv_drawPicturePut(zoom, leftPx, topPx, usedLeft, usedTop);
   lv_clientMutexRelease();
   g_lv->wantScreenUpdate = TRUE;
-  return ok;
-}
-
-bool lvEmbedMapPlace(int pictureW, int pictureH, float zoom, float leftPx, float topPx,
-                     float *usedLeft, float *usedTop) {
-  bool ok;
-
-  if (!shotReady() || pictureW < 1 || pictureH < 1) {
-    return false;
-  }
-  lv_clientMutexWaitFor();
-  lv_drawSetPicture(pictureW, pictureH);
-  ok = lv_drawPicturePlace(zoom, leftPx, topPx, usedLeft, usedTop);
-  lv_clientMutexRelease();
   return ok;
 }
 

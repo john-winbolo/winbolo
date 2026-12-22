@@ -433,8 +433,7 @@ uint32_t lvEmbedNowMs(void);
  * corner: the host adds the part of a pixel, takes pictureW / zoom by
  * pictureH / zoom of the map, and copies it at the picture's size, pixel for
  * pixel at a whole zoom and made smaller with linear filtering at any other.
- * lvEmbedMapPlace gives the corner the same call would use, changing
- * nothing; lvEmbedEndMapCamera puts the reel's own zoom steps back.
+ * lvEmbedEndMapCamera puts the reel's own zoom steps back.
  * lvEmbedDrawMapNumbers draws the pillbox and base numbers over the host's
  * image of the texture, as lvEmbedDrawTankLabels draws the names.
  * lvEmbedSetMapOptions fixes what the map shows whatever the viewer had: team
@@ -456,8 +455,6 @@ uint32_t lvEmbedNowMs(void);
  * drew nothing. */
 bool lvEmbedSetMapCamera(int pictureW, int pictureH, float zoom, float leftPx,
                          float topPx, float *usedLeft, float *usedTop);
-bool lvEmbedMapPlace(int pictureW, int pictureH, float zoom, float leftPx, float topPx,
-                     float *usedLeft, float *usedTop);
 void lvEmbedEndMapCamera(void);
 void lvEmbedDrawMapNumbers(const float src[4], const float dst[4]);
 void lvEmbedSetMapOptions(bool teamColours, bool simpleGround, bool pillNumbers);

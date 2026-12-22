@@ -1460,6 +1460,10 @@ int run_director_pixels(void) {
   UT_ASSERT(px[0] == 128 && px[3] == 0);
   /* Off the picture: nothing, and no fault. */
   UT_ASSERT(lvDirPixPlace(&dst, rgba, 2, 1, 8, 4, 100.0, -50.0, 1.0, 1.0f));
+  /* Refused: pixels that are not RGB or RGBA, and rows shorter than the
+     width says. */
+  UT_ASSERT(!lvDirPixPlace(&dst, rgba, 2, 1, 8, 2, 0.0, 0.0, 1.0, 1.0f));
+  UT_ASSERT(!lvDirPixPlace(&dst, rgba, 2, 1, 7, 4, 0.0, 0.0, 1.0, 1.0f));
 
   /* A mask: each pixel by its coverage times the opacity. */
   memset(px, 0, sizeof px);
@@ -1668,7 +1672,18 @@ int run_director_file_own(void) {
   UT_ASSERT(d->shots[0].cameraLow[1] == 1.0f);
   free(d);
 
-  /* No own or mines line: as before them. */
+  /* A quoted name whose opening quote stands alone keeps its first letter. */
+  d = udParse("log a.wbv\nshot a 0 1\n view map\n mapcam 0 follow name \" Bob\" 2\n"
+              " mapcam 0.5 follow name \" Big Bob \" 2\n", &ok, err, sizeof err);
+  UT_ASSERT(d != NULL);
+  UT_ASSERT_MSG(ok, "refused: %s", err);
+  UT_ASSERT_MSG(strcmp(d->shots[0].mapCam[0].name, "Bob") == 0, "'%s'",
+                d->shots[0].mapCam[0].name);
+  UT_ASSERT_MSG(strcmp(d->shots[0].mapCam[1].name, "Big Bob") == 0, "'%s'",
+                d->shots[0].mapCam[1].name);
+  free(d);
+
+  /* No own or mines line: own unset, mines shown, no own3d. */
   d = udParse("log a.wbv\nshot a 0 1\n", &ok, err, sizeof err);
   UT_ASSERT(d != NULL);
   UT_ASSERT_MSG(ok, "refused: %s", err);
@@ -1731,8 +1746,7 @@ int run_director_file_skins(void) {
   s = &d->shots[0];
   UT_ASSERT(s->skinOwn && lvDirShotTwoSkins(s));
   UT_ASSERT(strcmp(s->skin, "default") == 0 && strcmp(s->skin3d, "mini") == 0);
-  /* The skin line before the first shot is not the shot's own: one skin,
-     as before. */
+  /* The skin line before the first shot is not the shot's own: one skin. */
   s = &d->shots[1];
   UT_ASSERT(!s->skinOwn && !lvDirShotTwoSkins(s));
   UT_ASSERT(strcmp(s->skin, "classic") == 0 && strcmp(s->skin3d, "mini") == 0);

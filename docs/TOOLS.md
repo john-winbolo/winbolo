@@ -99,7 +99,8 @@ Or with no files between them (WbvRender prints the frame size on stderr):
          -i - -c:v libx264 -pix_fmt yuv420p -crf 20 clip.mp4
 ```
 
-Or with WbvRender starting ffmpeg itself (ffmpeg must be on the PATH):
+Or with WbvRender starting ffmpeg itself (ffmpeg must be on the PATH, or
+`WINBOLO_FFMPEG` in the environment the command that runs it):
 
 ```bash
 ./build/WbvRender round.wbv -video clip.mp4 -from 60 -to 70 -follow Bob
@@ -109,7 +110,7 @@ Or with WbvRender starting ffmpeg itself (ffmpeg must be on the PATH):
 |--------|---------|
 | `-out <dir>` / `-out -` | PNG frames `frame_000000.png`, ... in `<dir>`, or raw `rgb24` frames on stdout |
 | `-video <file>` | Start ffmpeg and write the frames into a video: H.264, `yuv420p`, no sound. The frame size must be even. Not with `-out` |
-| `-crf <n>`, `-preset <name>` | libx264's quality (0 to 51, default 18) and preset (`ultrafast` to `placebo`, default `slow`) for `-video` |
+| `-crf <n>`, `-preset <name>` | libx264's quality (0 to 51, default 18) and preset (`ultrafast` to `placebo`, default `slow`) for `-video`; not without it |
 | `-from <sec>`, `-to <sec>` | The part of the game to draw, from the start of the game (`75`, `75.5` or `1:15.5`); the default is all of it |
 | `-fps <n>` | Frames per second of replay time, 1 to 200 (default 50, one frame a tick) |
 | `-view x y w h` | A fixed view: the top-left map square and the size in squares. The view must stay on the map: `x + w` and `y + h` are 255 or less, so the last row and column, square 255, are never shown |
@@ -160,7 +161,7 @@ looked for beside WbvRender.
 |--------|---------|
 | `-script FILE` | Draw the script's shots. No input file: the script names the recordings, times and where the pictures go |
 | `-video <file>` | The whole run as one video, as the script's `video` line |
-| `-script-skip-unbuilt` | Leave out shots in a view this build does not draw, with a warning, rather than stop |
+| `-script-skip-unbuilt` | Leave out `view 3d` and `change` shots, which WbvRender does not draw, with a warning, rather than stop |
 | `-quiet` | No progress lines on stderr |
 
 The shots it draws:
@@ -185,12 +186,15 @@ The shots it draws:
   `fadeout`, `crossfade`, `sequence`, `video`, `shotvideo` and `join` work on
   every shot.
 
-`view 3d` and `change` shots are not drawn yet:
-WbvRender stops on them, or leaves the shots out with `-script-skip-unbuilt`.
+WbvRender does not draw `view 3d` or `change` shots: it stops on them, or
+leaves the shots out with `-script-skip-unbuilt`.
 
 Everything a script names (recordings, skins, fonts, pictures, ffmpeg when a
 video is asked for) is checked before the first picture is drawn, so a
-mistake in it costs no time. A run uses the software renderer, so the same
+mistake in it costs no time. A script is trusted, as a shell script is: it
+names the files that are read, written and removed, and its `ffmpeg` line
+names a program that is run, so read a script from someone else before
+drawing it. A run uses the software renderer, so the same
 script gives the same pixels on any machine.
 
 ## tools/dump_lang_en.py

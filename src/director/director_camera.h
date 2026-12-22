@@ -25,8 +25,8 @@
  *  last seen, the land's middle for a tank never seen,
  *  and the glide between two lines. Plain C with no window:
  *  the host tells it where the tanks are, entry by entry,
- *  and turns what it gives into a view (WbvRender through
- *  the embedded reel, or a clip player in the game).
+ *  and turns what it gives into a view (WbvRender, through
+ *  the embedded reel).
  *
  *  Places are in pixels of the map at a zoom of 1, 16 a
  *  square; a zoom of 1 draws a square 16 pixels across.

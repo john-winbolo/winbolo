@@ -26,6 +26,7 @@
 #include "../gui/sdl3/scene3d/scene3d_handover.h"  /* the change's own seconds */
 
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -235,7 +236,6 @@ static bool dirShotTime(const char *word, const LvDirShot *s, bool allowEnd, dou
 typedef struct DirTokens {
   int   count;
   char *word[DIR_TOKENS_MAX];
-  bool  quoted[DIR_TOKENS_MAX];
   char  buf[DIR_TEXT_LINE_MAX + DIR_TOKENS_MAX];
 } DirTokens;
 
@@ -252,7 +252,6 @@ static bool dirTokenise(const char *line, DirTokens *t, const char **why) {
       return false;
     }
     t->word[t->count] = t->buf + o;
-    t->quoted[t->count] = (*p == '"');
     if (*p == '"') {
       p++;
       while (*p != '"') {
@@ -651,8 +650,9 @@ static bool dirNameWords(char **words, int count, int *at, char *name, size_t na
   if (*at < count && words[*at][0] == '"') {
     size_t len = 0;
     bool closed = false;
+    bool first = true;
     for (; *at < count && !closed; (*at)++) {
-      const char *w = words[*at] + ((len == 0) ? 1 : 0);
+      const char *w = words[*at] + (first ? 1 : 0);
       size_t wl = strlen(w);
       if (wl > 0 && w[wl - 1] == '"') {
         wl--;
@@ -662,7 +662,10 @@ static bool dirNameWords(char **words, int count, int *at, char *name, size_t na
         dirFault(err, errLen, lineNo, "the player's name is too long");
         return false;
       }
-      if (len > 0) name[len++] = ' ';
+      /* Words are split on spaces, so a space is put back between two; a
+         name's leading and trailing spaces are not kept. */
+      if (len > 0 && wl > 0) name[len++] = ' ';
+      first = false;
       memcpy(name + len, w, wl);
       len += wl;
       name[len] = '\0';
@@ -1936,7 +1939,9 @@ static int dirNextDrawn(const LvDirector *d, const bool *skip, int i) {
 }
 
 int lvDirSequencePlan(const LvDirector *d, const bool *skip, int *start) {
-  int i, at = 0;
+  /* Summed wide and held to an int's most: shots may each be hours long. */
+  long long at = 0;
+  int i;
 
   for (i = 0; i < d->shotCount; i++) {
     int frames;
@@ -1944,12 +1949,12 @@ int lvDirSequencePlan(const LvDirector *d, const bool *skip, int *start) {
       start[i] = -1;
       continue;
     }
-    start[i] = at;
+    start[i] = (at > INT_MAX) ? INT_MAX : (int)at;
     frames = lvDirFrameCount(&d->shots[i], d->rate);
     at += frames;
     if (dirNextDrawn(d, skip, i) >= 0) at -= lvDirCrossFrames(d, &d->shots[i]);
   }
-  return at;
+  return (at > INT_MAX) ? INT_MAX : (int)at;
 }
 
 bool lvDirCheckFades(const LvDirector *d, const bool *skip, char *err, size_t errLen) {

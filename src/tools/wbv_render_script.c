@@ -31,8 +31,10 @@
  *   - its recording is opened in the reel, unless it is
  *     the one open, and the shot's skin made the active one;
  *   - the recording is sought to the warm-up's start (FROM
- *     less the warm-up) and played one entry (20 ms) at a
- *     time to FROM, and on to each frame's entry, the view's
+ *     less the warm-up; the recording's start for a classic
+ *     shot or one with the game's panels, so the newswire is
+ *     as the recording gives it) and played one entry (20 ms)
+ *     at a time to FROM, and on to each frame's entry, the view's
  *     camera moved on after every entry, so it is the same
  *     at a moment whatever the rate. The reel's clock is the
  *     recording's own (lvEmbedSetFixedClock), so the same
@@ -135,7 +137,7 @@ struct DirRun {
   char         logPath[LV_DIR_PATH_MAX];  /* the recording open, "" for none */
   char         shotLog[LV_DIR_SHOTS_MAX][LV_DIR_PATH_MAX];  /* each shot's, "" for a card */
   char         outPattern[LV_DIR_PATH_MAX];
-  bool         skip[LV_DIR_SHOTS_MAX];   /* left out: a view not drawn here */
+  bool         skip[LV_DIR_SHOTS_MAX];   /* left out: a 3d shot or one with a change */
   char         skinId[LV_DIR_SHOTS_MAX][SKIN_ID_MAX];
   char         skinPath[LV_DIR_SHOTS_MAX][LV_DIR_PATH_MAX];  /* "" for an id */
   /* A shot whose map and 3D view are in two skins (lvDirShotTwoSkins): the
@@ -144,7 +146,6 @@ struct DirRun {
   bool         twoSkins[LV_DIR_SHOTS_MAX];
   char         skin3dId[LV_DIR_SHOTS_MAX][SKIN_ID_MAX];
   char         skin3dPath[LV_DIR_SHOTS_MAX][LV_DIR_PATH_MAX];
-  bool         has3d;                    /* the 3D view is drawn in this run */
   /* The host the reel draws through: a window that is only a record in
      memory on the dummy driver, and the renderer. */
   SDL_Window  *window;
@@ -154,7 +155,6 @@ struct DirRun {
   const LvDirShot *shot;                 /* the shot being drawn */
   int          followSlot;               /* the shot's followed player */
   int          ownSlot;                  /* the shot's own line's player, -1 for none */
-  int          own3dSlot;                /* the 3D view's own player, -1 for none */
   uint64_t     momentUs;                 /* the picture's moment, us of the game */
   DirCam       cam;                      /* the map's camera */
   int          zoom;                     /* the classic view's */
@@ -1369,7 +1369,8 @@ static SDL_Surface *panelOver(DirRun *run, SDL_Surface *view, char *err, size_t 
   return dirReadTarget(run, run->target, "the map", err, errLen);
 }
 
-/* The view a shot is drawn in here, NULL for one not drawn by this build. */
+/* The view a shot is drawn in, NULL for a 3d shot or a shot with a change,
+ * which WbvRender does not draw. */
 static const DirView *dirViewOf(const LvDirShot *shot) {
   if (shot->view == LV_DIR_VIEW_CLASSIC) return &s_classicView;
   if (shot->view == LV_DIR_VIEW_MAP && shot->changeCount == 0) return &s_mapView;
@@ -1487,7 +1488,6 @@ static bool dirShootPictures(DirRun *run, int index, char *err, size_t errLen) {
       break;
     default:                run->ownSlot = -1; break;
   }
-  run->own3dSlot = (shot->own3d > 0) ? shot->own3d - 1 : run->ownSlot;
   if ((view == &s_mapView || (view == &s_classicView && shot->mapCamCount > 0)) &&
       !mapPlay(run, shot, err, errLen)) {
     return false;
@@ -1679,6 +1679,11 @@ static bool dirMakeVideo(DirRun *run) {
        write. */
     snprintf(video, sizeof(video), "%s", run->videoPath);
   }
+  if (video[0] == '-' || pattern[0] == '-') {
+    /* ffmpeg reads such a name as an option. */
+    fprintf(stderr, "WbvRender: a video's or a sequence's file name cannot start with -\n");
+    return false;
+  }
   snprintf(rate, sizeof(rate), "%d", d->rate);
   snprintf(crf, sizeof(crf), "%d", d->videoCrf);
   snprintf(count, sizeof(count), "%d", run->seqTotal);
@@ -1750,6 +1755,11 @@ static bool dirJoinVideos(DirRun *run) {
   dirFolderOf(run->joinPath, folder, sizeof(folder));
   if (snprintf(list, sizeof(list), "%s.txt", run->joinPath) >= (int)sizeof(list)) {
     fprintf(stderr, "WbvRender: the join list's path is too long\n");
+    return false;
+  }
+  if (dirNameOf(run->joinPath)[0] == '-') {
+    /* ffmpeg reads such a name as an option. */
+    fprintf(stderr, "WbvRender: the join's file name cannot start with -\n");
     return false;
   }
   io = SDL_IOFromFile(list, "wb");
@@ -1855,8 +1865,8 @@ static bool dirShoot(DirRun *run, int index, char *err, size_t errLen) {
 
 /* Everything a run needs, found before anything is drawn: each shot's
  * recording, skin, font and pictures, and the folders the pictures go in.
- * A shot in a view this build does not draw stops the run, or with skipUnbuilt
- * is left out. */
+ * A 3d shot or a shot with a change, which WbvRender does not draw, stops the
+ * run, or with skipUnbuilt is left out. */
 static bool dirCheckBefore(DirRun *run, bool skipUnbuilt, const char *filePath) {
   LvDirector *d = run->file;
   char err[1024];
@@ -1959,21 +1969,21 @@ static bool dirCheckBefore(DirRun *run, bool skipUnbuilt, const char *filePath) 
     char folder[LV_DIR_PATH_MAX];
 
     if (shot->view != LV_DIR_VIEW_CARD && dirViewOf(shot) == NULL) {
-      const char *what = shot->changeCount > 0 ? "changes between the map and 3D"
-                                               : dirViewName(shot->view);
+      const char *what = shot->changeCount > 0
+                             ? "shots with a change between the map and 3D"
+                             : "3d shots";
       if (!skipUnbuilt) {
-        fprintf(stderr, "WbvRender: %s: line %d: shot %s: %s shots are not drawn by this "
-                        "build (-script-skip-unbuilt leaves them out)\n",
+        fprintf(stderr, "WbvRender: %s: line %d: shot %s: WbvRender does not draw %s "
+                        "(-script-skip-unbuilt leaves them out)\n",
                 filePath, shot->line, shot->name, what);
         return false;
       }
-      fprintf(stderr, "warning: line %d: shot %s left out: %s shots are not drawn by this "
-                      "build\n", shot->line, shot->name, what);
+      fprintf(stderr, "warning: line %d: shot %s left out: WbvRender does not draw %s\n",
+              shot->line, shot->name, what);
       run->skip[i] = true;
       continue;
     }
     if (shot->view != LV_DIR_VIEW_CARD) {
-      if (lvDirShotHas3d(shot)) run->has3d = true;
       run->twoSkins[i] = lvDirShotTwoSkins(shot);
       if (!dirFindSkin(run, i,
                        (lvDirShotHas3d(shot) && shot->skin3d[0] != '\0' && !run->twoSkins[i])
@@ -2204,14 +2214,6 @@ int wbvRenderScriptMain(const WbvScriptArgs *args) {
     free(run);
     return 2;
   }
-  if (run->has3d) {
-    /* Never reached while dirViewOf has no 3D view: such shots are refused
-       or left out above. */
-    fprintf(stderr, "WbvRender: %s: 3d shots are not drawn by this build\n", filePath);
-    free(run->file);
-    free(run);
-    return 2;
-  }
   if (run->pipeShots && !run->quiet) {
     fprintf(stderr, "note: each shot's pictures go straight to ffmpeg (%s, crf %d, preset "
                     "%s), one video a shot; no picture files\n", run->ffmpegLine,
@@ -2252,7 +2254,7 @@ int wbvRenderScriptMain(const WbvScriptArgs *args) {
       }
       if (seen) continue;
       if (!dirOpenRecording(run, run->shotLog[i])) {
-        result = 1;
+        result = 2;
         break;
       }
       lvEmbedGetProgress(&cur, &len);

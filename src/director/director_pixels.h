@@ -52,7 +52,8 @@ typedef struct LvDirPic {
  * 1). Each dst pixel gets the average of the src area it covers, a pixel at
  * the picture's edge the share it covers, so the picture can be any size and
  * at any fraction of a pixel: it moves and grows smoothly. At scale 1 on
- * whole pixels each pixel is copied exactly. False when out of memory. */
+ * whole pixels each pixel is copied exactly. False when out of memory, or
+ * when bytes is not 3 or 4 or spitch is less than a row of sw pixels. */
 bool lvDirPixPlace(LvDirPic *dst, const uint8_t *src, int sw, int sh, int spitch, int bytes,
                    double x0, double y0, double scale, float alpha);
 

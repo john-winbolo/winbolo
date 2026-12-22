@@ -21,7 +21,7 @@
  *   WbvRender: draws a round log (.wbv) to video frames with
  *   no window, so ffmpeg can make clips of a game.
  *
- *   WbvRender <in.wbv> -out <dir | -> [options]
+ *   WbvRender <in.wbv> -out <dir | -> | -video <file> [options]
  *
  *     -out <dir>     write <dir>/frame_000000.png, frame_000001.png, ...
  *     -out -         write raw rgb24 frames to stdout, for an ffmpeg pipe
@@ -87,6 +87,7 @@
 #include "wbv_render_args.h"
 #include "wbv_render_out.h"
 #include "wbv_render_script.h"
+#include "director/director_file.h"  /* lvDirCommandWords */
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
@@ -115,7 +116,7 @@ static void printUsage(void) {
         "                 announcement over the frames\n"
         "  -quiet         no progress lines on stderr\n"
         "  -script FILE   draw the shots of a director script\n"
-        "  -script-skip-unbuilt  leave out a script's shots this build cannot draw\n"
+        "  -script-skip-unbuilt  leave out a script's 3d shots and shots with a change\n"
         "With neither -view nor -follow the view follows the lowest-numbered\n"
         "player who has a tank.\n",
         WBV_RENDER_DEFAULT_CRF, WBV_RENDER_DEFAULT_W, WBV_RENDER_DEFAULT_H);
@@ -426,7 +427,22 @@ int main(int argc, char **argv) {
     if (args.rawOut) {
         out = wbvOutRaw(err, sizeof(err));
     } else if (args.video != NULL) {
-        out = wbvOutFfmpeg(NULL, args.video, outW, outH, args.fps, args.crf,
+        /* WINBOLO_FFMPEG, when set, says how ffmpeg is run, as it does for a
+         * script. */
+        static char ffBuf[LV_DIR_PATH_MAX];
+        static const char *ffWords[LV_DIR_COMMAND_WORDS_MAX];
+        const char *env = SDL_getenv("WINBOLO_FFMPEG");
+        const char *const *command = NULL;
+
+        if (env != NULL && env[0] != '\0') {
+            if (lvDirCommandWords(env, ffBuf, sizeof(ffBuf), ffWords,
+                                  LV_DIR_COMMAND_WORDS_MAX) < 1) {
+                fprintf(stderr, "WbvRender: WINBOLO_FFMPEG is not a command: %s\n", env);
+                goto done;
+            }
+            command = ffWords;
+        }
+        out = wbvOutFfmpeg(command, args.video, outW, outH, args.fps, args.crf,
                            args.preset, err, sizeof(err));
     } else {
         /* The longest name is the last frame's; refuse a folder too long for
