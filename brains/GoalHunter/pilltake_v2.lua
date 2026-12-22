@@ -111,6 +111,13 @@ function M.knob_inp(C, inp)
   -- bearing from the pill before the ring radius (M.better). Every take,
   -- blitz or not (since b61c26ff5; pt2_attack.build_inp does not change it).
   inp.tie_tank_angle = C.PT2_TIE_TANK_ANGLE ~= false
+  -- INF_STANDOFF_GRID (Dec 21): of the same safe and kills, a point whose
+  -- square reads <= INF_STANDOFF_AT on the standoff influence grid (pills
+  -- and bases always stamped) ranks after the points above it (M.better)
+  if C.INF_STANDOFF_GRID == true and rawget(_G, "cpf_standoff_influence_at") then
+    inp.so_inf_on = true
+    inp.so_inf_at = C.INF_STANDOFF_AT or -50
+  end
   -- PT2_CHAINS_ONLY (S10): the runs that only a safe chain can use (a
   -- non-goal A in group_step, the pt2_dbl shadow runs) plan no single take
   inp.chains_only_runs = C.PT2_CHAINS_ONLY ~= false
@@ -304,8 +311,23 @@ function M.qsf_note(floor, list)
   end
 end
 
+-- INF_STANDOFF_GRID: is the record's point in hostile ground on the
+-- standoff influence grid (<= opt.so_inf_at)? (gh_pt2_v2.c so_bad)
+local function so_bad(opt, r)
+  local px, py = r.px, r.py
+  if not (px and py) then return false end
+  return cpf_standoff_influence_at(math.floor(px / 256), math.floor(py / 256)) <= opt.so_inf_at
+end
+M.so_bad = so_bad
+
 function M.better(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
   local keys = a.safe == b.safe and a.kills == b.kills
+  -- INF_STANDOFF_GRID (Dec 21): of the same safe and kills, a point in
+  -- hostile ground on the standoff grid ranks after one that is not
+  if keys and opt and opt.so_inf_on then
+    local ha, hb = so_bad(opt, a), so_bad(opt, b)
+    if ha ~= hb then return hb end
+  end
   -- PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): of the same safe and kills,
   -- a plan that builds nothing (its cover stands now) wins over a plan
   -- that builds, before the travel band. An unscored record (no n_built)
@@ -392,6 +414,10 @@ end
 -- against M.better on every line it prints (chk=).
 function M.better_key(a, b, cap, band, pec, swb, no_s0, far, opt, floor)
   local keys = a.safe == b.safe and a.kills == b.kills
+  if keys and opt and opt.so_inf_on then
+    local ha, hb = so_bad(opt, a), so_bad(opt, b)
+    if ha ~= hb then return hb, "so_inf" end
+  end
   if keys and opt and opt.reuse_blockers then
     local za, zb = a.n_built == 0, b.n_built == 0
     if za ~= zb then return za, "reuse_blockers" end

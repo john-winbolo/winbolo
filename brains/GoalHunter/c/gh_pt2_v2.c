@@ -60,6 +60,9 @@
  * declaration clash with the names here. Same signatures as there. */
 typedef struct BrainPathfinder BrainPathfinder;
 BrainPathfinder *brainCoreLgmWalkPathfinder(lua_State *L, int idx);
+/* INF_STANDOFF_GRID: the brain's pathfinder and its standoff grid read */
+BrainPathfinder *brainCoreGetPathfinder(lua_State *L);
+int brainPathfinderStandoffInfluenceAt(BrainPathfinder *pf, int x, int y);
 int brainPathfinderLgmTravelTicksMap(BrainPathfinder *pf,
                                      unsigned char smx, unsigned char smy,
                                      unsigned char dmx, unsigned char dmy,
@@ -1108,6 +1111,9 @@ struct St {
     int    qsf;                    /* PT2_QUICK_SIDE_FIRST */
     int    mtie, has_tank; double tank_wx, tank_wy;   /* PT2_MIRROR_SAFE_TIE */
     int    tta;                    /* PT2_TIE_TANK_ANGLE (inp.tie_tank_angle), every take */
+    /* INF_STANDOFF_GRID (inp.so_inf_on, inp.so_inf_at): the standoff grid
+     * key in better(); so_pf: the brain's pathfinder (NULL: key off) */
+    int    so_on; double so_at; BrainPathfinder *so_pf;
     int    has_prev; double prev_px, prev_py;          /* the last plan's point */
     /* PT2_QUICK_SIDE_FIRST: the lowest score per M.qsf_key over the rings
      * (qsf_floor), and the floor of the compare now (has_cmpf) */
@@ -5393,9 +5399,21 @@ static double tank_off(const Rec *r, double tx, double ty) {
     return d;
 }
 
+/* INF_STANDOFF_GRID: pilltake_v2.lua so_bad */
+static int so_bad(Ev *e, const Rec *r) {
+    return brainPathfinderStandoffInfluenceAt(e->so_pf, (int)floor(r->px / 256),
+                                              (int)floor(r->py / 256)) <= e->so_at;
+}
+
 /* M.better(a, b, cap, band, pec, swb, no_s0, far, inp) */
 static int better(Ev *e, const Rec *a, const Rec *b, int no_s0) {
     int keys = a->safe == b->safe && a->kills == b->kills;
+    /* INF_STANDOFF_GRID (Dec 21): of the same safe and kills, a point in
+     * hostile ground on the standoff grid ranks after one that is not */
+    if (keys && e->so_on) {
+        int ha = so_bad(e, a), hb = so_bad(e, b);
+        if (ha != hb) return hb;
+    }
     /* PT2_REUSE_EXISTING_BLOCKERS (2026-12-06): of the same safe and kills,
      * a plan that builds nothing (its cover stands now) wins over a plan
      * that builds, before the travel band. Unscored = one that builds. */
@@ -6238,6 +6256,10 @@ static void ev_read_inp__p(Ev *e) {
     e->qsf = getbool(L, S_INP, "quick_side_first");
     e->mtie = getbool(L, S_INP, "mirror_tie");
     e->tta = getbool(L, S_INP, "tie_tank_angle");
+    e->so_on = getbool(L, S_INP, "so_inf_on");
+    e->so_at = getnum(L, S_INP, "so_inf_at", -50, NULL);
+    e->so_pf = e->so_on ? brainCoreGetPathfinder(L) : NULL;
+    if (!e->so_pf) e->so_on = 0;
     {
         int hx, hy;
         e->tank_wx = getnum(L, S_INP, "tank_wx", 0, &hx);

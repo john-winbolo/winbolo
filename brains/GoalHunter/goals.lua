@@ -19212,6 +19212,17 @@ function M.step_eval_queue(state, world, info)
                                 close_d = _dbl.close_d } or nil
         entry._npair = _npair and { mult = _npair.mult, pid = _npair.pid,
                                     xfire_ex = _npair.xfire_ex } or nil
+        -- INF_STANDOFF_GRID: the standoff point this price used (a double
+        -- take's chain standoff, else the single take's firing spot; nil =
+        -- no spot found). M.standoff_inf_mult reads it.
+        do
+          local so = _dbl and _dbl.e and _dbl.e.so
+          if so then
+            entry._so_mx, entry._so_my, entry._so_src = math.floor(so[1]), math.floor(so[2]), "dbl"
+          elseif goal_spot_method then
+            entry._so_mx, entry._so_my, entry._so_src = spot_found_mx, spot_found_my, "spot"
+          end
+        end
       elseif pool_idx == 7 then
         entry._base=base_extra; entry._tv=_threat_val; entry._thr=threat_cost
         entry._lgm_mult=_p7_lgm_mult
@@ -20744,7 +20755,58 @@ end
 -- (phase weight and influence only with POOL6_PICK_WITH_FACTORS; influence
 -- and neutral-own-ground 1.0 in the opening phase). The pick and the
 -- PT2_DBL_CAN_WIN_FACTORS gate both call this, so both use the same numbers.
-function M.pool6_pick_factors(state, info, mx, my, pill, phase_weights)
+-- INF_STANDOFF_GRID (Dec 21, REFIT infstand): the take's standoff point
+-- for pill id (pill = its record). The current take's own plan point
+-- (goal._pt2.pt) when this pill is the take with a plan; else the point
+-- the pool-6 price used (cost_cache entry _so_mx/_so_my). Returns mx, my,
+-- src ("plan" / "dbl" / "spot"), or nil when no point is known.
+function M.standoff_point_of(state, id, pill)
+  local g = state.goal
+  if pill and g and g.kind == "attack_pill" and g.mx == pill.mx and g.my == pill.my then
+    local pt = g._pt2 and g._pt2.pt
+    if pt and pt.px and pt.py then
+      return math.floor(pt.px / 256), math.floor(pt.py / 256), "plan"
+    end
+  end
+  local ce = id and state.cost_cache and state.cost_cache["6:" .. id]
+  if ce and ce._so_mx and ce._so_my then return ce._so_mx, ce._so_my, ce._so_src end
+  return nil
+end
+
+-- INF_STANDOFF_GRID: the take's influence scale with its standoff point.
+-- im = the scale the goal square gave (M.influence_mult_at). When the
+-- standoff point reads <= INF_STANDOFF_AT on the standoff grid, the scale
+-- is the larger of im and INF_STANDOFF_MULT (not the product). Returns the
+-- scale, and for the log: the point, the main grid and standoff grid reads.
+function M.standoff_inf_mult(state, id, pill, im)
+  if C.INF_STANDOFF_GRID ~= true then return im end
+  local sx, sy, src = M.standoff_point_of(state, id, pill)
+  if not sx then return im end
+  local so = cpf.standoff_influence_at(sx, sy)
+  if so > (C.INF_STANDOFF_AT or -50) then return im end
+  local m = C.INF_STANDOFF_MULT or 1.5
+  if im > m then m = im end
+  return m, sx, sy, src, cpf.influence_at(sx, sy), so
+end
+
+-- INF_STANDOFF log: one line per (where, pill) each 25 ticks at most
+function M.log_inf_standoff(state, where, id, pill, sx, sy, src, main, so, im, m, before, after)
+  if not BRAIN_DEBUG_MODE then return end
+  local lt = state._inf_so_log_t or {}
+  state._inf_so_log_t = lt
+  local k = where .. ":" .. tostring(id)
+  local now = state.tick or 0
+  if now - (lt[k] or -1e9) < 25 then return end
+  lt[k] = now
+  print2(string.format("INF_STANDOFF t=%d where=%s pill=#%s@(%d,%d) so=(%d,%d) src=%s inf_main=%d inf_so=%d at=%d im=%.2f mult=%.2f cost=%.1f->%.1f",
+    now, where, tostring(id), pill and pill.mx or -1, pill and pill.my or -1, sx, sy, tostring(src),
+    main or 0, so or 0, C.INF_STANDOFF_AT or -50, im, m, before or 0, after or 0))
+end
+
+-- id (optional): the pill's id, for the INF_STANDOFF_GRID standoff scale
+-- (the pick and the PT2_DBL_CAN_WIN gate pass it; the gate's own row
+-- reads the double-take standoff stored on the pool-6 cache entry).
+function M.pool6_pick_factors(state, info, mx, my, pill, phase_weights, id)
   local with_f = C.POOL6_PICK_WITH_FACTORS
   local pw, im, nm, inf = 1.0, 1.0, 1.0, 0
   if with_f then
@@ -20754,7 +20816,19 @@ function M.pool6_pick_factors(state, info, mx, my, pill, phase_weights)
   if state.phase ~= "opening" then
     local m
     m, inf = M.influence_mult_at(mx, my)
-    if with_f then im = m end
+    if with_f then
+      im = m
+      if id then
+        local m2, sx, sy, src, main, so = M.standoff_inf_mult(state, id, pill, im)
+        if sx then
+          local ce = state.cost_cache and state.cost_cache["6:" .. id]
+          local raw = ce and ce.cost or 0
+          M.log_inf_standoff(state, "pick", id, pill, sx, sy, src, main, so, im, m2,
+            raw * pw * im, raw * pw * m2)
+        end
+        im = m2
+      end
+    end
     nm = M.neutral_own_ground_mult(pill, inf, state._inf_ub,
       state.world and state.world.pills)
   end
@@ -20921,7 +20995,9 @@ function M.gate_dbl_can_win(state, world, info, id, obj, now)
   end
   -- factored: same "eff = raw x factors when raw > 0" as the pick
   local phase_weights = C.PHASE_WEIGHTS[state.phase]
-  local pw, im, nm = M.pool6_pick_factors(state, info, obj.mx, obj.my, obj, phase_weights)
+  -- INF_STANDOFF_GRID: the id lets the self row take the standoff mult
+  -- (M.standoff_inf_mult), as the pick's own row does.
+  local pw, im, nm = M.pool6_pick_factors(state, info, obj.mx, obj.my, obj, phase_weights, id)
   local f_self = pw * im * nm
   local mine_eff = full * mult
   if mine_eff > 0 then mine_eff = mine_eff * f_self end
@@ -20934,7 +21010,7 @@ function M.gate_dbl_can_win(state, world, info, id, obj, now)
       local f = pf and pf[ce._id]
       if not f then
         local a, b, d = M.pool6_pick_factors(state, info, ce._mx, ce._my,
-                                             pills and pills[ce._id], phase_weights)
+                                             pills and pills[ce._id], phase_weights, ce._id)
         f = a * b * d
       end
       local eff = (c > 0) and c * f or c
@@ -21248,7 +21324,7 @@ function M.repick_pool6_with_factors(state, info)
     local ce = cache["6:" .. cand.id]
     local raw = (ce and ce.cost) or cand.cost or math.huge
     local pw, im, nm, inf = M.pool6_pick_factors(state, info, cand.mx, cand.my,
-                                                 cand.obj, phase_weights)
+                                                 cand.obj, phase_weights, cand.id)
     pf_cache[cand.id] = pw * im * nm
     if ce and not ce._reject and raw < 1e29 then
       local eff = raw
@@ -25439,6 +25515,18 @@ local function goal_selection(state, world, info, quiet)
            and not c.goal._repo_yield_unlock
            and not c._reject_sentinel then
           local im, inf = M.influence_mult_at(c.goal.mx, c.goal.my)
+          -- INF_STANDOFF_GRID: a take whose standoff point is in hostile
+          -- ground (standoff grid) costs the larger of im and
+          -- INF_STANDOFF_MULT (M.standoff_inf_mult)
+          if c.goal.kind == "attack_pill" and C.INF_STANDOFF_GRID == true then
+            local m2, sx, sy, src, main, so = M.standoff_inf_mult(state, c._pill_id, c._pill, im)
+            if sx then
+              M.log_inf_standoff(state, "goal", c._pill_id, c._pill, sx, sy, src, main, so, im, m2,
+                c.cost * im, c.cost * m2)
+              c._so_mult = m2
+            end
+            im = m2
+          end
           if im ~= 1.0 then
             c.cost = c.cost * im
             c._inf_mult = im

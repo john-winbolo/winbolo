@@ -1017,14 +1017,12 @@ void brainPathfinderClearInfluence(BrainPathfinder *pf) {
   if (pf) memset(pf->influence_grid, 0, sizeof(pf->influence_grid));
 }
 
-void brainPathfinderStampInfluence(BrainPathfinder *pf, int cx, int cy,
-                                    int radius, int strength) {
+static void stamp_influence_into(int16_t *grid, int cx, int cy,
+                                 int radius, int strength) {
   int dx, dy, nx, ny;
   float proximity;
   int delta, idx;
   int r2 = radius * radius;
-
-  if (!pf) return;
 
   for (dy = -radius; dy <= radius; dy++) {
     ny = cy + dy;
@@ -1042,13 +1040,19 @@ void brainPathfinderStampInfluence(BrainPathfinder *pf, int cx, int cy,
       if (delta != 0) {
         idx = ny * MAP_SIZE + nx;
         /* Accumulate — multiple stamps stack. Clamp to int16_t range. */
-        int val = (int)pf->influence_grid[idx] + delta;
+        int val = (int)grid[idx] + delta;
         if (val > 32767) val = 32767;
         if (val < -32768) val = -32768;
-        pf->influence_grid[idx] = (int16_t)val;
+        grid[idx] = (int16_t)val;
       }
     }
   }
+}
+
+void brainPathfinderStampInfluence(BrainPathfinder *pf, int cx, int cy,
+                                    int radius, int strength) {
+  if (!pf) return;
+  stamp_influence_into(pf->influence_grid, cx, cy, radius, strength);
 }
 
 int16_t brainPathfinderInfluenceAt(BrainPathfinder *pf, int x, int y) {
@@ -1152,7 +1156,8 @@ static void tail_build_deep_margin(BrainPathfinder *pf, int margin) {
  * `deep_mask` (may be NULL) marks tiles too close to deep sea or the map edge:
  * they are skipped like blocked terrain, so they neither take a value nor pass
  * one on. Cores still seed, so a core near the shore keeps growing inland. */
-static void tail_pass(BrainPathfinder *pf, int sign, int seed_min, int radius,
+static void tail_pass(BrainPathfinder *pf, const int16_t *seed_grid, int16_t *out_grid,
+                      int sign, int seed_min, int radius,
                       int start, int neutral_step, int water_step,
                       const uint8_t *deep_mask,
                       int32_t *pool_idx, int32_t *pool_next) {
@@ -1163,7 +1168,7 @@ static void tail_pass(BrainPathfinder *pf, int sign, int seed_min, int radius,
   memset(pf->tail_dist, 0xFF, sizeof(pf->tail_dist));
   for (d = 0; d <= maxd; d++) head[d] = -1;
   for (idx = 0; idx < 65536; idx++) {
-    int v = pf->influence_grid[idx];
+    int v = seed_grid[idx];
     if (sign > 0 ? (v >= seed_min) : (v <= -seed_min)) {
       pf->tail_dist[idx] = 0;
       pool_idx[used] = idx; pool_next[used] = head[0]; head[0] = used; used++;
@@ -1202,21 +1207,21 @@ static void tail_pass(BrainPathfinder *pf, int sign, int seed_min, int radius,
     e = (int)((float)start * (1.0f - (float)dist / span));
     if (e <= 0) continue;
     if (sign > 0) {
-      pf->expand_grid[idx] = (int16_t)e;
+      out_grid[idx] = (int16_t)e;
     } else {
-      int f = pf->expand_grid[idx];
-      pf->expand_grid[idx] = (int16_t)(f == e ? -1 : f - e);
+      int f = out_grid[idx];
+      out_grid[idx] = (int16_t)(f == e ? -1 : f - e);
     }
   }
 }
 
-void brainPathfinderRebuildInfluenceTail(BrainPathfinder *pf, int seed_min, int radius,
-                                         int start, int neutral_step, int water_step,
-                                         int deep_margin, int enemy_tail) {
+static void rebuild_tail_on(BrainPathfinder *pf, const int16_t *seed_grid, int16_t *out_grid,
+                            int seed_min, int radius,
+                            int start, int neutral_step, int water_step,
+                            int deep_margin, int enemy_tail) {
   int32_t *pool_idx, *pool_next;
   const uint8_t *deep_mask = NULL;
-  if (!pf || !pf->map) return;
-  memset(pf->expand_grid, 0, sizeof(pf->expand_grid));
+  memset(out_grid, 0, sizeof(int16_t) * 65536);
   if (radius <= 0 || start <= 0) return;
   /* tail_pass indexes its buckets with the distance plus a step. A negative
    * step would index before them, and past TAIL_MAXD a step reaches nothing
@@ -1239,7 +1244,7 @@ void brainPathfinderRebuildInfluenceTail(BrainPathfinder *pf, int seed_min, int 
   pool_idx  = (int32_t *)malloc(sizeof(int32_t) * TAIL_POOL);
   pool_next = (int32_t *)malloc(sizeof(int32_t) * TAIL_POOL);
   if (!pool_idx || !pool_next) { free(pool_idx); free(pool_next); return; }
-  tail_pass(pf, +1, seed_min, radius, start, neutral_step, water_step,
+  tail_pass(pf, seed_grid, out_grid, +1, seed_min, radius, start, neutral_step, water_step,
             deep_mask, pool_idx, pool_next);
   /* enemy_tail = 0: only OUR cores grow. The hostile stamps keep their raw
    * discs (StampInfluence is untouched), but they spread no further, so the
@@ -1248,10 +1253,18 @@ void brainPathfinderRebuildInfluenceTail(BrainPathfinder *pf, int seed_min, int 
    * forms at the edge of the enemy's disc instead of midway between the
    * sides, which is what pushes the bots outward to claim more land. */
   if (enemy_tail)
-    tail_pass(pf, -1, seed_min, radius, start, neutral_step, water_step,
+    tail_pass(pf, seed_grid, out_grid, -1, seed_min, radius, start, neutral_step, water_step,
               deep_mask, pool_idx, pool_next);
   free(pool_idx);
   free(pool_next);
+}
+
+void brainPathfinderRebuildInfluenceTail(BrainPathfinder *pf, int seed_min, int radius,
+                                         int start, int neutral_step, int water_step,
+                                         int deep_margin, int enemy_tail) {
+  if (!pf || !pf->map) return;
+  rebuild_tail_on(pf, pf->influence_grid, pf->expand_grid, seed_min, radius, start,
+                  neutral_step, water_step, deep_margin, enemy_tail);
 }
 
 void brainPathfinderMergeInfluenceTail(BrainPathfinder *pf) {
@@ -1305,6 +1318,56 @@ int16_t brainPathfinderInfluenceTailAt(BrainPathfinder *pf, int x, int y) {
     int b = pf->influence_base_grid[idx], t = pf->expand_grid[idx];
     int ab = b < 0 ? -b : b, at = t < 0 ? -t : t;
     return (int16_t)(at > ab ? t : 0);
+  }
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Standoff influence grid (GoalHunter INF_STANDOFF_GRID)              */
+/* ------------------------------------------------------------------ */
+
+void brainPathfinderStandoffMirror(BrainPathfinder *pf) {
+  if (pf) pf->standoff_mode = 1;
+}
+
+void brainPathfinderStandoffClear(BrainPathfinder *pf) {
+  if (!pf) return;
+  memset(pf->standoff_grid, 0, sizeof(pf->standoff_grid));
+  pf->standoff_mode = 2;
+}
+
+void brainPathfinderStandoffStamp(BrainPathfinder *pf, int cx, int cy,
+                                  int radius, int strength) {
+  if (!pf) return;
+  stamp_influence_into(pf->standoff_grid, cx, cy, radius, strength);
+}
+
+/* The main tail's rules on the standoff grid. The neutral zones are the
+ * main grid's (the brain stamps them on each main tail rebuild, and the
+ * neutral pill set is in both signatures). */
+void brainPathfinderStandoffRebuildTail(BrainPathfinder *pf, int seed_min, int radius,
+                                        int start, int neutral_step, int water_step,
+                                        int deep_margin, int enemy_tail) {
+  if (!pf || !pf->map) return;
+  rebuild_tail_on(pf, pf->standoff_grid, pf->standoff_expand, seed_min, radius, start,
+                  neutral_step, water_step, deep_margin, enemy_tail);
+}
+
+/* MergeInfluenceTail's rule: the tail wins where it outweighs the stamp. */
+void brainPathfinderStandoffMerge(BrainPathfinder *pf) {
+  int idx;
+  if (!pf) return;
+  for (idx = 0; idx < 65536; idx++) {
+    int b = pf->standoff_grid[idx], t = pf->standoff_expand[idx];
+    int ab = b < 0 ? -b : b, at = t < 0 ? -t : t;
+    if (at > ab) pf->standoff_grid[idx] = (int16_t)t;
+  }
+}
+
+int brainPathfinderStandoffInfluenceAt(BrainPathfinder *pf, int x, int y) {
+  if (pf && x >= 0 && x < MAP_SIZE && y >= 0 && y < MAP_SIZE) {
+    int idx = y * MAP_SIZE + x;
+    return pf->standoff_mode == 2 ? pf->standoff_grid[idx] : pf->influence_grid[idx];
   }
   return 0;
 }

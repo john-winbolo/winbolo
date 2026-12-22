@@ -4634,6 +4634,27 @@ M.NEUTRAL_NEAR_ENEMY_FACTOR = 0.95   -- Andrew 2026-12-18
 -- from #7, +17 from our #13). goals.lua M.influence_mult_at.
 -- KEEL / MAST: -51 (the old "< -50", influence is an integer).
 M.INF_HOSTILE_X2_AT = -70   -- Andrew 2026-12-18
+-- INF_STANDOFF_GRID (Dec 21, REFIT infstand, HELM): a second influence grid,
+-- read only for the pill-take standoff point. Pills AND bases always stamp
+-- it (the main grid drops the bases while more than INF_BASES_MAX_LIVE_PILLS
+-- pills are live), with the main grid's stamps and tails. Built in C beside
+-- the main grid, only when the main grid is rebuilt; when the bases already
+-- stamp the main grid, reads use the main grid (no second build).
+-- hvm23 r01_g05_chew t=23505: attack_pill #4 (141,126) read +11 at the pill
+-- square and won, with its standoff point (146,131) between MAST bases; the
+-- bot drove deep into enemy ground, took nothing, and spent its shells.
+-- Two readers, nothing else:
+--  1. the take's goal cost (goals.lua): the cost x INF_STANDOFF_MULT when the
+--     chosen standoff point reads <= INF_STANDOFF_AT. With the x2 of
+--     INF_HOSTILE_X2_AT (read at the pill square) the larger mult wins, not
+--     the product;
+--  2. the standoff point rank (pilltake_v2.lua M.better, gh_pt2_v2.c better):
+--     of the same safe and kills, a point that reads <= INF_STANDOFF_AT ranks
+--     after the points above it.
+-- KEEL / MAST: false.
+M.INF_STANDOFF_GRID = true
+M.INF_STANDOFF_AT   = -50
+M.INF_STANDOFF_MULT = 1.5
 -- defend_pill (reactive: a friendly pill is being destroyed NOW) vs an in-progress
 -- attack_pill. How hard it is to pull us off the take scales with the take's real
 -- investment: FULL hysteresis only while actually shooting/aiming (shells + position
@@ -14545,6 +14566,7 @@ M.PRESETS = {
     NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0,
     NEUTRAL_NEAR_ENEMY_ONLY = false,  -- 2026-12-18: x0.75 for every neutral pill as before
     INF_HOSTILE_X2_AT = -51,  -- 2026-12-18: the old "< -50"
+    INF_STANDOFF_GRID = false,  -- 2026-12-21: no standoff influence grid
     --   2026-11-16: the attack_base commitment bonus counts only after the
     --   first shell at the base. KEEL counted it from the start of the goal.
     ATTACK_BASE_COMMIT_AFTER_FIRST_SHOT = false,
@@ -15131,6 +15153,7 @@ M.PRESETS.mast = {
   NEUTRAL_PILL_OWN_GROUND_FACTOR    = 1.0,
   NEUTRAL_NEAR_ENEMY_ONLY = false,  -- 2026-12-18: x0.75 for every neutral pill as before
   INF_HOSTILE_X2_AT = -51,  -- 2026-12-18: the old "< -50"
+  INF_STANDOFF_GRID = false,  -- 2026-12-21: no standoff influence grid
   PF_REROUTE_KEEP_FRAC              = 0,
   PF_REROUTE_KEEP_MARGIN            = 0,
   PF_START_HEADING                  = false,

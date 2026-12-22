@@ -981,6 +981,13 @@ local function finish(a, inp, res, cost)
     out.hold = { fx = h.fx, fy = h.fy, safe = h.safe }
     goal._pt2.hold = out.hold
   end
+  -- INF_STANDOFF_GRID: the picked point on the standoff and main grids
+  if inp.so_inf_on and b.px then
+    local sx, sy = math.floor(b.px / 256), math.floor(b.py / 256)
+    print2(string.format("INF_STANDOFF t=%d where=rank pill=(%d,%d) so=(%d,%d) inf_main=%d inf_so=%d at=%d kills=%d safe=%s",
+      a.now, pill.mx, pill.my, sx, sy, cpf_influence_at(sx, sy), cpf_standoff_influence_at(sx, sy),
+      inp.so_inf_at, b.kills or 0, tostring(b.safe)))
+  end
   print2(string.format("PT2_DRIVE t=%d A=(%d,%d) goal_target=(%d,%d) so=(%.2f,%.2f) deg=%.1f R=%s aim=%d aimnb=%s bpt=%s wfar=%s carried=%d nudge=%d mode=%s A_hp=%d anger=%.3f armour=%d kills=%d build=%d have=%d need=%d depth=%s score=%.0f travel=%.0ft quick=%st band=%d hold=%s green_pen=%d green_pen_skip=%d travel_noA=%d noA_pts=%d",
     a.now, A.mx, A.my, pill.mx, pill.my, b.cx, b.cy, b.deg,
     string.format("%.2f", b.radius or 0), b.aim_idx,

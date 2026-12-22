@@ -2183,6 +2183,51 @@ static int l_cpf_influence_tail_stats(lua_State *L) {
   return 7;
 }
 
+/* Standoff influence grid (GoalHunter INF_STANDOFF_GRID) */
+static int l_cpf_standoff_mirror(lua_State *L) {
+  CPF_GET(L);
+  brainPathfinderStandoffMirror(pf);
+  return 0;
+}
+
+static int l_cpf_standoff_clear(lua_State *L) {
+  CPF_GET(L);
+  brainPathfinderStandoffClear(pf);
+  return 0;
+}
+
+static int l_cpf_standoff_stamp(lua_State *L) {
+  CPF_GET(L);
+  brainPathfinderStandoffStamp(pf, (int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2),
+                               (int)luaL_checkinteger(L, 3), (int)luaL_checkinteger(L, 4));
+  return 0;
+}
+
+static int l_cpf_standoff_rebuild_tail(lua_State *L) {
+  CPF_GET(L);
+  brainPathfinderStandoffRebuildTail(pf, (int)luaL_checkinteger(L, 1),
+                                     (int)luaL_checkinteger(L, 2),
+                                     (int)luaL_checkinteger(L, 3),
+                                     (int)luaL_checkinteger(L, 4),
+                                     (int)luaL_checkinteger(L, 5),
+                                     (int)luaL_optinteger(L, 6, 0),
+                                     (int)luaL_optinteger(L, 7, 1));
+  return 0;
+}
+
+static int l_cpf_standoff_merge(lua_State *L) {
+  CPF_GET(L);
+  brainPathfinderStandoffMerge(pf);
+  return 0;
+}
+
+static int l_cpf_standoff_influence_at(lua_State *L) {
+  CPF_GET(L);
+  lua_pushinteger(L, brainPathfinderStandoffInfluenceAt(pf, (int)luaL_checkinteger(L, 1),
+                                                        (int)luaL_checkinteger(L, 2)));
+  return 1;
+}
+
 static int l_cpf_influence_tail_at(lua_State *L) {
   CPF_GET(L);
   lua_pushinteger(L, (int)brainPathfinderInfluenceTailAt(pf, (int)luaL_checkinteger(L, 1),
@@ -3385,6 +3430,12 @@ void brainCoreRegisterPathfinder(lua_State *L, BrainPathfinder **pfPtr) {
     { "cpf_merge_influence_tail",   l_cpf_merge_influence_tail },
     { "cpf_influence_tail_at",      l_cpf_influence_tail_at },
     { "cpf_influence_tail_stats",   l_cpf_influence_tail_stats },
+    { "cpf_standoff_mirror",        l_cpf_standoff_mirror },
+    { "cpf_standoff_clear",         l_cpf_standoff_clear },
+    { "cpf_standoff_stamp",         l_cpf_standoff_stamp },
+    { "cpf_standoff_rebuild_tail",  l_cpf_standoff_rebuild_tail },
+    { "cpf_standoff_merge",         l_cpf_standoff_merge },
+    { "cpf_standoff_influence_at",  l_cpf_standoff_influence_at },
     { "cpf_path_to",           l_cpf_path_to },
     { "cpf_cost_to",           l_cpf_cost_to },
     { "cpf_last_search_best",  l_cpf_last_search_best },
