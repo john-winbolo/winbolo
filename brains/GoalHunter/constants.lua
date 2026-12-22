@@ -414,6 +414,14 @@ M.CAPTURE_FREE_PILL_CLUSTER_TICKS = true
 -- already out keeps all his protection. capture_keep_builder.free_trip_block.
 -- false = trips as before. KEEL / MAST: false.
 M.CAPTURE_FREE_NO_BUILDER_TRIPS = true
+-- BUILDER_POOL_STARTUP_HOLD (2026-12-22, sweepwall p40 t=51): init.lua
+-- zeroes every LGM order while the brain's age is STARTUP_HOLD_TICKS or less,
+-- but the builder pool could open a job then. The order never went out, the
+-- man stayed in, and the job waited for him until BP_ABORT (no_change or
+-- no_wood, lgm=home). On, the pool winner stays unsent in the hold (log
+-- BP_SEND_DROPPED why=startup_hold) and the pool picks again after it.
+-- false = old. KEEL / MAST: false. ROOST: roost_startup_hold_on/_off.
+M.BUILDER_POOL_STARTUP_HOLD = true
 -- CAPTURE_FREE_SEA_JOBS (2026-12-19, absence seizure REFIT, hvm20 g60 p0
 -- (131,148), hvm21 g58 p0, hvm19 g03 p0): the free capture's trip block
 -- (CAPTURE_FREE_NO_BUILDER_TRIPS) leaves the sea plan's own builder jobs
@@ -5213,6 +5221,13 @@ M.CLIFF_RAY_CORNER_CHECK = true   -- brake ray also tests the two tiles a both-a
 --    one-tile deep-sea mask; this generalises it to every goal at the single
 --    choke point in M.steer. Clears KEY_FASTER, sets KEY_SLOWER, never turns.
 M.CLIFF_STOP_MASK_ALL_GOALS = true  -- stopped/slow tank cannot accelerate into adjacent deep sea, any goal (KEEL: false)
+-- CLIFF_MASK_FINAL_KEYS (2026-12-22, sweepwall s40): the deep-sea masks
+-- run in steer(); the kill_lgm crosshair search after it replaced the speed
+-- keys with KEY_FASTER and the tank drove into deep sea at (141,109) with
+-- full armour. On, the mask is applied again on the final keys
+-- (steering.cliff_mask_final). Log: CLIFF_MASK_FINAL. KEEL / MAST: false.
+-- ROOST: roost_cliff_mask_final_on/_off.
+M.CLIFF_MASK_FINAL_KEYS = true
 -- 3. PROPOSAL (default OFF = today's behaviour). The turn-cap ramp floors at
 --    `math.max(6, ...)`, so even a 172-degree u-turn keeps rolling at speed 6
 --    instead of pivoting. ON drops that floor to 0 while the u-turn latch is
@@ -14323,6 +14338,8 @@ M.PRESETS = {
     CAPTURE_FREE_PILL_CAP_TOTAL = false,
     CAPTURE_FREE_PILL_CLUSTER_TICKS = false,
     CAPTURE_FREE_NO_BUILDER_TRIPS = false,
+    BUILDER_POOL_STARTUP_HOLD = false,
+    CLIFF_MASK_FINAL_KEYS = false,  -- 2026-12-22: kill_lgm aim could drive into deep sea
     CAPTURE_FREE_SEA_JOBS = false,
     -- 2026-12-05: heading checks on the floored info.direction (old rule).
     AIM_FLOAT_ANGLE = false,
@@ -15465,6 +15482,8 @@ M.PRESETS.mast = {
   CAPTURE_FREE_PILL_CAP_TOTAL       = false,  -- 2026-12-16: 2.2.1 has no free-pill cap
   CAPTURE_FREE_PILL_CLUSTER_TICKS   = false,  -- 2026-12-16: 2.2.1 has no free-pill check
   CAPTURE_FREE_NO_BUILDER_TRIPS     = false,  -- 2026-12-16: 2.2.1 sends trips on capture
+  BUILDER_POOL_STARTUP_HOLD         = false,  -- 2026-12-22: 2.2.1 opened pool jobs in the startup hold
+  CLIFF_MASK_FINAL_KEYS             = false,  -- 2026-12-22: kill_lgm aim could drive into deep sea
   CAPTURE_FREE_SEA_JOBS             = false,  -- 2026-12-19: 2.2.1 had no free trip block
   TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = false,  -- 2026-12-17: 2.2.1 stuck-fired through our own pill
   NAV_PISS_ENEMY_IN_PILL_RANGE      = false,  -- 2026-12-18: 2.2.1 pissed our pill for an enemy near us only
