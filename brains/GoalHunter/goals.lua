@@ -1228,6 +1228,45 @@ local function contested_penalty(state, bmx, bmy, info, now)
   return sum, n, handled
 end
 
+-- C.REFUEL_ROUTE_TANK_PEN (Andrew, 2026-12-21, refit_dblso on10/on15): the
+-- route to a refuel base must not drive at a near enemy tank. In on15 p0
+-- (armour 10, 0 shells) took base #15 (119,119), whose route ran west along
+-- y=134..135 straight over p3, and died there; base #9 (142,114) lay north,
+-- away from p3, and cost only 7 more. Walks the tank's Dijkstra route to
+-- (dx,dy) for up to REFUEL_ROUTE_TANK_STEPS squares. Answers a reason
+-- string when one route square is within REFUEL_ROUTE_TANK_RADIUS squares
+-- of an enemy tank that is itself within REFUEL_ROUTE_TANK_NEAR squares of
+-- us, and that square is closer to it than we are now; else nil.
+-- A module field, not a local: the goals main chunk is at the local cap.
+function M.refuel_route_tank(state, tmx, tmy, dx, dy)
+  local ets = state and state.perc and state.perc.enemy_tanks
+  if not ets or #ets == 0 then return nil end
+  local near, rad = C.REFUEL_ROUTE_TANK_NEAR or 10, C.REFUEL_ROUTE_TANK_RADIUS or 2
+  local close = nil
+  for _, et in ipairs(ets) do
+    if et.mx and U.rdist(et.mx, et.my, tmx, tmy) <= near then
+      close = close or {}
+      close[#close + 1] = et
+    end
+  end
+  if not close then return nil end
+  local px, py = tmx, tmy
+  for step = 1, (C.REFUEL_ROUTE_TANK_STEPS or 30) do
+    if px == dx and py == dy then return nil end
+    local nx, ny = cpf.dijkstra_next_step(KIND_NORMAL, px, py, dx, dy)
+    if not nx or (nx == px and ny == py) then return nil end
+    for _, et in ipairs(close) do
+      local d = U.rdist(et.mx, et.my, nx, ny)
+      if d <= rad and d < U.rdist(et.mx, et.my, tmx, tmy) then
+        return string.format("route step %d (%d,%d) is %.1f from enemy tank @(%d,%d)",
+          step, nx, ny, d, et.mx, et.my)
+      end
+    end
+    px, py = nx, ny
+  end
+  return nil
+end
+
 -- Returns best, best_id, best_score, candidates
 -- C.REFUEL_BASE_STICK_MARGIN (Andrew, Dec 10 2026; see constants.lua): true
 -- = keep the current refuel / flee target base (cur) over the cheapest base
@@ -17940,6 +17979,19 @@ function M.step_eval_queue(state, world, info)
          and (now - (state._refuel_yield_tick or -1e9)) > 25 then
         _hop_cost = (C.REFUEL_BASE_HOP_PENALTY or 500)
         score = score + _hop_cost
+      end
+
+      -- C.REFUEL_ROUTE_TANK_PEN (2026-12-21, refit_dblso on15): a route
+      -- that drives at a near enemy tank. See M.refuel_route_tank.
+      if (C.REFUEL_ROUTE_TANK_PEN or 0) > 0 then
+        local _rt = M.refuel_route_tank(state, tmx, tmy, cost_dx, cost_dy)
+        if _rt then
+          score = score + C.REFUEL_ROUTE_TANK_PEN
+          if BRAIN_DEBUG_MODE then
+            print2(string.format("REFUEL_ROUTE_TANK t=%d base#%s @(%d,%d) +%.0f: %s",
+              now, tostring(id), obj.mx, obj.my, C.REFUEL_ROUTE_TANK_PEN, _rt))
+          end
+        end
       end
 
       -- Panel detail (debug only): walk the Dijkstra slate step-by-step from

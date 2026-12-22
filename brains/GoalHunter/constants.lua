@@ -1022,6 +1022,15 @@ M.FLEE_DANGER_WEIGHT    = 80
 -- it at the real switch penalty (30) makes that label reflect the hysteresis
 -- refuel actually pays via goal_selection, instead of overstating it at 100.
 M.REFUEL_SWITCH_THRESHOLD = 30
+-- REFUEL_ROUTE_TANK_PEN (2026-12-21): a refuel base whose route (first
+-- REFUEL_ROUTE_TANK_STEPS squares) comes within REFUEL_ROUTE_TANK_RADIUS
+-- squares of an enemy tank within REFUEL_ROUTE_TANK_NEAR squares of us, and
+-- closer to it than we are, costs this much more (goals.lua refuel_route_tank).
+-- 0 = off.
+M.REFUEL_ROUTE_TANK_PEN    = 40
+M.REFUEL_ROUTE_TANK_NEAR   = 10
+M.REFUEL_ROUTE_TANK_RADIUS = 2
+M.REFUEL_ROUTE_TANK_STEPS  = 30
 -- REFUEL_BASE_STICK_MARGIN (Andrew, Dec 10 2026): the refuel base choice
 -- keeps the current refuel / flee target unless another base is cheaper by
 -- MORE than this many cost points. Case: debug session
@@ -14412,6 +14421,8 @@ M.PRESETS = {
     PT2_DBL_SO_POS_BAN = false,
     PT2_DBL_NUDGE = false,
     PT2_DBL_WALL_FIRED_LANE = false,
+    -- 2026-12-21: a refuel route could drive at a near enemy tank (old rule).
+    REFUEL_ROUTE_TANK_PEN = 0,
     -- 2026-12-12: a picked-up own pill stops stamping influence at once; no ghost stamp at its old tile (old rule).
     INF_GHOST_STAMP = false,
     INF_GHOST_YIELD = false,
@@ -15528,6 +15539,7 @@ M.PRESETS.mast = {
   PT2_DBL_SO_POS_BAN                = false,  -- 2026-12-21: 2.2.1: no standoff point ban
   PT2_DBL_NUDGE                     = false,  -- 2026-12-21: 2.2.1: no double-take point nudge
   PT2_DBL_WALL_FIRED_LANE           = false,  -- 2026-12-21: 2.2.1: walls may stand on the fired lane
+  REFUEL_ROUTE_TANK_PEN             = 0,      -- 2026-12-21: 2.2.1: no enemy-tank route check for refuel
   INF_GHOST_STAMP                   = false,  -- 2026-12-12: 2.2.1 dropped a picked-up pill's influence at once
   INF_GHOST_YIELD                   = false,  -- 2026-12-12: 2.2.1 had no ghost to end
   BUILD_OFF_ALLY_FIRE_LINE          = false,  -- 2026-12-12: 2.2.1 built on a human ally's fire lane
