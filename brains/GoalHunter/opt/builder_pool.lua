@@ -2050,6 +2050,14 @@ function M.gate_row(state, world, info, now, row, ctx)
   -- capture (capture_keep_builder.free_trip_block).
   if not reject and C.CAPTURE_FREE_NO_BUILDER_TRIPS then
     local fb = require("capture_keep_builder").free_trip_block(state, info)
+    -- CAPTURE_FREE_TRIP_REPAIR_HP (Andrew, 2026-12-22, j40 t=52: the #7
+    -- topup at hp 3 waited ~100 ticks for the #5 pickup): a topup of a
+    -- friendly pill at or below this hp is a worthwhile repair, so it goes.
+    local low_hp = C.CAPTURE_FREE_TRIP_REPAIR_HP or 0
+    if fb and low_hp > 0 and row.type == "topup" and (row.hp or 99) <= low_hp then
+      row.free_exempt = "repair_low_hp"
+      fb = nil
+    end
     if fb then
       reject = fb
       row.reject_key = "capture_free_no_trips"
@@ -3197,6 +3205,7 @@ function M.rung(state, world, info, now)
     arrive_tick = now + (row.out_ticks or 0),
     trees_at_dispatch = info.trees or 0,
     hp_at_dispatch = row.hp or 0,
+    free_exempt = row.free_exempt,
     seeded = row.seeded,
     forced = row.forced,
     quick = row.quick,

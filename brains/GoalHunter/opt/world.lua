@@ -657,7 +657,7 @@ function M.update(world, info, tick)
   end
   -- Last, so nothing above can bring a removed item's record back.
   purge_removed(world)
-  if C.PT2_START_BUILDER_SAFE then M.track_tank_sight(world, info, tick) end
+  if C.PT2_START_BUILDER_SAFE or C.WSIM_CAPTURE_SIGHT_RELOAD then M.track_tank_sight(world, info, tick) end
   local t1 = clock_us()
 
   metrics.set("us_world_update_objects", t1 - t0)

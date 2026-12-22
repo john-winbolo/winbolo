@@ -202,6 +202,19 @@ function M.free_trip_block(state, info)
   if C.CAPTURE_FREE_SEA_JOBS and g.sea and M.SEA_JOBS[g.substate or ""] then
     return nil
   end
+  -- C.CAPTURE_FREE_TRIP_REPAIR_HP: the pool let a low-hp topup through
+  -- (builder_pool row.free_exempt); its own send is not a side trip.
+  -- A topup job sent the tick before the free check passed (m40 t=51-82:
+  -- the send was refused a tick later and the job aborted) goes too.
+  local low_hp = C.CAPTURE_FREE_TRIP_REPAIR_HP or 0
+  if low_hp > 0 then
+    local d = state._builder_pool and state._builder_pool.dispatch
+    local j = state._bp_job
+    if (d and d.free_exempt) or (j and j.phase == "outbound" and (j.free_exempt
+        or (j.type == "topup" and (j.hp_at_dispatch or 99) <= low_hp))) then
+      return nil
+    end
+  end
   local cr = state.capture_route
   local fe = cr and cr[g.my * 256 + g.mx]
   if not (fe and fe.free_t) then return nil end

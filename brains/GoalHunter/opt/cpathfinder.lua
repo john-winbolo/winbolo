@@ -286,6 +286,70 @@ function M.rebuild_influence_tail(seed_min, radius, start, neutral_step, water_s
 end
 function M.merge_influence_tail() cpf_merge_influence_tail() end
 
+--- INF_STANDOFF_GRID (Dec 21, REFIT infstand): the standoff influence grid.
+--- A second grid, read only for the pill-take standoff point (goals.lua take
+--- cost, pilltake_v2.lua / gh_pt2_v2.c rank). Pills AND bases always stamp
+--- it, with the main grid's stamps, ghosts and tail rules. Called by think
+--- right after the main grid's merge, so it is built only on a think that
+--- built the main grid (skip = state._inf_skip: the last build stands).
+--- inf_ub (cpf.inf_use_bases): the bases already stamp the main grid, so
+--- the reads use the main grid (mirror, no second build). rv: the
+--- reposition_vote module (its ghosts, when ghost_live).
+function M.standoff_build(state, world, now, inf_ub, skip, ghost_live, rv)
+  if C.INF_STANDOFF_GRID ~= true or skip then return end
+  if inf_ub then
+    cpf_standoff_mirror()
+    state._so_sig = nil   -- the own tail is stale once the mirror runs
+    return
+  end
+  local t0 = BRAIN_DEBUG_MODE and clock_us() or 0
+  cpf_standoff_clear()
+  local stamp = cpf_standoff_stamp
+  local sig, nsig = 0, 0
+  local br, bs = C.BASE_INFLUENCE_RADIUS, C.BASE_INFLUENCE_STRENGTH
+  local pr, ps = C.PILL_INFLUENCE_RADIUS, C.PILL_INFLUENCE_STRENGTH
+  for id, b in pairs(world.bases) do
+    if b.owner == "friendly" then
+      stamp(b.mx, b.my, br, bs); sig = sig + (id * 131 + 1 + b.mx * 7 + b.my * 13)
+    elseif b.owner == "hostile" then
+      stamp(b.mx, b.my, br, -bs); sig = sig + (id * 131 + 2 + b.mx * 7 + b.my * 13)
+    end
+  end
+  for id, pm in pairs(world.pills) do
+    if pm.health > 0 and not pm.in_tank then
+      if pm.owner == "friendly" then
+        stamp(pm.mx, pm.my, pr, ps); sig = sig + (id * 9173 + 1 + pm.mx * 7 + pm.my * 13)
+      elseif pm.owner == "hostile" then
+        stamp(pm.mx, pm.my, pr, -ps); sig = sig + (id * 9173 + 2 + pm.mx * 7 + pm.my * 13)
+      elseif pm.owner == "neutral" then
+        nsig = nsig + (id * 9173 + 3 + pm.mx * 7 + pm.my * 13)
+      end
+    end
+  end
+  if ghost_live then nsig = nsig + rv.ghost_stamp(state, now, stamp) end
+  local rebuilt = false
+  if C.EXPAND_ENABLED then
+    local tsig = sig + nsig
+    if state._so_sig ~= tsig
+       or (now - (state._so_tick or -1e9)) >= (C.EXPAND_REFRESH_TICKS or 250) then
+      -- the neutral zones are the main tail's (same neutral pill set)
+      cpf_standoff_rebuild_tail(C.EXPAND_SEED_MIN, C.EXPAND_RADIUS, C.EXPAND_START,
+                                C.EXPAND_NEUTRAL_STEP, C.EXPAND_WATER_STEP,
+                                C.EXPAND_DEEP_MARGIN or 0,
+                                (C.INFLUENCE_ENEMY_TAIL == false) and 0 or 1)
+      state._so_sig, state._so_tick = tsig, now
+      rebuilt = true
+    end
+    cpf_standoff_merge()
+  end
+end
+
+--- The standoff grid at (x, y) (map squares). Falls back to the main grid
+--- when the standoff grid is off or not built (or mirrors the main grid).
+function M.standoff_influence_at(x, y)
+  return cpf_standoff_influence_at(x, y)
+end
+
 --- Influence skip (think, before the stamp loop). The influence grid after
 --- the merge is a function of: the stamps (owner side, place, radius and
 --- strength, in stamp order) and the tail grid. The tail is rebuilt only when
