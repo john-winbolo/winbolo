@@ -456,9 +456,23 @@ void lv_drawRegion(SDL_Renderer *renderer, float x, float y, float w, float h,
     SDL_SetRenderDrawBlendMode(renderer, oldBlend);
 }
 
+/* The clock lv_drawClockMs gives: SDL_GetTicks unless a host has set a
+ * fixed time in its place (lv_drawSetFixedClock). */
+static bool     s_fixedClock = FALSE;
+static uint64_t s_fixedClockMs = 0;
+
+void lv_drawSetFixedClock(bool on, uint64_t ms) {
+    s_fixedClock = on;
+    s_fixedClockMs = ms;
+}
+
+uint64_t lv_drawClockMs(void) {
+    return s_fixedClock ? s_fixedClockMs : (uint64_t)SDL_GetTicks();
+}
+
 void lv_drawScnMarkers(SDL_Renderer *renderer, float mapX, float mapY,
                        float tileW, float tileH, const SDL_Rect *squares) {
-    uint32_t now = (uint32_t)SDL_GetTicks();
+    uint32_t now = (uint32_t)lv_drawClockMs();
     BYTE id;
 
     for (id = 0; id < SCN_MARKERS_MAX; id++) {
@@ -518,6 +532,14 @@ void lv_drawRegions(SDL_Renderer *renderer, float mapX, float mapY,
 static int g_embedded   = 0;
 static int g_embedViewW = 0;
 static int g_embedViewH = 0;
+
+/* The map drawn as a picture of a size of its own (lv_drawSetPicture): the
+ * picture's size, 0 for none. */
+static int g_pictureW = 0;
+static int g_pictureH = 0;
+/* The most target pixels an art pixel a picture's target is drawn at: the
+ * viewer's furthest zoom in. */
+#define LV_TARGET_PICTURE_SCALE_MAX 16
 
 /* Access team colours and useTeamColours through LogViewerState */
 
@@ -584,7 +606,7 @@ static float lvDrawPixelScale(void) {
  * window, which is sdlWindow, has this many pixels a point. */
 static float lvDrawWindowDensity(void) {
     float d;
-    if (sdlWindow == NULL) return 1.0f;
+    if (g_pictureW > 0 || sdlWindow == NULL) return 1.0f;
     d = SDL_GetWindowPixelDensity(sdlWindow);
     return (d > 0.0f) ? d : 1.0f;
 }
@@ -602,6 +624,15 @@ static void lvDrawReadMaxTexture(SDL_Renderer *renderer) {
  * zoom on the display, held to the sheet's scale and to a target the
  * renderer can make. */
 static int lvDrawWantedTargetScale(void) {
+    /* A picture's target is drawn at its zoom rounded up whatever the
+       sheet's scale, so the host's copy of it only ever makes it smaller
+       (lv_drawSetPicture): the art pixels come out all one size at any
+       zoom. */
+    if (g_pictureW > 0) {
+        return lvTargetScale(g_zoomLevel, 1.0f, LV_TARGET_PICTURE_SCALE_MAX,
+                             (int)lv_screenGetSizeX() + 1, (int)lv_screenGetSizeY() + 1,
+                             s_maxTexturePx);
+    }
     return lvTargetScale(g_zoomLevel, lvDrawWindowDensity(), s_sheetScale,
                          (int)lv_screenGetSizeX() + 1, (int)lv_screenGetSizeY() + 1,
                          s_maxTexturePx);
@@ -1038,6 +1069,84 @@ void lv_drawSetZoomStepIndexRaw(int index) {
     if (index >= ZOOM_STEP_COUNT) index = ZOOM_STEP_COUNT - 1;
     g_zoomStepIndex = index;
     g_zoomLevel = g_zoomSteps[index];
+}
+
+static bool lvDrawMakeTarget(void);
+
+void lv_drawSetPicture(int w, int h) {
+    bool was = g_pictureW > 0;
+    if (w < 1 || h < 1) {
+        w = 0;
+        h = 0;
+    }
+    g_pictureW = w;
+    g_pictureH = h;
+    if (was && w == 0) {
+        /* Back at the viewer's own zoom step; the target is made again for
+           it at the next draw. */
+        g_zoomLevel = g_zoomSteps[g_zoomStepIndex];
+    }
+    s_terrainLost = TRUE;
+}
+
+/* The squares across and down a picture shows at zoom: enough to cover it. */
+static void lvDrawPictureSquares(float zoom, int *tilesX, int *tilesY) {
+    float tilePx = (float)TILE_SIZE_X * zoom;
+    *tilesX = lvFitTilesCover(g_pictureW, tilePx);
+    *tilesY = lvFitTilesCover(g_pictureH, tilePx);
+    if (*tilesX < 1) *tilesX = 1;
+    if (*tilesY < 1) *tilesY = 1;
+    if (*tilesX > 255) *tilesX = 255;
+    if (*tilesY > 255) *tilesY = 255;
+}
+
+bool lv_drawPicturePlace(float zoom, float leftPx, float topPx, float *usedLeft,
+                         float *usedTop) {
+    int tilesX, tilesY;
+    float maxX, maxY;
+
+    if (g_pictureW <= 0 || !(zoom > 0.0f)) return FALSE;
+    lvDrawPictureSquares(zoom, &tilesX, &tilesY);
+    /* The range lv_screenPanToTotalPixels holds the view's corner to. */
+    maxX = (float)((255 - tilesX) * TILE_SIZE_X);
+    maxY = (float)((255 - tilesY) * TILE_SIZE_Y);
+    if (maxX < 0.0f) maxX = 0.0f;
+    if (maxY < 0.0f) maxY = 0.0f;
+    if (!(leftPx > 0.0f)) leftPx = 0.0f;
+    if (!(topPx > 0.0f)) topPx = 0.0f;
+    if (leftPx > maxX) leftPx = maxX;
+    if (topPx > maxY) topPx = maxY;
+    if (usedLeft != NULL) *usedLeft = leftPx;
+    if (usedTop != NULL) *usedTop = topPx;
+    return TRUE;
+}
+
+bool lv_drawPicturePut(float zoom, float leftPx, float topPx, float *usedLeft,
+                       float *usedTop) {
+    LogViewerState *lv = lv_screenGetState();
+    int tilesX, tilesY, wholeX, wholeY, scale;
+    float x, y, fracX, fracY;
+
+    if (lv == NULL || !lv->isLoaded) return FALSE;
+    if (!lv_drawPicturePlace(zoom, leftPx, topPx, &x, &y)) return FALSE;
+    lvDrawPictureSquares(zoom, &tilesX, &tilesY);
+    /* The zoom first: the target the sizes below make is made for it. */
+    g_zoomLevel = zoom;
+    lv->centredTank = FALSE;
+    if (tilesX != (int)lv_screenGetSizeX()) lv_screenSetSizeX((BYTE)tilesX);
+    if (tilesY != (int)lv_screenGetSizeY()) lv_screenSetSizeY((BYTE)tilesY);
+    lvDrawMakeTarget();
+    wholeX = (int)SDL_floorf(x);
+    wholeY = (int)SDL_floorf(y);
+    lv_screenPanToTotalPixels(wholeX, wholeY);
+    /* The rest of an art pixel, to the nearest pixel of the target. */
+    scale = (s_targetScale > 0) ? s_targetScale : 1;
+    fracX = SDL_floorf((x - (float)wholeX) * (float)scale + 0.5f) / (float)scale;
+    fracY = SDL_floorf((y - (float)wholeY) * (float)scale + 0.5f) / (float)scale;
+    if (usedLeft != NULL) *usedLeft = (float)wholeX + fracX;
+    if (usedTop != NULL) *usedTop = (float)wholeY + fracY;
+    lv->wantScreenUpdate = TRUE;
+    return TRUE;
 }
 
 /* Build the strip of grey shapes the HUD panel colours by team (lv_hud.h).
@@ -3776,6 +3885,12 @@ static void lvDrawPillNumbersOverBlit(const SDL_FRect *src, const SDL_FRect *dst
     lvDrawMapNumbersOverBlit(spots, n, src, dst);
 }
 
+void lv_drawMapNumbersOver(const SDL_FRect *src, const SDL_FRect *dst) {
+    if (src == NULL || dst == NULL) return;
+    lvDrawPillNumbersOverBlit(src, dst);
+    lvDrawBaseNumbersOverBlit(src, dst);
+}
+
 /* The number of each base on the map (lvDrawMapNumbersOverBlit), in the
    same place and look as a pillbox's. The list is the one at the playback
    time, copied out under the client mutex. */
@@ -4541,7 +4656,7 @@ void lv_drawView3dOverlays(const Scene3dView *view, float rx, float ry,
 
     /* The scenario's markers, each on the middle of its square. */
     {
-        uint32_t now = (uint32_t)SDL_GetTicks();
+        uint32_t now = (uint32_t)lv_drawClockMs();
         BYTE id;
         for (id = 0; id < SCN_MARKERS_MAX; id++) {
             BYTE mx, my, colour;

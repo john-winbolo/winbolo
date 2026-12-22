@@ -25,6 +25,9 @@
  *
  *     -out <dir>     write <dir>/frame_000000.png, frame_000001.png, ...
  *     -out -         write raw rgb24 frames to stdout, for an ffmpeg pipe
+ *     -video <file>  start ffmpeg and write the frames into a video
+ *                    (H.264, yuv420p); -crf <n> and -preset <name> are
+ *                    libx264's (default 18 and slow)
  *     -from <sec>    start this far into the game (default 0)
  *     -to <sec>      stop here (default: the end of the log)
  *     -fps <n>       frames per second of replay time, 1-200 (default 50)
@@ -40,6 +43,12 @@
  *                    announcement over the frames, as the followed player
  *                    had them (lv_scn_overlay.h)
  *     -quiet         no progress lines on stderr
+ *
+ *   WbvRender -script FILE [-video <file>] [-quiet] [-script-skip-unbuilt]
+ *
+ *     draws the shots of a director script (src/director/director_file.h):
+ *     each shot's recording, times, view, camera, text and fades, and where
+ *     its pictures go, are the script's (wbv_render_script.c).
  *
  *   Times are seconds ("75", "75.5" or "1:15.5") from the start of the
  *   game; the lobby before it is not shown. One log entry is one tick,
@@ -67,17 +76,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <errno.h>
-#include <signal.h>
-#include <sys/stat.h>
-#ifndef S_ISDIR
-#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
-#endif
-#ifdef _WIN32
-#include <direct.h>
-#include <fcntl.h>
-#include <io.h>
-#endif
 
 #include "backend.h"
 #include "logviewer.h"
@@ -87,20 +85,24 @@
 #include "clientmutex.h"
 #include "tiles.h"
 #include "wbv_render_args.h"
+#include "wbv_render_out.h"
+#include "wbv_render_script.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
-
-#include "third_party/stb/stb_image_write.h"
 
 /* The longest frame file path, with its terminating zero. */
 #define WBV_RENDER_PATH_MAX 1024
 
 static void printUsage(void) {
     fprintf(stderr,
-        "Usage: WbvRender <in.wbv> -out <dir | -> [options]\n"
+        "Usage: WbvRender <in.wbv> -out <dir | -> | -video <file> [options]\n"
+        "       WbvRender -script FILE [-video <file>] [-quiet] [-script-skip-unbuilt]\n"
         "  -out <dir>     write <dir>/frame_%%06d.png\n"
         "  -out -         write raw rgb24 frames to stdout\n"
+        "  -video <file>  start ffmpeg and write the frames into a video\n"
+        "  -crf <n>       libx264's quality for -video, 0-51 (default %d)\n"
+        "  -preset <name> libx264's preset for -video (default slow)\n"
         "  -from <sec>    start this far into the game (default 0)\n"
         "  -to <sec>      stop here (default: the end of the log)\n"
         "  -fps <n>       frames per second of replay time, 1-200 (default 50)\n"
@@ -112,9 +114,11 @@ static void printUsage(void) {
         "  -panels        draw the scenario's panel, status line and\n"
         "                 announcement over the frames\n"
         "  -quiet         no progress lines on stderr\n"
+        "  -script FILE   draw the shots of a director script\n"
+        "  -script-skip-unbuilt  leave out a script's shots this build cannot draw\n"
         "With neither -view nor -follow the view follows the lowest-numbered\n"
         "player who has a tank.\n",
-        WBV_RENDER_DEFAULT_W, WBV_RENDER_DEFAULT_H);
+        WBV_RENDER_DEFAULT_CRF, WBV_RENDER_DEFAULT_W, WBV_RENDER_DEFAULT_H);
 }
 
 /* Reads the whole file into a malloc'd buffer. */
@@ -144,18 +148,6 @@ static uint8_t *readFile(const char *path, size_t *outLen) {
     SDL_CloseIO(io);
     *outLen = (size_t)size;
     return buf;
-}
-
-static bool makeDir(const char *path) {
-    struct stat st;
-    if (stat(path, &st) == 0) {
-        return S_ISDIR(st.st_mode);
-    }
-#ifdef _WIN32
-    return _mkdir(path) == 0;
-#else
-    return mkdir(path, 0755) == 0;
-#endif
 }
 
 /* Writes the players in the log at this moment, so a -follow name or number
@@ -224,28 +216,27 @@ static bool followFirstTank(char *dest, size_t destLen) {
 
 /* Draws the visible slice of the reel's texture into frame (a render target
  * of outW by outH) with nearest-pixel scaling, puts the tank names over it as
- * the GIF export does, and copies the result into rgb (three bytes a
- * pixel). */
-static bool readFrame(SDL_Renderer *renderer, SDL_Texture *frame, int scale,
-                      uint8_t *rgb, int outW, int outH) {
+ * the GIF export does, and reads the result back as an RGB24 surface; NULL on
+ * a fault. */
+static SDL_Surface *readFrame(SDL_Renderer *renderer, SDL_Texture *frame, int scale,
+                              int outW, int outH) {
     void *tex = NULL;
     int texW = 0, texH = 0, srcX = 0, srcY = 0, srcW = 0, srcH = 0;
     SDL_FRect src, dst;
     float s[4], d[4];
     SDL_Surface *raw, *conv;
-    int y;
     bool ok;
 
     if (!lvEmbedFrameTexture(&tex, &texW, &texH, &srcX, &srcY, &srcW, &srcH) ||
         tex == NULL) {
-        return false;
+        return NULL;
     }
     src.w = (float)(outW / scale);
     src.h = (float)(outH / scale);
     if (srcX + (int)src.w > texW) srcX = texW - (int)src.w;
     if (srcY + (int)src.h > texH) srcY = texH - (int)src.h;
     if (srcX < 0 || srcY < 0) {
-        return false;
+        return NULL;
     }
     src.x = (float)srcX;
     src.y = (float)srcY;
@@ -255,7 +246,7 @@ static bool readFrame(SDL_Renderer *renderer, SDL_Texture *frame, int scale,
     dst.h = (float)outH;
 
     if (!SDL_SetRenderTarget(renderer, frame)) {
-        return false;
+        return NULL;
     }
     SDL_SetTextureScaleMode((SDL_Texture *)tex, SDL_SCALEMODE_NEAREST);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
@@ -273,24 +264,15 @@ static bool readFrame(SDL_Renderer *renderer, SDL_Texture *frame, int scale,
     }
     SDL_SetRenderTarget(renderer, NULL);
     if (raw == NULL) {
-        return false;
+        return NULL;
     }
     if (raw->w != outW || raw->h != outH) {
         SDL_DestroySurface(raw);
-        return false;
+        return NULL;
     }
     conv = SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGB24);
     SDL_DestroySurface(raw);
-    if (conv == NULL) {
-        return false;
-    }
-    for (y = 0; y < outH; y++) {
-        memcpy(rgb + (size_t)y * (size_t)outW * 3u,
-               (const uint8_t *)conv->pixels + (size_t)y * (size_t)conv->pitch,
-               (size_t)outW * 3u);
-    }
-    SDL_DestroySurface(conv);
-    return true;
+    return conv;
 }
 
 int main(int argc, char **argv) {
@@ -304,7 +286,7 @@ int main(int argc, char **argv) {
     SDL_Texture *frameTex = NULL;
     const char *driver;
     int viewPxW, viewPxH, outW, outH;
-    uint8_t *rgb = NULL;
+    WbvOut *out = NULL;
     uint32_t startMs = 0, totalMs = 0, endMs, frames, frame, ticksDone = 0;
     char followTarget[PLAYER_NAME_LEN + 1];
     bool following = false;
@@ -338,6 +320,18 @@ int main(int argc, char **argv) {
         fprintf(stderr, "WbvRender: TTF_Init failed: %s\n", SDL_GetError());
         SDL_Quit();
         return 1;
+    }
+
+    if (args.script != NULL) {
+        WbvScriptArgs script;
+        script.script = args.script;
+        script.video = args.video;
+        script.quiet = args.quiet;
+        script.skipUnbuilt = args.skipUnbuilt;
+        rc = wbvRenderScriptMain(&script);
+        TTF_Quit();
+        SDL_Quit();
+        return rc;
     }
 
     viewPxW = args.viewW * TILE_SIZE_X;
@@ -378,6 +372,9 @@ int main(int argc, char **argv) {
         goto done;
     }
     lvEmbedPause();
+    /* The markers' pulse on the recording's time, not the wall clock's, so
+     * the same span gives the same frames on every run. */
+    lvEmbedSetFixedClock(true);
     zoomIndex = zoomStep1x();
     if (zoomIndex < 0) {
         fprintf(stderr, "WbvRender: the log viewer has no 1x zoom step\n");
@@ -427,17 +424,16 @@ int main(int argc, char **argv) {
     }
 
     if (args.rawOut) {
-#ifdef _WIN32
-        _setmode(_fileno(stdout), _O_BINARY);
-#else
-        /* When the reader stops (ffmpeg quits), a write to the closed pipe
-         * must return short, as it does on Windows, and not end the process
-         * with SIGPIPE. */
-        signal(SIGPIPE, SIG_IGN);
-#endif
+        out = wbvOutRaw(err, sizeof(err));
+    } else if (args.video != NULL) {
+        out = wbvOutFfmpeg(NULL, args.video, outW, outH, args.fps, args.crf,
+                           args.preset, err, sizeof(err));
     } else {
         /* The longest name is the last frame's; refuse a folder too long for
-         * it here rather than cut every name short. */
+         * it here rather than cut every name short. The folder itself is made
+         * first, so a folder that cannot be made is said as such and not as a
+         * frame that could not be written. Its name is used as it is, so a
+         * {frame} or {shot} in it stays. */
         char probe[WBV_RENDER_PATH_MAX];
         int len = snprintf(probe, sizeof(probe), "%s/frame_%06u.png",
                            args.outDir, frames - 1u);
@@ -447,11 +443,16 @@ int main(int argc, char **argv) {
                     WBV_RENDER_PATH_MAX);
             goto done;
         }
-        if (!makeDir(args.outDir)) {
+        if (!SDL_CreateDirectory(args.outDir)) {
             fprintf(stderr, "WbvRender: could not make the folder %s: %s\n",
-                    args.outDir, strerror(errno));
+                    args.outDir, SDL_GetError());
             goto done;
         }
+        out = wbvOutPng(args.outDir, "frame_{frame}.png", 6, err, sizeof(err));
+    }
+    if (out == NULL) {
+        fprintf(stderr, "WbvRender: %s\n", err);
+        goto done;
     }
 
     /* Each frame is drawn here at the output size, then read back. */
@@ -460,12 +461,6 @@ int main(int argc, char **argv) {
     if (frameTex == NULL) {
         fprintf(stderr, "WbvRender: could not make the frame texture: %s\n",
                 SDL_GetError());
-        goto done;
-    }
-
-    rgb = (uint8_t *)malloc((size_t)outW * (size_t)outH * 3u);
-    if (rgb == NULL) {
-        fprintf(stderr, "WbvRender: out of memory\n");
         goto done;
     }
 
@@ -492,24 +487,21 @@ int main(int argc, char **argv) {
             }
         }
         lv_windowNeedRedraw();
-        if (!readFrame(renderer, frameTex, args.scale, rgb, outW, outH)) {
-            fprintf(stderr, "WbvRender: could not read frame %u: %s\n", frame,
-                    SDL_GetError());
-            goto done;
-        }
-        if (args.rawOut) {
-            size_t len = (size_t)outW * (size_t)outH * 3u;
-            if (fwrite(rgb, 1, len, stdout) != len) {
-                /* The reader went away (ffmpeg stopped): not an error. */
-                break;
-            }
-        } else {
-            char path[WBV_RENDER_PATH_MAX];
-            snprintf(path, sizeof(path), "%s/frame_%06u.png", args.outDir, frame);
-            if (!stbi_write_png(path, outW, outH, 3, rgb, outW * 3)) {
-                fprintf(stderr, "WbvRender: could not write %s\n", path);
+        {
+            SDL_Surface *pic = readFrame(renderer, frameTex, args.scale, outW, outH);
+            if (pic == NULL) {
+                fprintf(stderr, "WbvRender: could not read frame %u: %s\n", frame,
+                        SDL_GetError());
                 goto done;
             }
+            if (!wbvOutPut(out, pic, NULL, (int)frame, err, sizeof(err))) {
+                fprintf(stderr, "WbvRender: %s\n", err);
+                goto done;
+            }
+        }
+        if (wbvOutGone(out)) {
+            /* The reader went away (ffmpeg stopped): not an error. */
+            break;
         }
         if (!args.quiet && (frame % 250u) == 0u && frame > 0u) {
             fprintf(stderr, "WbvRender: frame %u of %u\n", frame, frames);
@@ -520,16 +512,25 @@ int main(int argc, char **argv) {
                         "the players are:\n", args.follow);
         listPlayers();
     }
-    if (args.rawOut) {
-        fflush(stdout);
+    {
+        WbvOut *closing = out;
+        out = NULL;
+        if (!wbvOutClose(closing, err, sizeof(err))) {
+            fprintf(stderr, "WbvRender: %s\n", err);
+            goto done;
+        }
     }
     if (!args.quiet) {
-        fprintf(stderr, "WbvRender: wrote %u frames\n", frame);
+        fprintf(stderr, "WbvRender: wrote %u frames%s%s\n", frame,
+                args.video != NULL ? " into " : "",
+                args.video != NULL ? args.video : "");
     }
     rc = 0;
 
 done:
-    free(rgb);
+    if (out != NULL) {
+        wbvOutClose(out, err, sizeof(err));
+    }
     if (frameTex != NULL) SDL_DestroyTexture(frameTex);
     lvEmbedEnd();
     if (renderer != NULL) SDL_DestroyRenderer(renderer);

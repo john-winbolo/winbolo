@@ -1020,6 +1020,12 @@ bool lv_walkFindBaseOwnerTimes(uint8_t xE, uint8_t yE, uint8_t ownerE, int ordE,
 /* Seek playback to an absolute log time in ms (clamped to the log length). */
 void lv_screenSeekToTimeMs(uint32_t ms);
 
+/* Forget which source fed the game view's newswire last, so the next line
+ * shows its header ("Newswire:") whatever came before. A host that empties
+ * the newswire to start it afresh (lvEmbedNewswireRestart) calls it, so what
+ * it draws does not depend on what was played before. */
+void lv_screenNewswireRestart(void);
+
 /* Centre the game view on a map cell (mapX,mapY). */
 void lv_screenCentreOnCell(int mapX, int mapY);
 /* The same only when the cell is outside the view or near its edge, and not

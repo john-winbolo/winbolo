@@ -2519,6 +2519,8 @@ endif()
 # Logviewer library sources (embedded in WinBolo, excludes standalone main.c)
 set(LOGVIEWER_LIB_SOURCES
     src/logviewer/logviewer.c
+    # The viewer's state as the classic view (game_view.c) reads it.
+    src/logviewer/lv_game_view_access.c
     src/logviewer/lv_embed.c
     # The scenario panels over the reel's picture, and the playhead reads
     # the Scenario Panel window shares with them (lv_scn_overlay.h).
@@ -3491,7 +3493,18 @@ endif()
 add_executable(WbvRender EXCLUDE_FROM_ALL
     src/tools/wbv_render.c
     src/tools/wbv_render_args.c
+    # Where the frames go (PNG files, raw frames on stdout, or ffmpeg started
+    # here), and the pipe that feeds ffmpeg from a thread of its own.
+    src/tools/wbv_render_out.c
+    src/tools/wbv_render_pipe.c
+    # -script: a director script's shots drawn through the reel, and the
+    # script reader, camera and pixel work it shares (src/director).
+    src/tools/wbv_render_script.c
+    src/director/director_file.c
+    src/director/director_camera.c
+    src/director/director_pixels.c
     src/logviewer/lv_embed.c
+    src/logviewer/lv_embed_shot.c
     src/logviewer/lv_embed_stubs.c
     # The scenario panels over the reel's picture (lv_scn_overlay.h).
     src/logviewer/lv_scn_overlay.cpp
@@ -3516,7 +3529,15 @@ add_executable(WbvRender EXCLUDE_FROM_ALL
     src/logviewer/draw.c
     # draw.c's way to the game's sprite drawers in mapview.c.
     src/logviewer/lv_mapdraw.c
-    src/logviewer/game_view_stubs.c
+    # The classic view a script's view classic shots are drawn in (the
+    # viewer's grave key): the game's window with its panels, and the camera
+    # that follows a tank in it.
+    src/logviewer/game_view.c
+    src/logviewer/lv_game_view_access.c
+    src/logviewer/imgui/imgui_game_view.cpp
+    src/gui/sdl3/sdl3draw_status.c
+    # Where the game's panels go round a map picture (a script's hud line).
+    src/gui/sdl3/overview_hud_layout.cpp
     src/logviewer/clientmutex.c
     src/logviewer/dns.c
     src/logviewer/spectator_drain_stub.c
@@ -6728,6 +6749,18 @@ set_source_files_properties(src/tools/wbv_render_args.c
     tests/unit/test_wbv_render_args.c
     TARGET_DIRECTORY WinBoloUnitTests
     PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/src/tools")
+# The director script WbvRender's -script reads, and its pixel work: plain C,
+# no SDL. The test reads each camera line again through the 3D benchmark's
+# reader (bench3d_play.c, already in the tests) and lays the game's panels
+# out by overview_hud_layout.h.
+target_sources(WinBoloUnitTests PRIVATE
+    src/director/director_file.c
+    src/director/director_pixels.c
+    tests/unit/test_director_file.c)
+set_source_files_properties(tests/unit/test_director_file.c
+    TARGET_DIRECTORY WinBoloUnitTests
+    PROPERTIES INCLUDE_DIRECTORIES
+        "${CMAKE_SOURCE_DIR}/src/director;${CMAKE_SOURCE_DIR}/src/gui/sdl3")
 # The bothost_child_* tests start WinBoloBotHost from the tests' folder.
 if(TARGET WinBoloBotHost)
     add_dependencies(WinBoloUnitTests WinBoloBotHost)
@@ -7804,6 +7837,24 @@ set(_unit_test_names
     log_roundtrip_snapshot_tank_stocks
     log_roundtrip_tank_stock_record
     wbv_render_args_and_frame_ticks
+    director_file_parse
+    director_file_defaults
+    director_file_bad
+    director_file_frames
+    director_file_3d
+    director_file_map
+    director_file_change
+    director_file_text
+    director_file_card
+    director_file_window
+    director_file_joins
+    director_file_video
+    director_file_shotvideo
+    director_file_logs
+    director_file_own
+    director_file_skins
+    director_file_hud
+    director_pixels
     pause_record_codec
     log_roundtrip_pause_records
     log_pause_record_at_close

@@ -99,9 +99,17 @@ Or with no files between them (WbvRender prints the frame size on stderr):
          -i - -c:v libx264 -pix_fmt yuv420p -crf 20 clip.mp4
 ```
 
+Or with WbvRender starting ffmpeg itself (ffmpeg must be on the PATH):
+
+```bash
+./build/WbvRender round.wbv -video clip.mp4 -from 60 -to 70 -follow Bob
+```
+
 | Option | Meaning |
 |--------|---------|
 | `-out <dir>` / `-out -` | PNG frames `frame_000000.png`, ... in `<dir>`, or raw `rgb24` frames on stdout |
+| `-video <file>` | Start ffmpeg and write the frames into a video: H.264, `yuv420p`, no sound. The frame size must be even. Not with `-out` |
+| `-crf <n>`, `-preset <name>` | libx264's quality (0 to 51, default 18) and preset (`ultrafast` to `placebo`, default `slow`) for `-video` |
 | `-from <sec>`, `-to <sec>` | The part of the game to draw, from the start of the game (`75`, `75.5` or `1:15.5`); the default is all of it |
 | `-fps <n>` | Frames per second of replay time, 1 to 200 (default 50, one frame a tick) |
 | `-view x y w h` | A fixed view: the top-left map square and the size in squares. The view must stay on the map: `x + w` and `y + h` are 255 or less, so the last row and column, square 255, are never shown |
@@ -123,11 +131,67 @@ Things to know:
   opened for the view size only, and WbvRender replaces that value before the
   first frame. The frames use the viewer's defaults, so two machines draw the
   same log the same way.
-- The scenario markers' pulse is the only part of the drawing that follows the
-  wall clock, so a marker can be at a different point of its pulse from one run
-  to the next.
+- **The drawing's clock is the recording's.** The scenario markers' pulse and
+  the newswire go by where the recording stands, so the same span gives the
+  same frames on every run.
 - `EXCLUDE_FROM_ALL`, so it builds only when named. Its argument parsing and
   frame timing have a unit test: `WinBoloUnitTests --test wbv_render_args_and_frame_ticks`.
+
+### Director scripts (`-script`)
+
+```bash
+./build/WbvRender -script cut.txt                 # the pictures the script names
+./build/WbvRender -script cut.txt -video cut.mp4  # and the whole run as one video
+```
+
+A director script is a text file that names shots: a span of a recording, the
+view it is drawn in, a camera, text, images, fades and cross-fades, and cards
+(a backdrop with text and no recording). The format, with every line it takes,
+is the comment at the top of `src/director/director_file.h`; the reader, the
+map camera and the pixel work on the pictures are in `src/director/` and have
+unit tests (`WinBoloUnitTests --test director_file_parse` and the other
+`director_file_*` and `director_pixels` tests). `wbv_render_script.c` draws the
+shots through the embedded reel (`lv_embed_shot.c` holds the calls it adds:
+the map at any zoom and place, the skin, the players by name). Paths in the
+script are from the script's folder; a font or picture not found there is
+looked for beside WbvRender.
+
+| Option | Meaning |
+|--------|---------|
+| `-script FILE` | Draw the script's shots. No input file: the script names the recordings, times and where the pictures go |
+| `-video <file>` | The whole run as one video, as the script's `video` line |
+| `-script-skip-unbuilt` | Leave out shots in a view this build does not draw, with a warning, rather than stop |
+| `-quiet` | No progress lines on stderr |
+
+The shots it draws:
+
+- **`view map`**: the 2D map at any zoom, not only the viewer's steps, with
+  pillbox numbers and tank names; `mapcam` lines follow a tank, look at a
+  place or show the whole land, and glide between them. At a whole zoom the
+  art's pixels are copied as they are; at any other the map is drawn at the
+  zoom rounded up and made smaller with linear filtering.
+- **`view classic`**: the game's own window (the Log Viewer's grave key) at
+  a whole zoom, following the shot's player with the game's camera or placed
+  by `mapcam follow` and `look` lines, its newswire as the recording gives it
+  from the start.
+- **`hud on`** on a map shot: the game's panels round the map, cut from the
+  classic window of the same moment.
+- **`panel on`** on a map or classic shot: the scenario's panel square,
+  status line and announcement as the followed player had them, as `-panels`
+  draws them, over the game's panels when `hud on` is there too. Fades and
+  cross-fades cover them.
+- **`card`**: a backdrop, images and text.
+- Text, images, `frame` (the view as a window in the picture), `fadein`,
+  `fadeout`, `crossfade`, `sequence`, `video`, `shotvideo` and `join` work on
+  every shot.
+
+`view 3d` and `change` shots are not drawn yet:
+WbvRender stops on them, or leaves the shots out with `-script-skip-unbuilt`.
+
+Everything a script names (recordings, skins, fonts, pictures, ffmpeg when a
+video is asked for) is checked before the first picture is drawn, so a
+mistake in it costs no time. A run uses the software renderer, so the same
+script gives the same pixels on any machine.
 
 ## tools/dump_lang_en.py
 

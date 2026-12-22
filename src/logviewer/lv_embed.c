@@ -43,6 +43,7 @@
 #include "lv_lag.h"        /* LV_LAG_PREF_KEY, lv_lagPrefIsOn */
 #include "lv_dock_fit.h"   /* lvFitTilesCover */
 #include "lv_spec_feed.h"   /* the embedded spectator's seed and records */
+#include "lv_messages.h"    /* lv_messageCreate -- the newswire restart */
 
 #include <SDL3/SDL.h>
 
@@ -467,6 +468,18 @@ static char s_embedSelfName[PLAYER_NAME_LEN];
  * set from lvEmbedSpecBegin to lvEmbedEnd. */
 static bool s_embedSpectating = false;
 
+/* True while the drawing's clock is the recording's own time
+ * (lvEmbedSetFixedClock). */
+static bool s_embedFixedClock = false;
+
+/* With the fixed clock on, the drawing's clock set to where the recording
+ * stands now. Called after everything that moves the recording. */
+static void lvEmbedClockFollow(void) {
+    if (s_embedFixedClock && g_lv != NULL) {
+        lv_drawSetFixedClock(true, lv_screenGetTimeRunning());
+    }
+}
+
 bool lvEmbedBegin(SDL_Window *window, SDL_Renderer *renderer,
                   uint8_t *zipData, size_t zipLen, int viewW, int viewH) {
     /* The buffer is ours from the call on (lv_screenLoadMapFromMemory takes
@@ -541,6 +554,10 @@ void lvEmbedEnd(void) {
     lv_decoderDestroy(g_lv);
     g_lv = NULL;
     s_embedActive = false;
+    if (s_embedFixedClock) {
+        s_embedFixedClock = false;
+        lv_drawSetFixedClock(false, 0);
+    }
     lv_drawSetEmbedded(0);
     /* Hand the zoom step back to whatever session runs next. The raw setter,
      * because the anchored path resizes the tile grid through decoder state
@@ -939,6 +956,7 @@ void lvEmbedSeekRatio(float ratio) {
     lv_clientMutexWaitFor();
     lv_screenSeekToPosition(ratio);
     lv_clientMutexRelease();
+    lvEmbedClockFollow();
     lv_windowNeedRedraw();
     if (wasPlaying) {
         lv_windowPlay();
@@ -969,6 +987,7 @@ static void lvEmbedSeekWindowMs(uint32_t roundRelMs, bool centreOnCell,
         lv_screenCentreOnCell(mapX, mapY);
     }
     lv_clientMutexRelease();
+    lvEmbedClockFollow();
     lv_windowNeedRedraw();
     if (wasPlaying) {
         lv_windowPlay();
@@ -1035,7 +1054,54 @@ void lvEmbedStepTicks(int ticks) {
         lv_screenLogTick();
     }
     lv_clientMutexRelease();
+    lvEmbedClockFollow();
     g_lv->wantScreenUpdate = TRUE;
+}
+
+/* The drawing's clock on the recording's time: the scenario markers' pulse
+ * and, in the classic view, the newswire's scroll and the death static go by
+ * where the recording stands, moved on by each step and seek, and not by the
+ * wall clock. So the same span of a recording gives the same frames on every
+ * run, however fast the machine draws. Off puts the wall clock back. */
+void lvEmbedSetFixedClock(bool on) {
+    if (!s_embedActive || g_lv == NULL) {
+        return;
+    }
+    s_embedFixedClock = on;
+    if (on) {
+        lvEmbedClockFollow();
+    } else {
+        lv_drawSetFixedClock(false, 0);
+    }
+}
+
+/* The newswire emptied and started afresh: no lines waiting to scroll, and
+ * the next line shows its header whatever came before. What it then shows
+ * is what the recording gives it from here, so a host that restarts it at
+ * the same place gets the same newswire whatever it played before. */
+void lvEmbedNewswireRestart(void) {
+    if (!s_embedActive || g_lv == NULL) {
+        return;
+    }
+    lv_clientMutexWaitFor();
+    lv_messageDestroy();
+    lv_messageCreate();
+    lv_screenNewswireRestart();
+    lv_clientMutexRelease();
+}
+
+/* Where the recording stands, in ms from the start of the presented window
+ * (the game's start): the moment the next frame shows. 0 while no embed is
+ * running. */
+uint32_t lvEmbedNowMs(void) {
+    uint32_t now, start;
+
+    if (!s_embedActive || g_lv == NULL || g_lv->isLoaded == FALSE) {
+        return 0;
+    }
+    now = lv_screenGetTimeRunning();
+    start = lv_screenWindowStartMs();
+    return now > start ? now - start : 0;
 }
 
 /* --------------------------------------------------------------------------

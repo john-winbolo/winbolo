@@ -423,11 +423,66 @@ void lv_drawRegion(struct SDL_Renderer *renderer, float x, float y,
 *  NULL, a marker on a map square outside it (x, y, w, h in
 *  map squares) is skipped; NULL draws them all and leaves
 *  the trimming to the renderer's clip. The markers breathe
-*  on the wall clock.
+*  on the wall clock (lv_drawClockMs).
 *********************************************************/
 void lv_drawScnMarkers(struct SDL_Renderer *renderer, float mapX, float mapY,
                        float tileW, float tileH,
                        const struct SDL_Rect *squares);
+
+/*********************************************************
+*NAME:          lv_drawSetFixedClock / lv_drawClockMs
+*PURPOSE:
+*  The clock the game view's moving parts go by (the
+*  newswire's scroll, the death static) and the scenario
+*  markers breathe on: SDL_GetTicks, in ms. A host that
+*  draws a recording into frames (WbvRender) sets it to the
+*  recording's own time before each tick and frame, so the
+*  same span of a recording gives the same frames on every
+*  run; off, it is SDL_GetTicks again.
+*********************************************************/
+void lv_drawSetFixedClock(bool on, uint64_t ms);
+uint64_t lv_drawClockMs(void);
+
+/*********************************************************
+*NAME:          lv_drawSetPicture / lv_drawPicturePlace /
+*               lv_drawPicturePut
+*PURPOSE:
+*  The 2D map drawn for a picture of w x h pixels, at any
+*  zoom and not only the viewer's zoom steps, for a host
+*  that copies the render target into frames itself
+*  (WbvRender, through lvEmbedSetMapCamera): while w and h
+*  are not 0 the target is drawn at the zoom rounded up to
+*  a whole number, whatever the skin's own scale, with one
+*  pixel a point, so the copy only ever makes it smaller
+*  and every art pixel comes out the same size. 0 0 puts
+*  the viewer's own zoom step back.
+*  Place works out where Put puts the picture's top left
+*  corner for a zoom and a wished corner, in pixels of the
+*  map at a zoom of 1 (16 a square): the corner held inside
+*  the map. Put sizes the tile grid and moves the view
+*  there, to the nearest pixel of the target, for the next
+*  lv_screenUpdate. Both give the corner used, a whole
+*  number of map pixels and a part of one; false while no
+*  picture size is set (Put: or no log is loaded).
+*********************************************************/
+void lv_drawSetPicture(int w, int h);
+bool lv_drawPicturePlace(float zoom, float leftPx, float topPx, float *usedLeft,
+                         float *usedTop);
+bool lv_drawPicturePut(float zoom, float leftPx, float topPx, float *usedLeft,
+                       float *usedTop);
+
+/*********************************************************
+*NAME:          lv_drawMapNumbersOver
+*PURPOSE:
+*  The pillbox and base numbers, while their options are
+*  on, over an image of the render target on the current
+*  render target: src is the part of the target the image
+*  holds, in pixels of the map at 1x, and dst where it went.
+*  For a host that copies the target itself (embedded), as
+*  the viewer's own blit draws them.
+*********************************************************/
+struct SDL_FRect;
+void lv_drawMapNumbersOver(const struct SDL_FRect *src, const struct SDL_FRect *dst);
 
 /*********************************************************
 *NAME:          lv_drawRegions

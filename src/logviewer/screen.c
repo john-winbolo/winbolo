@@ -8491,6 +8491,14 @@ void lv_messageAddText(lvEventKind kind, const char *text) {
   (void)lv_messageHandOver(kind, -1, -1, text != NULL ? text : "");
 }
 
+/* The source of the last line the newswire was fed, for the header blanking
+ * below; -1 for none yet. */
+static int s_newswireLastSource = -1;
+
+void lv_screenNewswireRestart(void) {
+  s_newswireLastSource = -1;
+}
+
 void lv_messageAddAt(lvEventKind kind, int mapX, int mapY,
                      messageType msgType, langid topId, langid bodyId,
                      const MessageArgs *args) {
@@ -8526,10 +8534,9 @@ void lv_messageAddAt(lvEventKind kind, int mapX, int mapY,
    * the game view isn't running (no consumer); the cost is one
    * list-append per event. */
   {
-    static messageType s_lastMessage = (messageType)-1;
     const char *topRendered =
-        (s_lastMessage != msgType) ? langGetText(topId) : MESSAGE_EMPTY;
-    s_lastMessage = msgType;
+        (s_newswireLastSource != (int)msgType) ? langGetText(topId) : MESSAGE_EMPTY;
+    s_newswireLastSource = (int)msgType;
     char top[FILENAME_MAX];
     top[0] = '\0';
     if (topRendered) {

@@ -411,6 +411,94 @@ bool lvEmbedFocusPlayerByName(const char *name);
  * the camera following a tank. The screen code keeps the view on the map, so
  * a square too near the right or bottom edge is moved back. */
 void lvEmbedSetViewTopLeft(int mapX, int mapY);
+/* The drawing's clock on the recording's own time (on), moved on by every
+ * step and seek, so the same span gives the same frames on every run; off
+ * puts the wall clock back. lvEmbedEnd turns it off. */
+void lvEmbedSetFixedClock(bool on);
+/* The newswire emptied and started afresh, so what it shows from here is
+ * what the recording gives it from here. */
+void lvEmbedNewswireRestart(void);
+/* Where the recording stands, in ms from the start of the game. */
+uint32_t lvEmbedNowMs(void);
+
+/* For a host that films a recording shot by shot, as a director script does
+ * (lv_embed_shot.c).
+ * lvEmbedSetMapCamera draws the map for a picture of pictureW x pictureH
+ * pixels at zoom, any number and not only the viewer's steps (1 a square 16
+ * pixels across), its top left corner at (leftPx, topPx) in pixels of the map
+ * at 1x, held inside the map; *usedLeft and *usedTop are the corner used,
+ * whole map pixels and a part of one. The next lvEmbedFrameTexture draws
+ * there, at the zoom rounded up to a whole number of texture pixels an art
+ * pixel (lvEmbedTexelScale), with its slice at the whole pixels of the
+ * corner: the host adds the part of a pixel, takes pictureW / zoom by
+ * pictureH / zoom of the map, and copies it at the picture's size, pixel for
+ * pixel at a whole zoom and made smaller with linear filtering at any other.
+ * lvEmbedMapPlace gives the corner the same call would use, changing
+ * nothing; lvEmbedEndMapCamera puts the reel's own zoom steps back.
+ * lvEmbedDrawMapNumbers draws the pillbox and base numbers over the host's
+ * image of the texture, as lvEmbedDrawTankLabels draws the names.
+ * lvEmbedSetMapOptions fixes what the map shows whatever the viewer had: team
+ * colours or not, the simplified ground below 1x or the skin's squares,
+ * pillbox numbers or not, and no bars, builders' markers, base numbers, hit
+ * boxes or picked tank.
+ * lvEmbedSetSkin makes a skin the active one, by its id, or opened from a
+ * folder or archive at path (id then names it); "" for the built-in look.
+ * lvEmbedSlotOfName gives the slot of the player of that name in the game
+ * now, the case of the letters counting first; -1 for none.
+ * lvEmbedPlayerName gives the name of the player in a slot; false for none.
+ * lvEmbedTankPlace gives the middle of a tank's picture in pixels of the map
+ * at 1x; false while the player has no tank on the map.
+ * lvEmbedLandBox gives the box round all that is not deep sea, in squares.
+ * lvEmbedSetOwnSlot draws the round from that slot's player's side
+ * (lvEmbedSetSelfName with their name); -1 for nobody.
+ * lvEmbedDrawPanelsFor is lvEmbedDrawPanels with the panels as the player in
+ * slot had them, whoever the reel follows or is drawn for; false when it
+ * drew nothing. */
+bool lvEmbedSetMapCamera(int pictureW, int pictureH, float zoom, float leftPx,
+                         float topPx, float *usedLeft, float *usedTop);
+bool lvEmbedMapPlace(int pictureW, int pictureH, float zoom, float leftPx, float topPx,
+                     float *usedLeft, float *usedTop);
+void lvEmbedEndMapCamera(void);
+void lvEmbedDrawMapNumbers(const float src[4], const float dst[4]);
+void lvEmbedSetMapOptions(bool teamColours, bool simpleGround, bool pillNumbers);
+bool lvEmbedSetSkin(const char *id, const char *path);
+int  lvEmbedSlotOfName(const char *name);
+bool lvEmbedPlayerName(int slot, char *dest, size_t destLen);
+bool lvEmbedTankPlace(int slot, float *x, float *y);
+bool lvEmbedLandBox(int *x0, int *y0, int *x1, int *y1);
+void lvEmbedSetOwnSlot(int slot);
+bool lvEmbedDrawPanelsFor(int slot, const float dst[4]);
+
+/* The classic view: the game's own window (the viewer's ` key), the map with
+ * the game's panels round it, drawn at a whole zoom into a host's texture of
+ * 515 x 325 pixels times the zoom, never resizing the host's window
+ * (lv_embed_shot.c).
+ * lvEmbedClassicBegin opens it at zoom and gives the zoom it came up at (0
+ * when it could not open); lvEmbedClassicEnd closes it and puts the map back.
+ * With besideMap the map stays the reel's view (lvEmbedSetMapCamera,
+ * lvEmbedFrameTexture) and lvEmbedClassicDraw draws the classic window of the
+ * same moment, for its panels round a map picture; the newswire then moves
+ * on with lvEmbedClassicTick as well, and the map keeps the team colours
+ * lvEmbedSetMapOptions last gave it, before or after the window opened. Call
+ * lvEmbedClassicEnd and lvEmbedEndMapCamera before lvEmbedEnd.
+ * lvEmbedClassicFollow puts the camera on a slot's tank, centred on it
+ * (centre) or moved on as the game's camera moves after each entry, and the
+ * panels on that player. lvEmbedClassicLook puts the view's top left corner
+ * at a place in pixels of the map, the panels on slot (-1 to leave them);
+ * lvEmbedClassicPanels puts the panels on slot and moves nothing.
+ * lvEmbedClassicTick moves the newswire on to the reel's clock, after each
+ * entry; lvEmbedClassicRestartStatic starts the static of a dead tank's
+ * screen afresh. lvEmbedClassicDraw draws the view into target (an
+ * SDL_Texture the host made as a render target), from ownSlot's side (-1:
+ * the followed player's). */
+int  lvEmbedClassicBegin(int zoom, bool besideMap);
+void lvEmbedClassicEnd(void);
+void lvEmbedClassicFollow(int slot, bool centre);
+void lvEmbedClassicLook(int slot, int leftPx, int topPx);
+void lvEmbedClassicPanels(int slot);
+void lvEmbedClassicTick(void);
+void lvEmbedClassicRestartStatic(void);
+bool lvEmbedClassicDraw(void *target, int ownSlot);
 
 /* Modal host for the live delayed spectator feed. Borrows the caller's
  * window/renderer and drives the decoder from records drained off the bolo-world
