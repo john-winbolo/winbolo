@@ -96,9 +96,21 @@ local function released(state, s, p, id)
   return true
 end
 
+-- TEST_FORCE_CAPTURE_YIELDS_LOW (2026-12-21, Andrew on refit_dblso on10):
+-- the attack is the order; the capture after it is not. With the pill dead
+-- and the tank low (shells under SHELLS_LOW or armour under ARMOUR_LOW), the
+-- pin lets go and the brain picks (refuel, cover, ...). In on10 the pin held
+-- capture_pill on the dead partner for 450 brain ticks with 7 shells and an
+-- angry pill beside it; refuel was never scored and p3 killed p0.
+local function low(info)
+  if not (C.TEST_FORCE_CAPTURE_YIELDS_LOW and info) then return false end
+  return (info.shells or 99) < (C.SHELLS_LOW or 19)
+      or (info.armour or 99) < (C.ARMOUR_LOW or 15)
+end
+
 -- The goal the order wants this think, or nil (no order, the pill is ours,
--- or the order was released).
-function M.want(state, world)
+-- the order was released, or a capture the tank is too low for).
+function M.want(state, world, info)
   if (C.TEST_FORCE_GOAL or "") == "" then return nil end
   local s = S(state)
   if not s.kind then return nil end
@@ -109,6 +121,13 @@ function M.want(state, world)
   local own = p.owner
   if own ~= "hostile" and own ~= "neutral" then return nil end
   local kind = (p.health or 0) > 0 and "attack_pill" or "capture_pill"
+  if kind == "capture_pill" and low(info) then
+    if not s.yield_logged then
+      s.yield_logged = true
+    end
+    return nil
+  end
+  s.yield_logged = nil
   return { kind = kind, mx = p.mx, my = p.my, wx = U.m2w(p.mx), wy = U.m2w(p.my),
            target_id = id, _test_forced = true }
 end
@@ -130,7 +149,7 @@ local function same(g, w)
 end
 
 function M.pick(state, world, info, quiet)
-  local w = M.want(state, world)
+  local w = M.want(state, world, info)
   if not w then return nil end
   if same(state.goal, w) then return state.goal end
   if not quiet then
@@ -139,7 +158,7 @@ function M.pick(state, world, info, quiet)
 end
 
 function M.lock(state, world, info, now)
-  local w = M.want(state, world)
+  local w = M.want(state, world, info)
   if not w or same(state.goal, w) then return false end
   local was = state.goal and state.goal.kind or "nil"
   w.substate = w.kind == "attack_pill" and "plan_position" or nil

@@ -2263,8 +2263,14 @@ end
 -- blitz GO gate needs exactly the same thing: both discover mid-take that the
 -- line we picked is blocked by something that will NOT move (one of our own
 -- pills), so replanning on the same angle would just loop.
-local function ban_current_pill_angle(state, goal, pmx, pmy, now, ttl)
-  if not (state and goal and goal._chosen_deg) then return nil end
+--
+-- ban_pill_angle is the same ban for any angle deg (v2's ring bearing, as
+-- goal._chosen_deg) on the pill at (pmx, pmy), pid = its world.pills id (its
+-- sweep cache is dropped). M.ban_pill_angle exports it: the double-take
+-- standoff check (PT2_DBL_STANDOFF_CLEAR_SHOT, pt2_dbl.so_check) bans the
+-- angle of a chain standoff with no clear shot.
+local function ban_pill_angle(state, pmx, pmy, deg, pid, now, ttl)
+  if not (state and deg) then return nil end
   ttl = ttl or 9000                              -- ~3 min @ 50 Hz
   local pkey = pmy * 256 + pmx
   state.banned_pill_angles = state.banned_pill_angles or {}
@@ -2273,7 +2279,7 @@ local function ban_current_pill_angle(state, goal, pmx, pmy, now, ttl)
     pill_bans = {}
     state.banned_pill_angles[pkey] = pill_bans
   end
-  local bucket = math.floor((goal._chosen_deg % 360) / 5) * 5
+  local bucket = math.floor((deg % 360) / 5) * 5
   for _, off in ipairs({ -5, 0, 5 }) do
     pill_bans[(bucket + off) % 360] = now + ttl
   end
@@ -2283,7 +2289,6 @@ local function ban_current_pill_angle(state, goal, pmx, pmy, now, ttl)
   -- back (g9fix bot3 t=29069..29177: 90..100 deg re-picked three times inside
   -- one ban). Drop both caches so the next plan_position sweeps afresh with the
   -- ban in force.
-  local pid = goal.target_id
   if pid ~= nil then
     if state._pill_eval_cache    then state._pill_eval_cache[pid]    = nil end
     if state._pill_eval_progress then state._pill_eval_progress[pid] = nil end
@@ -2298,6 +2303,12 @@ local function ban_current_pill_angle(state, goal, pmx, pmy, now, ttl)
   -- the next plan_position rescans with the ban in force.
   state._shield_scan_cache = nil
   return bucket
+end
+M.ban_pill_angle = ban_pill_angle
+
+local function ban_current_pill_angle(state, goal, pmx, pmy, now, ttl)
+  if not (state and goal and goal._chosen_deg) then return nil end
+  return ban_pill_angle(state, pmx, pmy, goal._chosen_deg, goal.target_id, now, ttl)
 end
 
 -- Count forest tiles on the Bresenham line from (x0,y0) to (x1,y1), excluding
@@ -2331,13 +2342,15 @@ end
 -- between us and the pill). Endpoints excluded. Shared by score_standoff AND
 -- pick_standoff's fallback so EVERY chosen standoff is verified to have a real
 -- shot at the pill.
-local function standoff_clear_shot(world, cx, cy, pill)
-  local ox = bit.bor((bit.lshift(cx, 8)), 128)
-  local oy = bit.bor((bit.lshift(cy, 8)), 128)
-  local tx = bit.bor((bit.lshift(pill.mx, 8)), 128)
-  local ty = bit.bor((bit.lshift(pill.my, 8)), 128)
-  local tiles = cpf.simulate_shot(ox, oy, tx, ty, cpf.SHOT_TANK, 0)
-  if not tiles then return true end  -- sim unavailable → don't over-reject
+-- Returns true, or false plus what stopped the shell first ("base", "wall",
+-- "pill" or "short" = the shell never reached the pill) and that square
+-- (mx, my; nil for "short"). M.standoff_clear_shot exports it for the
+-- double-take standoff check (PT2_DBL_STANDOFF_CLEAR_SHOT, pt2_dbl.so_check).
+-- aox, aoy: the aim point inside the pill square (world units 0..255);
+-- nil = the pill's centre (128, 128), as before.
+-- The walk over the shell's squares (tiles) from square (cx, cy), shared by
+-- standoff_clear_shot and M.dbl_shot_check's whole-step shots.
+local function shot_tiles_clear(world, tiles, cx, cy, pill)
   for _, t in ipairs(tiles) do
     if t.mx == pill.mx and t.my == pill.my then
       return true  -- shell trajectory reaches the target pill → clear shot
@@ -2346,10 +2359,10 @@ local function standoff_clear_shot(world, cx, cy, pill)
       -- A base stops the shell before it reaches the pill only under the
       -- engine rule (U.base_stops_tank_shell): from land, our own, allied
       -- and neutral bases do not.
-      if U.base_tile_stops_tank_shell(world, t.mx, t.my, cx, cy) then return false end
+      if U.base_tile_stops_tank_shell(world, t.mx, t.my, cx, cy) then return false, "base", t.mx, t.my end
       -- A wall stops the shell.
       local tt = U.ttype(t.mx, t.my)
-      if tt == C.T_BUILDING or tt == C.T_HALFBUILD then return false end
+      if tt == C.T_BUILDING or tt == C.T_HALFBUILD then return false, "wall", t.mx, t.my end
       -- A LIVE pillbox (any owner) in the path stops the shell; a dead one is
       -- passable rubble and doesn't.
       local plist = world.pill_at and world.pill_at[t.my * 256 + t.mx]
@@ -2358,12 +2371,75 @@ local function standoff_clear_shot(world, cx, cy, pill)
         -- (captured/carried/replaced pill) must not phantom-block the shell.
         for _, e in ipairs(plist) do
           local p = e.id and world.pills[e.id]
-          if p and not p.in_tank and (p.health or 0) > 0 and p.mx == t.mx and p.my == t.my then return false end
+          if p and not p.in_tank and (p.health or 0) > 0 and p.mx == t.mx and p.my == t.my then return false, "pill", t.mx, t.my end
         end
       end
     end
   end
-  return false  -- trajectory ended without ever covering the pill tile
+  return false, "short"  -- trajectory ended without ever covering the pill tile
+end
+
+-- fox, foy (world units, optional): shoot from this float point in square
+-- (cx, cy), not the square's centre (pt2_dbl.so_check: the standoff point
+-- the tank fires from).
+local function standoff_clear_shot(world, cx, cy, pill, aox, aoy, fox, foy)
+  local ox = fox or bit.bor((bit.lshift(cx, 8)), 128)
+  local oy = foy or bit.bor((bit.lshift(cy, 8)), 128)
+  local tx = bit.lshift(pill.mx, 8) + (aox or 128)
+  local ty = bit.lshift(pill.my, 8) + (aoy or 128)
+  local tiles = cpf.simulate_shot(ox, oy, tx, ty, cpf.SHOT_TANK, 0)
+  if not tiles then return true end  -- sim unavailable → don't over-reject
+  return shot_tiles_clear(world, tiles, cx, cy, pill)
+end
+M.standoff_clear_shot = standoff_clear_shot
+
+-- The whole gun steps (brad) that a float aim angle a can end on: floor(a)
+-- and ceil(a) (one step when a is whole). The engine fires at the gun's
+-- float angle, but the gun turns in steps and the aim lock
+-- (steering.lua, in_range_aim) stops anywhere within 1 brad of the aim.
+-- The engine draws the gun at ceil(a) (util.c utilGetFineDir). hvm23
+-- r01_g05_chew (arena refit_dblso_off, p0 HELM): planned angle 230.402,
+-- the tank fired at 231 and the shell clipped the partner pill (141,126).
+function M.whole_gun_steps(a)
+  a = a % 256
+  local lo, hi = math.floor(a), math.ceil(a)
+  if hi >= 256 then hi = hi - 256 end
+  if lo == hi then return { lo } end
+  return { lo, hi }
+end
+
+-- DBL_TAKE_MIN_LANE_BRAD / DBL_TAKE_WHOLE_STEP_AIM (Andrew Dec 21 2026,
+-- hvm23 r01_g05_chew): the double-take shot test from the float point
+-- (ox, oy) (world units) at the aim point (awx, awy) (world units) of
+-- pill A. Returns ok, why, left, right, a0, bx, by:
+--   why = "lane": the clear lane around the float aim angle a0 is
+--         narrower than need brad on one side (left, right: how far it
+--         reaches, at most the tested span; aim_lane.wide_enough);
+--   why = "step:<angle>:<what>": the shell at that whole gun step
+--         (M.whole_gun_steps) stops on <what> ("pill", "base", "wall",
+--         "short") at square (bx, by) before it reaches A.
+-- need <= 0 skips the lane test; steps = false skips the step test.
+function M.dbl_shot_check(world, ox, oy, A, awx, awy, need, steps)
+  local a0 = U.aim_at_f(ox / 256.0, oy / 256.0, awx / 256.0, awy / 256.0) % 256
+  local left, right
+  if need and need > 0 then
+    local ok
+    ok, left, right = M.aim_lane_wide(ox, oy, A.mx, A.my, world, awx, awy, need)
+    if not ok then return false, "lane", left, right, a0 end
+  end
+  if steps ~= false then
+    local cx, cy = bit.rshift(ox, 8), bit.rshift(oy, 8)
+    for _, a in ipairs(M.whole_gun_steps(a0)) do
+      local tiles = cpf.simulate_shot_angle(ox, oy, a, cpf.SHOT_TANK, 0)
+      if tiles then
+        local ok, what, bx, by = shot_tiles_clear(world, tiles, cx, cy, A)
+        if not ok then
+          return false, string.format("step:%d:%s", a, what), left, right, a0, bx, by
+        end
+      end
+    end
+  end
+  return true, nil, left, right, a0
 end
 
 -- THE HUMAN IS DECOYING FOR US (C.HUMAN_DECOY_AWARE; orders.human_decoy_check
@@ -8941,6 +9017,11 @@ local function update_attack_substate_body(goal, state, world, info)
         -- angle and plan again, the same way a pill on the line does; after
         -- SANITY_PILL_REPLANS_MAX spots the take is given up.
         local _mlb = C.BLOCKER_MIN_LANE_BRAD or 0
+        -- DBL_TAKE_MIN_LANE_BRAD (Andrew Dec 21 2026, hvm23 r01_g05_chew):
+        -- a double take (goal._pt2.dblso, pt2_attack.finish) needs the wider
+        -- lane. The drive check (pt2_dbl.so_check) asked the same already.
+        local _dso = C.PT2_DBL_STANDOFF_CLEAR_SHOT and goal._pt2 and goal._pt2.dblso
+        if _dso and (C.DBL_TAKE_MIN_LANE_BRAD or 0) > 0 then _mlb = C.DBL_TAKE_MIN_LANE_BRAD end
         if _mlb > 0 then
           local _ox = math.floor(w.cx * 256 + 0.5)
           local _oy = math.floor(w.cy * 256 + 0.5)
@@ -8951,6 +9032,17 @@ local function update_attack_substate_body(goal, state, world, info)
           if not _ok and M.order_beats_abandon(state, goal.target_id)
              and (goal._sanity_pill_replans or 0) + 1 >= (C.SANITY_PILL_REPLANS_MAX or 3) then
             _ok = true
+          end
+          -- PT2_DBL_SO_POS_BAN: a double take bans just this standoff point
+          -- (pt2_dbl.so_ban), not an angle band, and plans again.
+          if not _ok and _dso and C.PT2_DBL_SO_POS_BAN then
+            require("pt2_dbl").so_ban(state, world, pill, w.cx, w.cy, now, _dso.goal_pill, "lane")
+            local gt = goal._pt2 and goal._pt2.goal_target
+            if gt and gt.id ~= nil and (goal.mx ~= gt.mx or goal.my ~= gt.my) then
+              goal.mx, goal.my, goal.target_id = gt.mx, gt.my, gt.id
+            end
+            reset_to_plan_position(state, goal)
+            return
           end
           if not _ok then
             local abandon, bucket, tries = blocked_line_replan(state, goal, pmx, pmy, now)
@@ -9301,6 +9393,46 @@ local function update_attack_substate_body(goal, state, world, info)
           -- 2+ walls on the line: never counted as a spot tried and never
           -- abandons the take (unchanged) — just replan.
           reset_to_plan_position(state, goal)
+        end
+      end
+    end
+  end
+
+  -- PT2_DBL_STANDOFF_CLEAR_SHOT, arrival part (pt2_dbl.so_check): a double
+  -- take's plan aim (goal._pt2.dblso, set by pt2_attack.finish) is shot
+  -- again in the aim substates, once each time the tank enters a new
+  -- square (the map may have changed since the plan). The shot is from
+  -- the standoff point the tank fires from (dso.so_x, so_y: the nudged
+  -- point after PT2_DBL_NUDGE) and its square, never from the tank's
+  -- square: the "aim" substate runs at the run-up point, up to 1.5 squares
+  -- behind the standoff (Dec 21 2026 bug, refit_dblso on5: the shot from
+  -- run-up square (147,132) hit base (143,126) and banned a good point).
+  -- With DBL_TAKE_MIN_LANE_BRAD / DBL_TAKE_WHOLE_STEP_AIM the lane and
+  -- whole gun steps are tested from the same float point. No clear shot
+  -- at A: ban the plan's standoff point for A (PT2_DBL_SO_POS_BAN; knob
+  -- off: the plan's angle on A) and plan again.
+  do
+    local dso = goal._pt2 and goal._pt2.dblso
+    local sub = goal.substate
+    if dso and C.PT2_DBL_STANDOFF_CLEAR_SHOT and pill and dso.so_x and dso.so_y
+       and pill.mx == dso.A.mx and pill.my == dso.A.my
+       and (sub == "aim" or sub == "in_range_aim_pre" or sub == "in_range_aim"
+            or sub == "in_range_aim_finetune") then
+      local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+      local sq = tmy * 256 + tmx
+      if dso.checked_sq ~= sq then
+        dso.checked_sq = sq
+        local PD = require("pt2_dbl")
+        local smx, smy = math.floor(dso.so_x), math.floor(dso.so_y)
+        local ok, by, bx, bby = PD.so_check(world, pill, smx, smy, dso.aim, now, "arrive",
+                                            pill, dso.so_x, dso.so_y, dso.aim_idx,
+                                            { ox = math.floor(dso.so_x * 256 + 0.5),
+                                              oy = math.floor(dso.so_y * 256 + 0.5) })
+        if not ok then
+          PD.so_reject(state, world, pill, dso.so_x, dso.so_y, dso.deg, goal.target_id, now,
+                       dso.goal_pill, by, bx, bby)
+          reset_to_plan_position(state, goal)
+          return
         end
       end
     end

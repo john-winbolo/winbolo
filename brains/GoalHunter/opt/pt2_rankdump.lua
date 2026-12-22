@@ -68,12 +68,17 @@ local function rec_str(cp, r)
   local p = parts_of(cp, r)
   return string.format(
     "deg=%.1f R=%.2f so=(%.2f,%.2f) sq=(%d,%d) safe=%s k=%d sc=%s base=%s dij=%s est=%s hd=%s sw=%s green=%s pen=%s"
-    .. " nb=%s sn=%s blk=%s lee=%s tmin=%s inb=%s bpt=%s wfar=%s aimnb=%s uns=%s unsr=%s plan=%s",
+    .. " nb=%s sn=%s blk=%s lee=%s tmin=%s inb=%s bpt=%s wfar=%s aimnb=%s uns=%s unsr=%s plan=%s soi=%s mi=%s",
     r.deg or -1, r.radius or 0, r.cx or 0, r.cy or 0, r.mx or -1, r.my or -1, b01(r.safe), r.kills or 0,
     num(r.score), num(r.base), num(p.dij), num(p.est), num(p.hd), num(p.sw, "%.0f"), b01(p.green), num(p.pen, "%.0f"),
     tostring(r.n_built or "-"), b01(r.start_now), tostring(r.blk or "-"), tostring(r.leeway or "-"),
     num(r.tier_min), b01(r.in_band), tostring(r.bp_tier or "-"), tostring(r.wall_far or "-"),
-    b01(r.aimnb), why_str(r.why_unsafe), b01(r.unsearched), plan_str(r))
+    b01(r.aimnb), why_str(r.why_unsafe), b01(r.unsearched), plan_str(r),
+    -- INF_STANDOFF_GRID: the point's square on the standoff grid and the
+    -- main grid (the rank's so_inf key reads the first)
+    r.px and rawget(_G, "cpf_standoff_influence_at")
+      and tostring(cpf_standoff_influence_at(floor(r.px / 256), floor(r.py / 256))) or "-",
+    r.px and tostring(cpf_influence_at(floor(r.px / 256), floor(r.py / 256))) or "-")
 end
 
 local function is_west(r)

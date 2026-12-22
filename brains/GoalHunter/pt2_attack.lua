@@ -849,6 +849,42 @@ local function finish(a, inp, res, cost)
   -- before cmp_line: its v1 price adds to the counts
   local noA_n = inp.noA_n or 0
   local drive = master and goal._is_ppt and res.best and res.best.safe
+  -- PT2_DBL_STANDOFF_CLEAR_SHOT (pt2_dbl.so_check): a double take (a safe
+  -- chain, 2+ kills) whose planned aim has no clear shot at A (from the
+  -- centre of the standoff square; with DBL_TAKE_MIN_LANE_BRAD /
+  -- DBL_TAKE_WHOLE_STEP_AIM also its lane and whole gun steps from the
+  -- float point) is not driven; this plan falls back to v1, as with no
+  -- safe v2 point. PT2_DBL_SO_POS_BAN (Andrew Dec 21 2026): just that
+  -- standoff point is banned for A (pt2_dbl.so_reject), and a point already
+  -- banned is not driven; knob off: the angle on A is banned
+  -- (attack.ban_pill_angle, as SANITY_BAN).
+  local dblso_aim
+  if drive and C.PT2_DBL_STANDOFF_CLEAR_SHOT and res.best.chain_mode
+     and (res.best.kills or 0) >= 2 and res.best.cx and res.best.cy then
+    local b0 = res.best
+    local A0 = res.A or pill
+    local PD = require("pt2_dbl")
+    -- PT2_DBL_NUDGE (Andrew Dec 21 2026): a point that fails the checks
+    -- below, or whose fired lane is too narrow, may move up to
+    -- PT2_DBL_NUDGE_MAX squares first (pt2_dbl.dbl_nudge). It changes
+    -- res.best in place: the checks below, the drive and the hold point
+    -- use the nudged point.
+    if C.PT2_DBL_NUDGE then PD.dbl_nudge(a.state, a.world, inp, res, a.now, pill) end
+    dblso_aim = PD.plan_aim(inp, b0.aim_idx)
+    if C.PT2_DBL_SO_POS_BAN and PD.so_banned(a.state, a.world, A0, b0.cx, b0.cy, a.now) then
+      print2(string.format("PT2_DBL_SO_BANNED t=%d A=(%d,%d) so=(%.2f,%.2f) src=drive",
+        a.now, A0.mx, A0.my, b0.cx, b0.cy))
+      drive = false
+    else
+      local ok, by, bx, bby = PD.so_check(a.world, A0, floor(b0.cx), floor(b0.cy), dblso_aim, a.now,
+                                          "drive", pill, b0.cx, b0.cy, b0.aim_idx)
+      if not ok then
+        local aid = inp.ids and inp.ids[A0]
+        PD.so_reject(a.state, a.world, A0, b0.cx, b0.cy, b0.deg, aid, a.now, pill, by, bx, bby)
+        drive = false
+      end
+    end
+  end
   local v1 = (log or viz_on) and v1_view(a.world, a.sscan, a.npb) or nil
   local line = (log or viz_on) and cmp_line(a.now, pill, inp, res, v1, cost, drive, log) or nil
   if log then exist_lane_lines(a.now, inp, res) end
@@ -881,6 +917,13 @@ local function finish(a, inp, res, cost)
   out.pill_wall_equiv = C.PPT_PILL_WALL_EQUIV or 3.0
   goal._pt2 = out.chain
   goal._pt2.tick = a.now
+  -- PT2_DBL_STANDOFF_CLEAR_SHOT: attack.lua shoots this aim again from the
+  -- tank's real square when it reaches the standoff (dblso_arrive_check)
+  if dblso_aim then
+    goal._pt2.dblso = { aim = dblso_aim, aim_idx = b.aim_idx, deg = b.deg,
+                        so_x = b.cx, so_y = b.cy, A = { mx = A.mx, my = A.my },
+                        goal_pill = { mx = pill.mx, my = pill.my } }
+  end
   -- PT2_MIRROR_SAFE_TIE: this plan's point, kept by the next replan's tie
   goal._pt2.pt = b and b.px and { px = b.px, py = b.py } or nil
   -- BLITZ_COMMANDER_JOIN_BLOCKER: what the blocker search needs later (this
@@ -980,6 +1023,13 @@ local function finish(a, inp, res, cost)
   if h then
     out.hold = { fx = h.fx, fy = h.fy, safe = h.safe }
     goal._pt2.hold = out.hold
+  end
+  -- INF_STANDOFF_GRID: the picked point on the standoff and main grids
+  if inp.so_inf_on and b.px then
+    local sx, sy = math.floor(b.px / 256), math.floor(b.py / 256)
+    print2(string.format("INF_STANDOFF t=%d where=rank pill=(%d,%d) so=(%d,%d) inf_main=%d inf_so=%d at=%d kills=%d safe=%s",
+      a.now, pill.mx, pill.my, sx, sy, cpf_influence_at(sx, sy), cpf_standoff_influence_at(sx, sy),
+      inp.so_inf_at, b.kills or 0, tostring(b.safe)))
   end
   print2(string.format("PT2_DRIVE t=%d A=(%d,%d) goal_target=(%d,%d) so=(%.2f,%.2f) deg=%.1f R=%s aim=%d aimnb=%s bpt=%s wfar=%s carried=%d nudge=%d mode=%s A_hp=%d anger=%.3f armour=%d kills=%d build=%d have=%d need=%d depth=%s score=%.0f travel=%.0ft quick=%st band=%d hold=%s green_pen=%d green_pen_skip=%d travel_noA=%d noA_pts=%d",
     a.now, A.mx, A.my, pill.mx, pill.my, b.cx, b.cy, b.deg,

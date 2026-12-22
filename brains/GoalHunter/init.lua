@@ -5119,6 +5119,9 @@ function Brain.think(info)
       end
     end
   end
+  -- INF_STANDOFF_GRID: the standoff influence grid (cpathfinder.lua), only
+  -- on a think that built the main grid
+  cpf.standoff_build(state, world, now, _inf_ub, state._inf_skip, state._inf_gh_live, reposition_vote)
   -- The grid is complete: the stamps ran, and the tail merge when it is on.
   state._inf_done = true
   -- KWDIAG (temporary): per-object allegiance + last_seen so allied bots can be

@@ -126,6 +126,17 @@ struct BrainPathfinder {
    * discovered, so the mask is rebuilt on every tail rebuild (~0.3ms, and the
    * rebuild only runs on a stamp-set change or every EXPAND_REFRESH_TICKS). */
   uint8_t  deep_margin_mask[65536];
+  /* Standoff influence grid (GoalHunter INF_STANDOFF_GRID): a second
+   * influence grid, read only by the pill-take standoff penalties. Pills AND
+   * bases always stamp it (the main grid drops the bases once many pills are
+   * live), with the main grid's stamps and tail rules. standoff_grid is the
+   * merged grid, standoff_expand its own cached tail. standoff_mode: 0 = not
+   * built (reads fall back to influence_grid), 1 = mirror (the bases already
+   * stamp the main grid, so reads use influence_grid: no second build),
+   * 2 = own grid (standoff_grid). */
+  int16_t  standoff_grid[65536];
+  int16_t  standoff_expand[65536];
+  int      standoff_mode;
   int16_t  danger_offset_grid[65536]; /* per-search danger adjustment (negative = subtract) */
   /* Enemy-view pill danger (GoalHunter BUILDER_TRIP_RACE_FAST): the danger
    * an ENEMY tank takes from the pills that shoot it (ours and live
@@ -715,6 +726,25 @@ void brainPathfinderRebuildInfluenceTail(BrainPathfinder *pf, int seed_min, int 
 void brainPathfinderMergeInfluenceTail(BrainPathfinder *pf);
 /* The tail value at (x,y) if the tail won the last merge there, else 0. */
 int16_t brainPathfinderInfluenceTailAt(BrainPathfinder *pf, int x, int y);
+
+/* Standoff influence grid (see standoff_grid). The brain builds it right
+ * after the main grid, only on a think that rebuilt the main grid:
+ *   StandoffMirror        mode 1: reads answer from influence_grid;
+ *   StandoffClear         mode 2, standoff_grid = 0;
+ *   StandoffStamp         StampInfluence into standoff_grid;
+ *   StandoffRebuildTail   RebuildInfluenceTail seeded from standoff_grid into
+ *                         standoff_expand (same rules and neutral zones);
+ *   StandoffMerge         MergeInfluenceTail of standoff_expand into it.
+ * StandoffInfluenceAt reads the grid the mode names (0 = influence_grid). */
+void brainPathfinderStandoffMirror(BrainPathfinder *pf);
+void brainPathfinderStandoffClear(BrainPathfinder *pf);
+void brainPathfinderStandoffStamp(BrainPathfinder *pf, int cx, int cy,
+                                  int radius, int strength);
+void brainPathfinderStandoffRebuildTail(BrainPathfinder *pf, int seed_min, int radius,
+                                        int start, int neutral_step, int water_step,
+                                        int deep_margin, int enemy_tail);
+void brainPathfinderStandoffMerge(BrainPathfinder *pf);
+int brainPathfinderStandoffInfluenceAt(BrainPathfinder *pf, int x, int y);
 /* Diagnostics after a merge: out[7] = { tail cells +, tail cells -, cells
  * where the tail WON the merge +, -, front-line cells on the stamps alone,
  * front-line cells on the merged grid, cells at the -1 tie value }. */

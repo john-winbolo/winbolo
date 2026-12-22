@@ -743,12 +743,402 @@ local function make_inp(state, world, info, pill, now)
   return inp
 end
 
+-- PT2_DBL_STANDOFF_CLEAR_SHOT (Andrew 2026-12-20, hvm23 r01_g05_chew,
+-- brain t 23511): v2 calls a standoff point good when ANY of its aims
+-- reaches the shot pill A from the exact float point. There a narrow aim
+-- (6, the top midpoint) went between the partner pill and an enemy base;
+-- from the centre of the standoff square that aim fell short and every
+-- other aim landed on the partner pill or the base. This check shoots the
+-- plan's own aim again from the centre of the standoff square (and, in
+-- attack.lua, from the tank's real square when it arrives), with the
+-- engine shell walk (attack.standoff_clear_shot). The shell must reach A
+-- before any live pill, a base that stops it or a wall.
+-- M.plan_aim(inp, idx): the aim point {ax, ay} (world units in A's
+-- square) of the evaluator's aim idx, or nil.
+function M.plan_aim(inp, idx)
+  if not idx then return nil end
+  local V2 = require("pt2_eval")
+  local t = (inp and inp.aim_points == 9) and V2.AIMS9 or V2.AIMS
+  local a = t and t[idx]
+  return a and { a[1], a[2] } or nil
+end
+
+-- M.so_check(world, A, sqx, sqy, aim, now, src, goal_pill, so_x, so_y,
+-- aim_idx, opts): the shot from the centre of square (sqx, sqy) at aim point
+-- aim of pill A. Returns true (clear, or the knob is off, or nothing to
+-- test), or false, by ("pill", "base", "wall", "short", "lane",
+-- "step:<angle>:<what>"), at mx, at my.
+-- C.DBL_TAKE_MIN_LANE_BRAD > 0 or C.DBL_TAKE_WHOLE_STEP_AIM (Andrew Dec 21
+-- 2026, hvm23 r01_g05_chew): the shot is also tested from the float point
+-- (opts.ox, opts.oy, world units; else so_x, so_y): the clear lane around
+-- the float aim angle must reach DBL_TAKE_MIN_LANE_BRAD each side, and the
+-- shell at each whole gun step (attack.whole_gun_steps) must reach A clear
+-- (attack.dbl_shot_check).
+-- A block logs one PT2_DBL_SO_BLOCKED line: pill = the goal pill, so = the
+-- plan's standoff point, sq = the square shot from, to = A.
+function M.so_check(world, A, sqx, sqy, aim, now, src, goal_pill, so_x, so_y, aim_idx, opts)
+  if not (C.PT2_DBL_STANDOFF_CLEAR_SHOT and world and A and sqx and sqy and aim) then
+    return true
+  end
+  local AT = require("attack")
+  local ox = opts and opts.ox or (so_x and floor(so_x * 256 + 0.5))
+  local oy = opts and opts.oy or (so_y and floor(so_y * 256 + 0.5))
+  -- the shell from the standoff point the tank fires from (Andrew Dec 21
+  -- 2026), not from the centre of its square: on6 the centre shot of
+  -- (145,131) hit the plan's wall (144,130) that the shot from
+  -- (145.99,131.33) misses. No float point: the square's centre.
+  local ok, by, bx, bby = AT.standoff_clear_shot(world, sqx, sqy, A, aim[1], aim[2], ox, oy)
+  local extra = ""
+  if ok then
+    local need = C.DBL_TAKE_MIN_LANE_BRAD or 0
+    local steps = C.DBL_TAKE_WHOLE_STEP_AIM and true or false
+    if (need > 0 or steps) and ox and oy then
+      local l, r, a0
+      ok, by, l, r, a0, bx, bby = AT.dbl_shot_check(world, ox, oy, A,
+        A.mx * 256 + aim[1], A.my * 256 + aim[2], need, steps)
+      if not ok then
+        extra = string.format(" ang=%.3f left=%.4f right=%.4f need=%.2f from=(%.2f,%.2f)",
+          a0 or -1, l or 0, r or 0, need, ox / 256.0, oy / 256.0)
+      end
+    end
+  end
+  if ok then return true end
+  if opts and opts.quiet then return false, by, bx, bby end
+  local gp = goal_pill or A
+  return false, by, bx, bby
+end
+
+-- ── PT2_DBL_SO_POS_BAN: ban one standoff point, not an angle band ───────
+-- (Andrew Dec 21 2026, hvm23 r01_g05_chew.) state.dblso_pos_bans[A key] is a
+-- list of { x, y, untl, pmx, pmy, pid, powner, bmx, bmy, bowner }: the
+-- banned point (squares, float), when the ban ends (brain tick), the
+-- partner pill (square, world id, owner) and the base that stopped the
+-- shell (square, owner; nil when no base did).
+
+-- The live pill on square (mx, my) (world id pid first), or nil.
+local function live_pill_at(world, mx, my, pid)
+  local p = pid and world.pills and world.pills[pid]
+  if p and p.mx == mx and p.my == my and not p.in_tank and (p.health or 0) > 0 then return p end
+  local plist = world.pill_at and world.pill_at[my * 256 + mx]
+  for _, e in ipairs(plist or {}) do
+    local q = (e.id and world.pills and world.pills[e.id]) or e.pill
+    if q and q.mx == mx and q.my == my and not q.in_tank and (q.health or 0) > 0 then return q end
+  end
+  return nil
+end
+
+-- Why ban b has lifted ("time", "partner_dead", "partner_owner",
+-- "base_owner"), or nil while it stands.
+local function ban_lift_why(world, b, now)
+  if now >= b.untl then return "time" end
+  if b.pmx then
+    local p = live_pill_at(world, b.pmx, b.pmy, b.pid)
+    if not p then return "partner_dead" end
+    if p.owner ~= b.powner then return "partner_owner" end
+  end
+  if b.bmx then
+    local e = world.base_at and world.base_at[b.bmy * 256 + b.bmx]
+    local base = e and e.base
+    if not base or base.owner ~= b.bowner then return "base_owner" end
+  end
+  return nil
+end
+
+-- The partner of a double take on A: the goal pill when the tank shoots
+-- another pill of its chain, else the live pill the shell hit (bx, bby),
+-- else the nearest live hostile or neutral pill to A in chain reach.
+-- Returns the pill and its world id (or nil).
+function M.so_partner(world, A, goal_pill, by, bx, bby)
+  local function id_of(p)
+    for id, q in pairs(world.pills or {}) do if q == p then return id end end
+    return nil
+  end
+  if goal_pill and (goal_pill.mx ~= A.mx or goal_pill.my ~= A.my) then
+    local p = live_pill_at(world, goal_pill.mx, goal_pill.my) or goal_pill
+    return p, id_of(p)
+  end
+  if bx and type(by) == "string" and by:find("pill") then
+    local p = live_pill_at(world, bx, bby)
+    if p then return p, id_of(p) end
+  end
+  local pr = (C.PILLBOX_RANGE_WU or require("shadow").PILL_RANGE) + (C.PT2_RANGE_MARGIN_WU or 128)
+  local best, best_id, best_d = nil, nil, pr * pr
+  for id, p in pairs(world.pills or {}) do
+    if live_enemy(p) and (p.mx ~= A.mx or p.my ~= A.my) then
+      local dx, dy = (p.mx - A.mx) * 256, (p.my - A.my) * 256
+      local d = dx * dx + dy * dy
+      if d <= best_d then best, best_id, best_d = p, id, d end
+    end
+  end
+  return best, best_id
+end
+
+-- Ban the standoff point (x, y) for pill A. by, bx, bby: what so_check
+-- said stopped the shell (a base there is the blocking base).
+function M.so_ban(state, world, A, x, y, now, goal_pill, by, bx, bby)
+  if not (state and A and x and y) then return nil end
+  local key = A.my * 256 + A.mx
+  state.dblso_pos_bans = state.dblso_pos_bans or {}
+  local list = state.dblso_pos_bans[key] or {}
+  state.dblso_pos_bans[key] = list
+  local partner, pid = M.so_partner(world, A, goal_pill, by, bx, bby)
+  local b = { x = x, y = y, untl = now + (C.PT2_DBL_SO_POS_BAN_TICKS or 3000) }
+  if partner then b.pmx, b.pmy, b.pid, b.powner = partner.mx, partner.my, pid, partner.owner end
+  if bx and type(by) == "string" and by:find("base") then
+    local e = world.base_at and world.base_at[bby * 256 + bx]
+    if e and e.base then b.bmx, b.bmy, b.bowner = bx, bby, e.base.owner end
+  end
+  list[#list + 1] = b
+  return b
+end
+
+-- The standing ban on a point within PT2_DBL_SO_POS_BAN_RADIUS squares of
+-- (x, y) for pill A, or nil. Lifted bans are dropped here.
+function M.so_banned(state, world, A, x, y, now)
+  local all = state and state.dblso_pos_bans
+  local list = all and A and all[A.my * 256 + A.mx]
+  if not list then return nil end
+  local r = C.PT2_DBL_SO_POS_BAN_RADIUS or 0.1
+  local hit
+  for i = #list, 1, -1 do
+    local b = list[i]
+    local why = ban_lift_why(world, b, now)
+    if why then
+      table.remove(list, i)
+    elseif not hit and x and y then
+      local dx, dy = x - b.x, y - b.y
+      if dx * dx + dy * dy <= r * r + 1e-12 then hit = b end
+    end
+  end
+  if #list == 0 then all[A.my * 256 + A.mx] = nil end
+  return hit
+end
+
+-- A double take failed so_check at (x, y): ban that point
+-- (C.PT2_DBL_SO_POS_BAN), or the old angle band (attack.ban_pill_angle,
+-- deg on A, A's world id aid) with the knob off.
+function M.so_reject(state, world, A, x, y, deg, aid, now, goal_pill, by, bx, bby)
+  if C.PT2_DBL_SO_POS_BAN then
+    return M.so_ban(state, world, A, x, y, now, goal_pill, by, bx, bby)
+  end
+  return require("attack").ban_pill_angle(state, A.mx, A.my, deg, aid, now)
+end
+
+-- ── PT2_DBL_NUDGE: move a double-take point a little ────────────────────
+-- (Andrew Dec 21 2026, HELM; values approved.) A ring point of a double
+-- take (res.best: a safe chain, 2+ kills) whose shot fails M.so_check, or
+-- that is banned (M.so_banned), or that passes with a fired lane under
+-- need brad (need = DBL_TAKE_MIN_LANE_BRAD, else 0.25), tries the 24
+-- points round it on a PT2_DBL_NUDGE_STEP grid out to PT2_DBL_NUDGE_MAX
+-- squares in x and y, nearest first. Each point gets the full checks:
+-- the map square (in map, stay_in, standable), the ban, v2's exact
+-- point check with the same plan walls and aim (pilltake_v2 eval_point:
+-- A in range, the aim clear, safe, the same chain, 2+ kills), M.so_check
+-- (the square-centre shell, the lane and the whole gun steps) and the
+-- fired lane. The first point that passes all of them takes the place of
+-- the ring point (its rays, its hold point, its approach); the plan walls
+-- stay. No point passes: res.best is kept and so_check / the ban run on
+-- it as before. Log: PT2_DBL_NUDGE (one line per try that runs a search).
+-- Note: a ring point that fails as not safe in the evaluator never reaches
+-- this step (the C evaluator gives only its best point).
+
+-- The fired lane at (ox, oy) (world units) on aim point aim of pill A: the
+-- smallest clear reach (brad, at most cap) on either side of each whole
+-- gun step of the aim angle (attack.whole_gun_steps), with the clear test
+-- of attack.aim_lane_wide (spot_margin.angle_line_trees).
+function M.fired_lane(world, ox, oy, A, aim, cap)
+  local AT = require("attack")
+  local AL = require("aim_lane")
+  local SM = require("spot_margin")
+  local U = require("util")
+  local awx, awy = A.mx * 256 + aim[1], A.my * 256 + aim[2]
+  local a0 = U.aim_at_f(ox / 256.0, oy / 256.0, awx / 256.0, awy / 256.0) % 256
+  local omx, omy = floor(ox / 256), floor(oy / 256)
+  local clear = function(b) return SM.angle_line_trees(ox, oy, omx, omy, A.mx, A.my, world, b) ~= nil end
+  local w = cap
+  for _, a in ipairs(AT.whole_gun_steps(a0)) do
+    local _, l, r = AL.wide_enough(clear, a, cap)
+    if l < w then w = l end
+    if r < w then w = r end
+  end
+  return w
+end
+
+-- The offsets (world units) of the nudge search, nearest first.
+local nudge_offs, nudge_key
+local function nudge_offsets()
+  local step = floor((C.PT2_DBL_NUDGE_STEP or 0.0625) * 256 + 0.5)
+  local n = floor((C.PT2_DBL_NUDGE_MAX or 0.125) / (C.PT2_DBL_NUDGE_STEP or 0.0625) + 1e-6)
+  local key = step * 1000 + n
+  if nudge_key == key then return nudge_offs end
+  local t = {}
+  for j = -n, n do
+    for i = -n, n do
+      if i ~= 0 or j ~= 0 then t[#t + 1] = { i * step, j * step, i * i + j * j } end
+    end
+  end
+  table.sort(t, function(a, b)
+    if a[3] ~= b[3] then return a[3] < b[3] end
+    if a[2] ~= b[2] then return a[2] < b[2] end
+    return a[1] < b[1]
+  end)
+  nudge_offs, nudge_key = t, key
+  return t
+end
+M._nudge_offsets = nudge_offsets
+
+-- PT2_DBL_WALL_FIRED_LANE: the first planned wall of plan that stands on
+-- the fired lane from (px, py) at aim ai (pilltake_v2 fired_sqs), or nil.
+-- The nudge keeps the plan's walls, which the plan chose for the old point.
+local function plan_wall_on_lane(ctx, plan, px, py, ai)
+  if not (plan and #plan > 0) then return nil end
+  local fl = require("pilltake_v2")._fired_sqs(ctx, { px = px, py = py, chain_mode = true }, ai)
+  if not fl then return nil end
+  local on = {}
+  for _, q in ipairs(fl) do on[q] = true end
+  for _, s in ipairs(plan) do
+    if s.kind == "wall" and s.mx and s.my and on[s.my * 256 + s.mx] then return s end
+  end
+  return nil
+end
+
+local function same_chain(c1, c2)
+  if not (c1 and c2) or #c1 ~= #c2 then return false end
+  for i = 1, #c1 do
+    if c1[i].mx ~= c2[i].mx or c1[i].my ~= c2[i].my then return false end
+  end
+  return true
+end
+
+-- M.dbl_nudge(state, world, inp, res, now, goal_pill): try the nudge on
+-- res.best (see above). Returns true when res.best moved, else false (and
+-- why: "off", "not_dbl", "ok", "none").
+function M.dbl_nudge(state, world, inp, res, now, goal_pill)
+  if not C.PT2_DBL_NUDGE then return false, "off" end
+  local b = res and res.best
+  if not (b and b.safe and b.chain_mode and (b.kills or 0) >= 2 and b.cx and b.cy and b.aim_idx) then
+    return false, "not_dbl"
+  end
+  local t0 = clock_us()
+  local Aw = res.A or goal_pill
+  local A
+  for _, p in ipairs(inp.pills or {}) do
+    if p.mx == Aw.mx and p.my == Aw.my then A = p; break end
+  end
+  local aim = M.plan_aim(inp, b.aim_idx)
+  if not (A and aim) then return false, "not_dbl" end
+  local need = C.DBL_TAKE_MIN_LANE_BRAD or 0
+  if need <= 0 then need = 0.25 end
+  local LOGCAP = 1.0
+  local ox = b.px or floor(b.cx * 256 + 0.5)
+  local oy = b.py or floor(b.cy * 256 + 0.5)
+  -- the trigger
+  local V = require("pilltake_v2")
+  local ctx = V._new_ctx(inp, A)
+  local why
+  if C.PT2_DBL_SO_POS_BAN and M.so_banned(state, world, A, b.cx, b.cy, now) then
+    why = "banned"
+  elseif C.PT2_DBL_WALL_FIRED_LANE and plan_wall_on_lane(ctx, b.plan, ox, oy, b.aim_idx) then
+    why = "wall_on_lane"
+  else
+    local ok, by = M.so_check(world, A, floor(b.cx), floor(b.cy), aim, now, "nudge", goal_pill,
+                              b.cx, b.cy, b.aim_idx, { ox = ox, oy = oy, quiet = true })
+    if not ok then
+      why = "so:" .. tostring(by)
+    elseif M.fired_lane(world, ox, oy, A, aim, need) < need - 1e-9 then
+      why = "lane"
+    end
+  end
+  if not why then return false, "ok" end
+  local lane0 = M.fired_lane(world, ox, oy, A, aim, LOGCAP)
+  -- the search
+  local OLD = require("pilltake_v2_old")
+  local extra = {}
+  for _, s in ipairs(b.plan or {}) do extra[s.my * 256 + s.mx] = s.shots end
+  local acx, acy = A.mx + 0.5, A.my + 0.5
+  local tries, hit, f, fails = 0, nil, nil, {}
+  for _, o in ipairs(nudge_offsets()) do
+    tries = tries + 1
+    local nx, ny = ox + o[1], oy + o[2]
+    local mx, my = floor(nx / 256), floor(ny / 256)
+    local fx, fy = nx / 256.0, ny / 256.0
+    local fail
+    if not (inp.in_map(mx, my) and inp.stay_in(mx, my) and inp.standable(mx, my)) then
+      fail = "square"
+    elseif C.PT2_DBL_SO_POS_BAN and M.so_banned(state, world, A, fx, fy, now) then
+      fail = "banned"
+    else
+      local r = V._eval_point(ctx, nx, ny, extra, b.aim_idx, false, true)
+      if not r then
+        fail = "aim"
+      elseif not (r.covered and r.chain_mode and (r.kills or 0) >= 2 and same_chain(r.chain, b.chain)) then
+        fail = "chain"
+      elseif not M.so_check(world, A, mx, my, aim, now, "nudge", goal_pill, fx, fy, b.aim_idx,
+                            { ox = nx, oy = ny, quiet = true }) then
+        fail = "shot"
+      elseif M.fired_lane(world, nx, ny, A, aim, need) < need - 1e-9 then
+        fail = "lane"
+      elseif C.PT2_DBL_WALL_FIRED_LANE and plan_wall_on_lane(ctx, b.plan, nx, ny, b.aim_idx) then
+        fail = "wall_on_lane"
+      else
+        hit, f = o, r
+        break
+      end
+    end
+    fails[fail] = (fails[fail] or 0) + 1
+  end
+  local fs = {}
+  for k, v in pairs(fails) do fs[#fs + 1] = k .. "=" .. v end
+  table.sort(fs)
+  local us = clock_us() - t0
+  if not hit then
+    return false, "none"
+  end
+  local nx, ny = ox + hit[1], oy + hit[2]
+  local cx, cy = nx / 256.0, ny / 256.0
+  local deg = math.deg(math.atan2(cx - acx, -(cy - acy))) % 360
+  local lane1 = M.fired_lane(world, nx, ny, A, aim, LOGCAP)
+  local from_x, from_y = b.cx, b.cy
+  -- the nudged point: v2's record at it, the plan walls kept
+  b.px, b.py, b.cx, b.cy = nx, ny, cx, cy
+  b.mx, b.my, b.deg = floor(cx), floor(cy), deg
+  b.radius = math.sqrt((cx - acx) ^ 2 + (cy - acy) ^ 2)
+  local ao = inp.approach_offset or 0
+  b.omx = floor(cx + math.sin(math.rad(deg)) * ao)
+  b.omy = floor(cy - math.cos(math.rad(deg)) * ao)
+  b.rays, b.T, b.ri, b.in_chain = f.rays, f.T, f.ri, f.in_chain
+  b.uncovered, b.need, b.have, b.depth = f.uncovered, f.need, f.have, f.depth
+  b.lane, b.lanes = f.lane, f.lanes
+  if b.hold then
+    local hb = { deg = deg, cx = cx, cy = cy, chain = f.chain, chain_mode = f.chain_mode, in_chain = f.in_chain }
+    b.hold = OLD.hold_point(ctx, hb)
+  end
+  b.dbl_nudge = { from_x = from_x, from_y = from_y, dx = hit[1] / 256.0, dy = hit[2] / 256.0 }
+  return true
+end
+
 -- Fill entry e from v2's group result.
-local function fill_entry(e, res, inp, id)
+-- world, now: PT2_DBL_STANDOFF_CLEAR_SHOT (M.so_check); a chain whose
+-- planned aim has no clear shot from its standoff square is not safe.
+-- state: PT2_DBL_SO_POS_BAN (M.so_banned); a banned point is not safe.
+local function fill_entry(e, res, inp, id, world, now, state)
   local b = res and res.best
   if not b then return e end
   e.safe = b.safe and b.chain_mode and true or false
   e.kills = b.kills or 0
+  if e.safe and C.PT2_DBL_STANDOFF_CLEAR_SHOT and world and b.cx and b.cy then
+    local A = res.A or inp.A
+    -- PT2_DBL_SO_POS_BAN: a banned point is not safe either (no new ban
+    -- here: the shadow does not drive the take)
+    if C.PT2_DBL_SO_POS_BAN and M.so_banned(state, world, A, b.cx, b.cy, now or 0) then
+      e.safe = false
+      e.so_blocked = true
+    elseif not M.so_check(world, A, floor(b.cx), floor(b.cy), M.plan_aim(inp, b.aim_idx), now,
+                          "dbl", inp.A, b.cx, b.cy, b.aim_idx) then
+      e.safe = false
+      e.so_blocked = true
+    end
+  end
   -- PT2_DBL_CLOSE_PENALTY: the standoff point (squares; integer = the
   -- square's edge, so a pill's centre is mx + 0.5)
   if b.cx and b.cy then e.so = { b.cx, b.cy } end
@@ -845,7 +1235,7 @@ local function run(state, world, info, id, pill, now)
     prof.c = G.prof_take()
     M.last_prof = prof
   end
-  return fill_entry(e, res, inp, id)
+  return fill_entry(e, res, inp, id, world, now, state)
 end
 
 -- ── PT2_DBL_SPLIT: one shadow run as a job of parts over ticks ──────────
@@ -1097,7 +1487,7 @@ end
 
 -- Run one part of the job (PT2_DBL_PART_SLICE_TICKS: one slice of it).
 -- Stores the entry when the job is done.
-local function job_part(s, state, job, now)
+local function job_part(s, state, job, now, world)
   local V2 = require("pt2_eval")
   local t0 = clock_us()
   -- a budget kill leaves this set (settle_kill, next think)
@@ -1139,7 +1529,7 @@ local function job_part(s, state, job, now)
   if not job.total then job.total = job.n + V2.group_parts_left(job.g) end
   if not done then return end
   s.job = nil
-  local e = fill_entry(job.e, job.g.res, job.inp, job.id)
+  local e = fill_entry(job.e, job.g.res, job.inp, job.id, world, now, state)
   s.by_id[job.id] = e
   s.n_runs = s.n_runs + 1
   s.run_us_sum = s.run_us_sum + job.us
@@ -1197,7 +1587,7 @@ function M.pump(state, world, info, now)
         break
       end
       if not may_part(s, state, not job.co) then s.n_wait = s.n_wait + 1; break end
-      job_part(s, state, job, now)
+      job_part(s, state, job, now, world)
       if job.co then break end
     end
   end
@@ -1274,7 +1664,7 @@ local function start_job(s, state, world, info, id, pill, now)
       return nil
     end
   end
-  job_part(s, state, job, now)
+  job_part(s, state, job, now, world)
   if s.by_id[id] == e then return e end
   return nil
 end

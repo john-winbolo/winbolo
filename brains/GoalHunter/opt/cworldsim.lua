@@ -267,6 +267,18 @@ function M.note_pill_fire(world, info, now, danger_mod, src_fn)
   return n
 end
 
+--- WSIM_CAPTURE_SEEN_RELOAD: pill pm's reload gap now and its last shot
+--- tick, or nil when we never saw two shots. The engine cools a pill by +1
+--- each pill_cooldown_ticks (pillbox.c), so the gap we saw grows by that
+--- since the last shot we saw, up to pill_attack_ticks.
+function M.seen_reload(pm, now, cool, slow)
+  local gap, last = pm._pf_gap, pm._pf_last
+  if not (gap and last) or gap < 1 or now < last then return nil end
+  gap = gap + math.floor((now - last) / (cool or 32))
+  if gap >= (slow or 100) then return nil end
+  return gap, last
+end
+
 --- True when pill id shot at us inside the engaged window of `now`.
 function M.pill_fired_recently(id, now)
   local t = M.fire_seen[id]
@@ -348,6 +360,8 @@ function M.snapshot(world, info, path, attack_pill_idx)
   -- Add hostile/neutral pills with current anger
   local pill_sim_idx = 0
   M.last_engaged = 0
+  M.last_seen_reload = 0
+  M.last_sight_reload = 0
   for id, pm in pairs(world.pills) do
     if (pm.owner == "hostile" or pm.owner == "neutral") and pm.health > 0 then
       local owner = (pm.owner == "neutral") and 0xFF or 0xFE
@@ -361,6 +375,49 @@ function M.snapshot(world, info, path, attack_pill_idx)
         steps, since_hit = M.anger_steps(pm, M.capture_engaged_now)
         if M.pill_covers_tank(pm.mx, pm.my, info) then
           engaged = M.pill_since_shot(id, M.capture_engaged_now) or false
+        end
+      end
+      -- WSIM_CAPTURE_SEEN_RELOAD (REFIT sweepwall, 2026-12-21): the reload
+      -- gap we saw (danger.note_pill_fire: p._pf_gap) beats the anger
+      -- proxy when it is shorter. Another tank (or a script) can anger a
+      -- pill; our hit count cannot see that, our eyes can.
+      if M.capture_engaged and C.WSIM_CAPTURE_SEEN_RELOAD then
+        local lpx = rawget(package.loaded, "danger") and package.loaded.danger._LPX or {}
+        local gap, last = M.seen_reload(pm, M.capture_engaged_now,
+          lpx.pill_cooldown_ticks, lpx.pill_attack_ticks)
+        if gap then
+          local A = lpx.pill_attack_ticks or 100
+          local Mn = lpx.pill_attack_min_ticks or 6
+          local rule = A
+          if steps and steps > 0 then
+            rule = math.max(Mn, math.floor(A / 2 ^ math.min(steps, 15)))
+              + math.floor((since_hit or 0) / (lpx.pill_cooldown_ticks or 32))
+            if rule > A then rule = A end
+          end
+          if gap < rule and A > Mn then
+            anger = (A - gap - 0.5) / (A - Mn)
+            steps, since_hit = nil, nil
+          end
+          if engaged == false and M.pill_covers_tank(pm.mx, pm.my, info)
+             and M.capture_engaged_now - last <= (C.WSIM_CAPTURE_ENGAGED_WINDOW or 100) then
+            engaged = M.capture_engaged_now - last
+          end
+          M.last_seen_reload = (M.last_seen_reload or 0) + 1
+        end
+      end
+      -- WSIM_CAPTURE_SIGHT_RELOAD (REFIT sweepwall, 2026-12-21): a pill
+      -- that sees our tank now and has not shot at us yet started its
+      -- reload on the tick it first saw us (pillbox.c: justSeen, reload =
+      -- 0; world.track_tank_sight), not on the sim's first tick. Without
+      -- this, the probe at brain t=265 in refit_sweepwall_on (a2) gave #6
+      -- a fresh 100-tick reload; #6 had seen p0 since t~145 and hit at 302.
+      if M.capture_engaged and C.WSIM_CAPTURE_SIGHT_RELOAD and engaged == false
+         and pm._tank_seen_since and M.pill_covers_tank(pm.mx, pm.my, info) then
+        local lpx = rawget(package.loaded, "danger") and package.loaded.danger._LPX or {}
+        local since = M.capture_engaged_now - pm._tank_seen_since
+        if since > 0 then
+          engaged = math.min(since, lpx.pill_attack_ticks or 100)
+          M.last_sight_reload = (M.last_sight_reload or 0) + 1
         end
       end
       wsim_add_pill(pm.mx, pm.my, pm.health, anger, owner, id, engaged, steps, since_hit)

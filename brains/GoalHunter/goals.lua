@@ -201,11 +201,16 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
   end
   -- WSIM_CAPTURE_REAL_MOTION (2026-12-16): the capture sim starts at the
   -- tank's real speed and heading.
-  local cap_motion = goal.kind == "capture_pill" and C.WSIM_CAPTURE_REAL_MOTION
+  -- WSIM_FOR_<GOAL>: a row simmed only because our tank is in range of a
+  -- pill (M._wsim_in_range_now, set around the pool's sim loop) uses the
+  -- same capture sim rules (engaged pills, real motion), so its damage
+  -- compares with the capture row's.
+  local in_range_sim = M._wsim_in_range_now and M._wsim_for_goal(goal.kind)
+  local cap_motion = (goal.kind == "capture_pill" or in_range_sim) and C.WSIM_CAPTURE_REAL_MOTION
 
   -- WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16): pills in range of our tank
   -- that shot at us lately start engaged in the capture sim.
-  local cap_engaged = goal.kind == "capture_pill" and C.WSIM_CAPTURE_ENGAGED_PILLS
+  local cap_engaged = (goal.kind == "capture_pill" or in_range_sim) and C.WSIM_CAPTURE_ENGAGED_PILLS
 
   local _tw0 = clock_us()
   if cap_engaged then wsim.set_capture_engaged(true, state and state.tick or 0) end
@@ -1226,6 +1231,45 @@ local function contested_penalty(state, bmx, bmy, info, now)
     end
   end
   return sum, n, handled
+end
+
+-- C.REFUEL_ROUTE_TANK_PEN (Andrew, 2026-12-21, refit_dblso on10/on15): the
+-- route to a refuel base must not drive at a near enemy tank. In on15 p0
+-- (armour 10, 0 shells) took base #15 (119,119), whose route ran west along
+-- y=134..135 straight over p3, and died there; base #9 (142,114) lay north,
+-- away from p3, and cost only 7 more. Walks the tank's Dijkstra route to
+-- (dx,dy) for up to REFUEL_ROUTE_TANK_STEPS squares. Answers a reason
+-- string when one route square is within REFUEL_ROUTE_TANK_RADIUS squares
+-- of an enemy tank that is itself within REFUEL_ROUTE_TANK_NEAR squares of
+-- us, and that square is closer to it than we are now; else nil.
+-- A module field, not a local: the goals main chunk is at the local cap.
+function M.refuel_route_tank(state, tmx, tmy, dx, dy)
+  local ets = state and state.perc and state.perc.enemy_tanks
+  if not ets or #ets == 0 then return nil end
+  local near, rad = C.REFUEL_ROUTE_TANK_NEAR or 10, C.REFUEL_ROUTE_TANK_RADIUS or 2
+  local close = nil
+  for _, et in ipairs(ets) do
+    if et.mx and U.rdist(et.mx, et.my, tmx, tmy) <= near then
+      close = close or {}
+      close[#close + 1] = et
+    end
+  end
+  if not close then return nil end
+  local px, py = tmx, tmy
+  for step = 1, (C.REFUEL_ROUTE_TANK_STEPS or 30) do
+    if px == dx and py == dy then return nil end
+    local nx, ny = cpf.dijkstra_next_step(KIND_NORMAL, px, py, dx, dy)
+    if not nx or (nx == px and ny == py) then return nil end
+    for _, et in ipairs(close) do
+      local d = U.rdist(et.mx, et.my, nx, ny)
+      if d <= rad and d < U.rdist(et.mx, et.my, tmx, tmy) then
+        return string.format("route step %d (%d,%d) is %.1f from enemy tank @(%d,%d)",
+          step, nx, ny, d, et.mx, et.my)
+      end
+    end
+    px, py = nx, ny
+  end
+  return nil
 end
 
 -- Returns best, best_id, best_score, candidates
@@ -13520,6 +13564,22 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
     if C.WSIM_CAPTURE_REAL_MOTION then wsim.set_capture_motion(true, info) end
     local r = wsim.run(M.capture_probe_ticks(state, world, pill))
     if C.WSIM_CAPTURE_REAL_MOTION then wsim.set_capture_motion(false) end
+    if BRAIN_DEBUG_MODE then
+      -- CAPTURE_SIM_DETAIL (REFIT sweepwall): the sim's own
+      -- timeline, to set against the real drive.
+      local hs, ps = {}, {}
+      for _, h in ipairs(r.hits or {}) do
+        local pp = r.pills and r.pills[(h.pill or -1) + 1]
+        hs[#hs + 1] = string.format("%d@(%d,%d)#%s=%d", h.tick or -1, h.mx or -1, h.my or -1,
+          tostring(pp and pp.id), h.armour or -1)
+      end
+      for _, pp in ipairs(r.pills or {}) do
+        ps[#ps + 1] = string.format("#%s:shots=%d,speed=%d", tostring(pp.id), pp.shots or 0, pp.speed or 0)
+      end
+      print2(string.format("CAPTURE_SIM_DETAIL t=%d pill#%s seen=%d sight=%d tank=(%d,%d) arm=%d path=%d ticks=%s arrival=%s trunc=%s pills=[%s] hits=[%s]",
+        now or 0, tostring(pid), wsim.last_seen_reload or 0, wsim.last_sight_reload or 0, tmx, tmy, info.armour or 0, __idiv(#sim_path, 2), tostring(r.ticks),
+        tostring(r.arrival), tostring(r.truncated), table.concat(ps, " "), table.concat(hs, " ")))
+    end
     -- WSIM_CAPTURE_SHELLS_IN_AIR (2026-12-16): shells already flying at us.
     local _sa, _sh = M.capture_add_shells_in_air(r, info)
     if BRAIN_DEBUG_MODE then
@@ -17942,6 +18002,19 @@ function M.step_eval_queue(state, world, info)
         score = score + _hop_cost
       end
 
+      -- C.REFUEL_ROUTE_TANK_PEN (2026-12-21, refit_dblso on15): a route
+      -- that drives at a near enemy tank. See M.refuel_route_tank.
+      if (C.REFUEL_ROUTE_TANK_PEN or 0) > 0 then
+        local _rt = M.refuel_route_tank(state, tmx, tmy, cost_dx, cost_dy)
+        if _rt then
+          score = score + C.REFUEL_ROUTE_TANK_PEN
+          if BRAIN_DEBUG_MODE then
+            print2(string.format("REFUEL_ROUTE_TANK t=%d base#%s @(%d,%d) +%.0f: %s",
+              now, tostring(id), obj.mx, obj.my, C.REFUEL_ROUTE_TANK_PEN, _rt))
+          end
+        end
+      end
+
       -- Panel detail (debug only): walk the Dijkstra slate step-by-step from
       -- the tank to the costed destination (cost_dx,cost_dy — the base's
       -- cheapest adjacent tile) so the breakdown can show the actual route in
@@ -19212,6 +19285,17 @@ function M.step_eval_queue(state, world, info)
                                 close_d = _dbl.close_d } or nil
         entry._npair = _npair and { mult = _npair.mult, pid = _npair.pid,
                                     xfire_ex = _npair.xfire_ex } or nil
+        -- INF_STANDOFF_GRID: the standoff point this price used (a double
+        -- take's chain standoff, else the single take's firing spot; nil =
+        -- no spot found). M.standoff_inf_mult reads it.
+        do
+          local so = _dbl and _dbl.e and _dbl.e.so
+          if so then
+            entry._so_mx, entry._so_my, entry._so_src = math.floor(so[1]), math.floor(so[2]), "dbl"
+          elseif goal_spot_method then
+            entry._so_mx, entry._so_my, entry._so_src = spot_found_mx, spot_found_my, "spot"
+          end
+        end
       elseif pool_idx == 7 then
         entry._base=base_extra; entry._tv=_threat_val; entry._thr=threat_cost
         entry._lgm_mult=_p7_lgm_mult
@@ -19434,6 +19518,35 @@ local WSIM_SIM_KINDS = { capture_base=true, capture_pill=true,
                          attack_pill=true, attack_base=true,
                          attack_tank=true, kill_lgm=true,
                          place_pill_strategic=true }
+-- WSIM_FOR_<GOAL> (REFIT sweepwall, 2026-12-22): pool rows that get a world
+-- sim only while our tank is in range of a live hostile or neutral pill, with
+-- the same rules as the capture sim. One knob per goal kind.
+-- Backing off is right only when it costs less than the sweep:
+-- refit_sweepwall_on g30, the flee row priced 0 damage with #6 and #11 in
+-- range; p0 fled to base #9 and died (25 armour lost) instead of sweeping.
+-- h30: repair_pill #14 won with no damage price while p0 was in range of #6
+-- and #11.
+M._WSIM_FOR_KNOB = {
+  flee_to_base   = "WSIM_FOR_FLEE",
+  refuel_at_base = "WSIM_FOR_REFUEL",
+  repair_pill    = "WSIM_FOR_REPAIR_PILL",
+  take_cover     = "WSIM_FOR_TAKE_COVER",
+  defend_pill    = "WSIM_FOR_DEFEND_PILL",
+  wait_for_lgm   = "WSIM_FOR_WAIT_FOR_LGM",
+}
+function M._wsim_for_goal(kind)
+  local knob = M._WSIM_FOR_KNOB[kind]
+  return (knob and C[knob]) and true or false
+end
+function M._wsim_tank_in_pill_range(world, info)
+  for _, pm in pairs(world.pills or {}) do
+    if (pm.owner == "hostile" or pm.owner == "neutral") and (pm.health or 0) > 0
+       and pm.mx and wsim.pill_covers_tank(pm.mx, pm.my, info) then
+      return true
+    end
+  end
+  return false
+end
 
 -- panel_refresh: the pool-grid JSON builder re-runs this sweep every time the
 -- panel is read, which happens from Brain.get_pool_breakdown_json -- OUTSIDE
@@ -20744,7 +20857,58 @@ end
 -- (phase weight and influence only with POOL6_PICK_WITH_FACTORS; influence
 -- and neutral-own-ground 1.0 in the opening phase). The pick and the
 -- PT2_DBL_CAN_WIN_FACTORS gate both call this, so both use the same numbers.
-function M.pool6_pick_factors(state, info, mx, my, pill, phase_weights)
+-- INF_STANDOFF_GRID (Dec 21, REFIT infstand): the take's standoff point
+-- for pill id (pill = its record). The current take's own plan point
+-- (goal._pt2.pt) when this pill is the take with a plan; else the point
+-- the pool-6 price used (cost_cache entry _so_mx/_so_my). Returns mx, my,
+-- src ("plan" / "dbl" / "spot"), or nil when no point is known.
+function M.standoff_point_of(state, id, pill)
+  local g = state.goal
+  if pill and g and g.kind == "attack_pill" and g.mx == pill.mx and g.my == pill.my then
+    local pt = g._pt2 and g._pt2.pt
+    if pt and pt.px and pt.py then
+      return math.floor(pt.px / 256), math.floor(pt.py / 256), "plan"
+    end
+  end
+  local ce = id and state.cost_cache and state.cost_cache["6:" .. id]
+  if ce and ce._so_mx and ce._so_my then return ce._so_mx, ce._so_my, ce._so_src end
+  return nil
+end
+
+-- INF_STANDOFF_GRID: the take's influence scale with its standoff point.
+-- im = the scale the goal square gave (M.influence_mult_at). When the
+-- standoff point reads <= INF_STANDOFF_AT on the standoff grid, the scale
+-- is the larger of im and INF_STANDOFF_MULT (not the product). Returns the
+-- scale, and for the log: the point, the main grid and standoff grid reads.
+function M.standoff_inf_mult(state, id, pill, im)
+  if C.INF_STANDOFF_GRID ~= true then return im end
+  local sx, sy, src = M.standoff_point_of(state, id, pill)
+  if not sx then return im end
+  local so = cpf.standoff_influence_at(sx, sy)
+  if so > (C.INF_STANDOFF_AT or -50) then return im end
+  local m = C.INF_STANDOFF_MULT or 1.5
+  if im > m then m = im end
+  return m, sx, sy, src, cpf.influence_at(sx, sy), so
+end
+
+-- INF_STANDOFF log: one line per (where, pill) each 25 ticks at most
+function M.log_inf_standoff(state, where, id, pill, sx, sy, src, main, so, im, m, before, after)
+  if not BRAIN_DEBUG_MODE then return end
+  local lt = state._inf_so_log_t or {}
+  state._inf_so_log_t = lt
+  local k = where .. ":" .. tostring(id)
+  local now = state.tick or 0
+  if now - (lt[k] or -1e9) < 25 then return end
+  lt[k] = now
+  print2(string.format("INF_STANDOFF t=%d where=%s pill=#%s@(%d,%d) so=(%d,%d) src=%s inf_main=%d inf_so=%d at=%d im=%.2f mult=%.2f cost=%.1f->%.1f",
+    now, where, tostring(id), pill and pill.mx or -1, pill and pill.my or -1, sx, sy, tostring(src),
+    main or 0, so or 0, C.INF_STANDOFF_AT or -50, im, m, before or 0, after or 0))
+end
+
+-- id (optional): the pill's id, for the INF_STANDOFF_GRID standoff scale
+-- (the pick and the PT2_DBL_CAN_WIN gate pass it; the gate's own row
+-- reads the double-take standoff stored on the pool-6 cache entry).
+function M.pool6_pick_factors(state, info, mx, my, pill, phase_weights, id)
   local with_f = C.POOL6_PICK_WITH_FACTORS
   local pw, im, nm, inf = 1.0, 1.0, 1.0, 0
   if with_f then
@@ -20754,7 +20918,19 @@ function M.pool6_pick_factors(state, info, mx, my, pill, phase_weights)
   if state.phase ~= "opening" then
     local m
     m, inf = M.influence_mult_at(mx, my)
-    if with_f then im = m end
+    if with_f then
+      im = m
+      if id then
+        local m2, sx, sy, src, main, so = M.standoff_inf_mult(state, id, pill, im)
+        if sx then
+          local ce = state.cost_cache and state.cost_cache["6:" .. id]
+          local raw = ce and ce.cost or 0
+          M.log_inf_standoff(state, "pick", id, pill, sx, sy, src, main, so, im, m2,
+            raw * pw * im, raw * pw * m2)
+        end
+        im = m2
+      end
+    end
     nm = M.neutral_own_ground_mult(pill, inf, state._inf_ub,
       state.world and state.world.pills)
   end
@@ -20921,7 +21097,9 @@ function M.gate_dbl_can_win(state, world, info, id, obj, now)
   end
   -- factored: same "eff = raw x factors when raw > 0" as the pick
   local phase_weights = C.PHASE_WEIGHTS[state.phase]
-  local pw, im, nm = M.pool6_pick_factors(state, info, obj.mx, obj.my, obj, phase_weights)
+  -- INF_STANDOFF_GRID: the id lets the self row take the standoff mult
+  -- (M.standoff_inf_mult), as the pick's own row does.
+  local pw, im, nm = M.pool6_pick_factors(state, info, obj.mx, obj.my, obj, phase_weights, id)
   local f_self = pw * im * nm
   local mine_eff = full * mult
   if mine_eff > 0 then mine_eff = mine_eff * f_self end
@@ -20934,7 +21112,7 @@ function M.gate_dbl_can_win(state, world, info, id, obj, now)
       local f = pf and pf[ce._id]
       if not f then
         local a, b, d = M.pool6_pick_factors(state, info, ce._mx, ce._my,
-                                             pills and pills[ce._id], phase_weights)
+                                             pills and pills[ce._id], phase_weights, ce._id)
         f = a * b * d
       end
       local eff = (c > 0) and c * f or c
@@ -21248,7 +21426,7 @@ function M.repick_pool6_with_factors(state, info)
     local ce = cache["6:" .. cand.id]
     local raw = (ce and ce.cost) or cand.cost or math.huge
     local pw, im, nm, inf = M.pool6_pick_factors(state, info, cand.mx, cand.my,
-                                                 cand.obj, phase_weights)
+                                                 cand.obj, phase_weights, cand.id)
     pf_cache[cand.id] = pw * im * nm
     if ce and not ce._reject and raw < 1e29 then
       local eff = raw
@@ -25439,6 +25617,18 @@ local function goal_selection(state, world, info, quiet)
            and not c.goal._repo_yield_unlock
            and not c._reject_sentinel then
           local im, inf = M.influence_mult_at(c.goal.mx, c.goal.my)
+          -- INF_STANDOFF_GRID: a take whose standoff point is in hostile
+          -- ground (standoff grid) costs the larger of im and
+          -- INF_STANDOFF_MULT (M.standoff_inf_mult)
+          if c.goal.kind == "attack_pill" and C.INF_STANDOFF_GRID == true then
+            local m2, sx, sy, src, main, so = M.standoff_inf_mult(state, c._pill_id, c._pill, im)
+            if sx then
+              M.log_inf_standoff(state, "goal", c._pill_id, c._pill, sx, sy, src, main, so, im, m2,
+                c.cost * im, c.cost * m2)
+              c._so_mult = m2
+            end
+            im = m2
+          end
           if im ~= 1.0 then
             c.cost = c.cost * im
             c._inf_mult = im
@@ -26541,6 +26731,8 @@ local function goal_selection(state, world, info, quiet)
     end
     if wsim_active then
       local _wsim_done = 0
+      local _in_range = M._wsim_tank_in_pill_range(world, info)
+      M._wsim_in_range_now = _in_range
       for _, c in ipairs(pool) do
         if _wsim_cap and _wsim_done >= _wsim_cap then break end
         _wsim_done = _wsim_done + 1
@@ -26556,7 +26748,9 @@ local function goal_selection(state, world, info, quiet)
         -- constant is documented against.
         -- C.PLACE_FRONT_FALLBACK step 1 tile: safe by construction (enemy
         -- tank and hostile pill distance rules), so no wsim add.
-        if WSIM_SIM_KINDS[c.goal.kind] and not skip and not c.goal.follow_through
+        if (WSIM_SIM_KINDS[c.goal.kind]
+            or (_in_range and M._wsim_for_goal(c.goal.kind)))
+           and not skip and not c.goal.follow_through
            and not c.goal._place_fallback then
           local attack_id = nil
           local spot_x, spot_y = nil, nil
@@ -26656,6 +26850,7 @@ local function goal_selection(state, world, info, quiet)
         end
       end
       table.sort(pool, state._pool_cost_lt)
+      M._wsim_in_range_now = false
     elseif _persist_applied then
       -- wsim didn't run this tick, but a persisted KILL changed costs — re-sort
       -- so the lethal goal can't win just because the live pass was skipped.

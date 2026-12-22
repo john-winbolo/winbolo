@@ -44,6 +44,11 @@ if math.atan2 then
 end
 
 local C   = require("constants")
+-- PT2_DBL_STANDOFF_CLEAR_SHOT (2026-12-20): off here. The group-3 chain
+-- plan of these stand-ins shoots aim 4 past partner pill (125,121) from the
+-- exact point only, so the knob would drop it. test_pt2_dbl_so_clear_shot.lua
+-- tests the knob.
+C.PT2_DBL_STANDOFF_CLEAR_SHOT = false
 -- these tests stub pilltake_v2_old: run the old evaluator (pt2_eval)
 C.PT2_EVALUATOR = "old"
 local U   = require("util")
