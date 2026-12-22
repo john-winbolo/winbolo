@@ -34,6 +34,11 @@ if math.atan2 then
 end
 
 local C   = require("constants")
+-- PT2_DBL_STANDOFF_CLEAR_SHOT (2026-12-20): off here. This file tests the
+-- split run's timing and parity; its group-3 chain plan shoots aim 4 past
+-- partner pill (125,121) from the exact point only, so the knob would drop
+-- it. test_pt2_dbl_so_clear_shot.lua tests the knob.
+C.PT2_DBL_STANDOFF_CLEAR_SHOT = false
 -- These checks test the old debug path (the side-by-side v2 run, keep_all,
 -- v1 first, the tank-reach STAY log): BRAIN_DEBUG_NO_FEEDBACK off.
 C.BRAIN_DEBUG_NO_FEEDBACK = false
@@ -1129,6 +1134,12 @@ do
   C.PT2_SLICE_BY_TIME = true
   C.PT2_SPLIT_DROP_NO_GIVEUP = true
   local k_fix = C.PT2_SPLIT_FREEZE_FIX
+  -- The four rings this group's numbers were made with. The 6.8 ring (Dec 21
+  -- 2026) adds a fifth of scan work; the plain Lua planner this test runs then
+  -- needs more than one age window for the scan alone, so runs drop before the
+  -- finish. In game the C planner does the whole plan in one tick (3-4 ms).
+  local k_rings = C.PT2_FARTHEST_RING_RADII
+  C.PT2_FARTHEST_RING_RADII = { 7.4, 7.2, 7.0, 6.6 }
   local clk = rawget(_G, "clock_us") or function() return math.floor(os.clock() * 1e6) end
   local EST, FREE_MS = 14.206, 10.5
   local function tight(env)
@@ -1212,6 +1223,7 @@ do
   check("HELM (default) on", k_fix == true, k_fix)
 
   C.PT2_SPLIT_FREEZE_FIX = k_fix
+  C.PT2_FARTHEST_RING_RADII = k_rings
   C.PT2_SPLIT_DROP_NO_GIVEUP = false
   C.PT2_SLICE_BY_TIME = false
   C.PT2_EVALUATOR = "old"

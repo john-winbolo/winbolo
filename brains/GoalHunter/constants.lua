@@ -1433,6 +1433,9 @@ M.CLEAR_TURN_TAP_PROGRESS = true
 -- is still in the lane. Recorded cases: t=6765, a lane of 0.09 brad in total,
 -- must fail; t=5123, 0.1875 brad left and 0.5 brad right, must pass.
 -- Log lines: SHIELD_LANE, SHIELD_LANE_BAN, SHIELD_LANE_ABANDON. KEEL 0.
+-- The unit is brad (gun angle, 256 per circle). SHIELD_LANE prints it with
+-- 2 places (need=0.12). Double-take shots use DBL_TAKE_MIN_LANE_BRAD
+-- instead (Andrew Dec 21 2026). MAST / KEEL: 0.
 M.BLOCKER_MIN_LANE_BRAD = 0.125
 -- Pill cover by health, 2026-11-03. The shield planner counted every friendly
 -- pill on a square as PPT_PILL_WALL_EQUIV (3) walls of cover, whatever its
@@ -1774,8 +1777,11 @@ M.PT2_AIM_AVOID_CHAIN_NEIGHBOUR = true
 -- test on its own. No builder rule: the attack builder goal drives in
 -- the little more it needs. Log: R= on PT2_CMP and PT2_DRIVE.
 -- false = the old rings. KEEL / MAST: false.
+-- 6.8 (Dec 21, Andrew's yes: 6.8 closes the 0.4 hole): the gap from 7.0
+-- to 6.6 left no double-take point where the fixed blocker pair
+-- (dbl_real_points, hvm23 g05) needs one.
 M.PT2_FARTHEST_RING = true
-M.PT2_FARTHEST_RING_RADII = { 7.4, 7.2, 7.0, 6.6 }
+M.PT2_FARTHEST_RING_RADII = { 7.4, 7.2, 7.0, 6.8, 6.6 }
 -- PT2_FAVOR_BLOCKER_PLACE (Nov 24, Andrew's yes): v2 only. "If we have
 -- friendly blocker pills in tank we should favor using them as blockers."
 -- Rank: safe, kills, then the blocker pill tier, then walls nearer the
@@ -4543,6 +4549,78 @@ M.POOL6_PICK_AFTER_BACKFILL = true
 -- Log: PT2_DBL_CLOSE. false = no penalty. KEEL / MAST: false.
 M.PT2_DBL_CLOSE_PENALTY = true
 M.PT2_DBL_CLOSE_K = 10   -- Andrew Dec 12
+-- PT2_DBL_STANDOFF_CLEAR_SHOT (Andrew 2026-12-20, HELM; hvm23 r01_g05_chew
+-- brain t 23511, option B): v2 accepts a standoff point when any one aim
+-- reaches the shot pill from the exact float point. A double take there
+-- had only aim 6 clear, through a narrow gap between the partner pill and
+-- an enemy base; from the square's centre every shell landed on the
+-- partner pill or the base, or fell short. With this on, a double take
+-- (safe chain, 2+ kills) shoots its planned aim again with the engine shell
+-- walk (attack.standoff_clear_shot): from the centre of the standoff square
+-- when it is planned (pt2_attack.finish: not driven, angle banned; the
+-- pt2_dbl shadow: not safe, no discount), and from the tank's real square
+-- when it reaches the standoff (attack.lua: angle banned, plan again).
+-- Log: PT2_DBL_SO_BLOCKED (src=drive|dbl|arrive). No new number.
+-- false = no check. KEEL / MAST: false.
+M.PT2_DBL_STANDOFF_CLEAR_SHOT = true
+-- Double-take shot lane and real gun angle (Andrew Dec 21 2026, HELM;
+-- hvm23 r01_g05_chew, arena refit_dblso_off, p0). At t=57 p0 planned a
+-- double take on pill A (141,125) from the standoff point (146.06,131.33),
+-- aim 6, angle 230.402: SHIELD_LANE left=0.1250 right=0.1250 need=0.12 ->
+-- ok. At t=2067 it fired from (146.09,131.36) at gun angle 231 and the
+-- shell clipped the partner pill (141,126). The tank was in position; the
+-- plan threaded a needle.
+-- DBL_TAKE_MIN_LANE_BRAD: the clear lane (brad, each side) a double-take
+-- shot needs (a safe v2 chain, 2+ kills): the SHIELD_LANE check of a
+-- double take, and pt2_dbl.so_check (src=drive|dbl|arrive) from the float
+-- standoff point (the tank's real point on arrival). 0.25 = 4 samples of
+-- 1/16 brad. 0 = SHIELD_LANE uses BLOCKER_MIN_LANE_BRAD, as other shots,
+-- and so_check has no lane test. MAST / KEEL: 0.
+M.DBL_TAKE_MIN_LANE_BRAD = 0.25
+-- DBL_TAKE_WHOLE_STEP_AIM: pt2_dbl.so_check also shoots the double-take
+-- aim at the whole gun steps around the float angle (attack.whole_gun_steps:
+-- floor and ceil, so 230.402 is shot at 230 and 231); each shell must reach
+-- A clear. The gun lock stops within 1 brad of the aim, and the engine
+-- draws the gun at ceil (util.c utilGetFineDir). false = the float aim
+-- only. MAST / KEEL: false.
+M.DBL_TAKE_WHOLE_STEP_AIM = true
+-- PT2_DBL_SO_POS_BAN: a double take whose shot fails pt2_dbl.so_check bans
+-- just that standoff point for that pill A (pt2_dbl.so_ban), in place of the
+-- old +/-5 degree angle band for 9000 ticks (attack.ban_pill_angle, still
+-- used by its other callers). A point within PT2_DBL_SO_POS_BAN_RADIUS
+-- squares of a banned point is not driven (v1 plans instead) and the
+-- pt2_dbl shadow calls it not safe; a point further away gets its own
+-- check. The ban lifts when the partner pill dies or changes owner, when
+-- the base that blocked the shell changes owner, or after
+-- PT2_DBL_SO_POS_BAN_TICKS brain ticks. Radius 0.1: about the tank's stop
+-- error (g05: planned (146.06,131.33), stopped at (146.09,131.36), 0.04).
+-- Log: PT2_DBL_SO_BAN, PT2_DBL_SO_BAN_LIFT, PT2_DBL_SO_BANNED.
+-- false = the angle band (Dec 20 rule). MAST / KEEL: false.
+M.PT2_DBL_SO_POS_BAN = true
+M.PT2_DBL_SO_POS_BAN_RADIUS = 0.1    -- squares, Andrew Dec 21 2026
+M.PT2_DBL_SO_POS_BAN_TICKS = 3000    -- brain ticks (1 min), Andrew Dec 21 2026
+-- PT2_DBL_NUDGE (Andrew Dec 21 2026, HELM; values approved): a double take
+-- (a safe v2 chain, 2+ kills) whose ring point fails pt2_dbl.so_check, is
+-- banned (PT2_DBL_SO_POS_BAN), or passes with a fired lane (the clear lane
+-- at each whole gun step) under DBL_TAKE_MIN_LANE_BRAD, tries the 24
+-- points round it on a PT2_DBL_NUDGE_STEP grid out to PT2_DBL_NUDGE_MAX
+-- squares in x and y, nearest first, with the full checks at each (map
+-- square, ban, v2's exact point check with the same plan walls and aim,
+-- so_check, fired lane). The first that passes takes its place; the drive
+-- and hold point use it. None: the old point and the old ban rule.
+-- Single takes do not change. Log: PT2_DBL_NUDGE (pt2_dbl.dbl_nudge).
+-- false = no nudge. MAST / KEEL: false.
+M.PT2_DBL_NUDGE = true
+M.PT2_DBL_NUDGE_MAX = 0.125     -- squares, Andrew Dec 21 2026
+M.PT2_DBL_NUDGE_STEP = 0.0625   -- squares (16 world units), Andrew Dec 21 2026
+-- PT2_DBL_WALL_FIRED_LANE (Dec 21 2026, HELM; refit_dblso on6): a double
+-- take's planned wall may not stand on its own fired lane. The plan's wall
+-- step (pilltake_v2 search_walls_all and extra_cover; C gh_pt2_v2.c the
+-- same) treats every square a shell crosses on the way to A, at both whole
+-- gun steps and DBL_TAKE_MIN_LANE_BRAD (0.25 when off) each side, as the
+-- lane. on6: the plan built (143,129) and (144,130) beside its own shot
+-- from (145.99,131.33); the arrive check hit (144,130) and banned the point.
+M.PT2_DBL_WALL_FIRED_LANE = true
 -- XFIRE_AT_STANDOFF (Andrew 2026-12-12: "Yes, let's make that a switch we
 -- can turn on or off."): the pool-6 crossfire term (GOAL_CROSSFIRE_PENALTY)
 -- measures each other pill's distance from the standoff square, not from
@@ -7269,6 +7347,10 @@ M.TEST_FORCE_GOAL         = ""
 -- itself (refit_blockorder_on: the pin turned a half-done double take into
 -- a lethal capture of the dead pill). false = the pins hold, in every preset.
 M.TEST_FORCE_GOAL_RELEASE = false
+-- TEST_FORCE_CAPTURE_YIELDS_LOW (test only, 2026-12-21): the pin above lets
+-- go of its CAPTURE (pill dead) while shells < SHELLS_LOW or armour <
+-- ARMOUR_LOW, so the brain can refuel (force_goal.lua). The attack stays pinned.
+M.TEST_FORCE_CAPTURE_YIELDS_LOW = true
 -- TEST_CLEAR_PATH / TEST_TRIP_MEET (test only, 2026-12-19): one-shot state
 -- requests a scenario sends with game.bot_init({ cfg = ... }) (test_staging.lua).
 -- TEST_CLEAR_PATH="<id>" clears the tank's route memory (a teleported tank
@@ -14322,6 +14404,14 @@ M.PRESETS = {
     REPOS_NEED_TREES = false,
     -- 2026-12-20: a reposition score did not look at the forest near the pill (old rule).
     REPOS_TREE_SCARCE = false,
+    -- 2026-12-20: a double-take standoff point needed only one aim clear from its exact point (old rule).
+    PT2_DBL_STANDOFF_CLEAR_SHOT = false,
+    -- 2026-12-21: a double-take shot had no lane or whole gun step test of its own (old rule).
+    DBL_TAKE_MIN_LANE_BRAD = 0,
+    DBL_TAKE_WHOLE_STEP_AIM = false,
+    PT2_DBL_SO_POS_BAN = false,
+    PT2_DBL_NUDGE = false,
+    PT2_DBL_WALL_FIRED_LANE = false,
     -- 2026-12-12: a picked-up own pill stops stamping influence at once; no ghost stamp at its old tile (old rule).
     INF_GHOST_STAMP = false,
     INF_GHOST_YIELD = false,
@@ -15432,6 +15522,12 @@ M.PRESETS.mast = {
   REPOS_APPROVAL_RESUME             = false,  -- 2026-12-12: 2.2.1 started the swap cooldown on any interrupt
   REPOS_NEED_TREES                  = false,  -- 2026-12-20: 2.2.1: a reposition did not check the mover's trees
   REPOS_TREE_SCARCE                 = false,  -- 2026-12-20: 2.2.1: no forest term in the reposition score
+  PT2_DBL_STANDOFF_CLEAR_SHOT       = false,  -- 2026-12-20: 2.2.1: a double-take standoff needed one aim clear from its exact point
+  DBL_TAKE_MIN_LANE_BRAD            = 0,      -- 2026-12-21: 2.2.1: no double-take lane of its own
+  DBL_TAKE_WHOLE_STEP_AIM           = false,  -- 2026-12-21: 2.2.1: no whole gun step shot test
+  PT2_DBL_SO_POS_BAN                = false,  -- 2026-12-21: 2.2.1: no standoff point ban
+  PT2_DBL_NUDGE                     = false,  -- 2026-12-21: 2.2.1: no double-take point nudge
+  PT2_DBL_WALL_FIRED_LANE           = false,  -- 2026-12-21: 2.2.1: walls may stand on the fired lane
   INF_GHOST_STAMP                   = false,  -- 2026-12-12: 2.2.1 dropped a picked-up pill's influence at once
   INF_GHOST_YIELD                   = false,  -- 2026-12-12: 2.2.1 had no ghost to end
   BUILD_OFF_ALLY_FIRE_LINE          = false,  -- 2026-12-12: 2.2.1 built on a human ally's fire lane

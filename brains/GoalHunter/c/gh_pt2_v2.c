@@ -1122,6 +1122,7 @@ struct St {
     double extra_cover_walls, anger_bump;
     int    xcover_skip_pill_line;
     double min_lane_brad;          /* BLOCKER_MIN_LANE_BRAD: aim_wide, 0 = off */
+    double wall_fired_lane_brad;   /* PT2_DBL_WALL_FIRED_LANE: fired_sqs, 0 = off */
     int    has_pat, has_pamt, has_pad, has_pct, has_trl;
     double pill_attack_ticks, pill_attack_min_ticks, pill_angry_divisor, pill_cooldown_ticks, tank_reload;
     double lgm_build_ticks, shell_armour;
@@ -4490,6 +4491,50 @@ static void wm_setn(lua_State *L, int t, const char *k, double v) {
     lua_setfield(L, t, k);
 }
 
+/* PT2_DBL_WALL_FIRED_LANE (pilltake_v2.lua fired_sqs): the squares a
+ * double take's shells cross on the way to A from rec's point at aim ai,
+ * at both whole gun steps (floor and ceil of the aim's gun angle), each at
+ * -need, 0 and +need brad (need = e->wall_fired_lane_brad). No planned
+ * walls on the walk. Calls fn(s, arg) per square (repeats allowed; the
+ * callers' sets ignore them). Returns 0 when off or not a chain. */
+static int fired_sqs(Ev *e, Rec *rec, int ai, void (*fn)(Ev *, int64_t, void *), void *arg) {
+    double need = e->wall_fired_lane_brad;
+    if (!(need > 0) || !rec->chain_mode || ai < 1 || ai > e->naims) return 0;
+    Pill *A = PI(e, e->A);
+    set_om(e, floor(rec->px / 256), floor(rec->py / 256));
+    double a0 = tank_angle(rec->px, rec->py, A->mx * 256 + s_aims9[ai - 1][0], A->my * 256 + s_aims9[ai - 1][1]);
+    double w0 = floor(a0);
+    double w1 = (a0 > w0) ? w0 + 1 : w0;
+    for (double w = w0; w <= w1; w += 1) {
+        for (int d = -1; d <= 1; d++) {
+            double ang = fmod(w + d * need + 256.0, 256.0);
+            Lane *ln = NULL;
+            tank_shot_walk_angle(e, rec->px, rec->py, ang, A->mx, A->my, NULL, &ln);
+            if (ln) for (int k = 0; k < ln->n; k++) fn(e, ln->v[k], arg);
+        }
+    }
+    return 1;
+}
+typedef struct { HMap *m; uint32_t bi; } FlMask;
+static void fl_mask(Ev *e, int64_t s, void *arg) {
+    FlMask *f = (FlMask *)arg;
+    int isnew;
+    HVal *hv = hm_put(e->L, f->m, (uint64_t)s, 0, &isnew);
+    hv->i = isnew ? (int64_t)f->bi : (int64_t)((uint32_t)hv->i | f->bi);
+}
+typedef struct { int n, cap; int64_t *v; } FlList;
+static void fl_list(Ev *e, int64_t s, void *arg) {
+    FlList *f = (FlList *)arg;
+    for (int i = 0; i < f->n; i++) if (f->v[i] == s) return;
+    if (f->n == f->cap) {
+        int nc = f->cap * 2 + 16;
+        int64_t *nv = NEWN(e, int64_t, nc);
+        if (f->n) memcpy(nv, f->v, sizeof(int64_t) * (size_t)f->n);
+        f->v = nv; f->cap = nc;
+    }
+    f->v[f->n++] = s;
+}
+
 static WSOut *search_walls_all__p(Ev *e, Rec *rec, const Aims *aims) {
     lua_State *L = e->L;
     int nA = aims->n;
@@ -4505,6 +4550,8 @@ static WSOut *search_walls_all__p(Ev *e, Rec *rec, const Aims *aims) {
             HVal *hv = hm_put(L, &e->wslane, (uint64_t)l->v[k], 0, &isnew);
             hv->i = isnew ? (int64_t)bi : (int64_t)((uint32_t)hv->i | bi);
         }
+        FlMask fm = { &e->wslane, bi };
+        fired_sqs(e, rec, aims->v[i], fl_mask, &fm);
     }
     uint32_t all_aims = (1u << nA) - 1;
     WallBase *base = rec->wb;
@@ -5009,6 +5056,16 @@ static void extra_cover__p(Ev *e, Rec *rec) {
     if (e->xcover_skip_pill_line && pill_on_ray(rec, r)) return;
     Lane *lane = NULL;
     for (int q = 0; q < rec->lanes->n; q++) if (rec->lanes->ai[q] == rec->aim_idx) { lane = rec->lanes->ln[q]; break; }
+    /* PT2_DBL_WALL_FIRED_LANE: the lane plus the fired lane's squares */
+    if (lane && e->wall_fired_lane_brad > 0 && rec->chain_mode) {
+        FlList fl = { 0, 0, NULL };
+        for (int k = 0; k < lane->n; k++) fl_list(e, lane->v[k], &fl);
+        fired_sqs(e, rec, rec->aim_idx, fl_list, &fl);
+        Lane *nl = NEW(e, Lane);
+        memset(nl, 0, sizeof(*nl));
+        nl->n = fl.n; nl->v = fl.v;
+        lane = nl;
+    }
     int cap = 1;
     for (int i = 0; i < rec->T->n; i++) cap += rec->rays->v[i]->n_sq;
     int64_t *forbid = NEWN(e, int64_t, cap); int nf = 0;
@@ -6275,6 +6332,7 @@ static void ev_read_inp__p(Ev *e) {
     e->extra_cover_walls = getnum(L, S_INP, "extra_cover_walls", 0, NULL);
     e->xcover_skip_pill_line = getbool(L, S_INP, "xcover_skip_pill_line");
     e->min_lane_brad = getnum(L, S_INP, "min_lane_brad", 0, NULL);
+    e->wall_fired_lane_brad = getnum(L, S_INP, "wall_fired_lane_brad", 0, NULL);
     e->anger_bump = getnum(L, S_INP, "anger_bump", 0.3333, NULL);
     e->pill_attack_ticks = getnum(L, S_INP, "pill_attack_ticks", 100, &e->has_pat);
     e->pill_attack_min_ticks = getnum(L, S_INP, "pill_attack_min_ticks", 6, &e->has_pamt);

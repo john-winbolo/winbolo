@@ -87,7 +87,7 @@ function M.knob_inp(C, inp)
   -- PT2_FARTHEST_RING (Nov 24): every ring of ring_radii (absolute, far
   -- to near), the farther ring first in the rank
   inp.farthest_ring = C.PT2_FARTHEST_RING ~= false
-  local rr = C.PT2_FARTHEST_RING_RADII or { 7.4, 7.2, 7.0, 6.6 }
+  local rr = C.PT2_FARTHEST_RING_RADII or { 7.4, 7.2, 7.0, 6.8, 6.6 }
   inp.ring_radii = {}
   for i, r in ipairs(rr) do inp.ring_radii[i] = r end
   -- PT2_START_WHILE_BUILDING (E4); anger_bump: world.lua's anger per hit
@@ -102,6 +102,14 @@ function M.knob_inp(C, inp)
   inp.xcover_skip_pill_line = C.PT2_EXTRA_COVER_SKIP_PILL_LINE ~= false
   -- BLOCKER_MIN_LANE_BRAD: attack.lua's shield lane check (aim_wide)
   inp.min_lane_brad = C.BLOCKER_MIN_LANE_BRAD or 0
+  -- PT2_DBL_WALL_FIRED_LANE (Dec 21 2026): a double take's planned wall
+  -- may not stand on its fired lane (brad each side of the whole gun
+  -- steps; 0 = off). DBL_TAKE_MIN_LANE_BRAD, or 0.25 when that is off.
+  do
+    local need = C.DBL_TAKE_MIN_LANE_BRAD or 0
+    if need <= 0 then need = 0.25 end
+    inp.wall_fired_lane_brad = C.PT2_DBL_WALL_FIRED_LANE and need or 0
+  end
   -- PT2_QUICK_SIDE_FIRST (Nov 24): the place keys only inside the travel band
   inp.quick_side_first = C.PT2_QUICK_SIDE_FIRST ~= false
   -- PT2_MIRROR_SAFE_TIE (Nov 24): S0 nearer the tank, then north, then angle
@@ -1694,6 +1702,45 @@ local ws_run   -- the search on the legal squares (below)
 -- M2: the search's scratch tables (see search_walls_all)
 local WL = { gen = 0, g = {}, m = {}, U = {}, UP = {}, mask = {}, mtouch = {}, nm = 0 }
 local NOLANE = {}
+-- PT2_DBL_WALL_FIRED_LANE: the squares a double take's shells cross on
+-- the way to A from rec's point at aim ai: at both whole gun steps (floor
+-- and ceil of the aim's gun angle), each at -need, 0 and +need brad
+-- (need = inp.wall_fired_lane_brad). The shells are at most 2 x need brad
+-- apart (about 11 world units at 7 squares for 0.25), so no square fits
+-- between two of them. No planned walls on the walk (they are what is
+-- tested). A shell that does not reach A adds nothing (gh_pt2_v2.c
+-- lane_done gives no lane). nil when off or not a chain. Kept per rec and
+-- aim in a weak table, not on rec: rec goes into the result, and the C copy
+-- (gh_pt2_v2.c) has no such field.
+local FL_D = { -1, 0, 1 }
+local FL_CACHE = setmetatable({}, { __mode = "k" })
+local function fired_sqs(ctx, rec, ai)
+  local need = ctx.inp.wall_fired_lane_brad
+  if not (need and need > 0 and rec.chain_mode) then return nil end
+  local fl = FL_CACHE[rec]
+  if not fl then fl = {}; FL_CACHE[rec] = fl end
+  if fl[ai] then return fl[ai] end
+  local A, env = ctx.A, ctx.env
+  env.omx, env.omy = floor(rec.px / 256), floor(rec.py / 256)
+  local off = ctx.aims[ai]
+  local a0 = SH.tank_angle(rec.px, rec.py, A.mx * 256 + off[1], A.my * 256 + off[2])
+  local w0 = floor(a0)
+  local out, seen = {}, {}
+  for w = w0, (a0 > w0) and (w0 + 1) or w0 do
+    for _, d in ipairs(FL_D) do
+      local ok, _, ln = SH.tank_shot_angle(env, rec.px, rec.py, (w + d * need) % 256, A.mx, A.my, nil, {})
+      if not ok then ln = nil end
+      for k = 1, #(ln or {}) do
+        local q = ln[k]
+        if not seen[q] then seen[q] = true; out[#out + 1] = q end
+      end
+    end
+  end
+  fl[ai] = out
+  return out
+end
+M._fired_sqs = fired_sqs
+
 local function search_walls_all(ctx, rec, aims)
   local inp = ctx.inp
   local out = {}
@@ -1710,6 +1757,13 @@ local function search_walls_all(ctx, rec, aims)
     if l then
       for k = 1, #l do
         local s = l[k]
+        if lg[s] ~= wg then lg[s] = wg; lm[s] = bi else lm[s] = bbor(lm[s], bi) end
+      end
+    end
+    local fl = l and fired_sqs(ctx, rec, ai)
+    if fl then
+      for k = 1, #fl do
+        local s = fl[k]
         if lg[s] ~= wg then lg[s] = wg; lm[s] = bi else lm[s] = bbor(lm[s], bi) end
       end
     end
@@ -2195,6 +2249,9 @@ local function extra_cover(ctx, rec)
   if inp.xcover_skip_pill_line and pill_on_ray(rec, r) then return nil end
   local lane_set = {}
   for _, q in ipairs((rec.lanes and rec.lanes[rec.aim_idx]) or {}) do lane_set[q] = true end
+  if rec.lanes and rec.lanes[rec.aim_idx] then
+    for _, q in ipairs(fired_sqs(ctx, rec, rec.aim_idx) or {}) do lane_set[q] = true end
+  end
   local forbid = {}
   for i, X in ipairs(rec.T) do
     local ry = rec.rays[i]
