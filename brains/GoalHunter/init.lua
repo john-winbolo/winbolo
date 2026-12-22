@@ -12915,6 +12915,9 @@ function Brain.think(info)
   -- crosshair search picks KEY_FASTER as one of its moves). It never sets
   -- KEY_SHOOT.
   keys, taps = ORD.decoy_keys(state, info, keys, taps)
+  -- C.CLIFF_MASK_FINAL_KEYS: the deep-sea throttle mask again, after the
+  -- kill_lgm crosshair search that can put KEY_FASTER back.
+  keys, taps = steer.cliff_mask_final(state, info, keys, taps)
   -- danger.fire_block: the one check every fire press goes through. If the
   -- shell we would fire now will for sure kill our own builder or a seen
   -- ally's builder (C.FIRE_BLOCK_FRIENDLY_BUILDER), the fire bit comes off

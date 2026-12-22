@@ -18946,6 +18946,26 @@ function M.step_eval_queue(state, world, info)
       -- the split are checked against each other.
       if pool_idx == 5 and C.BUILDER_POOL_ENABLED then
         local _bc_eta = bpool.builder_can_repair(state, world, info, obj)
+        -- C.REPAIR_SPLIT_FALLBACK: the pool refused this pill's row lately
+        -- for a reason a closer tank fixes (builder_pool.split_fallback). The
+        -- row stays priced, so repair_pill can drive in and send the man.
+        -- Edge-triggered on (pill, reason): one line per new refusal kind.
+        local _rs_fb = _bc_eta and bpool.split_fallback(state, obj, now) or nil
+        if _rs_fb then
+          state._rsplit_fb = state._rsplit_fb or {}
+          if state._rsplit_fb[id] ~= _rs_fb.why then
+            state._rsplit_fb[id] = _rs_fb.why
+            print2(string.format(
+              "REPAIR_SPLIT_FALLBACK t=%d pill=(%d,%d) id=%s hp=%d deny=%s deny_t=%d"
+              .. " leash=%d eta=%d -- the pool refused the man's job, so the"
+              .. " tank goal keeps it",
+              now, obj.mx, obj.my, tostring(id), obj.health or 0, _rs_fb.reason,
+              _rs_fb.t, bpool.repair_leash(), _bc_eta))
+          end
+          _bc_eta = nil
+        elseif state._rsplit_fb then
+          state._rsplit_fb[id] = nil
+        end
         if _bc_eta then
           c = 1e30
           -- The REPAIR leash, which is what builder_can_repair actually

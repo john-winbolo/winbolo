@@ -3765,8 +3765,21 @@ M._decide_inner = function(state, world, info, now)
   -- most one winner. This line only turns that winner into an engine action,
   -- so there is one place that issues LGM orders and one place that logs them.
   do
-    local bp_cmd = bpool.rung(state, world, info, now)
-    if bp_cmd then return bp_cmd end
+    -- C.BUILDER_POOL_STARTUP_HOLD (2026-12-22, sweepwall p40 t=51): init.lua
+    -- zeroes every LGM order while age <= STARTUP_HOLD_TICKS. A pool job
+    -- opened then waited 31 ticks for a man who never left (BP_ABORT
+    -- no_change). Keep the winner unsent; the pool picks again after the hold.
+    local bp = state._builder_pool
+    if C.BUILDER_POOL_STARTUP_HOLD and bp and bp.dispatch
+       and now - (state.birth_tick or 0) <= (C.STARTUP_HOLD_TICKS or 0) then
+      local row = bp.dispatch
+      print2(string.format("BP_SEND_DROPPED t=%d job=%s target=(%d,%d) man=%s why=startup_hold",
+        now, tostring(row.type), row.mx or -1, row.my or -1, tostring(info.man_status)))
+      bp.dispatch = nil
+    else
+      local bp_cmd = bpool.rung(state, world, info, now)
+      if bp_cmd then return bp_cmd end
+    end
   end
 
   -- Priority 1d: C.FARM_EN_ROUTE_ONLY — a pill take driving to its standoff

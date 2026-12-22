@@ -2804,6 +2804,30 @@ function M.builder_can_repair(state, world, info, p)
   return out
 end
 
+-- C.REPAIR_SPLIT_FALLBACK: the pool refusals a closer tank can fix. Each one
+-- turns on the walk out and back to the tank: the leash, the score (trip
+-- ticks), the enemy race along the walk, the reserve ETA, or no route. A
+-- repair_pill goal drives the tank in, so the walk gets short.
+M.SPLIT_FALLBACK_WHY = {
+  out_of_leash = true, below_min_score = true, trip_race = true,
+  trip_limit = true, reserve = true, unreachable = true,
+}
+
+-- split_fallback -- the repair_pill split's question (goals.lua pool 5):
+-- "did the pool refuse this pill's repair row lately, for a reason a closer
+-- tank fixes?" Returns the refusal record { t, why, reason }, or nil. nil
+-- with the knob off, for a hard refusal, or for one older than
+-- REPAIR_SPLIT_FALLBACK_TICKS.
+function M.split_fallback(state, p, now)
+  if not C.REPAIR_SPLIT_FALLBACK or not p then return nil end
+  local rd = state._bp_rdeny
+  local r = rd and rd[p.my * 256 + p.mx]
+  if not r then return nil end
+  if (now or 0) - r.t > (C.REPAIR_SPLIT_FALLBACK_TICKS or 150) then return nil end
+  if not M.SPLIT_FALLBACK_WHY[r.why] then return nil end
+  return r
+end
+
 -- C.BUILDER_HOLD_UNDER_PILL_FIRE: the winner gate's pill-shot test for one
 -- row (danger.pill_shot_predict on the row's target and job). A quick
 -- repair row (C.QUICK_REPAIR_ON_TAKE) is checked too (Andrew 2026-12-11).
@@ -3245,6 +3269,24 @@ function M.update(state, world, info, now)
         else
           winner = row
           break
+        end
+      end
+    end
+  end
+  -- C.REPAIR_SPLIT_FALLBACK: note each repair row's refusal by tile, for the
+  -- repair_pill split in goals.lua (M.split_fallback). Only while the man can
+  -- be sent: with him out, no row is asked.
+  if C.REPAIR_SPLIT_FALLBACK and can_send then
+    local rd = state._bp_rdeny or {}
+    state._bp_rdeny = rd
+    for _, r in ipairs(rows) do
+      if r.type == "topup" or r.type == "rebuild" then
+        local k = r.my * 256 + r.mx
+        if r == winner then
+          rd[k] = nil
+        elseif r.reject then
+          rd[k] = { t = now, why = string.match(r.reject, "^[a-z_]+") or "?",
+                    reason = r.reject }
         end
       end
     end

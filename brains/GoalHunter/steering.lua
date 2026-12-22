@@ -8051,6 +8051,8 @@ function M.steer(state, world, info, goal)
     if hit_mx then
       local before = keys
       keys = bit.bor(bit.band(keys, bit.bnot(KEY_FASTER)), KEY_SLOWER)
+      state._cliff_hold_tick = state.tick or 0   -- C.CLIFF_MASK_FINAL_KEYS
+      state._cliff_hold_mx, state._cliff_hold_my = hit_mx, hit_my
       -- STICKY (C.CLIFF_BRAKE_STICKY): this mask is decided from the same
       -- jittering heading as the brake ray, so it too goes quiet on the ticks
       -- the one-tile step lands elsewhere. Latch on the tile it named.
@@ -8112,6 +8114,8 @@ function M.steer(state, world, info, goal)
       if keys then
         keys = bit.bor(bit.band(keys, bit.bnot(KEY_FASTER)), KEY_SLOWER)
       end
+      state._cliff_hold_tick = state.tick or 0   -- C.CLIFF_MASK_FINAL_KEYS
+      state._cliff_hold_mx, state._cliff_hold_my = state._cliff_sticky_mx, state._cliff_sticky_my
       state._cliff_sticky_left = state._cliff_sticky_left - 1
       if state._cliff_sticky_left <= 0 then
         state._cliff_sticky_left = nil
@@ -8146,6 +8150,24 @@ function M.steer(state, world, info, goal)
     end
   end
   return keys, taps
+end
+
+-- C.CLIFF_MASK_FINAL_KEYS (2026-12-22, sweepwall s40 t=1422-1460): the
+-- deep-sea masks above run inside steer(), but the kill_lgm crosshair
+-- search in init.lua replaces the speed keys after it (it picked KEY_FASTER
+-- and p0 drove into deep sea at (141,109) with full armour). Called on the
+-- final keys: when a mask held this think, the throttle comes off again.
+function M.cliff_mask_final(state, info, keys, taps)
+  if not C.CLIFF_MASK_FINAL_KEYS or not keys then return keys, taps end
+  if state._cliff_hold_tick ~= (state.tick or 0) or info.inboat then return keys, taps end
+  local k2 = bit.bor(bit.band(keys, bit.bnot(KEY_FASTER)), KEY_SLOWER)
+  local t2 = taps and bit.band(taps, bit.bnot(KEY_FASTER)) or taps
+  if (k2 ~= keys or t2 ~= taps) and BRAIN_DEBUG_MODE then
+    print2(string.format("CLIFF_MASK_FINAL t=%d tile=(%d,%d) keys=%d->%d taps=%d->%d spd=%d",
+      state.tick or 0, state._cliff_hold_mx or -1, state._cliff_hold_my or -1,
+      keys, k2, taps or 0, t2 or 0, info.speed or -1))
+  end
+  return k2, t2
 end
 
 -- The builder pacing decision, moved out of steer_core unchanged so it can
