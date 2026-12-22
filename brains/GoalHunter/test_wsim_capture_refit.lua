@@ -378,5 +378,30 @@ end
 wsim.snapshot = real_snapshot
 wsim.set_capture_motion = real_motion
 
+-- WSIM_FOR_<GOAL>: each knob switches its own goal kind and no other.
+print("WSIM_FOR_<GOAL> knobs")
+do
+  local n = 0
+  for kind, knob in pairs(G._WSIM_FOR_KNOB) do
+    n = n + 1
+    local def = C[knob]
+    check(knob .. " on (HELM), off in MAST and KEEL", def == true
+          and C.PRESETS.mast[knob] == false and C.PRESETS.keel[knob] == false, def)
+    C[knob] = false
+    local only = not G._wsim_for_goal(kind)
+    for other in pairs(G._WSIM_FOR_KNOB) do
+      if other ~= kind and not G._wsim_for_goal(other) then only = false end
+    end
+    check(knob .. " off: only " .. kind .. " is off", only, only)
+    C[knob] = def
+  end
+  check("six knobs", n == 6, n)
+  check("attack_pill has no in-range knob", G._wsim_for_goal("attack_pill") == false, G._wsim_for_goal("attack_pill"))
+  local near = { pills = { [1] = { mx = 137, my = 137, health = 15, owner = "hostile" } } }
+  local own  = { pills = { [1] = { mx = 137, my = 137, health = 15, owner = "friendly" } } }
+  check("hostile pill 2 squares away: in range", G._wsim_tank_in_pill_range(near, INFO) == true, false)
+  check("own pill 2 squares away: not in range", G._wsim_tank_in_pill_range(own, INFO) == false, true)
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end

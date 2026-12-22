@@ -201,11 +201,16 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
   end
   -- WSIM_CAPTURE_REAL_MOTION (2026-12-16): the capture sim starts at the
   -- tank's real speed and heading.
-  local cap_motion = goal.kind == "capture_pill" and C.WSIM_CAPTURE_REAL_MOTION
+  -- WSIM_FOR_<GOAL>: a row simmed only because our tank is in range of a
+  -- pill (M._wsim_in_range_now, set around the pool's sim loop) uses the
+  -- same capture sim rules (engaged pills, real motion), so its damage
+  -- compares with the capture row's.
+  local in_range_sim = M._wsim_in_range_now and M._wsim_for_goal(goal.kind)
+  local cap_motion = (goal.kind == "capture_pill" or in_range_sim) and C.WSIM_CAPTURE_REAL_MOTION
 
   -- WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16): pills in range of our tank
   -- that shot at us lately start engaged in the capture sim.
-  local cap_engaged = goal.kind == "capture_pill" and C.WSIM_CAPTURE_ENGAGED_PILLS
+  local cap_engaged = (goal.kind == "capture_pill" or in_range_sim) and C.WSIM_CAPTURE_ENGAGED_PILLS
 
   local _tw0 = clock_us()
   if cap_engaged then wsim.set_capture_engaged(true, state and state.tick or 0) end
@@ -13559,6 +13564,22 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
     if C.WSIM_CAPTURE_REAL_MOTION then wsim.set_capture_motion(true, info) end
     local r = wsim.run(M.capture_probe_ticks(state, world, pill))
     if C.WSIM_CAPTURE_REAL_MOTION then wsim.set_capture_motion(false) end
+    if BRAIN_DEBUG_MODE then
+      -- CAPTURE_SIM_DETAIL (REFIT sweepwall): the sim's own
+      -- timeline, to set against the real drive.
+      local hs, ps = {}, {}
+      for _, h in ipairs(r.hits or {}) do
+        local pp = r.pills and r.pills[(h.pill or -1) + 1]
+        hs[#hs + 1] = string.format("%d@(%d,%d)#%s=%d", h.tick or -1, h.mx or -1, h.my or -1,
+          tostring(pp and pp.id), h.armour or -1)
+      end
+      for _, pp in ipairs(r.pills or {}) do
+        ps[#ps + 1] = string.format("#%s:shots=%d,speed=%d", tostring(pp.id), pp.shots or 0, pp.speed or 0)
+      end
+      print2(string.format("CAPTURE_SIM_DETAIL t=%d pill#%s seen=%d sight=%d tank=(%d,%d) arm=%d path=%d ticks=%s arrival=%s trunc=%s pills=[%s] hits=[%s]",
+        now or 0, tostring(pid), wsim.last_seen_reload or 0, wsim.last_sight_reload or 0, tmx, tmy, info.armour or 0, __idiv(#sim_path, 2), tostring(r.ticks),
+        tostring(r.arrival), tostring(r.truncated), table.concat(ps, " "), table.concat(hs, " ")))
+    end
     -- WSIM_CAPTURE_SHELLS_IN_AIR (2026-12-16): shells already flying at us.
     local _sa, _sh = M.capture_add_shells_in_air(r, info)
     if BRAIN_DEBUG_MODE then
@@ -19497,6 +19518,35 @@ local WSIM_SIM_KINDS = { capture_base=true, capture_pill=true,
                          attack_pill=true, attack_base=true,
                          attack_tank=true, kill_lgm=true,
                          place_pill_strategic=true }
+-- WSIM_FOR_<GOAL> (REFIT sweepwall, 2026-12-22): pool rows that get a world
+-- sim only while our tank is in range of a live hostile or neutral pill, with
+-- the same rules as the capture sim. One knob per goal kind.
+-- Backing off is right only when it costs less than the sweep:
+-- refit_sweepwall_on g30, the flee row priced 0 damage with #6 and #11 in
+-- range; p0 fled to base #9 and died (25 armour lost) instead of sweeping.
+-- h30: repair_pill #14 won with no damage price while p0 was in range of #6
+-- and #11.
+M._WSIM_FOR_KNOB = {
+  flee_to_base   = "WSIM_FOR_FLEE",
+  refuel_at_base = "WSIM_FOR_REFUEL",
+  repair_pill    = "WSIM_FOR_REPAIR_PILL",
+  take_cover     = "WSIM_FOR_TAKE_COVER",
+  defend_pill    = "WSIM_FOR_DEFEND_PILL",
+  wait_for_lgm   = "WSIM_FOR_WAIT_FOR_LGM",
+}
+function M._wsim_for_goal(kind)
+  local knob = M._WSIM_FOR_KNOB[kind]
+  return (knob and C[knob]) and true or false
+end
+function M._wsim_tank_in_pill_range(world, info)
+  for _, pm in pairs(world.pills or {}) do
+    if (pm.owner == "hostile" or pm.owner == "neutral") and (pm.health or 0) > 0
+       and pm.mx and wsim.pill_covers_tank(pm.mx, pm.my, info) then
+      return true
+    end
+  end
+  return false
+end
 
 -- panel_refresh: the pool-grid JSON builder re-runs this sweep every time the
 -- panel is read, which happens from Brain.get_pool_breakdown_json -- OUTSIDE
@@ -26681,6 +26731,8 @@ local function goal_selection(state, world, info, quiet)
     end
     if wsim_active then
       local _wsim_done = 0
+      local _in_range = M._wsim_tank_in_pill_range(world, info)
+      M._wsim_in_range_now = _in_range
       for _, c in ipairs(pool) do
         if _wsim_cap and _wsim_done >= _wsim_cap then break end
         _wsim_done = _wsim_done + 1
@@ -26696,7 +26748,9 @@ local function goal_selection(state, world, info, quiet)
         -- constant is documented against.
         -- C.PLACE_FRONT_FALLBACK step 1 tile: safe by construction (enemy
         -- tank and hostile pill distance rules), so no wsim add.
-        if WSIM_SIM_KINDS[c.goal.kind] and not skip and not c.goal.follow_through
+        if (WSIM_SIM_KINDS[c.goal.kind]
+            or (_in_range and M._wsim_for_goal(c.goal.kind)))
+           and not skip and not c.goal.follow_through
            and not c.goal._place_fallback then
           local attack_id = nil
           local spot_x, spot_y = nil, nil
@@ -26796,6 +26850,7 @@ local function goal_selection(state, world, info, quiet)
         end
       end
       table.sort(pool, state._pool_cost_lt)
+      M._wsim_in_range_now = false
     elseif _persist_applied then
       -- wsim didn't run this tick, but a persisted KILL changed costs — re-sort
       -- so the lethal goal can't win just because the live pass was skipped.

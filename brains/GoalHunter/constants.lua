@@ -8930,6 +8930,29 @@ M.WSIM_CAPTURE_EXIT_MULT = 2
 -- one first-sight tick and then a full reload, so a short trip under a pill
 -- that is already shooting us read dmg=0. KEEL / MAST: false.
 M.WSIM_CAPTURE_ENGAGED_PILLS = true
+-- WSIM_CAPTURE_SEEN_RELOAD (2026-12-21, REFIT sweepwall, item C): a capture
+-- sim pill fires at the reload gap we SAW (danger.note_pill_fire) when that
+-- is shorter than the anger proxy's. hvm23 r01_g21 p0 t=37480: #14 was
+-- angry from another tank's hits, the sim fired it at the calm 100 and
+-- forecast 22 for a trip that cost 40. false = the anger proxy only.
+M.WSIM_CAPTURE_SEEN_RELOAD = true
+-- WSIM_CAPTURE_SIGHT_RELOAD (2026-12-21, REFIT sweepwall, Andrew's R
+-- arena): a capture sim pill that sees our tank and has not shot yet
+-- fires one reload after the tick it first saw us (world.track_tank_sight),
+-- as the engine does, not one full reload after the sim starts. The a2 run
+-- forecast 0 for a sweep that cost 10 (#6 hit at t=302). false = old rule.
+M.WSIM_CAPTURE_SIGHT_RELOAD = true
+-- WSIM_FOR_<GOAL> (2026-12-22, one switch per goal): while our tank is in
+-- range of a live hostile or neutral pill, that goal's pool row gets a world
+-- sim too (the capture sim rules), so its price includes the fire it drives
+-- through. false = that row is never simmed. The attack and capture goals
+-- always get a world sim and do not read these.
+M.WSIM_FOR_FLEE                = true   -- flee_to_base
+M.WSIM_FOR_REFUEL              = true   -- refuel_at_base
+M.WSIM_FOR_REPAIR_PILL         = true   -- repair_pill
+M.WSIM_FOR_TAKE_COVER          = true   -- take_cover
+M.WSIM_FOR_DEFEND_PILL         = true   -- defend_pill
+M.WSIM_FOR_WAIT_FOR_LGM        = true   -- wait_for_lgm
 -- How old a last-shot stamp (brain ticks) the capture sims still trust.
 -- 100 = 2 s = one calm reload (pill_attack_ticks 100 game ticks): a pill
 -- still shooting us has fired again inside it, so an older stamp means it
@@ -14461,6 +14484,14 @@ M.PRESETS = {
     WSIM_CAPTURE_REAL_MOTION = false,
     WSIM_CAPTURE_EXIT_MULT = 0,
     WSIM_CAPTURE_ENGAGED_PILLS = false,
+    WSIM_CAPTURE_SEEN_RELOAD = false,
+    WSIM_CAPTURE_SIGHT_RELOAD = false,  -- 2026-12-21: sims started each pill's reload at the sim's first tick
+    WSIM_FOR_FLEE = false,  -- 2026-12-22: flee_to_base rows not simmed
+    WSIM_FOR_REFUEL = false,  -- 2026-12-22: refuel_at_base rows not simmed
+    WSIM_FOR_REPAIR_PILL = false,  -- 2026-12-22: repair_pill rows not simmed
+    WSIM_FOR_TAKE_COVER = false,  -- 2026-12-22: take_cover rows not simmed
+    WSIM_FOR_DEFEND_PILL = false,  -- 2026-12-22: defend_pill rows not simmed
+    WSIM_FOR_WAIT_FOR_LGM = false,  -- 2026-12-22: wait_for_lgm rows not simmed
     WSIM_CAPTURE_SHELLS_IN_AIR = false,
     CAPTURE_FREE_PILL_CAP_TOTAL = false,
     CAPTURE_FREE_PILL_CLUSTER_TICKS = false,
@@ -15615,6 +15646,14 @@ M.PRESETS.mast = {
   WSIM_CAPTURE_REAL_MOTION          = false,  -- 2026-12-16: 2.2.1 capture sims ran at full speed from tick 1, no turning
   WSIM_CAPTURE_EXIT_MULT            = 0,      -- 2026-12-16: 2.2.1 capture price came from the sim with no x2
   WSIM_CAPTURE_ENGAGED_PILLS        = false,  -- 2026-12-16: 2.2.1 sim pills always waited a first-sight tick + full reload
+  WSIM_CAPTURE_SEEN_RELOAD          = false,  -- 2026-12-21: 2.2.1 capture sims fired every pill at the anger proxy's rate
+  WSIM_CAPTURE_SIGHT_RELOAD = false,  -- 2026-12-21: sims started each pill's reload at the sim's first tick
+  WSIM_FOR_FLEE = false,  -- 2026-12-22: flee_to_base rows not simmed
+  WSIM_FOR_REFUEL = false,  -- 2026-12-22: refuel_at_base rows not simmed
+  WSIM_FOR_REPAIR_PILL = false,  -- 2026-12-22: repair_pill rows not simmed
+  WSIM_FOR_TAKE_COVER = false,  -- 2026-12-22: take_cover rows not simmed
+  WSIM_FOR_DEFEND_PILL = false,  -- 2026-12-22: defend_pill rows not simmed
+  WSIM_FOR_WAIT_FOR_LGM = false,  -- 2026-12-22: wait_for_lgm rows not simmed
   WSIM_CAPTURE_SHELLS_IN_AIR        = false,  -- 2026-12-16: 2.2.1 capture sims ignored shells already in the air
   CAPTURE_FREE_PILL_CAP_TOTAL       = false,  -- 2026-12-16: 2.2.1 has no free-pill cap
   CAPTURE_FREE_PILL_CLUSTER_TICKS   = false,  -- 2026-12-16: 2.2.1 has no free-pill check
