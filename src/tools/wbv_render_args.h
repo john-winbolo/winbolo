@@ -41,11 +41,17 @@
 #define WBV_RENDER_MAX_SQUARES    255
 #define WBV_RENDER_MAX_SCALE      8
 #define WBV_RENDER_MAX_FPS        200
+/* libx264's -crf range, and its default here. */
+#define WBV_RENDER_MAX_CRF        51
+#define WBV_RENDER_DEFAULT_CRF    18
 
 typedef struct {
     const char *inPath;     /* the .wbv to read */
     const char *outDir;     /* folder for frame_%06d.png; NULL with rawOut */
     bool        rawOut;     /* "-out -": raw rgb24 frames on stdout */
+    const char *video;      /* "-video PATH": ffmpeg started here writes it */
+    int         crf;        /* libx264's -crf for -video */
+    const char *preset;     /* libx264's -preset for -video */
     uint32_t    fromMs;     /* start, from the start of the game */
     bool        haveTo;     /* false: run to the end of the log */
     uint32_t    toMs;       /* end, from the start of the game */
@@ -61,11 +67,16 @@ typedef struct {
     bool        quiet;      /* no progress lines on stderr */
     bool        panels;     /* draw the scenario's panel, status line and
                                announcement over the frames */
+    const char *script;     /* "-script FILE": a director script; NULL for none */
+    bool        skipUnbuilt; /* "-script-skip-unbuilt": leave out shots this
+                               build cannot draw */
 } WbvRenderArgs;
 
 /* Fills out from argv (argv[0] is the program). Returns true on success. On
  * failure writes a one-line reason into err and returns false. "-h",
- * "-help" and "--help" also return false, with an empty err. */
+ * "-help" and "--help" also return false, with an empty err. With -script
+ * the script says what to draw and where: no input file, and only -video,
+ * -quiet and -script-skip-unbuilt go with it. */
 bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
                         char *err, size_t errLen);
 
@@ -86,5 +97,15 @@ bool wbvRenderParseSeconds(const char *text, uint32_t *outMs);
 /* The player number in a -follow value: the number when the text is all
  * digits and below maxPlayers, or -1 when it is a name. */
 int wbvRenderFollowNumber(const char *follow, int maxPlayers);
+
+/* Whether name is one of libx264's presets, ultrafast to placebo. */
+bool wbvRenderPresetOk(const char *name);
+
+/* The folder of path: what comes before its last '/' or '\', "" for a name
+ * with no folder. A root keeps its separator: "/" for "/x.mp4", "C:\" for
+ * "C:\x.mp4", "C:/" for "C:/x.mp4". True when the folder is one that may need
+ * making; false for "" and for a root, which is always there (and which
+ * Windows will not make). False with dest "" when it does not fit. */
+bool wbvRenderFolderOf(const char *path, char *dest, size_t destLen);
 
 #endif /* WBV_RENDER_ARGS_H */

@@ -133,6 +133,69 @@ uint32_t wbvRenderFrameCount(uint32_t durationMs, int fps) {
     return (uint32_t)(((uint64_t)durationMs * (uint64_t)fps + 999u) / 1000u);
 }
 
+bool wbvRenderPresetOk(const char *name) {
+    static const char *const presets[] = {
+        "ultrafast", "superfast", "veryfast", "faster", "fast",
+        "medium", "slow", "slower", "veryslow", "placebo"
+    };
+    size_t i;
+
+    if (name == NULL) {
+        return false;
+    }
+    for (i = 0; i < sizeof(presets) / sizeof(presets[0]); i++) {
+        if (strcmp(name, presets[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool wbvRenderFolderOf(const char *path, char *dest, size_t destLen) {
+    const char *slash, *back;
+    size_t n, i;
+    bool root;
+
+    if (dest == NULL || destLen == 0) {
+        return false;
+    }
+    dest[0] = '\0';
+    if (path == NULL) {
+        return false;
+    }
+    slash = strrchr(path, '/');
+    back = strrchr(path, '\\');
+    if (back != NULL && (slash == NULL || back > slash)) {
+        slash = back;
+    }
+    if (slash == NULL) {
+        return false;
+    }
+    n = (size_t)(slash - path);
+    /* A folder of separators alone ("/", "//") is the root, as is a drive's
+     * letter with its separator ("C:\"). */
+    root = true;
+    for (i = 0; i < n; i++) {
+        if (path[i] != '/' && path[i] != '\\') {
+            root = false;
+            break;
+        }
+    }
+    if (n == 2 && path[1] == ':' &&
+        ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))) {
+        root = true;
+    }
+    if (root) {
+        n++;  /* the separator is kept */
+    }
+    if (n >= destLen) {
+        return false;
+    }
+    memcpy(dest, path, n);
+    dest[n] = '\0';
+    return !root;
+}
+
 /* Reads a whole number in [lo, hi]. */
 static bool parseInt(const char *text, int lo, int hi, int *out) {
     char *end = NULL;
@@ -153,6 +216,8 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
                         char *err, size_t errLen) {
     int i;
     bool haveSize = false;
+    bool plainOnly = false;  /* an option -script does not take */
+    bool videoOnly = false;  /* an option that goes with -video alone */
     int sizeW = WBV_RENDER_DEFAULT_W, sizeH = WBV_RENDER_DEFAULT_H;
 
     if (err != NULL && errLen > 0) {
@@ -164,6 +229,8 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
     memset(out, 0, sizeof(*out));
     out->fps = 50;
     out->scale = 1;
+    out->crf = WBV_RENDER_DEFAULT_CRF;
+    out->preset = "slow";
 
 #define ARG_FAIL(...)                                    \
     do {                                                 \
@@ -185,6 +252,7 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
             strcmp(a, "--help") == 0) {
             return false;
         } else if (strcmp(a, "-out") == 0) {
+            plainOnly = true;
             NEED(1);
             i++;
             if (strcmp(argv[i], "-") == 0) {
@@ -194,24 +262,51 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
                 out->rawOut = false;
                 out->outDir = argv[i];
             }
+        } else if (strcmp(a, "-video") == 0) {
+            NEED(1);
+            out->video = argv[++i];
+            if (out->video[0] == '\0') {
+                ARG_FAIL("-video needs a file name");
+            }
+        } else if (strcmp(a, "-crf") == 0) {
+            plainOnly = true;
+            videoOnly = true;
+            NEED(1);
+            if (!parseInt(argv[++i], 0, WBV_RENDER_MAX_CRF, &out->crf)) {
+                ARG_FAIL("-crf: '%s' is not a number from 0 to %d", argv[i],
+                         WBV_RENDER_MAX_CRF);
+            }
+        } else if (strcmp(a, "-preset") == 0) {
+            plainOnly = true;
+            videoOnly = true;
+            NEED(1);
+            out->preset = argv[++i];
+            if (!wbvRenderPresetOk(out->preset)) {
+                ARG_FAIL("-preset: '%s' is not one of libx264's presets "
+                         "(ultrafast to placebo)", out->preset);
+            }
         } else if (strcmp(a, "-from") == 0) {
+            plainOnly = true;
             NEED(1);
             if (!wbvRenderParseSeconds(argv[++i], &out->fromMs)) {
                 ARG_FAIL("-from: '%s' is not a time in seconds", argv[i]);
             }
         } else if (strcmp(a, "-to") == 0) {
+            plainOnly = true;
             NEED(1);
             if (!wbvRenderParseSeconds(argv[++i], &out->toMs)) {
                 ARG_FAIL("-to: '%s' is not a time in seconds", argv[i]);
             }
             out->haveTo = true;
         } else if (strcmp(a, "-fps") == 0) {
+            plainOnly = true;
             NEED(1);
             if (!parseInt(argv[++i], 1, WBV_RENDER_MAX_FPS, &out->fps)) {
                 ARG_FAIL("-fps: '%s' is not a number from 1 to %d", argv[i],
                          WBV_RENDER_MAX_FPS);
             }
         } else if (strcmp(a, "-view") == 0) {
+            plainOnly = true;
             NEED(4);
             if (!parseInt(argv[i + 1], 0, 255, &out->viewX) ||
                 !parseInt(argv[i + 2], 0, 255, &out->viewY) ||
@@ -232,6 +327,7 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
             out->haveView = true;
             i += 4;
         } else if (strcmp(a, "-size") == 0) {
+            plainOnly = true;
             NEED(2);
             if (!parseInt(argv[i + 1], 1, WBV_RENDER_MAX_SQUARES, &sizeW) ||
                 !parseInt(argv[i + 2], 1, WBV_RENDER_MAX_SQUARES, &sizeH)) {
@@ -241,15 +337,18 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
             haveSize = true;
             i += 2;
         } else if (strcmp(a, "-follow") == 0) {
+            plainOnly = true;
             NEED(1);
             out->follow = argv[++i];
             if (out->follow[0] == '\0') {
                 ARG_FAIL("-follow needs a player name or number");
             }
         } else if (strcmp(a, "-self") == 0) {
+            plainOnly = true;
             NEED(1);
             out->self = argv[++i];
         } else if (strcmp(a, "-scale") == 0) {
+            plainOnly = true;
             NEED(1);
             if (!parseInt(argv[++i], 1, WBV_RENDER_MAX_SCALE, &out->scale)) {
                 ARG_FAIL("-scale: '%s' is not a number from 1 to %d", argv[i],
@@ -258,7 +357,16 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
         } else if (strcmp(a, "-quiet") == 0) {
             out->quiet = true;
         } else if (strcmp(a, "-panels") == 0) {
+            plainOnly = true;
             out->panels = true;
+        } else if (strcmp(a, "-script") == 0) {
+            NEED(1);
+            out->script = argv[++i];
+            if (out->script[0] == '\0') {
+                ARG_FAIL("-script needs a file name");
+            }
+        } else if (strcmp(a, "-script-skip-unbuilt") == 0) {
+            out->skipUnbuilt = true;
         } else if (a[0] == '-' && a[1] != '\0') {
             ARG_FAIL("unknown option %s", a);
         } else if (out->inPath == NULL) {
@@ -270,15 +378,45 @@ bool wbvRenderParseArgs(int argc, char **argv, WbvRenderArgs *out,
 #undef NEED
 #undef ARG_FAIL
 
+    if (out->script != NULL) {
+        /* The script names the recordings, the times, the view and where the
+         * pictures go. */
+        if (out->inPath != NULL || plainOnly) {
+            if (err != NULL && errLen > 0) {
+                snprintf(err, errLen, "-script takes only -video, -quiet and "
+                                      "-script-skip-unbuilt; the script says the rest");
+            }
+            return false;
+        }
+        return true;
+    }
+    if (out->skipUnbuilt) {
+        if (err != NULL && errLen > 0) {
+            snprintf(err, errLen, "-script-skip-unbuilt goes with -script");
+        }
+        return false;
+    }
     if (out->inPath == NULL) {
         if (err != NULL && errLen > 0) {
             snprintf(err, errLen, "no input .wbv given");
         }
         return false;
     }
-    if (!out->rawOut && out->outDir == NULL) {
+    if (out->video != NULL && (out->rawOut || out->outDir != NULL)) {
         if (err != NULL && errLen > 0) {
-            snprintf(err, errLen, "-out <dir> or -out - is required");
+            snprintf(err, errLen, "-video and -out cannot be used together");
+        }
+        return false;
+    }
+    if (out->video == NULL && videoOnly) {
+        if (err != NULL && errLen > 0) {
+            snprintf(err, errLen, "-crf and -preset go with -video");
+        }
+        return false;
+    }
+    if (out->video == NULL && !out->rawOut && out->outDir == NULL) {
+        if (err != NULL && errLen > 0) {
+            snprintf(err, errLen, "-out <dir>, -out - or -video <file> is required");
         }
         return false;
     }

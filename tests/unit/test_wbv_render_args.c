@@ -164,6 +164,94 @@ int run_wbv_render_args_and_frame_ticks(void) {
     UT_ASSERT(wbvRenderFollowNumber("", 16) == -1);
     UT_ASSERT(wbvRenderFollowNumber(NULL, 16) == -1);
 
+    /* -video starts ffmpeg in place of -out, with libx264's -crf and
+     * -preset; it cannot go with -out. */
+    UT_ASSERT(parse(&a, err, sizeof(err), 4, "in.wbv", "-video", "clip.mp4"));
+    UT_ASSERT(strcmp(a.video, "clip.mp4") == 0 && a.outDir == NULL && !a.rawOut);
+    UT_ASSERT(a.crf == WBV_RENDER_DEFAULT_CRF && strcmp(a.preset, "slow") == 0);
+    UT_ASSERT(parse(&a, err, sizeof(err), 8, "in.wbv", "-video", "c.mp4",
+                    "-crf", "23", "-preset", "veryfast"));
+    UT_ASSERT(a.crf == 23 && strcmp(a.preset, "veryfast") == 0);
+    UT_ASSERT(!parse(&a, err, sizeof(err), 6, "in.wbv", "-video", "c.mp4",
+                     "-out", "d"));
+    UT_ASSERT(err[0] != '\0');
+    UT_ASSERT(!parse(&a, err, sizeof(err), 6, "in.wbv", "-video", "c.mp4",
+                     "-crf", "52"));
+    UT_ASSERT(err[0] != '\0');
+    UT_ASSERT(!parse(&a, err, sizeof(err), 6, "in.wbv", "-video", "c.mp4",
+                     "-preset", "quick"));
+    UT_ASSERT(err[0] != '\0');
+    /* -crf and -preset are refused without -video. */
+    UT_ASSERT(!parse(&a, err, sizeof(err), 6, "in.wbv", "-out", "d", "-crf", "20"));
+    UT_ASSERT(strstr(err, "-video") != NULL);
+    UT_ASSERT(!parse(&a, err, sizeof(err), 6, "in.wbv", "-out", "-", "-preset", "fast"));
+    UT_ASSERT(strstr(err, "-video") != NULL);
+
+    /* -script needs no input file and takes only -video, -quiet and
+     * -script-skip-unbuilt; -script-skip-unbuilt goes only with it. */
+    UT_ASSERT(parse(&a, err, sizeof(err), 3, "-script", "cut.txt"));
+    UT_ASSERT(strcmp(a.script, "cut.txt") == 0 && a.inPath == NULL && !a.skipUnbuilt);
+    UT_ASSERT(parse(&a, err, sizeof(err), 7, "-script", "cut.txt", "-video", "c.mp4",
+                    "-quiet", "-script-skip-unbuilt"));
+    UT_ASSERT(strcmp(a.video, "c.mp4") == 0 && a.quiet && a.skipUnbuilt);
+    UT_ASSERT(!parse(&a, err, sizeof(err), 4, "-script", "cut.txt", "in.wbv"));
+    UT_ASSERT(err[0] != '\0');
+    UT_ASSERT(!parse(&a, err, sizeof(err), 5, "-script", "cut.txt", "-from", "3"));
+    UT_ASSERT(err[0] != '\0');
+    UT_ASSERT(!parse(&a, err, sizeof(err), 5, "in.wbv", "-out", "d",
+                     "-script-skip-unbuilt"));
+    UT_ASSERT(err[0] != '\0');
+    /* Every plain option is refused with -script, also when it is given its
+     * default value. */
+    UT_ASSERT(!parse(&a, err, sizeof(err), 4, "-script", "cut.txt", "-panels"));
+    UT_ASSERT(strstr(err, "-script takes only") != NULL);
+    {
+        static const char *const plainOnly[][2] = {
+            {"-out", "d"}, {"-out", "-"}, {"-crf", "18"}, {"-preset", "slow"},
+            {"-from", "0"}, {"-to", "5"}, {"-fps", "50"}, {"-follow", "1"},
+            {"-self", "1"}, {"-scale", "1"}
+        };
+        size_t k;
+        for (k = 0; k < sizeof(plainOnly) / sizeof(plainOnly[0]); k++) {
+            err[0] = '\0';
+            UT_ASSERT_MSG(!parse(&a, err, sizeof(err), 5, "-script", "cut.txt",
+                                 plainOnly[k][0], plainOnly[k][1]),
+                          "%s accepted with -script", plainOnly[k][0]);
+            UT_ASSERT(strstr(err, "-script takes only") != NULL);
+        }
+        UT_ASSERT(!parse(&a, err, sizeof(err), 6, "-script", "cut.txt", "-size", "40", "30"));
+        UT_ASSERT(strstr(err, "-script takes only") != NULL);
+        UT_ASSERT(!parse(&a, err, sizeof(err), 8, "-script", "cut.txt", "-view", "0", "0",
+                         "40", "30"));
+        UT_ASSERT(strstr(err, "-script takes only") != NULL);
+    }
+
+    /* The folder of a path: a root keeps its separator and is never made. */
+    {
+        char folder[64];
+        UT_ASSERT(wbvRenderFolderOf("out/a/x.mp4", folder, sizeof(folder)) &&
+                  strcmp(folder, "out/a") == 0);
+        UT_ASSERT(wbvRenderFolderOf("C:\\v\\x.mp4", folder, sizeof(folder)) &&
+                  strcmp(folder, "C:\\v") == 0);
+        UT_ASSERT(wbvRenderFolderOf("/tmp/x.mp4", folder, sizeof(folder)) &&
+                  strcmp(folder, "/tmp") == 0);
+        UT_ASSERT(!wbvRenderFolderOf("x.mp4", folder, sizeof(folder)) && folder[0] == '\0');
+        UT_ASSERT(!wbvRenderFolderOf("C:x.mp4", folder, sizeof(folder)) && folder[0] == '\0');
+        UT_ASSERT(!wbvRenderFolderOf("/x.mp4", folder, sizeof(folder)) &&
+                  strcmp(folder, "/") == 0);
+        UT_ASSERT(!wbvRenderFolderOf("C:\\x.mp4", folder, sizeof(folder)) &&
+                  strcmp(folder, "C:\\") == 0);
+        UT_ASSERT(!wbvRenderFolderOf("C:/x.mp4", folder, sizeof(folder)) &&
+                  strcmp(folder, "C:/") == 0);
+        UT_ASSERT(!wbvRenderFolderOf("d:\\x.mp4", folder, sizeof(folder)) &&
+                  strcmp(folder, "d:\\") == 0);
+        /* A {frame} in a folder's name is only a name here. */
+        UT_ASSERT(wbvRenderFolderOf("a{frame}/x.png", folder, sizeof(folder)) &&
+                  strcmp(folder, "a{frame}") == 0);
+        /* Too long for dest: nothing. */
+        UT_ASSERT(!wbvRenderFolderOf("abcdefgh/x.png", folder, 4) && folder[0] == '\0');
+    }
+
     /* Help is a refusal with no reason. */
     UT_ASSERT(!parse(&a, err, sizeof(err), 2, "-h"));
     UT_ASSERT(err[0] == '\0');

@@ -1986,6 +1986,31 @@ int run_log_pause_record_other_thread(void);
 
 /* WbvRender's command line and frame timing (test_wbv_render_args.c). */
 int run_wbv_render_args_and_frame_ticks(void);
+/* The director script WbvRender's -script reads (test_director_file.c): a
+ * whole file, a short one's defaults, each kind of line it refuses, a shot's
+ * pictures at 50, 25 and 60 a second; a 3d shot's quality and camera lines,
+ * each taken by the 3D benchmark's reader too; a map shot's mapcam lines and
+ * a shot's changes between the map and the 3D view; text, cards, images, the
+ * window move and the joins; a shot's own recording; the own, mines, skin and
+ * hud lines; and the pixel work on the processor (director_pixels.c). */
+int run_director_file_parse(void);
+int run_director_file_defaults(void);
+int run_director_file_bad(void);
+int run_director_file_frames(void);
+int run_director_file_3d(void);
+int run_director_file_map(void);
+int run_director_file_change(void);
+int run_director_file_text(void);
+int run_director_file_card(void);
+int run_director_file_window(void);
+int run_director_file_joins(void);
+int run_director_file_video(void);
+int run_director_file_shotvideo(void);
+int run_director_file_logs(void);
+int run_director_file_own(void);
+int run_director_file_skins(void);
+int run_director_file_hud(void);
+int run_director_pixels(void);
 
 /* Record-and-decode round trip (test_replay_roundtrip.c, on the
  * replay_harness fixture): records a round in which a terrain cell, a base's

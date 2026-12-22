@@ -51,6 +51,16 @@ int lv_drawGameViewPixelZoom(void) {
   return 0;
 }
 
+void lv_drawGameViewKeepWindow(bool keep) {
+  (void)keep;
+}
+
+void lv_drawGameViewRestartStatic(void) {
+}
+
+void lv_drawGameViewTickMessages(void) {
+}
+
 void lv_drawGameViewFrame(void *screenView, void *mineView,
                           void *tanks, void *bullets, void *lgms) {
   (void)screenView; (void)mineView; (void)tanks; (void)bullets; (void)lgms;

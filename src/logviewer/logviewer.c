@@ -103,60 +103,6 @@
 #include "platform/mac_menubar.h"
 #endif
 
-/* Game-view accessors. game_view.c includes
- * the bolo-side mapview.h headers and so cannot include backend.h (the two
- * share type names but use different layouts). These accessors expose
- * pointers/values from g_lv as void* /scalar so game_view.c can drive the
- * frame assembly without seeing the LogViewerState struct definition. */
-void *lv_gameViewGetScreen(void)         { return &g_lv->view;     }
-void *lv_gameViewGetMineView(void)       { return &g_lv->mineView; }
-void *lv_gameViewGetBases(void)          { return &g_lv->bs;       }
-void *lv_gameViewGetPills(void)          { return &g_lv->pb;       }
-BYTE  lv_gameViewGetCameraSlot(void)     { return g_lv->cameraSlot; }
-bool  lv_gameViewIsHudAlive(BYTE slot)   {
-  if (slot >= MAX_TANKS) return false;
-  return g_lv->gameViewHud[slot].alive;
-}
-uint16_t lv_gameViewGetKills(BYTE slot)  {
-  if (slot >= MAX_TANKS) return 0;
-  return g_lv->kills[slot];
-}
-uint16_t lv_gameViewGetDeaths(BYTE slot) {
-  if (slot >= MAX_TANKS) return 0;
-  return g_lv->deaths[slot];
-}
-uint32_t lv_gameViewGetDeathTimeMs(BYTE slot) {
-  if (slot >= MAX_TANKS) return 0;
-  return g_lv->gameViewHud[slot].deathTimeMs;
-}
-/* The caps the tank bars are drawn against, off the viewer's own rules
-   holder. The viewer has no sim to ask, and the drawing code reaches its
-   state through these accessors rather than the global. */
-void lv_gameViewGetTankFulls(BYTE *shells, BYTE *mines, BYTE *armour, BYTE *trees) {
-  if (shells) *shells = g_lv->rules.tankFullShells;
-  if (mines)  *mines  = g_lv->rules.tankFullMines;
-  if (armour) *armour = g_lv->rules.tankFullArmour;
-  if (trees)  *trees  = g_lv->rules.tankFullTrees;
-}
-void lv_gameViewGetBaseFulls(BYTE *shells, BYTE *mines, BYTE *armour) {
-  if (shells) *shells = g_lv->rules.baseFullShells;
-  if (mines)  *mines  = g_lv->rules.baseFullMines;
-  if (armour) *armour = g_lv->rules.baseFullArmour;
-}
-void lv_gameViewGetInventory(BYTE slot, BYTE *shells, BYTE *mines, BYTE *armour, BYTE *trees) {
-  if (slot >= MAX_TANKS) {
-    if (shells) *shells = 0;
-    if (mines)  *mines  = 0;
-    if (armour) *armour = 0;
-    if (trees)  *trees  = 0;
-    return;
-  }
-  if (shells) *shells = g_lv->tankInv[slot].shells;
-  if (mines)  *mines  = g_lv->tankInv[slot].mines;
-  if (armour) *armour = g_lv->tankInv[slot].armour;
-  if (trees)  *trees  = g_lv->tankInv[slot].trees;
-}
-
 /* Pending memory-based log load (set by logViewerRunFromMemory and
    lv_windowOpenMemory) */
 static uint8_t *s_pendingZipData = NULL;

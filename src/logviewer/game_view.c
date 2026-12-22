@@ -50,6 +50,7 @@
 #include "../gui/sdl3/map_terrain.h"  /* mapTerrainDraw -- the ground */
 #include "../gui/sdl3/sdl3draw_status.h"
 #include "../gui/sdl3/sdl_bmp.h"
+#include "../gui/sdl3/skin_source.h"  /* the skin's panel background */
 #include "../gui/positions.h"
 #include "../gui/tiles.h"
 #include "../gui/ping_kinds.h"
@@ -255,9 +256,16 @@ static bool         s_didTtfInit    = false;
  * That gives one column shift per 4 × 20ms = 80ms wall-clock at 1×
  * speed. Anchored to SDL_GetTicks (NOT timeRunning) so fast-forward /
  * rewind / pause don't change scroll speed; only gameplay events fly
- * by faster. Reset on setup. */
+ * by faster. Reset on setup. A host drawing a recording into frames runs
+ * it on the recording's time instead (lv_drawClockMs below). */
 #define GV_MESSAGE_TICK_MS 80
 static uint32_t     s_lastMessageTickMs = 0;
+
+/* draw.c: the clock the view's moving parts go by. SDL_GetTicks, except
+ * while a host draws a recording into frames (WbvRender), when it is the
+ * recording's own time (lv_drawSetFixedClock), so the same span gives the
+ * same frames on every run. */
+extern uint64_t lv_drawClockMs(void);
 
 /* Death-static effect — Bolo-style pixel noise drawn over the main view
  * while the camera tank is dead (gameViewHud[camera].alive == false).
@@ -266,7 +274,8 @@ static uint32_t     s_lastMessageTickMs = 0;
  * the throttle on tankGetDeathWait (per-tick countdown sourced from the
  * deathcause); the log doesn't carry the deathcause, so we tick on
  * SDL_GetTicks/GAME_TICK_LENGTH instead — same 10ms wall-clock cadence,
- * just driven externally. */
+ * just driven externally (the recording's time while a host draws it into
+ * frames, lv_drawClockMs). */
 static SDL_Texture *s_deathStaticTex      = NULL;
 static int          s_deathStaticTexW     = 0;
 static int          s_deathStaticTexH     = 0;
@@ -351,11 +360,43 @@ static void gv_closeInGameFonts(void) {
   }
 }
 
+/* The skin's own panel background, read as the game's sdl3LoadBackground
+ * reads it; NULL when the skin has none or no skin is active. */
+static SDL_Texture *gv_loadSkinBackground(SDL_Renderer *renderer) {
+  static const char *names[] = { "background.bmp", "screen.bmp" };
+  SDL_Texture *tex = NULL;
+  int i;
+
+  skinSourceLock();
+  SkinSource *skin = skinGetActiveSource();
+  for (i = 0; skin != NULL && tex == NULL &&
+              i < (int)(sizeof(names) / sizeof(names[0])); i++) {
+    void  *buf = NULL;
+    size_t len = 0;
+    if (skinSourceRead(skin, names[i], &buf, &len)) {
+      SDL_IOStream *io = SDL_IOFromMem(buf, len);
+      if (io != NULL) {
+        /* closeio closes the stream, not the bytes behind it. */
+        tex = sdlLoadBmpStreamAsTexture(renderer, io, true);
+      }
+      SDL_free(buf);
+    }
+  }
+  skinSourceUnlock();
+  return tex;
+}
+
 static SDL_Texture *gv_loadBackground(SDL_Renderer *renderer) {
   /* Same path as live-game sdl3LoadBackground. SDL_GetBasePath prefix
    * isn't strictly needed (sdlLoadBmpAsTexture handles cwd-relative
    * paths) but try the prefixed path first to match live behaviour. */
-  SDL_Texture *tex = NULL;
+  /* The active skin's background.bmp (or the screen.bmp of a 1.x skin) when
+   * it has one, as the game loads it, and data/background.bmp otherwise. */
+  SDL_Texture *tex = gv_loadSkinBackground(renderer);
+  if (tex) {
+    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    return tex;
+  }
   const char *base = SDL_GetBasePath();
   if (base) {
     char path[1024];
@@ -491,11 +532,14 @@ static TURNTYPE gv_calcAngle(WORLD object1X, WORLD object1Y, WORLD object2X, WOR
 static void gv_setManClear(SDL_Renderer *renderer) {
   s_manStatusReady = false;
   if (!renderer || !s_manStatusTex) return;
+  /* Put back the target the frame is being drawn into: the window, or a
+   * texture when the frame is read back as a picture. */
+  SDL_Texture *prevTarget = SDL_GetRenderTarget(renderer);
   SDL_SetRenderTarget(renderer, s_manStatusTex);
   SDL_SetTextureBlendMode(s_manStatusTex, SDL_BLENDMODE_NONE);
   SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
   SDL_RenderFillRect(renderer, NULL);
-  SDL_SetRenderTarget(renderer, NULL);
+  SDL_SetRenderTarget(renderer, prevTarget);
 }
 
 /* Mirrors sdl3draw.c:1885 sdl3DrawSetManStatus. The circle/arrow math
@@ -549,6 +593,8 @@ static void gv_setManStatus(SDL_Renderer *renderer, bool isDead, TURNTYPE angle)
   int sAddX = addX * zf;
   int sAddY = addY * zf;
 
+  /* As gv_setManClear: the frame's own target is put back after. */
+  SDL_Texture *prevTarget = SDL_GetRenderTarget(renderer);
   SDL_SetRenderTarget(renderer, s_manStatusTex);
   SDL_SetTextureBlendMode(s_manStatusTex, SDL_BLENDMODE_NONE);
   SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
@@ -576,7 +622,7 @@ static void gv_setManStatus(SDL_Renderer *renderer, bool isDead, TURNTYPE angle)
     SDL_RenderLine(renderer, (float)scx, (float)scy, (float)sAddX, (float)sAddY);
   }
 
-  SDL_SetRenderTarget(renderer, NULL);
+  SDL_SetRenderTarget(renderer, prevTarget);
   s_manStatusReady = true;
 }
 
@@ -592,6 +638,14 @@ int lv_drawGameViewPixelZoom(void) {
   return (s_displayZoom > 0) ? s_zoom : 0;
 }
 
+/* Set while the view is drawn for a host that copies it into pictures
+ * (lv_drawGameViewKeepWindow): the window is not the view's to resize. */
+static bool s_keepWindow = false;
+
+void lv_drawGameViewKeepWindow(bool keep) {
+  s_keepWindow = keep;
+}
+
 void lv_drawGameViewSetup(int zoomFactor) {
   SDL_Window   *window   = lv_drawGetSDLWindow();
   SDL_Renderer *renderer = lv_drawGetSDLRenderer();
@@ -602,7 +656,7 @@ void lv_drawGameViewSetup(int zoomFactor) {
      upscaled by the compositor. Fonts and the status textures below are built
      at this same number, so their glyphs rasterize crisply rather than being
      magnified from a 1x render. */
-  float density = SDL_GetWindowPixelDensity(window);
+  float density = s_keepWindow ? 1.0f : SDL_GetWindowPixelDensity(window);
   int   dz      = (int)(density + 0.5f);
   if (dz < 1) dz = 1;
 
@@ -615,7 +669,12 @@ void lv_drawGameViewSetup(int zoomFactor) {
      size is 0. */
   SDL_WindowFlags wflags = SDL_GetWindowFlags(window);
   bool windowFixed = (wflags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)) != 0;
-  if (windowFixed) {
+  if (s_keepWindow) {
+    /* Drawn at the zoom asked for, into the host's own target; the window
+       is neither fitted to nor resized. */
+    s_displayZoom = zoomFactor;
+    s_zoom        = zoomFactor;
+  } else if (windowFixed) {
     int winW = 0, winH = 0;
     SDL_GetWindowSize(window, &winW, &winH);
     int fit  = winW / GV_SCREEN_W;
@@ -625,11 +684,13 @@ void lv_drawGameViewSetup(int zoomFactor) {
     if (zoomFactor > fit) zoomFactor = fit;
   }
 
-  s_displayZoom = zoomFactor;
-  s_zoom        = zoomFactor * dz;
+  if (!s_keepWindow) {
+    s_displayZoom = zoomFactor;
+    s_zoom        = zoomFactor * dz;
+  }
   zoomFactor    = s_zoom;   /* everything below this point is in pixels */
 
-  if (!windowFixed) {
+  if (!windowFixed && !s_keepWindow) {
     SDL_GetWindowSize(window, &s_savedWindowW, &s_savedWindowH);
     /* The window is sized in points, so it takes the display zoom. */
     SDL_SetWindowSize(window, GV_SCREEN_W * s_displayZoom,
@@ -688,7 +749,35 @@ void lv_drawGameViewSetup(int zoomFactor) {
    * note in lv_drawGameViewFrame's step 12. */
   lv_messageDestroy();
   lv_messageCreate();
-  s_lastMessageTickMs = SDL_GetTicks();
+  s_lastMessageTickMs = (uint32_t)lv_drawClockMs();
+}
+
+/* The newswire moved on to the clock: one column every GV_MESSAGE_TICK_MS
+ * since the last move. */
+static void gv_tickMessages(void) {
+  uint32_t now = (uint32_t)lv_drawClockMs();
+  /* SDL_GetTicks rolls over after ~49 days; if it appears to have
+   * jumped backwards, restart the cadence anchor. */
+  if (now < s_lastMessageTickMs) {
+    s_lastMessageTickMs = now;
+  }
+  while (now - s_lastMessageTickMs >= GV_MESSAGE_TICK_MS) {
+    lv_messageUpdate();
+    s_lastMessageTickMs += GV_MESSAGE_TICK_MS;
+  }
+}
+
+void lv_drawGameViewTickMessages(void) {
+  if (s_zoom <= 0) return;
+  gv_tickMessages();
+}
+
+void lv_drawGameViewRestartStatic(void) {
+  if (s_deathStaticTex) { SDL_DestroyTexture(s_deathStaticTex); s_deathStaticTex = NULL; }
+  s_deathStaticTexW = 0;
+  s_deathStaticTexH = 0;
+  s_deathStaticSeed = 1;
+  s_deathStaticLastTick = 0;
 }
 
 void lv_drawGameViewTeardown(void) {
@@ -1002,13 +1091,15 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
    * with the map render (sdl3draw.c:1315 else-if) — drawing additively
    * is simpler and visually equivalent since static covers the map
    * fully. Tick rate: SDL_GetTicks/GAME_TICK_LENGTH gives one tick per
-   * 10ms wall clock, mirroring the live game's countdown cadence. */
+   * 10ms wall clock, mirroring the live game's countdown cadence; the
+   * recording's time stands in for SDL_GetTicks while a host draws it into
+   * frames. */
   if (!lv_gameViewIsHudAlive(camera)) {
     gv_drawDeathStatic(renderer,
                        originX, originY,
                        MAIN_SCREEN_SIZE_X * tileW,
                        MAIN_SCREEN_SIZE_Y * tileH,
-                       SDL_GetTicks() / GAME_TICK_LENGTH);
+                       (uint32_t)(lv_drawClockMs() / GAME_TICK_LENGTH));
   }
 
   /* The ring round the place of an event the user went to (draw.c). The
@@ -1149,16 +1240,7 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
    * before game-view activated are not replayed — only events from
    * activation forward scroll across. */
   {
-    uint32_t now = SDL_GetTicks();
-    /* SDL_GetTicks rolls over after ~49 days; if it appears to have
-     * jumped backwards, restart the cadence anchor. */
-    if (now < s_lastMessageTickMs) {
-      s_lastMessageTickMs = now;
-    }
-    while (now - s_lastMessageTickMs >= GV_MESSAGE_TICK_MS) {
-      lv_messageUpdate();
-      s_lastMessageTickMs += GV_MESSAGE_TICK_MS;
-    }
+    gv_tickMessages();
 
     char top[GV_MESSAGE_WIDTH];
     char bottom[GV_MESSAGE_WIDTH];
@@ -1174,8 +1256,17 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
   /* Step 14 — tank labels for every visible non-camera, in-use, alive
    * tank (other tanks only: the camera tank's name is
    * already in the tanks status panel). Strategy (i): walk
-   * lv_playersIsInUse + lv_playersGetTankDetails directly. */
+   * lv_playersIsInUse + lv_playersGetTankDetails directly. Drawn inside
+   * the main view's clip, as sdl3DrawMainScreen draws the game's, so the
+   * name of a tank near the view's edge does not spill onto the frame
+   * round it. */
   {
+    SDL_Rect labelClip = {
+      originX, originY,
+      MAIN_SCREEN_SIZE_X * tileW,
+      MAIN_SCREEN_SIZE_Y * tileH
+    };
+    SDL_SetRenderClipRect(renderer, &labelClip);
     const BYTE viewOffX = lv_screenGetXOffset();
     const BYTE viewOffY = lv_screenGetYOffset();
     for (BYTE slot = 0; slot < MAX_TANKS; slot++) {
@@ -1249,10 +1340,17 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
 
       sdl3DrawTankLabel(name, slot, &facts, (BYTE)sx, (BYTE)sy, px, py);
     }
+    SDL_SetRenderClipRect(renderer, NULL);
   }
 
   /* Step 15 — flush message + kills/deaths text caches. */
   sdl3RenderCachedText();
+
+  /* The stock bars of the followed tank and of the base near it, from the
+   * values step 11 cached, drawn into their textures before those are put on
+   * the panel, as the game's sdl3RenderStatusPanels does. */
+  sdl3RenderTankBarsTex();
+  sdl3RenderBaseBarsTex();
 
   /* Bar overlays. Mirrors sdl3draw.c sdl3RenderStatusPanels — the
    * status renderers above wrote into s_tankBarsTex / s_baseBarsTex

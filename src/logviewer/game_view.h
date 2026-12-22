@@ -40,6 +40,8 @@
 #ifndef LV_GAME_VIEW_H
 #define LV_GAME_VIEW_H
 
+#include <stdbool.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -56,6 +58,20 @@ int  lv_drawGameViewGetZoom(void);
  * game view is up (the zoom factor times the whole display density), or 0
  * when game view is inactive. */
 int  lv_drawGameViewPixelZoom(void);
+
+/* For a host that draws the view into frames on the recording's own clock
+ * (draw.h, lv_drawSetFixedClock): lv_drawGameViewRestartStatic starts the
+ * death static over at the clock's time, with no static yet drawn;
+ * lv_drawGameViewTickMessages scrolls the newswire on to the clock's time
+ * without drawing, for the recording played before the first frame. The
+ * newswire's scroll starts at the clock's time in lv_drawGameViewSetup. */
+void lv_drawGameViewRestartStatic(void);
+/* true: the view is drawn for a host that copies it into pictures of its
+ * own (WbvRender): setup draws at the zoom it is given, one pixel a point,
+ * and never resizes or fits to the window, and teardown leaves the window
+ * as it is. */
+void lv_drawGameViewKeepWindow(bool keep);
+void lv_drawGameViewTickMessages(void);
 
 /* Render one game-view frame. Called from lv_drawMainScreen when
  * gameView && ownsWindow. The pointers are the same screen* /
