@@ -109,6 +109,7 @@ Or with no files between them (WbvRender prints the frame size on stderr):
 | `-size w h` | The view size in squares when there is no `-view` (default 40 by 30, 640x480 pixels) |
 | `-self <name>` | Draw the round from this player's side: allies green, enemies red |
 | `-scale <n>` | Make each pixel `n` by `n` |
+| `-panels` | Draw the scenario's panel square, status line and announcement over the frames, as the followed player had them: the square in the top-left corner and the text beside it |
 | `-quiet` | No progress lines on stderr |
 
 Things to know:

@@ -396,6 +396,8 @@ set(LOGVIEWER_SOURCES
     # No-op bodies for the viewer surface the embed does not compile; shared
     # with the iOS client
     ${SRC_ROOT}/logviewer/lv_embed_stubs.c
+    # The scenario panels over the reel's picture (lv_scn_overlay.h)
+    ${SRC_ROOT}/logviewer/lv_scn_overlay.cpp
     # Log container: zip/zlib member access and the snapshot index
     ${SRC_ROOT}/logviewer/blocks.c
     ${SRC_ROOT}/logviewer/lv_attribution.c

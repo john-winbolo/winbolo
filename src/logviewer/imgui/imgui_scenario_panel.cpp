@@ -27,31 +27,13 @@
 /* Plain C, with nothing but the public scenario_panel.h behind it. */
 #include "../lv_presentation.h"
 #include "../../gui/sdl3/scenario_panel_draw.h"
+/* The playhead's list, status line and their drawing, which the embedded
+ * reel's copy of them reads through too. */
+#include "../lv_scn_overlay.h"
 
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
-
-/* External functions from the backend. draw.h is not included by name: it
- * resolves to src/gui/sdl3/draw.h, whose bolo headers clash with the
- * viewer's. */
-extern "C" {
-    struct SDL_Texture *lv_drawGetTilesTexture(void);
-    uint32_t lv_screenGetTimeRunning(void);
-    bool lv_playersIsInUse(BYTE playerNumber);
-    void lv_playersGetPlayerName(BYTE playerNum, char *dest, size_t destSize);
-    void lv_playersGetTankDetails(BYTE playerNumber, BYTE *mx, BYTE *my,
-                                  BYTE *px, BYTE *py, BYTE *frame,
-                                  bool *onBoat);
-    void lv_clientMutexWaitFor(void);
-    void lv_clientMutexRelease(void);
-#if defined(LV_SCENE3D)
-    #include "../game_view3d.h"
-#endif
-}
-#if defined(LV_SCENE3D)
-#include "scene3d_view.h"
-#endif
 
 /* The square's side in screen pixels. Starts at one pixel a panel unit; the
  * preference and a resize drag change it. */
@@ -95,46 +77,12 @@ static float lvScnPanelMin(float a, float b) {
  * into a side. */
 static LvScnPanelFit s_fit;
 
-/* The row's bytes as they stood under the lock, and the list parsed from
- * them. Static because the list is several kilobytes. */
-static uint8_t      s_bytes[SCN_PANEL_MAX];
-static uint16_t     s_len = 0;
+/* The list parsed from the row at the playhead. Static because it is several
+ * kilobytes. */
 static ScnPanelList s_list;
 
-/* The name a slot is playing under, for a name primitive, or NULL for a slot
- * nobody holds. One buffer a slot, since a list may name several. */
-static const char *panelPlayerName(void *ctx, uint8_t slot) {
-    static char names[MAX_TANKS][64];
-
-    (void)ctx;
-    if (slot >= MAX_TANKS || !lv_playersIsInUse(slot)) {
-        return NULL;
-    }
-    lv_playersGetPlayerName(slot, names[slot], sizeof(names[slot]));
-    return names[slot];
-}
-
-/* The way the picture faces, radians clockwise from north, for the panel's
- * rose and needles: the 3D view's camera while its scene is shown, and 0 for
- * the 2D map, which is north-up. */
-static float panelViewYaw(void) {
-#if defined(LV_SCENE3D)
-    if (lv_view3dSceneShown()) {
-        const Scene3dView *view = lv_view3dView();
-        const Scene3dCamera *cam =
-            (view != nullptr) ? scene3dViewCamera(view) : nullptr;
-        if (cam != nullptr) return cam->yaw;
-    }
-#endif
-    return 0.0f;
-}
-
 void lv_imgui_scenario_panel_window(bool logLoaded) {
-    const LvPresPanelRow *row;
-    bool                  have;
-    uint32_t              tick = 0;
-    bool                  haveSelf = false;
-    float                 selfX = 0.0f, selfY = 0.0f;
+    ScnPanelDrawEnv env;
 
     /* Reset Windows puts the square back to its smallest. Ahead of the
      * returns below, so the reset takes whether or not the panel is drawn
@@ -147,37 +95,9 @@ void lv_imgui_scenario_panel_window(bool logLoaded) {
         return;
     }
 
-    /* Playback writes the stores on the decode timer, so the row is copied
-     * out under its lock and parsed from the copy. */
-    lv_clientMutexWaitFor();
-    row  = lv_screenFollowedPanelRow();
-    have = (row != NULL && row->len <= SCN_PANEL_MAX);
-    if (have) {
-        s_len = row->len;
-        memcpy(s_bytes, row->bytes, row->len);
-        tick = lv_screenServerTickAt(lv_screenGetTimeRunning());
-        /* The followed tank, for a needle_to to point from: its square and
-           the pixel in it, sixteen world units a pixel. A slot nobody holds
-           reads as square 0, which no tank stands on. */
-        {
-            BYTE slot = lv_screenFollowedSlot();
-            BYTE mx = 0, my = 0, px = 0, py = 0, frame = 0;
-            bool onBoat = false;
-            if (slot < MAX_TANKS && lv_playersIsInUse(slot)) {
-                lv_playersGetTankDetails(slot, &mx, &my, &px, &py, &frame,
-                                         &onBoat);
-            }
-            if (mx != 0 && my != 0) {
-                haveSelf = true;
-                selfX = (float)mx * (float)SCN_PANEL_WORLD_PER_SQUARE +
-                        (float)px * 16.0f;
-                selfY = (float)my * (float)SCN_PANEL_WORLD_PER_SQUARE +
-                        (float)py * 16.0f;
-            }
-        }
-    }
-    lv_clientMutexRelease();
-    if (!have || scnPanelParse(s_bytes, s_len, &s_list) != SCN_PANEL_OK) {
+    /* The row the followed player saw, and the clock, their tank, the
+     * names, the tiles and the yaw to draw it with (lv_scn_overlay.h). */
+    if (!lv_scnPanelTake(&s_list, &env)) {
         return;
     }
 
@@ -236,7 +156,6 @@ void lv_imgui_scenario_panel_window(bool logLoaded) {
         ImVec2          avail  = ImGui::GetContentRegionAvail();
         float           side   = lvScnPanelMin(avail.x, avail.y);
         bool            docked = ImGui::IsWindowDocked();
-        ScnPanelDrawEnv env;
 
         if (side < 1.0f) side = 1.0f;
         /* A slot in the dock is seldom square: centre the square across it. */
@@ -244,17 +163,7 @@ void lv_imgui_scenario_panel_window(bool logLoaded) {
             origin.x += (float)(int)((avail.x - side) * 0.5f);
             ImGui::SetCursorScreenPos(origin);
         }
-        memset(&env, 0, sizeof(env));
-        env.playerName = panelPlayerName;
-        env.ctx        = NULL;
-        env.tick       = tick;
         env.scale      = side / (float)SCN_PANEL_UNITS;
-        env.alpha      = 1.0f;
-        env.tiles      = (void *)lv_drawGetTilesTexture();
-        env.yaw        = panelViewYaw();
-        env.haveSelf   = haveSelf;
-        env.selfX      = selfX;
-        env.selfY      = selfY;
         /* The square's room in the layout. */
         ImGui::Dummy(ImVec2(side, side));
         scnPanelDraw(&s_list, origin.x, origin.y, &env);
@@ -283,23 +192,11 @@ void lv_imgui_scenario_panel_window(bool logLoaded) {
 
 void lv_imgui_scenario_status(bool logLoaded) {
     char     line[SCN_STATUS_LINE_MAX];
-    bool     have = false;
 
     if (!logLoaded) {
         return;
     }
-    /* Copied out under the playback lock, as the panel row is. */
-    lv_clientMutexWaitFor();
-    {
-        const LvPresStatus *row = lv_screenFollowedStatus();
-        if (row != NULL) {
-            uint32_t tick = lv_screenServerTickAt(lv_screenGetTimeRunning());
-            have = scnStatusLineText(row->text, row->endsAt, tick, line,
-                                     sizeof(line));
-        }
-    }
-    lv_clientMutexRelease();
-    if (!have) {
+    if (!lv_scnStatusTake(line, sizeof(line))) {
         return;
     }
 
@@ -320,14 +217,5 @@ void lv_imgui_scenario_status(bool logLoaded) {
     const float  mapW   = vp->Size.x - (float)(dockL + dockR);
     const float  px     = vp->Pos.x + (float)dockL + (mapW - size.x) * 0.5f;
     const float  py     = vp->Pos.y + ImGui::GetFrameHeight() + (float)dockT + 4.0f;
-    const ImU32  edge   = IM_COL32(0, 0, 0, 255);
-    for (int dy = -1; dy <= 1; dy++) {
-        for (int dx = -1; dx <= 1; dx++) {
-            if (dx == 0 && dy == 0) continue;
-            dl->AddText(font, height, ImVec2(px + (float)dx, py + (float)dy),
-                        edge, line);
-        }
-    }
-    dl->AddText(font, height, ImVec2(px, py), IM_COL32(255, 255, 255, 255),
-                line);
+    lv_scnOutlinedText(dl, font, height, ImVec2(px, py), 1.0f, line);
 }

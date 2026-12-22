@@ -72,6 +72,12 @@ int run_wbv_render_args_and_frame_ticks(void) {
     UT_ASSERT(!a.rawOut && a.fps == 50 && a.scale == 1);
     UT_ASSERT(a.fromMs == 0 && !a.haveTo && !a.haveView && a.follow == NULL);
     UT_ASSERT(a.viewW == WBV_RENDER_DEFAULT_W && a.viewH == WBV_RENDER_DEFAULT_H);
+    UT_ASSERT(!a.panels);
+
+    /* The scenario's panels are drawn only when asked for. */
+    UT_ASSERT(parse(&a, err, sizeof(err), 5, "in.wbv", "-out", "frames",
+                    "-panels"));
+    UT_ASSERT(a.panels);
 
     /* Every option. */
     UT_ASSERT(parse(&a, err, sizeof(err), 15, "-out", "-", "-from", "60",
