@@ -30,7 +30,7 @@
 #include <cstring>
 
 /* draw.h and backend.h are not included by name: their bolo headers clash
- * with this file's, as in imgui_scenario_panel.cpp. */
+ * with this file's. */
 extern "C" {
     struct SDL_Texture  *lv_drawGetTilesTexture(void);
     struct SDL_Renderer *lv_drawGetSDLRenderer(void);
