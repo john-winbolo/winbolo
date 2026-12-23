@@ -153,7 +153,8 @@ map camera and the pixel work on the pictures are in `src/director/` and have
 unit tests (`WinBoloUnitTests --test director_file_parse` and the other
 `director_file_*` and `director_pixels` tests). `wbv_render_script.c` draws the
 shots through the embedded reel (`lv_embed_shot.c` holds the calls it adds:
-the map at any zoom and place, the skin, the players by name). Paths in the
+the map at any zoom and place, the skin, the players by name; `lv_embed_3d.c`
+the Log Viewer's 3D view for `view 3d` and `change` shots). Paths in the
 script are from the script's folder; a font or picture not found there is
 looked for beside WbvRender.
 
@@ -161,7 +162,7 @@ looked for beside WbvRender.
 |--------|---------|
 | `-script FILE` | Draw the script's shots. No input file: the script names the recordings, times and where the pictures go |
 | `-video <file>` | The whole run as one video, as the script's `video` line |
-| `-script-skip-unbuilt` | Leave out `view 3d` and `change` shots, which WbvRender does not draw, with a warning, rather than stop |
+| `-script-skip-unbuilt` | Leave out `view 3d` and `change` shots, with a warning, when no graphics device can be made for them, rather than stop |
 | `-quiet` | No progress lines on stderr |
 
 The shots it draws:
@@ -181,21 +182,48 @@ The shots it draws:
   status line and announcement as the followed player had them, as `-panels`
   draws them, over the game's panels when `hud on` is there too. Fades and
   cross-fades cover them.
+- **`view 3d`**: the Log Viewer's 3D view at the shot's `quality` in its
+  `skin3d`, with `camera` lines that follow a tank, track one, look at a place
+  from above and glide between them; `own` says whose side the tanks are
+  coloured for (in a shot with a `change`, `own3d` gives the 3D part a player
+  of its own; a plain 3d shot does not take it), and `mines` whether the mines
+  show. Each 3d shot gets a 3D view
+  of its own, built whole before its warm-up, and that is drawn once for every
+  entry of the warm-up and the shot, so smoke, wrecks and tracks are there at
+  FROM. A picture between two entries is drawn at its own moment.
+- **`change`** on a map or 3d shot: the turn between the map and the 3D view
+  and back, as the viewer's grave key does it, at the line's time and over its
+  seconds. The 3D view is drawn from the warm-up before the first change to
+  it; through the change the 3D picture is laid over the map.
 - **`card`**: a backdrop, images and text.
 - Text, images, `frame` (the view as a window in the picture), `fadein`,
   `fadeout`, `crossfade`, `sequence`, `video`, `shotvideo` and `join` work on
   every shot.
 
-WbvRender does not draw `view 3d` or `change` shots: it stops on them, or
-leaves the shots out with `-script-skip-unbuilt`.
+A script with no `view 3d` shot and no `change` line runs on SDL's dummy video
+driver with the software renderer, so the same script gives the same pixels on
+any machine. A script with either runs through the graphics card for the whole
+run, its map and card shots too: SDL's GPU renderer with no window, on the
+`offscreen` video driver on Linux and Windows. On macOS it uses the usual video
+driver with a hidden window. A 3D picture can differ by a few levels between
+graphics cards and drivers, and a map shot in such a run can sit a pixel off
+the same shot drawn in a run without 3D, where the map is scaled. With no
+graphics device, or where SDL's video for one does not start (macOS with no
+screen, say), WbvRender stops before the first picture, saying why, or with
+`-script-skip-unbuilt` leaves the 3D shots out and draws the rest on the dummy
+driver with the software renderer, as a script without 3D is drawn.
+`WINBOLO_DEBUG_SKIN3D` and `WINBOLO_SCENE3D_QUALITY` are not used by a script: the file alone says how a
+3d shot looks. On WSL's software Vulkan (llvmpipe) a 3D shot at 1920x1080 and
+`quality ultra` takes 0.2 to 0.45 s a picture at 50 a second, the first 3D view
+of a run about 20 s to be made and later ones about 1 s, and the run 2.5 to
+3.5 GB of memory; a graphics card is much faster.
 
 Everything a script names (recordings, skins, fonts, pictures, ffmpeg when a
 video is asked for) is checked before the first picture is drawn, so a
 mistake in it costs no time. A script is trusted, as a shell script is: it
 names the files that are read, written and removed, and its `ffmpeg` line
 names a program that is run, so read a script from someone else before
-drawing it. A run uses the software renderer, so the same
-script gives the same pixels on any machine.
+drawing it.
 
 ## tools/dump_lang_en.py
 

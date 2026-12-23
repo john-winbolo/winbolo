@@ -137,6 +137,18 @@ typedef struct LvView3dHostCam {
   float slide, zoom;
 } LvView3dHostCam;
 void lv_view3dSetHostCamera(const LvView3dHostCam *cam);
+/* After lv_view3dSetHostCamera, which takes it back to false for both: a
+ * subject that is a tank sits at the tank's place but faces the camera's
+ * own heading (fromHeading, toHeading) rather than the tank's, so the
+ * camera moves with the tank without turning with it. */
+void lv_view3dSetHostTrack(bool from, bool to);
+/* After lv_view3dSetHostCamera, which takes it back to 0: how far below the
+ * chase angle the camera looks, 0 to 1, 1 being the lowest a look round with
+ * the camera goes (SCENE3D_CAM_LOOK_MIN_PITCH). */
+void lv_view3dSetHostLow(float low);
+/* Whether the view marks the mines on the ground; on unless set off. Only
+ * the marks: mines going off, craters and floods are drawn either way. */
+void lv_view3dSetShowMines(bool on);
 /* Draws the scene of the present moment at width x height pixels with the
  * host's camera, the world in the picture moved on by step seconds from the
  * last frame (0 leaves it as it stands) and drawn at the time clock, in
@@ -146,6 +158,29 @@ void lv_view3dSetHostCamera(const LvView3dHostCam *cam);
  * picture is not all built yet. Nothing unless a host's camera is set. */
 struct SDL_Texture *lv_view3dHostFrame(int width, int height, float step,
                                        float clock);
+/* For a host that writes every frame it draws, as WbvRender's director
+ * scripts do (lv_embed_3d.c). Steady: the frames go by the steps and the
+ * times given and never by the clock on the wall (scene3dViewSetSteady), the
+ * ground in sight is built whole in the frame that first shows it, each host
+ * frame is finished on the device before lv_view3dHostFrame returns, and the
+ * views made one after another while it is on keep their shaders and
+ * pipelines; off
+ * before the renderer goes. Samples: the samples a pixel the next view made
+ * is drawn with (1, 2, 4 or 8, lowered to what the device can do), 0 for the
+ * view's own; a view already made keeps its own until it is shut down.
+ * HostRestart: the next host frame finds the world afresh, as after a jump,
+ * with no smoke, wrecks or marks from the frames before and every followed
+ * tank looked for again. Off and 0 unless set. */
+void lv_view3dSetSteady(bool on);
+void lv_view3dSetSamples(int samples);
+void lv_view3dHostRestart(void);
+/* For such a host when it is done with the 3D view, before it destroys
+ * device: the view shut down, steady off, the shaders and pipelines kept on
+ * device let go, the skin set with lv_view3dSetHostSkin closed and the skin
+ * models kept for the next view let go. Needs no reel to be open, nor the
+ * viewer's renderer to be up. */
+struct SDL_GPUDevice;
+void lv_view3dHostDone(struct SDL_GPUDevice *device);
 /* The box of squares of the last frame's map that are not all deep sea
  * (min x, min y, max x, max y). False before the first frame of a log and
  * for a map with no land. */
@@ -190,6 +225,12 @@ void  lv_view3dSetWind(bool on);
  * unless set. */
 bool  lv_view3dTankSmoke(void);
 void  lv_view3dSetTankSmoke(bool on);
+/* The skin the view is drawn in, its models and the colours of its world:
+ * NULL for the active skin (the 2D map's, and the view's unless set), "" for
+ * the built-in look, or a skin's folder or archive. Kept until set again,
+ * through the view being shut down and made again. False where path does
+ * not open as a skin, the skin then left as it was. */
+bool  lv_view3dSetHostSkin(const char *path);
 
 /* Moves the free camera so the ground that was under pixel (fromX, fromY) of
  * the scene is under (toX, toY): a drag. Changes to the free camera. */
@@ -232,6 +273,18 @@ bool  lv_view3dSceneShown(void);
 float lv_view3dMapShare(void);
 bool  lv_view3dHasInput(void);
 bool  lv_view3dHandoverBack(void);
+/* For a host that keeps the change's time itself, as WbvRender's director
+ * scripts do, in place of HandoverFrame: the change put at `seconds` from
+ * the 3D view (scene3dHandoverSetSeconds: 0 the 3D view, up to the turn's
+ * and the fade's seconds added together for the 2D map), over a 2D map whose
+ * middle is (centreX, centreY) in squares and whose squares are squarePx of the
+ * picture's pixels across, for a picture viewH pixels tall. Below 0 there is
+ * no change: the 3D view alone, as the view is when it is turned on. The
+ * camera then turns and the picture fades as HandoverFrame has them, with
+ * SceneShown and MapShare saying the same, and nothing of the 2D map's zoom
+ * or place is touched. */
+void  lv_view3dHostHandover(float seconds, float centreX, float centreY,
+                            float squarePx, float viewH);
 /* Puts the camera over a point of the map, in squares. Changes to the free
  * camera. */
 void lv_view3dLookAt(float mapX, float mapY);
@@ -305,11 +358,21 @@ typedef struct LvView3dHostCam {
 static inline void lv_view3dSetHostCamera(const LvView3dHostCam *cam) {
   (void)cam;
 }
+static inline void lv_view3dSetHostTrack(bool from, bool to) {
+  (void)from; (void)to;
+}
+static inline void lv_view3dSetHostLow(float low) { (void)low; }
+static inline void lv_view3dSetShowMines(bool on) { (void)on; }
 static inline struct SDL_Texture *lv_view3dHostFrame(int width, int height,
                                                      float step, float clock) {
   (void)width; (void)height; (void)step; (void)clock;
   return 0;
 }
+static inline void lv_view3dSetSteady(bool on) { (void)on; }
+static inline void lv_view3dSetSamples(int samples) { (void)samples; }
+static inline void lv_view3dHostRestart(void) {}
+struct SDL_GPUDevice;
+static inline void lv_view3dHostDone(struct SDL_GPUDevice *device) { (void)device; }
 static inline bool lv_view3dLandBox(int box[4]) {
   (void)box;
   return false;
@@ -337,6 +400,10 @@ static inline void  lv_view3dSetClouds(bool on, bool overhead) {
 static inline void  lv_view3dSetWind(bool on) { (void)on; }
 static inline bool  lv_view3dTankSmoke(void) { return false; }
 static inline void  lv_view3dSetTankSmoke(bool on) { (void)on; }
+static inline bool  lv_view3dSetHostSkin(const char *path) {
+  (void)path;
+  return false;
+}
 static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
   (void)fromX; (void)fromY; (void)toX; (void)toY;
 }
@@ -353,6 +420,10 @@ static inline bool  lv_view3dSceneShown(void) { return false; }
 static inline float lv_view3dMapShare(void) { return 0.0f; }
 static inline bool  lv_view3dHasInput(void) { return false; }
 static inline bool  lv_view3dHandoverBack(void) { return false; }
+static inline void  lv_view3dHostHandover(float seconds, float centreX, float centreY,
+                                          float squarePx, float viewH) {
+  (void)seconds; (void)centreX; (void)centreY; (void)squarePx; (void)viewH;
+}
 static inline void lv_view3dLookAt(float mapX, float mapY) { (void)mapX; (void)mapY; }
 static inline int lv_view3dTankAt(float px, float py) {
   (void)px; (void)py;

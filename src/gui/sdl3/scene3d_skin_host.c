@@ -277,6 +277,74 @@ static void hostTookLog(const Scene3dSkinHost *h, Uint64 began) {
                (double)(SDL_GetTicksNS() - began) / 1.0e6);
 }
 
+/* A sync for a host that chose its skin (scene3dSkinHostChoose): the view
+ * reads the chosen skin through a copy of it opened for the view's skin,
+ * shared by the chosen source's serial, which no other source has; the
+ * built-in models and look where the host chose none. */
+static void hostSyncChosen(Scene3dSkinHost *h, struct Scene3dView *view) {
+  const char *who = h->who != NULL ? h->who : "?";
+  uint64_t serial = skinSourceSerial(h->own);
+  Scene3dSkinProvider provider;
+  Scene3dLook look;
+  Uint64 began;
+
+  if (h->told && h->view == view && h->serial == serial) {
+    return;
+  }
+  h->told = true;
+  h->view = view;
+  h->serial = serial;
+  began = SDL_GetTicksNS();
+  if (h->own != NULL && scene3dSkinHostProvider(h->ownPath, &provider)) {
+    scene3dViewSetSkinModels(view, &provider, serial);
+    WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): models and colours from %s",
+                who, h->ownPath);
+  } else {
+    if (h->own != NULL) {
+      WB_LOG_WARN(WB_LOG_CAT_GUI,
+                  "3D view (%s): %s could not be opened again; the built-in "
+                  "models are drawn",
+                  who, h->ownPath);
+    }
+    scene3dViewSetSkinModels(view, NULL, 0);
+  }
+  scene3dSkinHostLookOf(h->own, &look);
+  scene3dViewSetLook(view, &look);
+  hostTookLog(h, began);
+}
+
+static void hostDropChosen(Scene3dSkinHost *h) {
+  skinSourceClose(h->own);
+  h->own = NULL;
+  SDL_free(h->ownPath);
+  h->ownPath = NULL;
+  h->chosen = false;
+}
+
+bool scene3dSkinHostChoose(Scene3dSkinHost *h, const char *path) {
+  SkinSource *src = NULL;
+  char *copy = NULL;
+
+  if (h == NULL) {
+    return false;
+  }
+  if (path != NULL && path[0] != '\0') {
+    src = skinSourceOpen(path);
+    copy = SDL_strdup(path);
+    if (src == NULL || copy == NULL) {
+      skinSourceClose(src);
+      SDL_free(copy);
+      return false;
+    }
+  }
+  hostDropChosen(h);
+  h->chosen = path != NULL;
+  h->own = src;
+  h->ownPath = copy;
+  h->told = false;
+  return true;
+}
+
 void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
                          const char *who) {
   Scene3dSkinProvider provider;
@@ -288,6 +356,10 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
     return;
   }
   h->who = who;
+  if (h->chosen) {
+    hostSyncChosen(h, view);
+    return;
+  }
   openDebug(h);
   if (h->debugAsked) {
     /* The folder stands in for every skin, so a skin change is nothing to
@@ -392,6 +464,7 @@ void scene3dSkinHostRelease(Scene3dSkinHost *h) {
   }
   skinSourceClose(h->debug);
   h->debug = NULL;
+  hostDropChosen(h);
   h->debugTried = false;
   h->debugAsked = false;
   h->told = false;

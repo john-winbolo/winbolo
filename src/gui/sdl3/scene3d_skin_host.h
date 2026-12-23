@@ -40,6 +40,12 @@
  *  takes the models and the colours from there in place of
  *  the active skin's, in every host, for trying them out
  *  without installing a skin.
+ *
+ *  A host may choose a skin for its view in place of the
+ *  active one (scene3dSkinHostChoose): WbvRender's director
+ *  scripts draw a shot's map in one skin and its 3D view
+ *  in another. A host that chooses none is told of the
+ *  active skin as above.
  *********************************************************/
 
 #ifndef SCENE3D_SKIN_HOST_H
@@ -66,6 +72,12 @@ typedef struct Scene3dSkinHost {
   struct SkinSource  *debug;    /* WINBOLO_DEBUG_SKIN3D's skin, once opened */
   bool                debugTried;
   bool                debugAsked; /* WINBOLO_DEBUG_SKIN3D names a skin */
+  /* The skin the host chose for its view (scene3dSkinHostChoose): when
+   * chosen, own's, or the built-in look where own is NULL, in place of the
+   * active skin's and of WINBOLO_DEBUG_SKIN3D's. */
+  bool                chosen;
+  struct SkinSource  *own;
+  char               *ownPath;  /* own's folder or archive, SDL_malloc'd */
 } Scene3dSkinHost;
 
 /* Tells view where its models come from, and the colours of its world, if
@@ -75,11 +87,18 @@ typedef struct Scene3dSkinHost {
 void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
                          const char *who);
 
+/* Chooses the skin the host's view is drawn in from the next sync on: NULL
+ * for the active skin (as a host that never chooses), "" for the built-in
+ * look, or a skin's folder or archive. False where path does not open as a
+ * skin, the choice then left as it was. */
+bool scene3dSkinHostChoose(Scene3dSkinHost *h, const char *path);
+
 /* Makes the next sync tell the view again: for a host whose view is new. */
 void scene3dSkinHostForget(Scene3dSkinHost *h);
 
-/* Closes what the host opened, for a host whose view is gone. The view, if
- * it is still there, must be told again or destroyed. */
+/* Closes what the host opened, for a host whose view is gone, and forgets
+ * its chosen skin. The view, if it is still there, must be told again or
+ * destroyed. */
 void scene3dSkinHostRelease(Scene3dSkinHost *h);
 
 /* Whether the models of the skin a sync would tell a view of now are read

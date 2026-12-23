@@ -3480,7 +3480,10 @@ endif()
 # for the log viewer's embedded reel (lv_embed.c): the decoder and the
 # renderer are the reel's own, the same set the lobby recap and the web
 # client link (IOS_LOGVIEWER_SOURCES above), so there is no second renderer.
-# SDL runs on its dummy video driver with a software renderer.
+# SDL runs on its dummy video driver with a software renderer; a director
+# script with the 3D view runs on the offscreen driver with SDL's GPU
+# renderer, and is drawn through the Log Viewer's own 3D view (the scene3d
+# library, linked below where it is built).
 # EXCLUDE_FROM_ALL: built on demand, never part of a normal build.
 #   MSBuild build/WbvRender.vcxproj, then build/WbvRender.exe (docs/TOOLS.md)
 # ---------------------------------------------------------------------------
@@ -3503,8 +3506,15 @@ add_executable(WbvRender EXCLUDE_FROM_ALL
     src/director/director_file.c
     src/director/director_camera.c
     src/director/director_pixels.c
+    # A 3d shot's camera lines, read by the 3D benchmark's reader (with the
+    # benchmark's plain figures it reaches).
+    src/director/director_cam3d.c
+    src/gui/sdl3/bench3d_play.c
+    src/gui/sdl3/bench3d.c
     src/logviewer/lv_embed.c
     src/logviewer/lv_embed_shot.c
+    # The 3D view for a script's 3d shots and changes (logviewer.h).
+    src/logviewer/lv_embed_3d.c
     src/logviewer/lv_embed_stubs.c
     # The scenario panels over the reel's picture (lv_scn_overlay.h).
     src/logviewer/lv_scn_overlay.cpp
@@ -4190,6 +4200,14 @@ if(TARGET LogViewer)
                    src/gui/sdl3/view3d_setting_prefs.c
                    src/third_party/stb/stb_image_write_impl.c)
     target_compile_definitions(LogViewer PRIVATE LV_SCENE3D=1)
+endif()
+# WbvRender draws a director script's 3d shots and changes through the same
+# view, on SDL's GPU renderer with no window (lv_embed_3d.c).
+if(TARGET WbvRender)
+    target_link_libraries(WbvRender PRIVATE scene3d)
+    target_sources(WbvRender PRIVATE src/logviewer/game_view3d.c
+                   src/gui/sdl3/scene3d_skin_host.c)
+    target_compile_definitions(WbvRender PRIVATE LV_SCENE3D=1)
 endif()
 add_executable(Scene3dShot
     src/tools/scene3d_shot.c
@@ -6688,6 +6706,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_overlay.c
     tests/unit/test_scene3d_gltf.c
     tests/unit/test_scene3d_skin.c
+    # The 3D views' skin host, for the skin a host chooses
+    # (scene3dSkinHostChoose); test_scene3d_skin.c stands in for the two
+    # calls it makes on a view.
+    src/gui/sdl3/scene3d_skin_host.c
     tests/unit/test_scene3d_skin_trees.c
     tests/unit/test_scene3d_skin_share.c
     tests/unit/test_scene3d_look.c
@@ -6749,13 +6771,15 @@ set_source_files_properties(src/tools/wbv_render_args.c
     tests/unit/test_wbv_render_args.c
     TARGET_DIRECTORY WinBoloUnitTests
     PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/src/tools")
-# The director script WbvRender's -script reads, and its pixel work: plain C,
-# no SDL. The test reads each camera line again through the 3D benchmark's
-# reader (bench3d_play.c, already in the tests) and lays the game's panels
-# out by overview_hud_layout.h.
+# The director script WbvRender's -script reads, its pixel work and its 3D
+# camera: plain C, no SDL. The test reads each camera line again through the
+# 3D benchmark's reader (bench3d_play.c, already in the tests, which
+# director_cam3d.c reads the lines with too) and lays the game's panels out by
+# overview_hud_layout.h.
 target_sources(WinBoloUnitTests PRIVATE
     src/director/director_file.c
     src/director/director_pixels.c
+    src/director/director_cam3d.c
     tests/unit/test_director_file.c)
 set_source_files_properties(tests/unit/test_director_file.c
     TARGET_DIRECTORY WinBoloUnitTests
@@ -7855,6 +7879,9 @@ set(_unit_test_names
     director_file_skins
     director_file_hud
     director_pixels
+    director_file_gpu
+    director_cam3d
+    director_change_place
     pause_record_codec
     log_roundtrip_pause_records
     log_pause_record_at_close
@@ -10549,6 +10576,7 @@ set(_unit_test_names
     scene3d_skin_water_birds
     scene3d_skin_water_birds_hidden
     scene3d_skin_holds_3d
+    scene3d_skin_host_choose
     scene3d_skin_trees_sample
     scene3d_skin_trees_forms
     scene3d_skin_trees_wrap
@@ -10718,6 +10746,7 @@ set(_unit_test_names
     scene3d_chunk_reach
     scene3d_compass
     scene3d_handover
+    scene3d_handover_set_seconds
     scene3d_overhead
     scene3d_death_hold
     scene3d_marks_build_square

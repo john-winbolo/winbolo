@@ -38,12 +38,13 @@
  *  a program that is run. Do not draw a script from someone
  *  else without reading it.
  *
- *  WbvRender reads and checks every line below, but does not
- *  draw 3d shots or shots with a change: it stops on them,
- *  or leaves them out with -script-skip-unbuilt. What is
- *  said below of the 3D view (view 3d, skin3d, quality,
- *  own3d, mines, camera and change lines) is what those
- *  lines ask for.
+ *  WbvRender reads, checks and draws every line below. A
+ *  file with a 3d shot or a change is drawn through the
+ *  graphics card (SDL's GPU renderer, with no window), its
+ *  other shots too; one with neither through SDL's software
+ *  renderer. Where no graphics device can be made, a file
+ *  with 3D stops, or with -script-skip-unbuilt its 3d shots
+ *  and shots with a change are left out.
  *
  *  For the whole run, before the first shot:
  *    log PATH            the recording (.wbv) of every shot
@@ -697,7 +698,10 @@ typedef struct LvDirShot {
   /* For each camera line, how far below the chase angle a TILT under 0 puts
    * the eye: 0 none, 1 the lowest. Such a line is kept with TILT chase. */
   float    cameraLow[LV_DIR_CAMERAS_MAX];
-  int      own;                 /* LV_DIR_OWN_* */
+  /* For each camera line, its TIME in seconds, as a float as the benchmark's
+   * reader keeps it, for putting the lines in order of time. */
+  float    cameraAt[LV_DIR_CAMERAS_MAX];
+  int      own;               /* LV_DIR_OWN_* */
   int      ownSlot;             /* for LV_DIR_OWN_SLOT */
   char     ownName[LV_DIR_PLAYER_MAX];  /* for LV_DIR_OWN_NAME */
   bool     minesHidden;         /* mines line: hidden */
@@ -795,6 +799,11 @@ uint32_t lvDirFrameEntry(int frame, int rate);
 /* Whether a shot draws the 3D view at any time: a 3d shot, or one with a
  * change. */
 bool lvDirShotHas3d(const LvDirShot *s);
+
+/* Whether a run of d draws the 3D view, and so needs the graphics card: a
+ * shot drawn (skip[i] false; skip may be NULL for every shot) that is a 3d
+ * shot or has a change. A card is never one. */
+bool lvDirNeedsGpu(const LvDirector *d, const bool *skip);
 
 /* Whether a shot draws its map and its 3D view in two skins: a shot with a
  * change that has a skin line of its own and a skin3d line. */

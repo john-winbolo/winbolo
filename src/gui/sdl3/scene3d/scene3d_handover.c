@@ -75,6 +75,20 @@ void scene3dHandoverStep(Scene3dHandover *h, float dt) {
   if (h->way == 0) h->along = at > 0.0f ? 2.0f : 0.0f;
 }
 
+void scene3dHandoverSetSeconds(Scene3dHandover *h, float seconds) {
+  const float total = SCENE3D_HANDOVER_TURN_S + SCENE3D_HANDOVER_FADE_S;
+  h->way = 0;
+  if (!(seconds > 0.0f)) {
+    h->along = 0.0f;
+  } else if (seconds >= total) {
+    h->along = 2.0f;
+  } else if (seconds <= SCENE3D_HANDOVER_TURN_S) {
+    h->along = seconds / SCENE3D_HANDOVER_TURN_S;
+  } else {
+    h->along = 1.0f + (seconds - SCENE3D_HANDOVER_TURN_S) / SCENE3D_HANDOVER_FADE_S;
+  }
+}
+
 bool scene3dHandoverActive(const Scene3dHandover *h) {
   return h->along > 0.0f || h->way > 0;
 }
