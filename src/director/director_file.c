@@ -697,7 +697,7 @@ static bool dirCamera(char **words, int count, LvDirShot *s, int lineNo,
   char name[LV_DIR_PLAYER_MAX];
   char *dest;
   double v;
-  float low = 0.0f;
+  float low = 0.0f, when;
   int at, i, slot, trackSlot = -1;
   size_t n;
 
@@ -706,6 +706,7 @@ static bool dirCamera(char **words, int count, LvDirShot *s, int lineNo,
     dirFault(err, errLen, lineNo, "camera starts with TIME, seconds of the recording");
     return false;
   }
+  when = (float)v;
   if (strcmp(words[2], "track") == 0) {
     /* Kept as a look line at 0 0 with the track's FACING and the rest; the
        place comes from the tank as it is drawn. */
@@ -761,6 +762,7 @@ static bool dirCamera(char **words, int count, LvDirShot *s, int lineNo,
     s->cameraTrack[s->cameraCount] = true;
     s->cameraTrackSlot[s->cameraCount] = trackSlot;
     s->cameraLow[s->cameraCount] = low;
+    s->cameraAt[s->cameraCount] = when;
     if (s->cameraCount == 0) s->cameraLine = lineNo;
     s->cameraCount++;
     return true;
@@ -839,6 +841,7 @@ static bool dirCamera(char **words, int count, LvDirShot *s, int lineNo,
   s->cameraTrack[s->cameraCount] = false;
   s->cameraTrackSlot[s->cameraCount] = -1;
   s->cameraLow[s->cameraCount] = low;
+  s->cameraAt[s->cameraCount] = when;
   if (s->cameraCount == 0) s->cameraLine = lineNo;
   s->cameraCount++;
   return true;
@@ -1753,6 +1756,17 @@ uint32_t lvDirFrameEntry(int frame, int rate) {
 
 bool lvDirShotHas3d(const LvDirShot *s) {
   return s != NULL && (s->view == LV_DIR_VIEW_3D || s->changeCount > 0);
+}
+
+bool lvDirNeedsGpu(const LvDirector *d, const bool *skip) {
+  int i;
+
+  if (d == NULL) return false;
+  for (i = 0; i < d->shotCount; i++) {
+    if (skip != NULL && skip[i]) continue;
+    if (lvDirShotHas3d(&d->shots[i])) return true;
+  }
+  return false;
 }
 
 bool lvDirShotTwoSkins(const LvDirShot *s) {

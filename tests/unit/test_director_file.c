@@ -23,6 +23,7 @@
 
 #include "director_file.h"
 #include "director_pixels.h"
+#include "director_cam3d.h"
 #include "bench3d_play.h"
 #include "overview_hud_layout.h"
 #include "test_harness.h"
@@ -1903,5 +1904,181 @@ int run_director_file_hud(void) {
     free(pic);
     free(cl);
   }
+  return 0;
+}
+
+/* Whether a run draws the 3D view, and so needs the graphics card: a 3d shot
+ * or a shot with a change among those drawn; never a card, a classic shot or
+ * a map shot alone. */
+int run_director_file_gpu(void) {
+  static const char flat[] =
+      "log a.wbv\n"
+      "card title 1\n"
+      "shot a 1 2\n"
+      "shot b 1 2\n"
+      "  view map\n";
+  static const char some3d[] =
+      "log a.wbv\n"
+      "shot a 1 2\n"
+      "shot sky 1 2\n"
+      "  view 3d\n"
+      "shot b 1 2\n"
+      "  view map\n";
+  static const char change[] =
+      "log a.wbv\n"
+      "shot a 1 2\n"
+      "shot open 1 9\n"
+      "  view map\n"
+      "  change 3 3d\n";
+  bool skip[LV_DIR_SHOTS_MAX];
+  char err[512];
+  bool ok;
+  LvDirector *d;
+
+  UT_ASSERT(!lvDirNeedsGpu(NULL, NULL));
+  d = udParse(flat, &ok, err, sizeof err);
+  UT_ASSERT(d != NULL);
+  UT_ASSERT_MSG(ok, "refused: %s", err);
+  UT_ASSERT(!lvDirNeedsGpu(d, NULL));
+  free(d);
+
+  d = udParse(some3d, &ok, err, sizeof err);
+  UT_ASSERT(d != NULL);
+  UT_ASSERT_MSG(ok, "refused: %s", err);
+  UT_ASSERT(lvDirNeedsGpu(d, NULL));
+  memset(skip, 0, sizeof skip);
+  UT_ASSERT(lvDirNeedsGpu(d, skip));
+  /* The 3d shot left out: none of the rest needs it. */
+  skip[1] = true;
+  UT_ASSERT(!lvDirNeedsGpu(d, skip));
+  free(d);
+
+  d = udParse(change, &ok, err, sizeof err);
+  UT_ASSERT(d != NULL);
+  UT_ASSERT_MSG(ok, "refused: %s", err);
+  UT_ASSERT(lvDirNeedsGpu(d, NULL));
+  memset(skip, 0, sizeof skip);
+  skip[1] = true;
+  UT_ASSERT(!lvDirNeedsGpu(d, skip));
+  free(d);
+  return 0;
+}
+
+/* A 3d shot's camera (director_cam3d.h): the lines put in order of time by
+ * the benchmark's reader, a player named by name put in by the slot found
+ * for them, a track line's tank and facing kept to its key, a line below the
+ * chase angle eased in, and a shot with no line behind its followed player. */
+int run_director_cam3d(void) {
+  static const char text[] =
+      "log a.wbv\n"
+      "shot a 10 20\n"
+      "  view 3d\n"
+      "  follow 2\n"
+      "  camera 12 track 1 90 chase 1 0\n"
+      "  camera 10 follow name Bob 0.5 2 0\n"
+      "  camera 14 look 100 100 0 top 1 2\n"
+      "  camera 16 follow 3 -0.5 1 0\n"
+      "shot b 10 20\n"
+      "  view 3d\n"
+      "  follow 5\n";
+  const int names[4] = {-1, 7, -1, -1};
+  char err[512];
+  bool ok;
+  LvDirector *d = udParse(text, &ok, err, sizeof err);
+  DirCam3d *cam = (DirCam3d *)calloc(1, sizeof(DirCam3d));
+  DirCam3dAt at;
+
+  UT_ASSERT(d != NULL && cam != NULL);
+  UT_ASSERT_MSG(ok, "refused: %s", err);
+  UT_ASSERT(d->shots[0].cameraCount == 4);
+  /* Each line's TIME, kept as read, in the order written. */
+  UT_ASSERT(d->shots[0].cameraAt[0] == 12.0f && d->shots[0].cameraAt[1] == 10.0f);
+  UT_ASSERT(d->shots[0].cameraAt[2] == 14.0f && d->shots[0].cameraAt[3] == 16.0f);
+
+  /* A line naming a player needs the slot found for them. */
+  UT_ASSERT(!dirCam3dSet(cam, &d->shots[0], 2, NULL, err, sizeof err));
+  UT_ASSERT_MSG(dirCam3dSet(cam, &d->shots[0], 2, names, err, sizeof err), "%s", err);
+  UT_ASSERT(cam->play.keyCount == 4);
+
+  /* Before the first line's time, and at it: behind Bob (slot 7). */
+  dirCam3dAt(cam, 9.0, &at);
+  UT_ASSERT(at.toSlot == 7 && !at.toTrack && !at.fromTrack);
+  UT_ASSERT(udNear(at.slide, 0.5) && udNear(at.zoom, 2.0) && udNear(at.low, 0.0));
+  dirCam3dAt(cam, 11.0, &at);
+  UT_ASSERT(at.toSlot == 7 && udNear(at.share, 1.0));
+
+  /* The track line, a cut: with tank 1, facing east whatever it does. */
+  dirCam3dAt(cam, 13.0, &at);
+  UT_ASSERT_MSG(at.toSlot == 1 && at.toTrack, "slot %d", at.toSlot);
+  UT_ASSERT(udNear(at.toHeading, 3.14159265 / 2.0));
+  UT_ASSERT(udNear(at.share, 1.0) && udNear(at.slide, 0.0));
+
+  /* Half way through the two-second glide to the place: from the tracked
+     tank, still tracked, to the place, part of the way. */
+  dirCam3dAt(cam, 15.0, &at);
+  UT_ASSERT(at.fromSlot == 1 && at.fromTrack && at.toSlot < 0 && !at.toTrack);
+  UT_ASSERT(udNear(at.toX, 100.0) && udNear(at.toY, 100.0));
+  UT_ASSERT_MSG(at.share > 0.0f && at.share < 1.0f, "share %f", (double)at.share);
+
+  /* The low line, a cut: half way below the chase angle. */
+  dirCam3dAt(cam, 17.0, &at);
+  UT_ASSERT(at.toSlot == 3 && !at.toTrack && udNear(at.low, 0.5));
+
+  /* No camera line: behind the followed player, at the view's own chase. */
+  UT_ASSERT(dirCam3dSet(cam, &d->shots[1], 5, NULL, err, sizeof err));
+  dirCam3dAt(cam, 12.0, &at);
+  UT_ASSERT(at.toSlot == 5 && at.fromSlot == 5 && !at.toTrack);
+  UT_ASSERT(udNear(at.slide, DIR_CAM3D_DEFAULT_TILT) && udNear(at.zoom, DIR_CAM3D_DEFAULT_ZOOM));
+  free(cam);
+  free(d);
+  return 0;
+}
+
+/* Where a shot with changes is between the 3D view (0) and the map (1)
+ * (lvDirChangePlace): its own view's before the first change, evenly along
+ * a change in either direction, a change of no seconds a cut, and the view
+ * the last change went to after it. */
+int run_director_change_place(void) {
+  static const char text[] =
+      "log a.wbv\n"
+      "shot sky 10 30\n"
+      "  view 3d\n"
+      "  change 12 map 4\n"
+      "  change 20 3d 0\n"
+      "  change 25 map 1\n"
+      "shot flat 10 20\n"
+      "  view map\n"
+      "shot top 10 20\n"
+      "  view 3d\n";
+  char err[512];
+  bool ok;
+  LvDirector *d = udParse(text, &ok, err, sizeof err);
+  const LvDirShot *s;
+
+  UT_ASSERT(d != NULL);
+  UT_ASSERT_MSG(ok, "refused: %s", err);
+  UT_ASSERT(udNear(lvDirChangePlace(NULL, 12.0), 0.0));
+  s = &d->shots[0];
+  UT_ASSERT(s->changeCount == 3);
+  /* A 3d shot: the 3D view up to its first change, and at its start. */
+  UT_ASSERT(udNear(lvDirChangePlace(s, 0.0), 0.0));
+  UT_ASSERT(udNear(lvDirChangePlace(s, 11.99), 0.0));
+  UT_ASSERT(udNear(lvDirChangePlace(s, 12.0), 0.0));
+  /* To the map over four seconds, evenly. */
+  UT_ASSERT(udNear(lvDirChangePlace(s, 13.0), 0.25));
+  UT_ASSERT(udNear(lvDirChangePlace(s, 15.0), 0.75));
+  UT_ASSERT(udNear(lvDirChangePlace(s, 16.0), 1.0));
+  UT_ASSERT(udNear(lvDirChangePlace(s, 19.99), 1.0));
+  /* A change of no seconds: the 3D view at once. */
+  UT_ASSERT(udNear(lvDirChangePlace(s, 20.0), 0.0));
+  UT_ASSERT(udNear(lvDirChangePlace(s, 24.0), 0.0));
+  /* The last change, half way, then the map to the end and past it. */
+  UT_ASSERT(udNear(lvDirChangePlace(s, 25.5), 0.5));
+  UT_ASSERT(udNear(lvDirChangePlace(s, 26.0), 1.0));
+  UT_ASSERT(udNear(lvDirChangePlace(s, 99.0), 1.0));
+  /* With no change, the shot's own view throughout. */
+  UT_ASSERT(udNear(lvDirChangePlace(&d->shots[1], 15.0), 1.0));
+  UT_ASSERT(udNear(lvDirChangePlace(&d->shots[2], 15.0), 0.0));
+  free(d);
   return 0;
 }

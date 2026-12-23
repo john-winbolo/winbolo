@@ -41,6 +41,8 @@
 #include "scene3d/scene3d_models.h"
 #include "scene3d/scene3d_skin.h"
 #include "scene3d/scene3d_look.h"
+#include "scene3d/scene3d_view.h"
+#include "scene3d_skin_host.h"
 #include "skin_source.h"
 
 #include <SDL3/SDL.h>
@@ -2510,5 +2512,104 @@ done:
     remove(WATER_BIRDS_DIR "/grass.png");
     remove(WATER_BIRDS_DIR "/skin.ini");
     SDL_RemovePath(WATER_BIRDS_DIR);
+    return rc;
+}
+
+/* What a skin host tells its view (scene3d_skin_host.c), seen through the
+ * two calls it makes on one: the provider and share key it gives, and how
+ * often. The view itself is never touched. */
+static int s_hostModelsCalls;
+static bool s_hostModelsProvider;
+static uint64_t s_hostModelsShare;
+static int s_hostLookCalls;
+
+void scene3dViewSetSkinModels(Scene3dView *v,
+                              const struct Scene3dSkinProvider *provider,
+                              uint64_t share) {
+    (void)v;
+    s_hostModelsCalls++;
+    s_hostModelsProvider = provider != NULL;
+    s_hostModelsShare = share;
+    /* The ctx is the skin's once given: handed back, as a share made
+       already would. */
+    if (provider != NULL && provider->drop != NULL) {
+        provider->drop(provider->ctx);
+    }
+}
+
+void scene3dViewSetLook(Scene3dView *v, const struct Scene3dLook *look) {
+    (void)v;
+    (void)look;
+    s_hostLookCalls++;
+}
+
+/* A skin a host chooses (scene3dSkinHostChoose): a folder opened and kept,
+ * one that does not open leaving the choice as it was, "" the built-in look
+ * and NULL the active skin again. Its view is told of it once, with the
+ * chosen source's serial as the share's key; told again after Forget with
+ * the same key, so a view made after another takes the models kept from
+ * it; and the choice goes with Release. */
+#define HOST_CHOOSE_DIR "scene3d_skin_host_choose_dir"
+int run_scene3d_skin_host_choose(void) {
+    Scene3dSkinHost h;
+    int view = 0;
+    Scene3dView *fakeView = (Scene3dView *)(void *)&view;
+    SkinSource *kept;
+    uint64_t serial;
+    FILE *f;
+    int rc = 0;
+
+    memset(&h, 0, sizeof h);
+    SDL_CreateDirectory(HOST_CHOOSE_DIR);
+    f = fopen(HOST_CHOOSE_DIR "/skin.ini", "wb");
+    UT_CHECK(f != NULL);
+    fputs("[Skin]\nName=Chosen\n", f);
+    fclose(f);
+
+    UT_CHECK(!scene3dSkinHostChoose(NULL, HOST_CHOOSE_DIR));
+    UT_CHECK(scene3dSkinHostChoose(&h, HOST_CHOOSE_DIR));
+    UT_CHECK(h.chosen && h.own != NULL && h.ownPath != NULL);
+    UT_CHECK(strcmp(h.ownPath, HOST_CHOOSE_DIR) == 0);
+    kept = h.own;
+    serial = skinSourceSerial(h.own);
+    UT_CHECK(serial != 0);
+
+    /* A path that does not open: false, the choice as it was. */
+    UT_CHECK(!scene3dSkinHostChoose(&h, HOST_CHOOSE_DIR "/no_such_skin"));
+    UT_CHECK(h.chosen && h.own == kept && strcmp(h.ownPath, HOST_CHOOSE_DIR) == 0);
+
+    /* The view told of the chosen skin, its models and its look, once. */
+    s_hostModelsCalls = s_hostLookCalls = 0;
+    scene3dSkinHostSync(&h, fakeView, "test");
+    UT_CHECK(s_hostModelsCalls == 1 && s_hostLookCalls == 1);
+    UT_CHECK(s_hostModelsProvider && s_hostModelsShare == serial);
+    scene3dSkinHostSync(&h, fakeView, "test");
+    UT_CHECK(s_hostModelsCalls == 1);
+
+    /* A new view: told again, with the same key and the same source. */
+    scene3dSkinHostForget(&h);
+    UT_CHECK(h.chosen && h.own == kept);
+    scene3dSkinHostSync(&h, fakeView, "test");
+    UT_CHECK(s_hostModelsCalls == 2 && s_hostModelsShare == serial);
+
+    /* "": the built-in look, no source, told with no provider. */
+    UT_CHECK(scene3dSkinHostChoose(&h, ""));
+    UT_CHECK(h.chosen && h.own == NULL && h.ownPath == NULL);
+    scene3dSkinHostSync(&h, fakeView, "test");
+    UT_CHECK(s_hostModelsCalls == 3 && !s_hostModelsProvider && s_hostModelsShare == 0);
+
+    /* NULL: the active skin again, nothing chosen. */
+    UT_CHECK(scene3dSkinHostChoose(&h, HOST_CHOOSE_DIR));
+    UT_CHECK(scene3dSkinHostChoose(&h, NULL));
+    UT_CHECK(!h.chosen && h.own == NULL && h.ownPath == NULL);
+
+    /* Release forgets a choice. */
+    UT_CHECK(scene3dSkinHostChoose(&h, HOST_CHOOSE_DIR));
+    scene3dSkinHostRelease(&h);
+    UT_CHECK(!h.chosen && h.own == NULL && h.ownPath == NULL && !h.told);
+done:
+    scene3dSkinHostRelease(&h);
+    remove(HOST_CHOOSE_DIR "/skin.ini");
+    SDL_RemovePath(HOST_CHOOSE_DIR);
     return rc;
 }

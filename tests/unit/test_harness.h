@@ -2011,6 +2011,13 @@ int run_director_file_own(void);
 int run_director_file_skins(void);
 int run_director_file_hud(void);
 int run_director_pixels(void);
+/* Whether a script's run needs the graphics card (lvDirNeedsGpu), and a 3d
+ * shot's camera at a moment from its camera lines (director_cam3d.h). */
+int run_director_file_gpu(void);
+int run_director_cam3d(void);
+/* Where a shot with changes is between the 3D view and the map at a moment
+ * (lvDirChangePlace). */
+int run_director_change_place(void);
 
 /* Record-and-decode round trip (test_replay_roundtrip.c, on the
  * replay_harness fixture): records a round in which a terrain cell, a base's
@@ -6586,6 +6593,9 @@ int run_scene3d_skin_bird_wings(void);
 int run_scene3d_skin_water_birds(void);
 int run_scene3d_skin_water_birds_hidden(void);
 int run_scene3d_skin_holds_3d(void);
+/* The skin a 3D view's host chooses in place of the active one
+ * (scene3dSkinHostChoose), and what its view is told of it. */
+int run_scene3d_skin_host_choose(void);
 /* A skin's trees in a forest (test_scene3d_skin_trees.c). */
 int run_scene3d_skin_trees_sample(void);
 int run_scene3d_skin_trees_forms(void);
@@ -6807,6 +6817,8 @@ int run_scene3d_compass(void);
 /* The 3D view's change to the full screen map and back, and the camera's
  * turn to straight down that lines the two up (test_scene3d_handover.c). */
 int run_scene3d_handover(void);
+/* The change put at a time a host keeps (scene3dHandoverSetSeconds). */
+int run_scene3d_handover_set_seconds(void);
 /* The 3D view's straight down key and back: the camera's own slide and zoom
  * while it is on, the player's rig kept and given back, and the ease either
  * way (test_scene3d_overhead.c). */

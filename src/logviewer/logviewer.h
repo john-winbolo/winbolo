@@ -497,6 +497,70 @@ void lvEmbedClassicTick(void);
 void lvEmbedClassicRestartStatic(void);
 bool lvEmbedClassicDraw(void *target, int ownSlot);
 
+/* The 3D view, for a host that films it shot by shot with a camera of its
+ * own (lv_embed_3d.c). The reel must have been begun on SDL's GPU renderer;
+ * lvEmbed3dAvailable says whether it was and the view can be made on its
+ * device.
+ * lvEmbed3dSetSteady: on for a host that writes every picture it draws, before
+ * its first view: the pictures go by the steps and clocks given, never by the
+ * wall clock, the ground in sight is built whole in the picture that first
+ * shows it, and each picture is finished on the device before lvEmbed3dFrame
+ * returns. Turned off by lvEmbed3dDone.
+ * lvEmbed3dDone: for the host when it is done with the 3D view, after its
+ * last lvEmbed3dEnd and lvEmbedEnd and before it destroys device: steady
+ * off, and the shaders and pipelines kept on device and the skin kept for
+ * the next view let go. It needs no reel to be open.
+ * lvEmbed3dBegin makes a view of its own for a shot, with nothing of an
+ * earlier one in it: quality as the game's 3D quality levels (0 low to 3
+ * ultra), samples a pixel (0 for the quality's own), and its skin: NULL for
+ * the active one (lvEmbedSetSkin's), "" for the built-in look, or a skin's
+ * folder or archive. False when the skin does not open or the view cannot be
+ * made. The view is made on a thread of its own: lvEmbed3dFrame gives NULL
+ * until it is ready, while lvEmbed3dIsOn stays true. lvEmbed3dEnd takes it
+ * down and waits for any view still being made.
+ * lvEmbed3dSetCamera puts the camera on its way from one subject to another,
+ * share of the way there: a subject is a tank (slot 0 or more; with track, at
+ * the tank but facing the heading given) or a place in map squares and a
+ * heading in radians clockwise from north; slide 0 low behind to 1 straight
+ * down, zoom the eye's distance (1 the usual) and low how far below the chase
+ * angle it looks (0 to 1).
+ * lvEmbed3dSetShowMines: whether the mines on the ground are marked.
+ * lvEmbed3dChange: the change between the 3D view and the map at place, the
+ * share of the way from the 3D view (0) to the map (1), below 0 for none, over
+ * a map whose middle is (centreX, centreY) in squares, squarePx of the
+ * picture's pixels a square, for a picture viewH pixels tall.
+ * lvEmbed3dSceneShown and lvEmbed3dMapShare then say whether the 3D picture
+ * shows and how much of the map shows through it.
+ * lvEmbed3dRestart: the next picture finds the world afresh, with no smoke,
+ * wrecks or marks from before.
+ * lvEmbed3dFrame draws the picture of the moment the recording stands at,
+ * width x height, the world moved on by step seconds from the last picture,
+ * at clock seconds (above 0) for the waves, clouds and trees, the tanks
+ * coloured for ownSlot's player (-1: player 0, in the team colours). It is an
+ * SDL_Texture good until the next picture; NULL when nothing was drawn.
+ * lvEmbed3dPut draws such a picture on the renderer's target over dst: whole
+ * at share 1, faded over what is there below 1, as the viewer draws the
+ * change. */
+bool  lvEmbed3dAvailable(void);
+void  lvEmbed3dSetSteady(bool on);
+struct SDL_GPUDevice;
+void  lvEmbed3dDone(struct SDL_GPUDevice *device);
+bool  lvEmbed3dBegin(int quality, int samples, const char *skinPath);
+bool  lvEmbed3dIsOn(void);
+void  lvEmbed3dEnd(void);
+void  lvEmbed3dSetCamera(int fromSlot, float fromX, float fromY, float fromHeading,
+                         bool fromTrack, int toSlot, float toX, float toY,
+                         float toHeading, bool toTrack, float share, float slide,
+                         float zoom, float low);
+void  lvEmbed3dSetShowMines(bool on);
+void  lvEmbed3dChange(float place, float centreX, float centreY, float squarePx,
+                      float viewH);
+bool  lvEmbed3dSceneShown(void);
+float lvEmbed3dMapShare(void);
+void  lvEmbed3dRestart(void);
+void *lvEmbed3dFrame(int width, int height, float step, float clock, int ownSlot);
+bool  lvEmbed3dPut(void *texture, const float dst[4], float share);
+
 /* Modal host for the live delayed spectator feed. Borrows the caller's
  * window/renderer and drives the decoder from records drained off the bolo-world
  * ClientSim (passed opaquely as cs) through the spectator_drain.h seam. The

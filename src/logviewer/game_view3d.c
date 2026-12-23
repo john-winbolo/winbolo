@@ -57,10 +57,12 @@
 #include "../gui/sdl3/scene3d/scene3d_handover.h"
 #include "../gui/sdl3/scene3d/scene3d_maker.h"
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
+#include "../gui/sdl3/scene3d/scene3d_skin_share.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
 #include "../gui/sdl3/scene3d/scene3d_world_clock.h"
 #include "../gui/sdl3/scene3d_skin_host.h"
+#include "../gui/sdl3/skin_source.h"
 
 #include "game_view3d.h"
 #include "lv_scene_feed.h"
@@ -135,6 +137,10 @@ static Scene3dReplayPace s_pace;
  * the standalone viewer, having no skin of its own, takes only from
  * WINBOLO_DEBUG_SKIN3D's folder. */
 static Scene3dSkinHost s_skin;
+/* The skin lv_view3dSetHostSkin chose, NULL for the active skin's, and
+ * whether s_skin has been told of it since it was chosen or released. */
+static char *s_hostSkin = NULL;
+static bool  s_hostSkinTold = true;
 
 static LvSceneFeed *s_feed = NULL;
 static OverviewMap *s_map = NULL;
@@ -172,6 +178,16 @@ static int  s_box[4];
  * last seen. */
 static bool            s_hostOn = false;
 static LvView3dHostCam s_hostCam;
+/* The host's subjects that are tanks facing the camera's own heading
+   (lv_view3dSetHostTrack). */
+static bool            s_hostTrackFrom = false, s_hostTrackTo = false;
+/* Whether the mines on the ground are marked (lv_view3dSetShowMines). */
+static bool            s_showMines = true;
+/* How far below the chase angle the host's camera looks, 0 to 1
+   (lv_view3dSetHostLow), and whether the view has been given a low look
+   since, so that one going back to 0 is taken off the view again. */
+static float           s_hostLow = 0.0f;
+static bool            s_hostLowSet = false;
 static float           s_hostClock = 0.0f;
 static bool            s_hostSeen[LV_SCENE_MAX_TANKS];
 static float           s_hostLast[LV_SCENE_MAX_TANKS][3];
@@ -225,6 +241,13 @@ static Uint64 s_handLastNs = 0;
  * not again on every frame a host asks for it. */
 static SDL_GPUDevice *s_failedDevice = NULL;
 
+/* A host that writes every frame (lv_view3dSetSteady): the view's ground is
+ * built whole in the frame that first shows it and nothing goes by the clock
+ * on the wall. And the samples a pixel the next view made is made for, 0 for
+ * the view's own choice (lv_view3dSetSamples). */
+static bool s_steady = false;
+static int  s_samples = 0;
+
 bool lv_view3dAvailable(void) {
   SDL_GPUDevice *device = lv_drawGetGpuDevice();
   return device != NULL && device != s_failedDevice;
@@ -271,7 +294,7 @@ static void waitForGround(void) {
   s_readyFrames = 0;
   s_readyLongestMs = 0.0f;
   if (s_view != NULL) {
-    scene3dViewSetBuildBudget(s_view, VIEW3D_FIRST_BUILD_MS);
+    scene3dViewSetBuildBudget(s_view, s_steady ? 0.0f : VIEW3D_FIRST_BUILD_MS);
   }
 }
 
@@ -282,7 +305,9 @@ static void waitForGround(void) {
 static bool startMaker(SDL_Renderer *renderer) {
   SDL_GPUDevice *device = lv_drawGetGpuDevice();
   s_maker = scene3dViewMakerStart(device, renderer,
-                                  scene3dViewDefaultSamples(), "log viewer 3D");
+                                  s_samples > 0 ? s_samples
+                                                : scene3dViewDefaultSamples(),
+                                  "log viewer 3D");
   if (s_maker == NULL) {
     return false;
   }
@@ -351,6 +376,7 @@ static bool makeView(SDL_Renderer *renderer) {
   scene3dViewSetFocusFirst(s_view, true);
   scene3dViewSetLabelSelf(s_view, true);
   scene3dViewSetShake(s_view, false);
+  scene3dViewSetSteady(s_view, s_steady);
   scene3dReplayPaceReset(&s_pace);
   waitForGround();
   return true;
@@ -395,7 +421,15 @@ void lv_view3dShutdown(void) {
   s_view = NULL;
   s_ready = false;
   s_haveTiles = false;
-  scene3dSkinHostRelease(&s_skin);
+  if (s_hostSkin != NULL) {
+    /* The host's chosen skin stays open, so the next view is told of the same
+       source and takes the skin's models kept from this one rather than
+       reading them again. lv_view3dHostDone closes it. */
+    scene3dSkinHostForget(&s_skin);
+  } else {
+    scene3dSkinHostRelease(&s_skin);
+    s_hostSkinTold = true;
+  }
   s_on = false;
   s_haveRect = false;
   if (s_reelTaken) {
@@ -527,6 +561,32 @@ bool lv_view3dTankSmoke(void) {
 
 void lv_view3dSetTankSmoke(bool on) {
   s_tankSmoke = on;
+}
+
+bool lv_view3dSetHostSkin(const char *path) {
+  char *copy = NULL;
+  if (path != NULL && s_hostSkin != NULL && SDL_strcmp(path, s_hostSkin) == 0) {
+    /* The skin chosen already: kept open, its models with it. */
+    return true;
+  }
+  if (path != NULL) {
+    SkinSource *src = (path[0] != '\0') ? skinSourceOpen(path) : NULL;
+    if (path[0] != '\0' && src == NULL) {
+      return false;
+    }
+    skinSourceClose(src);
+    copy = SDL_strdup(path);
+    if (copy == NULL) {
+      return false;
+    }
+  }
+  if (copy == NULL && s_hostSkin == NULL) {
+    return true;
+  }
+  SDL_free(s_hostSkin);
+  s_hostSkin = copy;
+  s_hostSkinTold = false;
+  return true;
 }
 
 float lv_view3dSlide(void) {
@@ -692,6 +752,16 @@ int lv_view3dTankAt(float px, float py) {
  * of skin or Tile Detail), and the skin's models. */
 static void syncTiles(void) {
   unsigned int gen = lv_drawTilesGeneration();
+  if (!s_hostSkinTold) {
+    s_hostSkinTold = true;
+    if (!scene3dSkinHostChoose(&s_skin, s_hostSkin)) {
+      SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                  "3D view: the skin %s did not open; the built-in look is "
+                  "drawn",
+                  s_hostSkin);
+      scene3dSkinHostChoose(&s_skin, "");
+    }
+  }
   scene3dSkinHostSync(&s_skin, s_view, "log viewer");
   if (s_haveTiles && s_tilesGen == gen) {
     return;
@@ -734,7 +804,7 @@ static void feedToMap(void) {
     for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
       BYTE tile = s_feed->tile[x][y];
       BYTE flags = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
-                   (s_feed->mine[x][y] ? OVERVIEW_F_MINE : 0);
+                   (s_showMines && s_feed->mine[x][y] ? OVERVIEW_F_MINE : 0);
       /* LV_SCENE_NO_UNDER is the memory's OVERVIEW_UNSEEN. */
       BYTE under = s_feed->under[x][y];
       if (s_map->tile[x][y] != tile || s_map->flags[x][y] != flags ||
@@ -970,7 +1040,7 @@ static void moveFocus(int followSlot) {
 /* One end of a host's camera: the tank's place and the way it faces while it
  * is on the map, where it was last seen while it is not, the middle of the
  * land for one never seen; or the place given. */
-static void hostSubject(int slot, float x, float y, float heading,
+static void hostSubject(int slot, float x, float y, float heading, bool track,
                         float out[3]) {
   if (slot < 0 || slot >= LV_SCENE_MAX_TANKS) {
     out[0] = x;
@@ -997,7 +1067,7 @@ static void hostSubject(int slot, float x, float y, float heading,
   }
   out[0] = s_hostLast[slot][0];
   out[1] = s_hostLast[slot][1];
-  out[2] = s_hostLast[slot][2];
+  out[2] = track ? heading : s_hostLast[slot][2];
 }
 
 /* Where a host's camera looks this frame. */
@@ -1007,9 +1077,10 @@ static void moveHostFocus(void) {
   float share = s_hostCam.share;
   if (!(share > 0.0f)) share = 0.0f;
   if (share > 1.0f) share = 1.0f;
-  hostSubject(s_hostCam.toSlot, s_hostCam.toX, s_hostCam.toY, s_hostCam.toHeading, to);
+  hostSubject(s_hostCam.toSlot, s_hostCam.toX, s_hostCam.toY, s_hostCam.toHeading,
+              s_hostTrackTo, to);
   hostSubject(s_hostCam.fromSlot, s_hostCam.fromX, s_hostCam.fromY, s_hostCam.fromHeading,
-              from);
+              s_hostTrackFrom, from);
   /* The facing goes round the short way. */
   float swing = fmodf(to[2] - from[2], turn);
   if (swing > turn * 0.5f) swing -= turn;
@@ -1133,6 +1204,19 @@ static SDL_Texture *renderScene(int width, int height, float dt, float world) {
      along and the turret the exact aim. */
   scene3dViewSetHullFollows(s_view, true);
   scene3dViewSetFocus(s_view, s_cam.x, s_cam.y, s_cam.heading);
+  /* A host's track camera looks at the tank itself, not ahead of it along a
+     facing the tank does not have. */
+  scene3dViewSetOffTank(s_view, s_hostOn && s_hostTrackTo);
+  /* A host's low camera: the view's look round, held, turned down from the
+     chase angle towards the lowest a look round goes. */
+  if (s_hostOn && (s_hostLow > 0.0f || s_hostLowSet)) {
+    const float deg = 3.14159265f / 180.0f;
+    s_hostLowSet = s_hostLow > 0.0f;
+    scene3dViewLookKeep(s_view, s_hostLowSet);
+    scene3dViewSetLookAngles(s_view, 0.0f,
+                             -s_hostLow * (SCENE3D_CAM_CHASE_PITCH -
+                                           SCENE3D_CAM_LOOK_MIN_PITCH) * deg);
+  }
   /* Turned down over the 2D map's middle, at its square size, through the
      change to it (lv_view3dHandoverFrame). */
   scene3dViewHandover(s_view, &s_handShow, &s_handMap);
@@ -1271,6 +1355,21 @@ void lv_view3dHandoverFrame(float w, float h) {
   scene3dHandoverShowOf(&s_hand, &s_handMap, h, &s_handShow);
 }
 
+void lv_view3dHostHandover(float seconds, float centreX, float centreY,
+                           float squarePx, float viewH) {
+  if (!(seconds >= 0.0f)) {
+    scene3dHandoverInit(&s_hand);
+    memset(&s_handShow, 0, sizeof s_handShow);
+    s_handShow.scene = true;
+    return;
+  }
+  scene3dHandoverSetSeconds(&s_hand, seconds);
+  s_handMap.centreX = centreX;
+  s_handMap.centreY = centreY;
+  s_handMap.squarePx = squarePx;
+  scene3dHandoverShowOf(&s_hand, &s_handMap, viewH, &s_handShow);
+}
+
 bool lv_view3dSceneShown(void) {
   return s_on && s_handShow.scene;
 }
@@ -1331,6 +1430,21 @@ void lv_view3dSetHostCamera(const LvView3dHostCam *cam) {
   }
   s_hostCam = *cam;
   s_hostOn = true;
+  s_hostTrackFrom = s_hostTrackTo = false;
+  s_hostLow = 0.0f;
+}
+
+void lv_view3dSetHostTrack(bool from, bool to) {
+  s_hostTrackFrom = from;
+  s_hostTrackTo = to;
+}
+
+void lv_view3dSetHostLow(float low) {
+  s_hostLow = (low > 0.0f) ? (low < 1.0f ? low : 1.0f) : 0.0f;
+}
+
+void lv_view3dSetShowMines(bool on) {
+  s_showMines = on;
 }
 
 SDL_Texture *lv_view3dHostFrame(int width, int height, float step,
@@ -1341,6 +1455,16 @@ SDL_Texture *lv_view3dHostFrame(int width, int height, float step,
   if (!(step > 0.0f)) step = 0.0f;
   s_hostClock = clock > 0.0f ? clock : 0.0f;
   SDL_Texture *tex = renderScene(width, height, step, step);
+  if (s_steady) {
+    /* Each frame finished before the next is begun: a host that reads back
+       only some of its frames, and presents none, would otherwise have the
+       device's frames pile up behind it, each with its own copy of every
+       picture the frames draw into. */
+    SDL_GPUDevice *device = lv_drawGetGpuDevice();
+    if (device != NULL) {
+      SDL_WaitForGPUIdle(device);
+    }
+  }
   /* The viewer's own frames, if any follow, start their time afresh. */
   s_lastNs = 0;
   if (tex == NULL || !s_ready) {
@@ -1352,6 +1476,46 @@ SDL_Texture *lv_view3dHostFrame(int width, int height, float step,
   s_rect.h = (float)height;
   s_haveRect = true;
   return tex;
+}
+
+void lv_view3dSetSteady(bool on) {
+  SDL_GPUDevice *device = lv_drawGetGpuDevice();
+  s_steady = on;
+  if (s_view != NULL) {
+    scene3dViewSetSteady(s_view, on);
+    if (on) {
+      scene3dViewSetBuildBudget(s_view, 0.0f);
+    }
+  }
+  /* The views made one after another keep their shaders and pipelines. */
+  if (device != NULL) {
+    scene3dViewKeepDevice(device, on);
+  }
+}
+
+void lv_view3dHostDone(SDL_GPUDevice *device) {
+  lv_view3dShutdown();
+  s_steady = false;
+  if (device != NULL) {
+    scene3dViewKeepDevice(device, false);
+  }
+  SDL_free(s_hostSkin);
+  s_hostSkin = NULL;
+  s_hostSkinTold = true;
+  scene3dSkinHostRelease(&s_skin);
+  scene3dSkinShareForgetKept();
+}
+
+void lv_view3dSetSamples(int samples) {
+  s_samples = samples > 0 ? samples : 0;
+}
+
+void lv_view3dHostRestart(void) {
+  if (s_view != NULL) {
+    scene3dViewForgetEffects(s_view);
+  }
+  scene3dReplayPaceReset(&s_pace);
+  memset(s_hostSeen, 0, sizeof s_hostSeen);
 }
 
 bool lv_view3dLandBox(int box[4]) {

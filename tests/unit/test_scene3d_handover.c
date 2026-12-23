@@ -348,6 +348,60 @@ static int handoverShowAndLanding(void) {
     return 0;
 }
 
+/* A host that keeps the change's time itself (scene3dHandoverSetSeconds):
+ * the change put where scene3dHandoverStep would have it after that long
+ * on the way to the map, still, and held at either end and below 0. */
+int run_scene3d_handover_set_seconds(void) {
+    const float turn = SCENE3D_HANDOVER_TURN_S;
+    const float fade = SCENE3D_HANDOVER_FADE_S;
+    const float at[] = {0.01f, turn * 0.25f, turn * 0.5f, turn, turn + fade * 0.3f,
+                        turn + fade * 0.5f, turn + fade * 0.9f};
+    Scene3dHandover h, stepped;
+    size_t i;
+
+    /* At 0, below it and for a number that is none, the 3D view. */
+    scene3dHandoverInit(&h);
+    scene3dHandoverSetSeconds(&h, 0.0f);
+    UT_ASSERT(h.along == 0.0f && h.way == 0 && !scene3dHandoverActive(&h));
+    scene3dHandoverSetSeconds(&h, turn);
+    scene3dHandoverSetSeconds(&h, -1.0f);
+    UT_ASSERT(h.along == 0.0f && h.way == 0);
+    scene3dHandoverSetSeconds(&h, turn);
+    scene3dHandoverSetSeconds(&h, NAN);
+    UT_ASSERT(h.along == 0.0f && h.way == 0);
+
+    /* Each moment as scene3dHandoverStep reaches it on the way to the map. */
+    for (i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+        scene3dHandoverInit(&stepped);
+        scene3dHandoverToMap(&stepped);
+        scene3dHandoverStep(&stepped, at[i]);
+        scene3dHandoverSetSeconds(&h, at[i]);
+        UT_ASSERT_MSG(closeTo(h.along, stepped.along, 1e-5f),
+                      "at %.3f s: %.5f, scene3dHandoverStep's %.5f", at[i], h.along, stepped.along);
+        UT_ASSERT(h.way == 0);
+        UT_ASSERT(closeTo(scene3dHandoverTurn(&h), scene3dHandoverTurn(&stepped), 1e-5f));
+        UT_ASSERT(closeTo(scene3dHandoverFade(&h), scene3dHandoverFade(&stepped), 1e-3f));
+    }
+
+    /* The turn straight down, then the fade half way. */
+    scene3dHandoverSetSeconds(&h, turn);
+    UT_ASSERT(closeTo(h.along, 1.0f, 1e-6f) && scene3dHandoverMapHasInput(&h));
+    scene3dHandoverSetSeconds(&h, turn + fade * 0.5f);
+    UT_ASSERT(closeTo(h.along, 1.5f, 1e-5f));
+
+    /* The whole way and past it, the map. */
+    scene3dHandoverSetSeconds(&h, turn + fade);
+    UT_ASSERT(h.along == 2.0f && h.way == 0);
+    scene3dHandoverSetSeconds(&h, 100.0f);
+    UT_ASSERT(h.along == 2.0f && scene3dHandoverFade(&h) == 1.0f);
+
+    /* Still: scene3dHandoverStep after it moves nothing. */
+    scene3dHandoverSetSeconds(&h, turn * 0.5f);
+    scene3dHandoverStep(&h, 1.0f);
+    UT_ASSERT(closeTo(h.along, 0.5f, 1e-6f));
+    return 0;
+}
+
 int run_scene3d_handover(void) {
     if (handoverTiming() != 0) return 1;
     if (handoverZoomAndHeight() != 0) return 1;

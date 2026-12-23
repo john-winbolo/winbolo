@@ -78,6 +78,12 @@ void scene3dHandoverTo3d(Scene3dHandover *h);
 /* dt seconds further along the way it is going; it stops at either end. */
 void scene3dHandoverStep(Scene3dHandover *h, float dt);
 
+/* Put still at `seconds` from the 3D view, as Step would have it after that
+ * long on the way to the map: 0 the 3D view, SCENE3D_HANDOVER_TURN_S
+ * straight down, the two added together the map. For a host that keeps the
+ * time of the change itself. */
+void scene3dHandoverSetSeconds(Scene3dHandover *h, float seconds);
+
 /* Anything but the 3D view as the player has it. */
 bool scene3dHandoverActive(const Scene3dHandover *h);
 

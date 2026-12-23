@@ -46,9 +46,35 @@
  *
  *   A card has no recording: its backdrop, images and text.
  *
- *   SDL runs on its dummy video driver and the reel draws
- *   with SDL's software renderer, so no window opens and
- *   the same script gives the same pixels on any machine.
+ *   A script with no 3D view: SDL runs on its dummy video
+ *   driver and the reel draws with SDL's software renderer,
+ *   so no window opens and the same script gives the same
+ *   pixels on any machine.
+ *
+ *   A script with a 3d shot or a change between the map and
+ *   the 3D view is drawn through the graphics card for the
+ *   whole run, its other shots too: SDL's GPU renderer with
+ *   no window, on the offscreen video driver (main() in
+ *   wbv_render.c). Where that driver or a graphics device
+ *   cannot be had, the run goes back to the dummy driver and
+ *   the software renderer and its 3D shots are left out
+ *   (-script-skip-unbuilt) or stop it before the first
+ *   picture. Each 3d shot is drawn by a 3D view made
+ *   for it alone (lvEmbed3dBegin), so nothing of an earlier
+ *   shot is in it but its skin's models, kept while the next
+ *   3D shot is in the same skin. The view goes by the steps
+ *   and the times it is given (lvEmbed3dSetSteady): it is
+ *   drawn once for every entry of the warm-up and of the
+ *   shot, the world in it moved on by 20 ms each time, and
+ *   once more for each
+ *   picture that falls between two entries. So the smoke,
+ *   the wrecks, the tracks and the water are under way at
+ *   FROM as the recording has them. Its clock (the waves,
+ *   the clouds, the trees' sway) is the recording's time.
+ *   A shot with a change is drawn by the map's view, which
+ *   draws the 3D view as well from the warm-up before its
+ *   first change to it, and lays one over the other as the
+ *   change has them.
  *********************************************************/
 
 #include <stdio.h>
@@ -67,6 +93,7 @@
 #include "director/director_file.h"
 #include "director/director_pixels.h"
 #include "director/director_camera.h"
+#include "director/director_cam3d.h"
 #include "../gui/sdl3/overview_hud_layout.h"
 #include "wbv_render_args.h"
 #include "wbv_render_out.h"
@@ -88,6 +115,15 @@
 
 /* The font text is drawn in unless the file names another. */
 #define DIR_DEFAULT_FONT "data/fonts/InterVariable.ttf"
+
+/* The longest a 3D view may take to be made and to build its first ground,
+ * by the clock: past it the shot fails. */
+#define DIR_3D_MAKE_MS 300000u
+/* The 3D view's clock at the recording's start, in seconds: not 0, which the
+ * view takes as the wish for its own clock. */
+#define DIR_3D_CLOCK_START 1.0
+/* A progress line every this many drawings of the 3D view. */
+#define DIR_3D_PROGRESS 25
 
 typedef struct DirRun DirRun;
 
@@ -140,19 +176,47 @@ struct DirRun {
   bool         skip[LV_DIR_SHOTS_MAX];   /* left out: a 3d shot or one with a change */
   char         skinId[LV_DIR_SHOTS_MAX][SKIN_ID_MAX];
   char         skinPath[LV_DIR_SHOTS_MAX][LV_DIR_PATH_MAX];  /* "" for an id */
-  /* A shot whose map and 3D view are in two skins (lvDirShotTwoSkins): the
-     3D view's, as its id and its folder or archive ("" for the built-in
-     look). */
+  /* Whether a shot's map and 3D view are in two skins (lvDirShotTwoSkins),
+     and for every shot with the 3D view the 3D view's skin, as its id and its
+     folder or archive ("" for the built-in look). */
   bool         twoSkins[LV_DIR_SHOTS_MAX];
   char         skin3dId[LV_DIR_SHOTS_MAX][SKIN_ID_MAX];
   char         skin3dPath[LV_DIR_SHOTS_MAX][LV_DIR_PATH_MAX];
+  /* The run's 3D view: -script-skip-unbuilt, why there is no graphics device
+     ("" while there may be one), whether the 3D view turned out not to be
+     made on the device there is (its shots then left out), and whether the
+     recordings are being opened before the first picture. */
+  bool         skipUnbuilt;
+  char         noGpuWhy[512];
+  bool         no3d;
+  bool         opening;
+  const char  *filePath;                 /* the script's, for its faults */
   /* The host the reel draws through: a window that is only a record in
-     memory on the dummy driver, and the renderer. */
+     memory on the dummy driver (hidden on the offscreen one), and the
+     renderer: SDL's software one, or for a run that draws the 3D view its
+     GPU one on device, with no window. */
   SDL_Window  *window;
   SDL_Surface *canvas;                   /* the software renderer's */
   SDL_Renderer *renderer;
+  SDL_GPUDevice *device;                 /* NULL for the software renderer */
+  bool         gpuVideo;                 /* SDL's video can reach a device */
   SDL_Texture *target;                   /* the view's picture */
   const LvDirShot *shot;                 /* the shot being drawn */
+  int          shotIndex;                /* its place in the file */
+  /* The 3D view of a 3d shot or of a shot with a change: its camera, the
+     player its tanks are coloured for (-1 for none), its last drawing and
+     that drawing's moment, and for a shot with a change whether it is drawn
+     yet and the moment it starts to be. */
+  DirCam3d     cam3d;
+  int          own3dSlot;
+  void        *lastTex;
+  uint64_t     lastUs;
+  int          drawings;                 /* this shot's, for the progress lines */
+  bool         making;                   /* the view is not ready yet */
+  Uint64       progressMs;
+  bool         mixed;                    /* a shot with a change */
+  bool         drawing3d;
+  uint64_t     from3dUs;
   int          followSlot;               /* the shot's followed player */
   int          ownSlot;                  /* the shot's own line's player, -1 for none */
   uint64_t     momentUs;                 /* the picture's moment, us of the game */
@@ -203,6 +267,20 @@ struct DirRun {
 };
 
 static double dirSecondsOf(uint64_t us);
+static bool view3dMake(DirRun *run, const LvDirShot *shot, char *err, size_t errLen);
+static bool view3dRender(DirRun *run, uint64_t us, char *err, size_t errLen);
+
+/* After a picture is read back through SDL's GPU renderer: the renderer's
+ * commands are sent (its frame presented, though it has no window) and the
+ * device left idle. Without, what each frame held was not let go, and
+ * memory grew by about the picture's size for every picture. Nothing to do
+ * with the software renderer. */
+static void dirSettleGpu(const DirRun *run) {
+  if (run->device != NULL) {
+    SDL_RenderPresent(run->renderer);
+    SDL_WaitForGPUIdle(run->device);
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Paths                                                               */
@@ -897,6 +975,44 @@ static int dirFollowSlot(const LvDirShot *shot, char *err, size_t errLen) {
   return dirNamedSlot(shot->followName, shot->fromMs, err, errLen);
 }
 
+/* With -script-skip-unbuilt, before the first picture: the 3D view cannot be
+ * made on the graphics device there is, so every shot with it is left out,
+ * said once, and the fades and the sequence's pictures are worked out again
+ * for the shots left. False, with the fault printed, when none is left or a
+ * fade no longer fits. */
+static bool dirLeaveOut3d(DirRun *run) {
+  LvDirector *d = run->file;
+  char err[1024];
+  int i, left = 0, drawn = 0;
+
+  run->no3d = true;
+  for (i = 0; i < d->shotCount; i++) {
+    if (run->skip[i]) continue;
+    if (lvDirShotHas3d(&d->shots[i])) {
+      run->skip[i] = true;
+      left++;
+    } else {
+      drawn++;
+    }
+  }
+  if (!run->quiet && left > 0) {
+    fprintf(stderr, "warning: the 3D view cannot be made on the graphics device: %d shot%s "
+                    "with it left out\n", left, left == 1 ? "" : "s");
+  }
+  if (drawn == 0) {
+    fprintf(stderr, "WbvRender: %s: no shot is left to draw\n", run->filePath);
+    return false;
+  }
+  if (!lvDirCheckFades(d, run->skip, err, sizeof(err))) {
+    fprintf(stderr, "WbvRender: %s: %s\n", run->filePath, err);
+    return false;
+  }
+  if (run->writeSequence) {
+    run->seqTotal = lvDirSequencePlan(d, run->skip, run->seqStart);
+  }
+  return true;
+}
+
 /* Opens the recording at path in the reel, unless it is the one open. */
 static bool dirOpenRecording(DirRun *run, const char *path) {
   SDL_IOStream *io;
@@ -907,6 +1023,7 @@ static bool dirOpenRecording(DirRun *run, const char *path) {
   if (!run->quiet) fprintf(stderr, "  recording %s\n", path);
   lvEmbedClassicEnd();
   lvEmbedEndMapCamera();
+  if (run->device != NULL) lvEmbed3dEnd();
   lvEmbedEnd();
   run->logPath[0] = '\0';
   io = SDL_IOFromFile(path, "rb");
@@ -927,6 +1044,27 @@ static bool dirOpenRecording(DirRun *run, const char *path) {
   }
   lvEmbedPause();
   lvEmbedSetFixedClock(true);
+  if (run->device != NULL && !run->no3d) {
+    if (!lvEmbed3dAvailable()) {
+      /* Found while the recordings are opened, before the first picture,
+         the 3D shots can still be left out; later the run stops. */
+      if (!run->skipUnbuilt || !run->opening) {
+        fprintf(stderr, "WbvRender: the 3D view cannot be made on the graphics device%s\n",
+                run->opening ? " (-script-skip-unbuilt leaves the 3D shots out)" : "");
+        lvEmbedEnd();
+        return false;
+      }
+      if (!dirLeaveOut3d(run)) {
+        lvEmbedEnd();
+        return false;
+      }
+      snprintf(run->logPath, sizeof(run->logPath), "%s", path);
+      return true;
+    }
+    /* Every picture written: the view goes by the steps it is given, and
+       the views made one after another keep their shaders. */
+    lvEmbed3dSetSteady(true);
+  }
   snprintf(run->logPath, sizeof(run->logPath), "%s", path);
   return true;
 }
@@ -1020,6 +1158,21 @@ static bool mapBegin(DirRun *run, const LvDirShot *shot, char *err, size_t errLe
              SDL_GetError());
     return false;
   }
+  /* A shot with a change draws the 3D view as well, from the warm-up before
+     its first change to it, to a whole entry, as the view is drawn after
+     each. */
+  run->mixed = shot->changeCount > 0;
+  run->drawing3d = false;
+  if (run->mixed) {
+    uint64_t warmUs = (uint64_t)lvEmbedNowMs() * 1000u;
+    run->from3dUs = (uint64_t)(lvDir3dFrom(shot) * 1.0e6 + 0.5);
+    run->from3dUs = run->from3dUs / (1000u * LV_DIR_TICK_MS) * (1000u * LV_DIR_TICK_MS);
+    /* The tanks where the map's camera finds them, for the change's place
+       in the view's first drawing. */
+    mapNoteTanks(run);
+    if (!view3dMake(run, shot, err, errLen)) return false;
+    run->drawing3d = run->from3dUs <= warmUs;
+  }
   return true;
 }
 
@@ -1029,28 +1182,66 @@ static void mapWarm(DirRun *run) {
 }
 
 static bool mapTick(DirRun *run, char *err, size_t errLen) {
-  (void)err;
-  (void)errLen;
   mapNoteTanks(run);
   /* The panels' newswire, as the classic view moves its own on. */
   if (run->hudOn) lvEmbedClassicTick();
+  if (run->mixed) {
+    uint64_t now = (uint64_t)lvEmbedNowMs() * 1000u;
+    if (!run->drawing3d && now >= run->from3dUs) {
+      /* The 3D view's first drawing: it finds the world afresh, as a 3d
+         shot's does at its warm-up's start, one entry on from the last. */
+      lvEmbed3dRestart();
+      run->lastUs = now - 1000u * LV_DIR_TICK_MS;
+      run->drawing3d = true;
+    }
+    if (run->drawing3d) return view3dRender(run, now, err, errLen);
+  }
   return true;
+}
+
+/* The map's camera at us: its zoom and the top left corner of the picture in
+ * pixels of the map at 1x, held inside the map. False when the map cannot be
+ * put there. */
+static bool mapPlace(DirRun *run, uint64_t us, float *zoom, float *left, float *top) {
+  const LvDirector *d = run->file;
+  float x, y;
+
+  *left = 0.0f;
+  *top = 0.0f;
+  dirCamMap(&run->cam, run->shot, dirSecondsOf(us), run->followSlot, d->width, d->height,
+            zoom, &x, &y);
+  return lvEmbedSetMapCamera(d->width, d->height, *zoom, x - (float)d->width * 0.5f / *zoom,
+                             y - (float)d->height * 0.5f / *zoom, left, top);
 }
 
 static SDL_Surface *mapDraw(DirRun *run, char *err, size_t errLen) {
   const LvDirector *d = run->file;
-  float zoom, x, y, left = 0.0f, top = 0.0f;
+  float zoom, left = 0.0f, top = 0.0f;
   void *tex = NULL;
   int srcX = 0, srcY = 0, srcW = 0, srcH = 0, k;
   SDL_FRect src, dst;
   float s[4], dd[4];
   SDL_Surface *raw, *pixels;
-  bool whole;
+  bool whole, scene = false;
+  float share = 1.0f;
 
-  dirCamMap(&run->cam, run->shot, dirSecondsOf(run->momentUs), run->followSlot, d->width,
-            d->height, &zoom, &x, &y);
-  if (!lvEmbedSetMapCamera(d->width, d->height, zoom, x - (float)d->width * 0.5f / zoom,
-                           y - (float)d->height * 0.5f / zoom, &left, &top) ||
+  if (run->mixed && run->drawing3d) {
+    /* A picture on an entry was drawn by that entry's tick. */
+    if (run->momentUs != run->lastUs || run->lastTex == NULL) {
+      if (!view3dRender(run, run->momentUs, err, errLen)) return NULL;
+    }
+    scene = lvEmbed3dSceneShown();
+    share = lvEmbed3dMapShare();
+  }
+  dd[0] = 0.0f; dd[1] = 0.0f; dd[2] = (float)d->width; dd[3] = (float)d->height;
+  if (scene && share <= 0.0f) {
+    /* The 3D view alone: no map under it. */
+    SDL_SetRenderTarget(run->renderer, run->target);
+    lvEmbed3dPut(run->lastTex, dd, 1.0f);
+    if (!run->hudOn) lvEmbedDrawPanelsFor(run->followSlot, dd);
+    goto readBack;
+  }
+  if (!mapPlace(run, run->momentUs, &zoom, &left, &top) ||
       !lvEmbedFrameTexture(&tex, NULL, NULL, &srcX, &srcY, &srcW, &srcH) || tex == NULL) {
     snprintf(err, errLen, "cannot draw the map: %s", SDL_GetError());
     return NULL;
@@ -1086,11 +1277,16 @@ static SDL_Surface *mapDraw(DirRun *run, char *err, size_t errLen) {
   dd[0] = dst.x; dd[1] = dst.y; dd[2] = dst.w; dd[3] = dst.h;
   lvEmbedDrawMapNumbers(s, dd);
   lvEmbedDrawTankLabels(s, dd);
+  /* Through a change the 3D picture over the map, by what is left of its
+     share of the picture, as the viewer draws the change. */
+  if (scene) lvEmbed3dPut(run->lastTex, dd, 1.0f - share);
   /* The scenario's panel (the panel line) over the map; with the game's
      panels it goes over theirs instead (panelOver). */
   if (!run->hudOn) lvEmbedDrawPanelsFor(run->followSlot, dd);
+readBack:
   raw = SDL_RenderReadPixels(run->renderer, NULL);
   SDL_SetRenderTarget(run->renderer, NULL);
+  dirSettleGpu(run);
   if (raw == NULL) {
     snprintf(err, errLen, "cannot read the map back: %s", SDL_GetError());
     return NULL;
@@ -1103,6 +1299,12 @@ static SDL_Surface *mapDraw(DirRun *run, char *err, size_t errLen) {
 
 static void mapEnd(DirRun *run) {
   lvEmbedEndMapCamera();
+  if (run->mixed) {
+    lvEmbed3dEnd();
+    run->lastTex = NULL;
+    run->mixed = false;
+    run->drawing3d = false;
+  }
   if (run->target != NULL) {
     SDL_DestroyTexture(run->target);
     run->target = NULL;
@@ -1125,6 +1327,7 @@ static SDL_Surface *dirReadTarget(DirRun *run, SDL_Texture *target, const char *
   SDL_SetRenderTarget(run->renderer, target);
   raw = SDL_RenderReadPixels(run->renderer, NULL);
   SDL_SetRenderTarget(run->renderer, NULL);
+  dirSettleGpu(run);
   if (raw == NULL) {
     snprintf(err, errLen, "cannot read %s back: %s", what, SDL_GetError());
     return NULL;
@@ -1243,6 +1446,187 @@ static void classicEnd(DirRun *run) {
 
 static const DirView s_classicView = {
   "classic", false, true, classicBegin, classicWarm, classicTick, classicDraw, classicEnd
+};
+
+/* ------------------------------------------------------------------ */
+/* The 3D view: the viewer's own, with the shot's camera               */
+/* ------------------------------------------------------------------ */
+
+/* For a shot with a change: where the change is at us, over the map as its
+ * camera has it then. False, with err written, when the map's camera cannot
+ * be put there, so the change has no map to turn down over. */
+static bool view3dChange(DirRun *run, uint64_t us, char *err, size_t errLen) {
+  const LvDirector *d = run->file;
+  float zoom = 1.0f, left = 0.0f, top = 0.0f;
+  double place = lvDirChangePlace(run->shot, dirSecondsOf(us));
+
+  if (!mapPlace(run, us, &zoom, &left, &top)) {
+    snprintf(err, errLen, "cannot put the map's camera for the change at %.3f s: %s",
+             dirSecondsOf(us), SDL_GetError());
+    return false;
+  }
+  lvEmbed3dChange((float)place, (left + (float)d->width * 0.5f / zoom) / DIR_SQUARE_PX,
+                  (top + (float)d->height * 0.5f / zoom) / DIR_SQUARE_PX,
+                  DIR_SQUARE_PX * zoom, (float)d->height);
+  return true;
+}
+
+/* Draws the scene of the moment us, with the recording standing at the last
+ * entry at or before it, the world moved on from the last drawing. */
+static bool view3dRender(DirRun *run, uint64_t us, char *err, size_t errLen) {
+  const LvDirector *d = run->file;
+  double step = (us > run->lastUs) ? (double)(us - run->lastUs) / 1.0e6 : 0.0;
+  double clock = DIR_3D_CLOCK_START + dirSecondsOf(us);
+  DirCam3dAt at;
+
+  if (run->mixed && !view3dChange(run, us, err, errLen)) return false;
+  dirCam3dAt(&run->cam3d, dirSecondsOf(us), &at);
+  lvEmbed3dSetCamera(at.fromSlot, at.fromX, at.fromY, at.fromHeading, at.fromTrack,
+                     at.toSlot, at.toX, at.toY, at.toHeading, at.toTrack, at.share,
+                     at.slide, at.zoom, at.low);
+  lvEmbed3dSetShowMines(!run->shot->minesHidden);
+  run->lastTex = lvEmbed3dFrame(d->width, d->height, (float)step, (float)clock,
+                                run->own3dSlot);
+  run->lastUs = us;
+  run->drawings++;
+  if (run->drawings % DIR_3D_PROGRESS == 0 && !run->quiet && !run->making) {
+    Uint64 now = SDL_GetTicks();
+    fprintf(stderr, "  ... %.2f s of the recording, %.0f ms a drawing\n", dirSecondsOf(us),
+            (double)(now - run->progressMs) / DIR_3D_PROGRESS);
+    run->progressMs = now;
+  }
+  if (run->lastTex == NULL) {
+    snprintf(err, errLen, "the 3D view drew nothing at %.3f s", dirSecondsOf(us));
+    return false;
+  }
+  return true;
+}
+
+/* The shot's camera lines read, each player named by name found among those
+ * in the game now (the recording at FROM). */
+static bool view3dPlay(DirRun *run, const LvDirShot *shot, int followSlot, char *err,
+                       size_t errLen) {
+  int nameSlot[LV_DIR_CAMERAS_MAX];
+  int i;
+
+  for (i = 0; i < shot->cameraCount && i < LV_DIR_CAMERAS_MAX; i++) {
+    nameSlot[i] = -1;
+    if (shot->cameraName[i][0] != '\0') {
+      nameSlot[i] = dirNamedSlot(shot->cameraName[i], shot->fromMs, err, errLen);
+      if (nameSlot[i] < 0) return false;
+    }
+  }
+  return dirCam3dSet(&run->cam3d, shot, followSlot, nameSlot, err, errLen);
+}
+
+/* A 3D view of its own for the shot, made with the quality's samples a pixel
+ * in the shot's 3D skin, and its ground in sight built whole in its first
+ * drawing, at the warm-up's start with the world standing. */
+static bool view3dMake(DirRun *run, const LvDirShot *shot, char *err, size_t errLen) {
+  uint64_t warmUs = (uint64_t)lvEmbedNowMs() * 1000u;
+  int index = run->shotIndex;
+  Uint64 began;
+
+  run->drawings = 0;
+  run->lastTex = NULL;
+  if (!lvEmbed3dBegin(shot->quality, lvDirQualitySamples(shot->quality),
+                      run->skin3dPath[index])) {
+    if (run->skin3dPath[index][0] != '\0') {
+      snprintf(err, errLen, "the 3D view could not be made in the skin %.900s (the skin "
+                            "did not open, or the view cannot be made on this device)",
+               run->skin3dPath[index]);
+    } else {
+      snprintf(err, errLen, "the 3D view could not be made on this device");
+    }
+    return false;
+  }
+  run->lastUs = warmUs;
+  run->making = true;
+  began = SDL_GetTicks();
+  for (;;) {
+    char drawErr[256];
+    /* A map that cannot be put in place is a fault now, not a view still
+       being made. */
+    if (run->mixed && !view3dChange(run, warmUs, err, errLen)) {
+      run->making = false;
+      return false;
+    }
+    if (view3dRender(run, warmUs, drawErr, sizeof(drawErr))) break;
+    if (!lvEmbed3dIsOn()) {
+      snprintf(err, errLen, "the 3D view could not be made on this device");
+      run->making = false;
+      return false;
+    }
+    if (SDL_GetTicks() - began > DIR_3D_MAKE_MS) {
+      snprintf(err, errLen, "the 3D view was not ready after %u s", DIR_3D_MAKE_MS / 1000u);
+      run->making = false;
+      return false;
+    }
+    SDL_Delay(5);
+  }
+  run->making = false;
+  if (!run->quiet) {
+    fprintf(stderr, "  3D view ready in %.1f s, %d samples a pixel\n",
+            (double)(SDL_GetTicks() - began) / 1000.0, lvDirQualitySamples(shot->quality));
+  }
+  /* What that drawing left behind is forgotten: the warm-up's first entry
+     finds the world afresh, however many drawings the view took to be
+     ready. */
+  lvEmbed3dRestart();
+  run->drawings = 0;
+  run->progressMs = SDL_GetTicks();
+  return true;
+}
+
+static bool view3dBegin(DirRun *run, const LvDirShot *shot, char *err, size_t errLen) {
+  const LvDirector *d = run->file;
+
+  run->mixed = false;
+  run->target = SDL_CreateTexture(run->renderer, SDL_PIXELFORMAT_ARGB8888,
+                                  SDL_TEXTUREACCESS_TARGET, d->width, d->height);
+  if (run->target == NULL) {
+    snprintf(err, errLen, "cannot make the %dx%d texture the 3D view is read back "
+                          "through: %s", d->width, d->height, SDL_GetError());
+    return false;
+  }
+  return view3dMake(run, shot, err, errLen);
+}
+
+static bool view3dTick(DirRun *run, char *err, size_t errLen) {
+  return view3dRender(run, (uint64_t)lvEmbedNowMs() * 1000u, err, errLen);
+}
+
+static SDL_Surface *view3dDraw(DirRun *run, char *err, size_t errLen) {
+  const LvDirector *d = run->file;
+  float all[4] = {0.0f, 0.0f, (float)d->width, (float)d->height};
+
+  /* A picture on an entry was drawn by that entry's tick. */
+  if (run->momentUs != run->lastUs || run->lastTex == NULL) {
+    if (!view3dRender(run, run->momentUs, err, errLen)) return NULL;
+  }
+  /* Copied whole into a texture the renderer reads back, with the
+     scenario's panel (the panel line) over it, its compass turned with the
+     camera. */
+  if (!SDL_SetRenderTarget(run->renderer, run->target)) {
+    snprintf(err, errLen, "cannot draw into the read-back texture: %s", SDL_GetError());
+    return NULL;
+  }
+  lvEmbed3dPut(run->lastTex, all, 1.0f);
+  lvEmbedDrawPanelsFor(run->followSlot, all);
+  return dirReadTarget(run, run->target, "the 3D view", err, errLen);
+}
+
+static void view3dEnd(DirRun *run) {
+  lvEmbed3dEnd();
+  run->lastTex = NULL;
+  if (run->target != NULL) {
+    SDL_DestroyTexture(run->target);
+    run->target = NULL;
+  }
+}
+
+static const DirView s_view3d = {
+  "3D", true, false, view3dBegin, NULL, view3dTick, view3dDraw, view3dEnd
 };
 
 /* ------------------------------------------------------------------ */
@@ -1369,11 +1753,13 @@ static SDL_Surface *panelOver(DirRun *run, SDL_Surface *view, char *err, size_t 
   return dirReadTarget(run, run->target, "the map", err, errLen);
 }
 
-/* The view a shot is drawn in, NULL for a 3d shot or a shot with a change,
- * which WbvRender does not draw. */
+/* The view a shot is drawn in: a shot with a change is drawn by the map's
+ * view, which draws the 3D view too. NULL for a card. */
 static const DirView *dirViewOf(const LvDirShot *shot) {
   if (shot->view == LV_DIR_VIEW_CLASSIC) return &s_classicView;
-  if (shot->view == LV_DIR_VIEW_MAP && shot->changeCount == 0) return &s_mapView;
+  if (shot->changeCount > 0) return &s_mapView;
+  if (shot->view == LV_DIR_VIEW_3D) return &s_view3d;
+  if (shot->view == LV_DIR_VIEW_MAP) return &s_mapView;
   return NULL;
 }
 
@@ -1479,6 +1865,7 @@ static bool dirShootPictures(DirRun *run, int index, char *err, size_t errLen) {
   }
   run->followSlot = slot;
   run->shot = shot;
+  run->shotIndex = index;
   switch (shot->own) {
     case LV_DIR_OWN_FOLLOW: run->ownSlot = slot; break;
     case LV_DIR_OWN_SLOT:   run->ownSlot = shot->ownSlot; break;
@@ -1488,6 +1875,9 @@ static bool dirShootPictures(DirRun *run, int index, char *err, size_t errLen) {
       break;
     default:                run->ownSlot = -1; break;
   }
+  /* The 3D view's own player, and its camera. */
+  run->own3dSlot = (shot->own3d > 0) ? shot->own3d - 1 : run->ownSlot;
+  if (lvDirShotHas3d(shot) && !view3dPlay(run, shot, slot, err, errLen)) return false;
   if ((view == &s_mapView || (view == &s_classicView && shot->mapCamCount > 0)) &&
       !mapPlay(run, shot, err, errLen)) {
     return false;
@@ -1865,8 +2255,8 @@ static bool dirShoot(DirRun *run, int index, char *err, size_t errLen) {
 
 /* Everything a run needs, found before anything is drawn: each shot's
  * recording, skin, font and pictures, and the folders the pictures go in.
- * A 3d shot or a shot with a change, which WbvRender does not draw, stops the
- * run, or with skipUnbuilt is left out. */
+ * A 3d shot or a shot with a change in a run with no graphics device stops
+ * the run, or with skipUnbuilt is left out. */
 static bool dirCheckBefore(DirRun *run, bool skipUnbuilt, const char *filePath) {
   LvDirector *d = run->file;
   char err[1024];
@@ -1968,34 +2358,38 @@ static bool dirCheckBefore(DirRun *run, bool skipUnbuilt, const char *filePath) 
     char first[LV_DIR_PATH_MAX];
     char folder[LV_DIR_PATH_MAX];
 
-    if (shot->view != LV_DIR_VIEW_CARD && dirViewOf(shot) == NULL) {
+    if (lvDirShotHas3d(shot) && run->device == NULL) {
       const char *what = shot->changeCount > 0
-                             ? "shots with a change between the map and 3D"
-                             : "3d shots";
+                             ? "a shot with a change between the map and 3D"
+                             : "a 3d shot";
+      const char *why = run->noGpuWhy[0] != '\0' ? run->noGpuWhy : "none could be made";
       if (!skipUnbuilt) {
-        fprintf(stderr, "WbvRender: %s: line %d: shot %s: WbvRender does not draw %s "
-                        "(-script-skip-unbuilt leaves them out)\n",
-                filePath, shot->line, shot->name, what);
+        fprintf(stderr, "WbvRender: %s: line %d: shot %s: %s needs a graphics device, and "
+                        "there is none: %s (-script-skip-unbuilt leaves such shots out)\n",
+                filePath, shot->line, shot->name, what, why);
         return false;
       }
-      fprintf(stderr, "warning: line %d: shot %s left out: WbvRender does not draw %s\n",
-              shot->line, shot->name, what);
+      fprintf(stderr, "warning: line %d: shot %s left out: %s needs a graphics device, and "
+                      "there is none: %s\n", shot->line, shot->name, what, why);
       run->skip[i] = true;
       continue;
     }
     if (shot->view != LV_DIR_VIEW_CARD) {
+      const char *skin;
       run->twoSkins[i] = lvDirShotTwoSkins(shot);
-      if (!dirFindSkin(run, i,
-                       (lvDirShotHas3d(shot) && shot->skin3d[0] != '\0' && !run->twoSkins[i])
-                           ? shot->skin3d : shot->skin,
-                       err, sizeof(err))) {
+      skin = (lvDirShotHas3d(shot) && shot->skin3d[0] != '\0' && !run->twoSkins[i])
+                 ? shot->skin3d : shot->skin;
+      if (!dirFindSkin(run, i, skin, err, sizeof(err))) {
         fprintf(stderr, "WbvRender: %s: line %d: shot %s: %s\n", filePath, shot->line,
                 shot->name, err);
         return false;
       }
-      if (run->twoSkins[i] &&
-          !dirFindSkinAs(run, shot->skin3d, run->skin3dId[i], run->skin3dPath[i], true,
-                         err, sizeof(err))) {
+      /* The 3D view is always given its skin by its folder or archive, so
+         shots one after another in the same skin keep its models, which
+         making the shot's skin the active one again would not. */
+      if (lvDirShotHas3d(shot) &&
+          !dirFindSkinAs(run, run->twoSkins[i] ? shot->skin3d : skin, run->skin3dId[i],
+                         run->skin3dPath[i], true, err, sizeof(err))) {
         fprintf(stderr, "WbvRender: %s: line %d: shot %s: %s\n", filePath, shot->line,
                 shot->name, err);
         return false;
@@ -2045,6 +2439,92 @@ static bool dirCheckBefore(DirRun *run, bool skipUnbuilt, const char *filePath) 
     run->seqTotal = lvDirSequencePlan(d, run->skip, run->seqStart);
   }
   return true;
+}
+
+bool wbvRenderScriptDummyVideo(void) {
+  const char *driver;
+
+  /* Over an environment's SDL_VIDEO_DRIVER as well: this is the driver that
+     opens no window on any machine. */
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+  if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+    fprintf(stderr, "WbvRender: SDL_Init failed on the dummy video driver: %s\n",
+            SDL_GetError());
+    return false;
+  }
+  driver = SDL_GetCurrentVideoDriver();
+  if (driver == NULL || strcmp(driver, "dummy") != 0) {
+    fprintf(stderr, "WbvRender: the dummy video driver is not available (got %s)\n",
+            driver != NULL ? driver : "none");
+    return false;
+  }
+  return true;
+}
+
+/* The graphics device a run with the 3D view draws through, made on the
+ * video driver main() chose for it. None (run->device NULL, the reason in
+ * run->noGpuWhy) where SDL's video for it did not start (whyNot) or no
+ * device can be made on it; for the latter SDL's video is started again on
+ * the dummy driver, for the software renderer a run without the 3D view
+ * uses. False only when that does not start. */
+static bool dirGpuUp(DirRun *run, const char *whyNot) {
+  if (!run->gpuVideo) {
+    snprintf(run->noGpuWhy, sizeof(run->noGpuWhy), "%s",
+             whyNot != NULL ? whyNot
+                            : "the script was not read as one with the 3D view before "
+                              "SDL's video was started");
+    return true;
+  }
+  run->device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL |
+                                        SDL_GPU_SHADERFORMAT_MSL,
+                                    false, NULL);
+  if (run->device == NULL) {
+    snprintf(run->noGpuWhy, sizeof(run->noGpuWhy), "no graphics device could be made: %s",
+             SDL_GetError());
+    run->gpuVideo = false;
+    if (!run->quiet) {
+      fprintf(stderr, "note: %s; the run goes on with the software renderer\n",
+              run->noGpuWhy);
+    }
+    return wbvRenderScriptDummyVideo();
+  }
+  if (!run->quiet) {
+    fprintf(stderr, "  graphics %s on %s\n", SDL_GetGPUDeviceDriver(run->device),
+            SDL_GetStringProperty(SDL_GetGPUDeviceProperties(run->device),
+                                  SDL_PROP_GPU_DEVICE_NAME_STRING, "an unnamed device"));
+  }
+  /* The file alone says how a 3d shot looks: not a skin or a quality the
+     environment would put in place of every other. */
+  {
+    static const char *const owned[] = {"WINBOLO_DEBUG_SKIN3D", "WINBOLO_SCENE3D_QUALITY"};
+    size_t i;
+    for (i = 0; i < sizeof(owned) / sizeof(owned[0]); i++) {
+      if (SDL_getenv(owned[i]) != NULL) {
+        fprintf(stderr, "note: %s is not used by a script, and is left out\n", owned[i]);
+        SDL_unsetenv_unsafe(owned[i]);
+      }
+    }
+  }
+  return true;
+}
+
+bool wbvRenderScriptWantsGpu(const char *path) {
+  LvDirector *d;
+  void *text;
+  size_t textLen = 0;
+  char err[256];
+  bool wants = false;
+
+  text = SDL_LoadFile(path, &textLen);
+  if (text == NULL) return false;
+  d = (LvDirector *)calloc(1, sizeof(LvDirector));
+  if (d != NULL && lvDirParse((const char *)text, textLen, d, err, sizeof(err))) {
+    wants = lvDirNeedsGpu(d, NULL);
+  }
+  free(d);
+  SDL_free(text);
+  return wants;
 }
 
 /* Reads and checks the script, ffmpeg and the video's path. False with the
@@ -2114,6 +2594,7 @@ static bool dirReadScript(DirRun *run, const WbvScriptArgs *args) {
                     "WINBOLO_FFMPEG says how to run it)\n", filePath, run->ffmpegLine);
     return false;
   }
+  if (lvDirNeedsGpu(run->file, NULL) && !dirGpuUp(run, args->gpuWhyNot)) return false;
   return dirCheckBefore(run, args->skipUnbuilt, filePath);
 }
 
@@ -2139,14 +2620,33 @@ static void dirSayRateNotes(const DirRun *run) {
       break;
     }
   }
+  if (lvDirNeedsGpu(run->file, run->skip)) {
+    fprintf(stderr, "note: a 3d picture between two entries shows its own moment: the "
+                    "camera, the clock and the effects there, and what moves eased towards "
+                    "the entry before it\n");
+  }
 }
 
 /* The reel's host: SDL's software renderer on a surface, and a window that
- * on the dummy driver is only a record in memory. */
+ * on the dummy driver is only a record in memory. For a run with the 3D view,
+ * SDL's GPU renderer on the run's device, with no window of its own, and a
+ * hidden window for the reel to borrow. */
 static bool dirHostUp(DirRun *run) {
   const LvDirector *d = run->file;
 
   run->window = SDL_CreateWindow("WbvRender", d->width, d->height, SDL_WINDOW_HIDDEN);
+  if (run->device != NULL) {
+    if (run->window == NULL) {
+      fprintf(stderr, "WbvRender: could not make the hidden window: %s\n", SDL_GetError());
+      return false;
+    }
+    run->renderer = SDL_CreateGPURenderer(run->device, NULL);
+    if (run->renderer == NULL) {
+      fprintf(stderr, "WbvRender: could not make the GPU renderer: %s\n", SDL_GetError());
+      return false;
+    }
+    return true;
+  }
   run->canvas = SDL_CreateSurface(d->width, d->height, SDL_PIXELFORMAT_ARGB8888);
   if (run->window == NULL || run->canvas == NULL) {
     fprintf(stderr, "WbvRender: could not make the dummy window: %s\n", SDL_GetError());
@@ -2164,13 +2664,19 @@ static bool dirHostUp(DirRun *run) {
 static void dirHostDown(DirRun *run) {
   lvEmbedClassicEnd();
   lvEmbedEndMapCamera();
+  if (run->device != NULL) lvEmbed3dEnd();
   lvEmbedEnd();
+  /* With the reel open or not: what the 3D views kept on the device goes
+     before the device does. */
+  if (run->device != NULL) lvEmbed3dDone(run->device);
   if (run->renderer != NULL) SDL_DestroyRenderer(run->renderer);
   if (run->canvas != NULL) SDL_DestroySurface(run->canvas);
   if (run->window != NULL) SDL_DestroyWindow(run->window);
+  if (run->device != NULL) SDL_DestroyGPUDevice(run->device);
   run->renderer = NULL;
   run->canvas = NULL;
   run->window = NULL;
+  run->device = NULL;
 }
 
 /* The frame writers for the shots' own pictures and the sequence's. */
@@ -2209,7 +2715,11 @@ int wbvRenderScriptMain(const WbvScriptArgs *args) {
     return 2;
   }
   run->quiet = args->quiet;
+  run->gpuVideo = args->gpu;
+  run->skipUnbuilt = args->skipUnbuilt;
+  run->filePath = filePath;
   if (!dirReadScript(run, args)) {
+    if (run->device != NULL) SDL_DestroyGPUDevice(run->device);
     free(run->file);
     free(run);
     return 2;
@@ -2244,6 +2754,7 @@ int wbvRenderScriptMain(const WbvScriptArgs *args) {
     /* Each recording is opened in turn, in the order the shots first use
        them, so a shot outside its recording is found before anything is
        drawn. The last one opened stays open. */
+    run->opening = true;
     for (i = 0; result == 0 && i < run->file->shotCount; i++) {
       int j;
       bool seen = false;
@@ -2264,6 +2775,7 @@ int wbvRenderScriptMain(const WbvScriptArgs *args) {
       }
       if (!dirCheckSpans(run, filePath)) result = 2;
     }
+    run->opening = false;
   } else if (!run->quiet) {
     fprintf(stderr, "  cards only, no recording; pictures centred, %d a second\n",
             run->file->rate);
@@ -2280,10 +2792,27 @@ int wbvRenderScriptMain(const WbvScriptArgs *args) {
       if (shot->view == LV_DIR_VIEW_CARD) {
         fprintf(stderr, "card %s: %.2f s at %dx%d\n", shot->name, shot->toMs / 1000.0,
                 run->file->width, run->file->height);
+      } else if (shot->changeCount > 0) {
+        fprintf(stderr, "shot %s: %.2f to %.2f s, %s view at %dx%d with %d change%s to and "
+                        "from the 3D view, skin %s%s%s\n", shot->name,
+                shot->fromMs / 1000.0, shot->toMs / 1000.0, dirViewName(shot->view),
+                run->file->width, run->file->height, shot->changeCount,
+                shot->changeCount == 1 ? "" : "s",
+                run->skinId[i][0] != '\0' ? run->skinId[i] : "default",
+                run->twoSkins[i] ? ", 3D skin " : "",
+                run->twoSkins[i] ? (run->skin3dId[i][0] != '\0' ? run->skin3dId[i] : "default")
+                                 : "");
       } else if (shot->view == LV_DIR_VIEW_MAP) {
         fprintf(stderr, "shot %s: %.2f to %.2f s, map view at %dx%d, skin %s\n", shot->name,
                 shot->fromMs / 1000.0, shot->toMs / 1000.0, run->file->width,
                 run->file->height, run->skinId[i][0] != '\0' ? run->skinId[i] : "default");
+      } else if (shot->view == LV_DIR_VIEW_3D) {
+        static const char *const qualities[] = {"low", "medium", "high", "ultra"};
+        fprintf(stderr, "shot %s: %.2f to %.2f s, 3D view at %dx%d, skin %s, quality %s\n",
+                shot->name, shot->fromMs / 1000.0, shot->toMs / 1000.0, run->file->width,
+                run->file->height, run->skinId[i][0] != '\0' ? run->skinId[i] : "default",
+                (shot->quality >= 0 && shot->quality <= LV_DIR_QUALITY_ULTRA)
+                    ? qualities[shot->quality] : "?");
       } else {
         fprintf(stderr, "shot %s: %.2f to %.2f s, %s view at %dx, skin %s\n", shot->name,
                 shot->fromMs / 1000.0, shot->toMs / 1000.0, dirViewName(shot->view),

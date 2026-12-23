@@ -48,7 +48,13 @@
  *
  *     draws the shots of a director script (src/director/director_file.h):
  *     each shot's recording, times, view, camera, text and fades, and where
- *     its pictures go, are the script's (wbv_render_script.c).
+ *     its pictures go, are the script's (wbv_render_script.c). A script with
+ *     a 3d shot or a change between the map and the 3D view is drawn through
+ *     the graphics card, on SDL's offscreen video driver (on Apple systems the
+ *     default one, with the window hidden). Where that driver or a graphics
+ *     device cannot be had the run goes back to the dummy driver and the
+ *     software renderer, and -script-skip-unbuilt leaves those shots out
+ *     (without it the run stops before the first picture).
  *
  *   Times are seconds ("75", "75.5" or "1:15.5") from the start of the
  *   game; the lobby before it is not shown. One log entry is one tick,
@@ -69,8 +75,9 @@
  *   embedded reel (lv_embed.c), the same one the lobby's recap and its
  *   GIF export use. SDL runs on its "dummy" video driver and the
  *   reel draws with a software renderer into memory, so no window ever
- *   opens. The sprite and tile files load from the data folder beside
- *   the program, as the viewer's do.
+ *   opens (a script with the 3D view: see -script above). The sprite
+ *   and tile files load from the data folder beside the program, as the
+ *   viewer's do.
  *********************************************************/
 
 #include <stdio.h>
@@ -117,6 +124,7 @@ static void printUsage(void) {
         "  -quiet         no progress lines on stderr\n"
         "  -script FILE   draw the shots of a director script\n"
         "  -script-skip-unbuilt  leave out a script's 3d shots and shots with a change\n"
+        "                 when no graphics device can be made for them\n"
         "With neither -view nor -follow the view follows the lowest-numbered\n"
         "player who has a tank.\n",
         WBV_RENDER_DEFAULT_CRF, WBV_RENDER_DEFAULT_W, WBV_RENDER_DEFAULT_H);
@@ -286,6 +294,9 @@ int main(int argc, char **argv) {
     SDL_Renderer *renderer = NULL;
     SDL_Texture *frameTex = NULL;
     const char *driver;
+    const char *wantDriver;
+    bool gpu;
+    char gpuWhyNot[512];
     int viewPxW, viewPxH, outW, outH;
     WbvOut *out = NULL;
     uint32_t startMs = 0, totalMs = 0, endMs, frames, frame, ticksDone = 0;
@@ -302,20 +313,60 @@ int main(int argc, char **argv) {
         return err[0] != '\0' ? 2 : 0;
     }
 
-    /* The dummy driver, or nothing: this program must never open a
-     * window, so a build of SDL without it is a failure, not a reason to
-     * fall back to a real one. */
-    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        fprintf(stderr, "WbvRender: SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
+    /* A script that draws the 3D view needs the graphics card. The dummy
+     * driver cannot load Vulkan, so such a run uses SDL's offscreen driver,
+     * which opens no window either. On Apple systems the GPU's Metal driver
+     * takes only a video driver that can make Metal views, which offscreen
+     * cannot: there the default driver is used, and the one window made
+     * (for the reel to borrow) is hidden. */
+    gpu = args.script != NULL && wbvRenderScriptWantsGpu(args.script);
+#if defined(__APPLE__)
+    wantDriver = gpu ? NULL : "dummy";
+#else
+    wantDriver = gpu ? "offscreen" : "dummy";
+#endif
+    /* A run without the 3D view takes the dummy driver or nothing: a
+     * build of SDL without it is a failure, not a reason to open a window
+     * on a real one. A run with the 3D view that cannot get its driver
+     * goes back to the dummy one below. */
+    if (wantDriver != NULL) {
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, wantDriver);
     }
-    driver = SDL_GetCurrentVideoDriver();
-    if (driver == NULL || strcmp(driver, "dummy") != 0) {
-        fprintf(stderr, "WbvRender: the dummy video driver is not available "
-                        "(got %s)\n", driver != NULL ? driver : "none");
-        SDL_Quit();
-        return 1;
+    gpuWhyNot[0] = '\0';
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        if (!gpu) {
+            fprintf(stderr, "WbvRender: SDL_Init failed: %s\n", SDL_GetError());
+            return 1;
+        }
+        snprintf(gpuWhyNot, sizeof(gpuWhyNot), "SDL's video for the graphics card did "
+                 "not start: %s", SDL_GetError());
+    } else {
+        driver = SDL_GetCurrentVideoDriver();
+        if (wantDriver != NULL && (driver == NULL || strcmp(driver, wantDriver) != 0)) {
+            if (!gpu) {
+                fprintf(stderr, "WbvRender: the %s video driver is not available "
+                                "(got %s)\n", wantDriver, driver != NULL ? driver : "none");
+                SDL_Quit();
+                return 1;
+            }
+            snprintf(gpuWhyNot, sizeof(gpuWhyNot), "the %s video driver is not "
+                     "available (got %s)", wantDriver, driver != NULL ? driver : "none");
+        }
+    }
+    if (gpuWhyNot[0] != '\0') {
+        /* A script with the 3D view whose graphics card cannot be reached
+         * (macOS with no screen, say) draws the rest as a script without
+         * it does, on the dummy driver; its 3D shots are left out or stop
+         * the run as -script-skip-unbuilt says. */
+        gpu = false;
+        if (!args.quiet) {
+            fprintf(stderr, "note: %s; the run goes on with the software renderer\n",
+                    gpuWhyNot);
+        }
+        if (!wbvRenderScriptDummyVideo()) {
+            SDL_Quit();
+            return 1;
+        }
     }
     if (!TTF_Init()) {
         fprintf(stderr, "WbvRender: TTF_Init failed: %s\n", SDL_GetError());
@@ -329,6 +380,8 @@ int main(int argc, char **argv) {
         script.video = args.video;
         script.quiet = args.quiet;
         script.skipUnbuilt = args.skipUnbuilt;
+        script.gpu = gpu;
+        script.gpuWhyNot = gpuWhyNot[0] != '\0' ? gpuWhyNot : NULL;
         rc = wbvRenderScriptMain(&script);
         TTF_Quit();
         SDL_Quit();
