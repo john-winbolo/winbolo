@@ -62,10 +62,11 @@
  *   picture. Each 3d shot is drawn by a 3D view made
  *   for it alone (lvEmbed3dBegin), so nothing of an earlier
  *   shot is in it but its skin's models, kept while the next
- *   3D shot is in the same skin. The view goes by the steps and the times
- *   it is given (lvEmbed3dSetSteady): it is drawn once for
- *   every entry of the warm-up and of the shot, the world in
- *   it moved on by 20 ms each time, and once more for each
+ *   3D shot is in the same skin. The view goes by the steps
+ *   and the times it is given (lvEmbed3dSetSteady): it is
+ *   drawn once for every entry of the warm-up and of the
+ *   shot, the world in it moved on by 20 ms each time, and
+ *   once more for each
  *   picture that falls between two entries. So the smoke,
  *   the wrecks, the tracks and the water are under way at
  *   FROM as the recording has them. Its clock (the waves,

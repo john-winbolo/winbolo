@@ -701,7 +701,7 @@ typedef struct LvDirShot {
   /* For each camera line, its TIME in seconds, as a float as the benchmark's
    * reader keeps it, for putting the lines in order of time. */
   float    cameraAt[LV_DIR_CAMERAS_MAX];
-  int      own;               /* LV_DIR_OWN_* */
+  int      own;                 /* LV_DIR_OWN_* */
   int      ownSlot;             /* for LV_DIR_OWN_SLOT */
   char     ownName[LV_DIR_PLAYER_MAX];  /* for LV_DIR_OWN_NAME */
   bool     minesHidden;         /* mines line: hidden */

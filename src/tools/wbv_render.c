@@ -75,8 +75,9 @@
  *   embedded reel (lv_embed.c), the same one the lobby's recap and its
  *   GIF export use. SDL runs on its "dummy" video driver and the
  *   reel draws with a software renderer into memory, so no window ever
- *   opens (a script with the 3D view: see -script above). The sprite and tile files load from the data folder beside
- *   the program, as the viewer's do.
+ *   opens (a script with the 3D view: see -script above). The sprite
+ *   and tile files load from the data folder beside the program, as the
+ *   viewer's do.
  *********************************************************/
 
 #include <stdio.h>
@@ -324,9 +325,10 @@ int main(int argc, char **argv) {
 #else
     wantDriver = gpu ? "offscreen" : "dummy";
 #endif
-    /* The driver asked for, or nothing: this program must never open a
-     * window, so a build of SDL without it is a failure, not a reason to
-     * fall back to a real one. */
+    /* A run without the 3D view takes the dummy driver or nothing: a
+     * build of SDL without it is a failure, not a reason to open a window
+     * on a real one. A run with the 3D view that cannot get its driver
+     * goes back to the dummy one below. */
     if (wantDriver != NULL) {
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, wantDriver);
     }

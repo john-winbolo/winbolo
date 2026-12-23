@@ -187,10 +187,10 @@ The shots it draws:
   from above and glide between them; `own` says whose side the tanks are
   coloured for (in a shot with a `change`, `own3d` gives the 3D part a player
   of its own; a plain 3d shot does not take it), and `mines` whether the mines
-  show. Each 3d shot gets a 3D view
-  of its own, built whole before its warm-up, and that is drawn once for every
-  entry of the warm-up and the shot, so smoke, wrecks and tracks are there at
-  FROM. A picture between two entries is drawn at its own moment.
+  show. Each 3d shot gets a 3D view of its own, built whole before its
+  warm-up, and that is drawn once for every entry of the warm-up and the shot,
+  so smoke, wrecks and tracks are there at FROM. A picture between two entries
+  is drawn at its own moment.
 - **`change`** on a map or 3d shot: the turn between the map and the 3D view
   and back, as the viewer's grave key does it, at the line's time and over its
   seconds. The 3D view is drawn from the warm-up before the first change to
@@ -212,11 +212,9 @@ graphics device, or where SDL's video for one does not start (macOS with no
 screen, say), WbvRender stops before the first picture, saying why, or with
 `-script-skip-unbuilt` leaves the 3D shots out and draws the rest on the dummy
 driver with the software renderer, as a script without 3D is drawn.
-`WINBOLO_DEBUG_SKIN3D` and `WINBOLO_SCENE3D_QUALITY` are not used by a script: the file alone says how a
-3d shot looks. On WSL's software Vulkan (llvmpipe) a 3D shot at 1920x1080 and
-`quality ultra` takes 0.2 to 0.45 s a picture at 50 a second, the first 3D view
-of a run about 20 s to be made and later ones about 1 s, and the run 2.5 to
-3.5 GB of memory; a graphics card is much faster.
+`WINBOLO_DEBUG_SKIN3D` and `WINBOLO_SCENE3D_QUALITY` are not used by a script:
+the file alone says how a 3d shot looks. A run on software Vulkan (llvmpipe)
+works but is slow; a graphics card is much faster.
 
 Everything a script names (recordings, skins, fonts, pictures, ffmpeg when a
 video is asked for) is checked before the first picture is drawn, so a

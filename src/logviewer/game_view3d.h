@@ -164,8 +164,7 @@ struct SDL_Texture *lv_view3dHostFrame(int width, int height, float step,
  * ground in sight is built whole in the frame that first shows it, each host
  * frame is finished on the device before lv_view3dHostFrame returns, and the
  * views made one after another while it is on keep their shaders and
- * pipelines; off
- * before the renderer goes. Samples: the samples a pixel the next view made
+ * pipelines; off before the renderer goes. Samples: the samples a pixel the next view made
  * is drawn with (1, 2, 4 or 8, lowered to what the device can do), 0 for the
  * view's own; a view already made keeps its own until it is shut down.
  * HostRestart: the next host frame finds the world afresh, as after a jump,

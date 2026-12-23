@@ -68,8 +68,9 @@ typedef struct {
     bool        panels;     /* draw the scenario's panel, status line and
                                announcement over the frames */
     const char *script;     /* "-script FILE": a director script; NULL for none */
-    bool        skipUnbuilt; /* "-script-skip-unbuilt": leave out shots this
-                               build cannot draw */
+    bool        skipUnbuilt; /* "-script-skip-unbuilt": leave out 3d shots and
+                               shots with a change when no graphics device
+                               can be made */
 } WbvRenderArgs;
 
 /* Fills out from argv (argv[0] is the program). Returns true on success. On
