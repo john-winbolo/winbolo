@@ -61,7 +61,7 @@ static bool renameEditor(const LoadSessionEntry *list, int count,
     }
 
     ImGui::Text("Rename %s", e->name);
-    ImGui::TextDisabled("The label is shared by every 15-minute block and split");
+    ImGui::TextDisabled("The label is shared by every 3-minute block and split");
     ImGui::TextDisabled("part of this game, so they all move together.");
     ImGui::Separator();
 
@@ -186,13 +186,74 @@ static bool filterMatches(const LoadSessionEntry *e, const char *filter) {
     return false;
 }
 
+/* ---- Sort --------------------------------------------------------------
+ * Clicking a column header sorts the table by that column; clicking it again
+ * reverses. Like the filter this is purely a view: `list` keeps the caller's
+ * natural name order and every index handed back (Load, the segment walk, the
+ * rename editor's row) is still an index into `list`, so a re-sort never
+ * moves the rename editor or a Load onto another session. The choice lasts
+ * for the life of the process. Columns are the table's column indices. */
+enum { SORT_SESSION = 0, SORT_MAP, SORT_PLAYERS, SORT_LENGTH, SORT_CLOCK, SORT_SIZE };
+static int  s_sortColumn     = SORT_SESSION;
+static bool s_sortDescending = false;
+static int  s_order[LOADBROWSER_MAX_SESSIONS];   /* list indices, in shown order */
+
+static int sortNumCmp(double a, double b) { return (a < b) ? -1 : (a > b) ? 1 : 0; }
+
+/* Session column: natural name order (reversed when descending). Other
+ * columns: Map case-insensitive, the rest by number. A value not known yet
+ * (length still being read, no map) sorts last in both directions, and ties
+ * fall back to natural name order. */
+static int sortRowCmp(void *userdata, const void *pa, const void *pb) {
+    const LoadSessionEntry *list = (const LoadSessionEntry *)userdata;
+    const LoadSessionEntry *a = &list[*(const int *)pa];
+    const LoadSessionEntry *b = &list[*(const int *)pb];
+    bool aKnown = a->loadable, bKnown = b->loadable;
+    int c = 0;
+    switch (s_sortColumn) {
+    case SORT_SESSION:
+        aKnown = bKnown = true;
+        c = loadBrowserNaturalCmp(a->name, b->name);
+        break;
+    case SORT_MAP:
+        aKnown = aKnown && a->map[0] != '\0';
+        bKnown = bKnown && b->map[0] != '\0';
+        if (aKnown && bKnown) c = SDL_strcasecmp(a->map, b->map);
+        break;
+    case SORT_PLAYERS:
+        if (aKnown && bKnown) c = sortNumCmp(a->bots, b->bots);
+        break;
+    case SORT_LENGTH:
+        aKnown = aKnown && a->durationSec >= 0;
+        bKnown = bKnown && b->durationSec >= 0;
+        if (aKnown && bKnown) c = sortNumCmp(a->durationSec, b->durationSec);
+        break;
+    case SORT_CLOCK:
+        aKnown = aKnown && a->startSec >= 0;
+        bKnown = bKnown && b->startSec >= 0;
+        if (aKnown && bKnown) {
+            c = sortNumCmp(a->startSec, b->startSec);
+            if (c == 0) c = sortNumCmp(a->endSec, b->endSec);
+        }
+        break;
+    case SORT_SIZE:
+        if (aKnown && bKnown) c = sortNumCmp(a->sizeMB, b->sizeMB);
+        break;
+    default:
+        break;
+    }
+    if (aKnown != bKnown) return aKnown ? -1 : 1;
+    if (c != 0) return s_sortDescending ? -c : c;
+    return loadBrowserNaturalCmp(a->name, b->name);
+}
+
 int loadBrowserRender(bool *open, const LoadSessionEntry *list, int count,
                       const char *loadedDir, bool *needsRescan) {
     if (!open || !*open) return -1;
     int chosen = -1;
     bool renamed = false;
 
-    ImGui::SetNextWindowSize(ImVec2(660, 440), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(1000, 440), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Load Session", open)) {
         ImGui::TextUnformatted(
             "Replay a winbolods recording. Loading ABANDONS the current game "
@@ -248,20 +309,48 @@ int loadBrowserRender(bool *open, const LoadSessionEntry *list, int count,
             ImGui::TextDisabled("No debug_sessions/ recordings found.");
         } else if (shown <= 0) {
             ImGui::TextDisabled("No session matches \"%s\".", s_filter);
-        } else if (ImGui::BeginTable("sessions", 6,
+        } else if (ImGui::BeginTable("sessions", 7,
                        ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
-                       ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("Session",  ImGuiTableColumnFlags_WidthStretch, 2.0f);
-            ImGui::TableSetupColumn("Map",      ImGuiTableColumnFlags_WidthStretch, 1.5f);
+                       ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
+                       ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable |
+                       ImGuiTableFlags_SizingFixedFit)) {
+            /* Every column can be dragged wider or narrower. The Session
+             * column starts wide enough for a long split-part name such as
+             * "20261103_132136_1_v2_anchor_helm_s205_part23of23"; when the
+             * columns add up to more than the window, ScrollX scrolls the
+             * table sideways instead of squeezing the names. */
+            ImGui::TableSetupScrollFreeze(1, 1);
+            ImGui::TableSetupColumn("Session",  ImGuiTableColumnFlags_WidthFixed |
+                                                ImGuiTableColumnFlags_DefaultSort, 380.0f);
+            ImGui::TableSetupColumn("Map",      ImGuiTableColumnFlags_WidthFixed,  160.0f);
             ImGui::TableSetupColumn("Players",  ImGuiTableColumnFlags_WidthFixed,   60.0f);
-            ImGui::TableSetupColumn("Length",   ImGuiTableColumnFlags_WidthFixed,   64.0f);
+            ImGui::TableSetupColumn("Length",   ImGuiTableColumnFlags_WidthFixed,   52.0f);
+            ImGui::TableSetupColumn("Game clock", ImGuiTableColumnFlags_WidthFixed, 90.0f);
             ImGui::TableSetupColumn("Size",     ImGuiTableColumnFlags_WidthFixed,   72.0f);
-            ImGui::TableSetupColumn("",         ImGuiTableColumnFlags_WidthFixed,  140.0f);
+            ImGui::TableSetupColumn("",         ImGuiTableColumnFlags_WidthFixed |
+                                                ImGuiTableColumnFlags_NoSort,      140.0f);
             ImGui::TableHeadersRow();
 
+            if (ImGuiTableSortSpecs *specs = ImGui::TableGetSortSpecs()) {
+                if (specs->SpecsDirty) {
+                    if (specs->SpecsCount > 0) {
+                        s_sortColumn     = specs->Specs[0].ColumnIndex;
+                        s_sortDescending = specs->Specs[0].SortDirection ==
+                                           ImGuiSortDirection_Descending;
+                    }
+                    specs->SpecsDirty = false;
+                }
+            }
+            /* Re-sorted every frame, not only when the header changes: a
+             * length read in the background fills rows in place, and a few
+             * hundred rows sort in well under a millisecond. */
+            const int rows = count < LOADBROWSER_MAX_SESSIONS ? count : LOADBROWSER_MAX_SESSIONS;
+            for (int r = 0; r < rows; r++) s_order[r] = r;
+            SDL_qsort_r(s_order, (size_t)rows, sizeof s_order[0], sortRowCmp, (void *)list);
+
             const bool appearing = ImGui::IsWindowAppearing();
-            for (int i = 0; i < count; i++) {
+            for (int r = 0; r < rows; r++) {
+                const int i = s_order[r];
                 const LoadSessionEntry *e = &list[i];
                 if (!filterMatches(e, s_filter)) continue;   /* hidden by the filter */
                 /* Highlight the CURRENTLY LOADED session's row (and scroll it
@@ -298,7 +387,7 @@ int loadBrowserRender(bool *open, const LoadSessionEntry *list, int count,
                 if (!e->loadable) {
                     ImGui::TableNextColumn();
                     ImGui::TextDisabled("%s", e->note[0] ? e->note : "not loadable");
-                    for (int c = 0; c < 3; c++) { ImGui::TableNextColumn(); ImGui::TextDisabled("-"); }
+                    for (int c = 0; c < 4; c++) { ImGui::TableNextColumn(); ImGui::TextDisabled("-"); }
                     ImGui::TableNextColumn(); /* no Load button */
                     continue;
                 }
@@ -306,7 +395,18 @@ int loadBrowserRender(bool *open, const LoadSessionEntry *list, int count,
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(e->map[0] ? e->map : "?");
                 ImGui::TableNextColumn(); ImGui::Text("%d", e->bots);
                 ImGui::TableNextColumn();
+                /* Game time from the recorded ticks. "..." while the
+                 * background read of an older recording is still going. */
                 if (e->durationSec >= 0) ImGui::Text("%d:%02d", e->durationSec / 60, e->durationSec % 60);
+                else if (e->lengthPending) ImGui::TextDisabled("...");
+                else                     ImGui::TextUnformatted("?");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Game time from the first to the last recorded tick");
+                ImGui::TableNextColumn();
+                if (e->startSec >= 0)
+                    ImGui::Text("%d:%02d-%d:%02d", e->startSec / 60, e->startSec % 60,
+                                e->endSec / 60, e->endSec % 60);
+                else if (e->lengthPending) ImGui::TextDisabled("...");
                 else                     ImGui::TextUnformatted("?");
                 ImGui::TableNextColumn(); ImGui::Text("%.0f MB", e->sizeMB);
 

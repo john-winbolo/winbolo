@@ -22,7 +22,12 @@ local GOALHUNTER = "../brains/GoalHunter/init.lua"    -- from the build dir
 local TALKER     = "../tests/brains/advert_capture.lua"
 
 -- The driver's OUR_CFG, word for word.
-local OUR_CFG = "cfg=CAPTURE_PILL_BASE_COST=1e30;cfg=PILL_REPOSITION_ENABLED=false"
+-- CAPTURE_FREE_PILL_WSIM=false: since 74d106825 (Dec 11) a capture the world
+-- sim says we survive costs at most CAPTURE_FREE_PILL_COST_CAP (8), which
+-- undid the 1e30 price-out above (CAPTURE_FREE ... cost=1e30 -> 8.0) and our
+-- tank drove over the corpse at t=458. This arena does not test that pricing.
+local OUR_CFG = "cfg=CAPTURE_PILL_BASE_COST=1e30;cfg=PILL_REPOSITION_ENABLED=false;"
+                .. "cfg=CAPTURE_FREE_PILL_WSIM=false"
 
 -- The scripted talker: advertise capture_pill on the corpse TILE (no target
 -- id) once a second, forever, and never move.  `switch=0` means it never
@@ -46,6 +51,15 @@ local REMOVE_AT = 1200
 
 -- The TTL in this file's own clock: 350 brain ticks, 2 engine ticks each.
 local TTL_ENGINE = 700
+
+-- The talker resends once a second (advert_capture.lua every=50 thinks = 100
+-- engine ticks), and the TTL counts from its LAST message, which can arrive up
+-- to one period before REMOVE_AT. So the earliest rebuild the expiry allows is
+-- REMOVE_AT + TTL_ENGINE - ADVERT_EVERY. Seen 2026-12-17 (run fx1217): last
+-- advert at brain t=553 (engine 1106), RELEASED silent=351t ttl=350t at brain
+-- t=904, corpse up at engine 1880 = REMOVE_AT + 680. The arena never saw this
+-- before: from 74d106825 (Dec 11) our tank drove over the corpse at t=458.
+local ADVERT_EVERY = 100
 
 -- How long this bot takes to rebuild the corpse when nothing is holding it
 -- back, measured on this arena with a mute talker (2026-09-15, seed 42).  It is
@@ -148,7 +162,7 @@ VERDICT_CHECK = function(g)
     return false, string.format("rebuilt at t=%d, while the ally was still "
                                 .. "advertising", rose_at)
   end
-  if rose_at < REMOVE_AT + TTL_ENGINE then
+  if rose_at < REMOVE_AT + TTL_ENGINE - ADVERT_EVERY then
     return false, string.format("rebuilt at t=%d, only %dt after the talker "
                                 .. "went quiet", rose_at, rose_at - REMOVE_AT)
   end

@@ -650,7 +650,8 @@ BYTE lgmRequestRefusal(GameSim *sim, lgm *lgman, tank *tnk, BYTE mapX, BYTE mapY
  * square one square's length away along the way he is walking. A speed that
  * was above nothing stays above nothing. With the rule at 0 the speed comes
  * back as it went in. */
-static BYTE lgmSlopeSpeed(GameSim *sim, lgm *lgman, TURNTYPE angle, BYTE speed) {
+static BYTE lgmSlopeSpeedAt(GameSim *sim, WORLD x, WORLD y, TURNTYPE angle,
+                            BYTE speed) {
   int aheadX;
   int aheadY;
   int scaled;
@@ -659,19 +660,23 @@ static BYTE lgmSlopeSpeed(GameSim *sim, lgm *lgman, TURNTYPE angle, BYTE speed) 
     return speed;
   }
   utilCalcDistance(&aheadX, &aheadY, angle, 1 << TANK_SHIFT_MAPSIZE);
-  aheadX += (int) (*lgman)->x;
-  aheadY += (int) (*lgman)->y;
+  aheadX += (int) x;
+  aheadY += (int) y;
   if (aheadX < 0) aheadX = 0; else if (aheadX > WORLD_MAX) aheadX = WORLD_MAX;
   if (aheadY < 0) aheadY = 0; else if (aheadY > WORLD_MAX) aheadY = WORLD_MAX;
   scaled = (int) speed *
            mapHeightSlopePct(sim, &sim->mp,
-                             (BYTE) ((*lgman)->x >> TANK_SHIFT_MAPSIZE),
-                             (BYTE) ((*lgman)->y >> TANK_SHIFT_MAPSIZE),
+                             (BYTE) (x >> TANK_SHIFT_MAPSIZE),
+                             (BYTE) (y >> TANK_SHIFT_MAPSIZE),
                              (BYTE) (aheadX >> TANK_SHIFT_MAPSIZE),
                              (BYTE) (aheadY >> TANK_SHIFT_MAPSIZE)) / 100;
   if (scaled < 1) scaled = 1;
   if (scaled > 255) scaled = 255;
   return (BYTE) scaled;
+}
+
+static BYTE lgmSlopeSpeed(GameSim *sim, lgm *lgman, TURNTYPE angle, BYTE speed) {
+  return lgmSlopeSpeedAt(sim, (*lgman)->x, (*lgman)->y, angle, speed);
 }
 
 /*********************************************************
@@ -1096,6 +1101,122 @@ bool lgmIsGoingToBuildAt(lgm *lgman, BYTE mapX, BYTE mapY) {
 }
 
 
+/* mapGetManSpeed for lgmReturnStepCore: ctx is an LgmSpeedCtx. */
+typedef struct {
+  GameSim *sim;
+  map *mp;
+  pillboxes *pb;
+  bases *bs;
+  BYTE playerNum;
+} LgmSpeedCtx;
+
+static int lgmManSpeedEngine(void *ctx, BYTE mx, BYTE my) {
+  LgmSpeedCtx *c = (LgmSpeedCtx *)ctx;
+  return (int) mapGetManSpeed(c->sim, c->mp, c->pb, c->bs, mx, my, c->playerNum);
+}
+
+/* height_slope_speed for lgmReturnStepCoreEx: ctx is an LgmSpeedCtx. */
+static BYTE lgmSlopeEngine(void *ctx, WORLD x, WORLD y, TURNTYPE angle,
+                           BYTE speed) {
+  LgmSpeedCtx *c = (LgmSpeedCtx *)ctx;
+  return lgmSlopeSpeedAt(c->sim, x, y, angle, speed);
+}
+
+/* height_step_block for lgmReturnStepCoreEx: ctx is an LgmSpeedCtx. */
+static bool lgmStepBlockEngine(void *ctx, BYTE fromX, BYTE fromY, BYTE toX,
+                               BYTE toY) {
+  LgmSpeedCtx *c = (LgmSpeedCtx *)ctx;
+  (void) c;   /* unused when the build has no height rules */
+  return mapHeightStepBlocks(c->sim, c->mp, fromX, fromY, toX, toY) ? TRUE
+                                                                     : FALSE;
+}
+
+/*********************************************************
+*NAME:          lgmReturnStepCore
+*PURPOSE:
+*  One tick of the builder's walk back to his tank (lgmReturn,
+*  without its on-top branch), shared by the engine and the
+*  brain's c-sim. He walks `angle` at the speed of his square:
+*  refuelSpeed on the blessed square or when the tank is on a
+*  boat, else speedFn. The y step first, then the x step, each
+*  only onto a square with a man speed (or the blessed one).
+*  Leaving the blessed square clears it. Returns the speed.
+*
+*  lgmReturnStepCoreEx adds the height rules: slopeFn (when
+*  not NULL and the tank is not on a boat) changes the speed
+*  for the slope ahead, and stepFn (when not NULL) refuses a
+*  step across a ground step too tall to cross, as for a
+*  square with no man speed. lgmReturnStepCore passes NULL
+*  for both.
+*********************************************************/
+int lgmReturnStepCore(WORLD *x, WORLD *y, BYTE *blessX, BYTE *blessY,
+                      TURNTYPE angle, bool onBoat, int refuelSpeed,
+                      LgmManSpeedFn speedFn, void *ctx, BYTE *obstructed) {
+  return lgmReturnStepCoreEx(x, y, blessX, blessY, angle, onBoat, refuelSpeed,
+                             speedFn, NULL, NULL, ctx, obstructed);
+}
+
+int lgmReturnStepCoreEx(WORLD *x, WORLD *y, BYTE *blessX, BYTE *blessY,
+                        TURNTYPE angle, bool onBoat, int refuelSpeed,
+                        LgmManSpeedFn speedFn, LgmSlopeFn slopeFn,
+                        LgmStepBlockFn stepFn, void *ctx, BYTE *obstructed) {
+  BYTE speed;
+  BYTE bmx = (BYTE) (*x >> TANK_SHIFT_MAPSIZE);
+  BYTE bmy = (BYTE) (*y >> TANK_SHIFT_MAPSIZE);
+  WORLD newmx;
+  WORLD newmy;
+  BYTE newbmx;
+  BYTE newbmy;
+  int xAdd;
+  int yAdd;
+  bool stepY;     /* A step in the ground too tall to cross, on each axis */
+  bool stepX;
+
+  if ((bmx == *blessX && bmy == *blessY) || onBoat == TRUE) {
+    speed = (BYTE) refuelSpeed;
+  } else {
+    speed = (BYTE) speedFn(ctx, bmx, bmy);
+  }
+  if (onBoat == FALSE && slopeFn != NULL) {
+    speed = slopeFn(ctx, *x, *y, angle, speed);
+  }
+  utilCalcDistance(&xAdd, &yAdd, angle, speed);
+  newmx = (WORLD) (*x + xAdd);
+  newmy = (WORLD) (*y + yAdd);
+
+  newmx >>= TANK_SHIFT_MAPSIZE;
+  newmy >>= TANK_SHIFT_MAPSIZE;
+  newbmx = (BYTE) newmx;
+  newbmy = (BYTE) newmy;
+
+  /* height_step_block stops him here as it does on the way out. */
+  stepY = (stepFn != NULL) ? stepFn(ctx, bmx, bmy, bmx, newbmy) : FALSE;
+  if (stepY == FALSE && (speedFn(ctx, bmx, newbmy) > 0 || onBoat == TRUE)) {
+    *y = (WORLD) (*y + yAdd);
+  } else if (stepY == FALSE && bmx == *blessX && newbmy == *blessY) {
+    *y = (WORLD) (*y + yAdd);
+  } else {
+    *obstructed = LGM_BRAIN_PARTIAL;
+    newbmy = bmy;
+  }
+  stepX = (stepFn != NULL) ? stepFn(ctx, bmx, newbmy, newbmx, newbmy) : FALSE;
+  if (stepX == FALSE && (speedFn(ctx, newbmx, newbmy) > 0 || onBoat == TRUE)) {
+    *x = (WORLD) (*x + xAdd);
+  } else if (stepX == FALSE && newbmx == *blessX && newbmy == *blessY) {
+    *x = (WORLD) (*x + xAdd);
+  } else {
+    /* Totally obstructed */
+    *obstructed = LGM_BRAIN_TOTAL;
+  }
+
+  /* If we have moved off the blesssed build square its no longer blessed */
+  if ((*x >> TANK_SHIFT_MAPSIZE) != *blessX || (*y >> TANK_SHIFT_MAPSIZE) != *blessY) {
+    *blessX = 0;
+    *blessY = 0;
+  }
+  return (int) speed;
+}
+
 /*********************************************************
 *NAME:          lgmReturn
 *AUTHOR:        John Morrison
@@ -1131,8 +1252,6 @@ void lgmReturn(GameSim *sim, lgm *lgman, tank *tnk) {
   int xAdd;       /* Add amounts */
   int yAdd;
   bool onBoat;    /* Is the tank on a boat */
-  bool stepY;     /* A step in the ground too tall to cross, on each axis */
-  bool stepX;
 
   tankGetWorld(tnk, &newmx, &newmy);
 
@@ -1156,51 +1275,25 @@ void lgmReturn(GameSim *sim, lgm *lgman, tank *tnk) {
   if (tankIsDestroyed(tnk) || newmx == 0 || newmy == 0) {
     speed = 0;
     return;
-  } else if ((bmx == (*lgman)->blessX && bmy == (*lgman)->blessY) || onBoat == TRUE) {
-    speed = (BYTE) sim->rules.man_speed_refuel_base;
-  } else {
-    speed = mapGetManSpeed(sim, mp, pb, bs, bmx, bmy, (*lgman)->playerNum);
   }
-  if (speed == 0) {
-    /* Do Nothing */
-
-  }
-  if (onBoat == FALSE) {
-    speed = lgmSlopeSpeed(sim, lgman, angle, speed);
-  }
-  utilCalcDistance(&xAdd, &yAdd, angle, speed);
-  newmx = (WORLD) ((*lgman)->x + xAdd);
-  newmy = (WORLD) ((*lgman)->y + yAdd);
-
-  newmx >>= TANK_SHIFT_MAPSIZE;
-  newmy >>= TANK_SHIFT_MAPSIZE;
-  newbmx = (BYTE) newmx;
-  newbmy = (BYTE) newmy;
-
-  /* height_step_block stops him here as it does on the way out. */
-  stepY = mapHeightStepBlocks(sim, mp, bmx, bmy, bmx, newbmy);
-  if (stepY == FALSE && ((mapGetManSpeed(sim,mp,pb,bs,bmx,newbmy, (*lgman)->playerNum)) > 0 || onBoat == TRUE)) {
-    (*lgman)->y = (WORLD) ((*lgman)->y + yAdd);
-  } else if (stepY == FALSE && bmx == (*lgman)->blessX && newbmy == (*lgman)->blessY) {
-    (*lgman)->y = (WORLD) ((*lgman)->y + yAdd);
-  } else {
-    (*lgman)->obstructed = LGM_BRAIN_PARTIAL;
-    newbmy = bmy;
-  }
-  stepX = mapHeightStepBlocks(sim, mp, bmx, newbmy, newbmx, newbmy);
-  if (stepX == FALSE && ((mapGetManSpeed(sim,mp,pb,bs,newbmx,newbmy, (*lgman)->playerNum)) > 0 || onBoat == TRUE)) {
-    (*lgman)->x = (WORLD) ((*lgman)->x + xAdd);
-  } else if (stepX == FALSE && newbmx == (*lgman)->blessX && newbmy == (*lgman)->blessY) {
-    (*lgman)->x = (WORLD) ((*lgman)->x + xAdd);
-  } else {
-    /* Totally obstructed */
-    (*lgman)->obstructed = LGM_BRAIN_TOTAL;
-  }
-
-  /* If we have moved off the blesssed build square its no longer blessed */
-  if (((*lgman)->x >> TANK_SHIFT_MAPSIZE) != (*lgman)->blessX || ((*lgman)->y >> TANK_SHIFT_MAPSIZE) != (*lgman)->blessY) {
-    (*lgman)->blessX = 0;
-    (*lgman)->blessY = 0;
+  {
+    LgmSpeedCtx sc;
+    WORLD lx = (*lgman)->x, ly = (*lgman)->y;
+    BYTE blx = (*lgman)->blessX, bly = (*lgman)->blessY;
+    BYTE obs = (*lgman)->obstructed;
+    sc.sim = sim; sc.mp = mp; sc.pb = pb; sc.bs = bs;
+    sc.playerNum = (*lgman)->playerNum;
+    /* The engine adds the height rules (height_slope_speed,
+     * height_step_block); the brain's c-sim walks without them. */
+    speed = (BYTE) lgmReturnStepCoreEx(&lx, &ly, &blx, &bly, angle, onBoat,
+                                       (int) sim->rules.man_speed_refuel_base,
+                                       lgmManSpeedEngine, lgmSlopeEngine,
+                                       lgmStepBlockEngine, &sc, &obs);
+    (*lgman)->x = lx;
+    (*lgman)->y = ly;
+    (*lgman)->blessX = blx;
+    (*lgman)->blessY = bly;
+    (*lgman)->obstructed = obs;
   }
 
   if((*lgman)->onTop == TRUE){

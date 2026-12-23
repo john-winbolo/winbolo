@@ -86,7 +86,7 @@ function M.steer(state, world, info, goal)
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
   local pdist_w = U.wdist(info.tankx, info.tanky, pwx, pwy)
   local aim_dir  = U.aim_at(info.tankx, info.tanky, pwx, pwy)
-  local aim_corr = U.adiff(info.direction, aim_dir)
+  local aim_corr = U.adiff(U.gun_angle(info), aim_dir)
 
   -- Gunsight at max range
   if info.gunrange < C.GUNSIGHT_MAX then
@@ -260,7 +260,7 @@ function M.update(goal, state, world, info)
   -- ── aim: turn to face the pill without moving, then shoot ────────
   if goal.substate == "aim" then
     local aim_dir = U.aim_at(info.tankx, info.tanky, goal.wx, goal.wy)
-    local corr = math.abs(U.adiff(info.direction, aim_dir))
+    local corr = math.abs(U.adiff(U.gun_angle(info), aim_dir))
     local clear = PF.wall_hp_between(tmx, tmy, goal.mx, goal.my) == 0
     if corr < 4 and clear then
       goal.substate     = "stand_shoot"

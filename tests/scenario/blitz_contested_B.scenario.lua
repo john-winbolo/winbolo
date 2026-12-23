@@ -36,6 +36,12 @@ local FULL      = 90
 local PILL_HP   = 15
 local GRASS     = 7
 
+-- The driver's -bot-init: the same party-size token for every attacker, its
+-- MIN the number of attackers, so no GO fires until the whole party is in.
+local TOKENS    = "blitz=3/4;cfg=BLITZ_CONTESTED_ALL_SUICIDERS=true"
+local BOT_BRAIN = "../brains/GoalHunter/init.lua"
+local FOE_BRAIN = "../tests/brains/idle.lua"
+
 local pill_n       = nil
 local ponds_filled = false
 local said         = false
@@ -69,12 +75,22 @@ local function own_everything(g)
       end
     end
   end
-  for _, a in ipairs(ALLIES) do g.set_team(a, 0) end
-  g.set_team(FOE_PLAYER, 1)
+  -- Team 0 is NO team on this host: the attackers share team 1 so
+  -- they are allies and a party forms, and the enemy is team 2.
+  for _, a in ipairs(ALLIES) do g.set_team(a, 1) end
+  g.set_team(FOE_PLAYER, 2)
 end
 
 function on_setup(g)
   own_everything(g)
+  -- Every seat is fielded here (GATE bots=0): the runner's -bots hands
+  -- out no init tokens, and each attacker needs the driver's.  Queued
+  -- by the compat prelude and flushed on the round's first tick.
+  for _, a in ipairs(ALLIES) do
+    g.spawn_bot{ slot = a, name = "Bot" .. a, team = 1, brain = BOT_BRAIN,
+                 init = g.init_tokens(TOKENS) }
+  end
+  g.spawn_bot{ slot = FOE_PLAYER, name = "Idle", team = 2, brain = FOE_BRAIN }
 end
 
 -- Starts 1..#ALLIES are the attackers' ponds, in slot order; the one after
@@ -114,30 +130,35 @@ function on_tick(g, tick)
   end
 end
 
--- ── the verdict: there is not one ───────────────────────────────────────
--- NOT PORTED (2026-09-15) from tests/blitz_contested_test.py check_B.
+-- ── the verdict: print2 LOG CHECKS ─────────────────────────────────────
+-- PORTED (2026-12-17) from tests/blitz_contested_test.py check_B, rule for rule.
+-- Every assertion is about the brain's own reasoning, so the verdict is the
+-- GATE log lines below, read off the attackers' print2 logs (run_gate.py LOG
+-- CHECKS). The world-state check only says the round ran; the log checks
+-- decide. What they say: the enemy, plainly visible but past
+-- BLITZ_CONTESTED_RANGE, leaves the take uncontested and nobody is
+-- designated.
 --
--- Every assertion this arena exists for is a statement about the BRAIN'S OWN
--- REASONING, read out of print2: the BLITZ_GO line and its `contested{...}`
--- label, the BLITZ_CONTESTED line with its `party=N -> 1 suicider` and its
--- `designate=[...]` list, the designee's `[role] blitz_suicider=true
--- src=blitz_contested` line, the `bsu ... c` verb that carried it, and the
--- later revert with its expiry reason. A scenario can see none of that, and
--- the engine has no stand-in for it: a designated suicider and an ordinary
--- blitzer drive to the same pill and shoot it, so the world state a verdict
--- could read is identical either way. The driver wrote a -finaljson file and
--- never opened it, which says the same thing.
+-- GATE: ticks=2700 bots=0 ai=yesfull gametype=open limit=20
 --
--- WHAT THE ARENA ITSELF WOULD STILL NEED, if the brain's decisions ever become
--- visible to a scenario. Both are now cheap and neither is done here, because
--- an unrunnable arena's set-up cannot be tested:
---   * team 1 and team 2, not the 0 and 1 this file carries. Team 0 is NO team
---     on this host, so the 3 attackers would not be allies, no party would
---     form and no commander would be elected.
---   * a bots=0 gate line and the arena fielding all 4 seats itself, because
---     the runner's -bots hands out no init: each attacker needs
---     `game.init_tokens("blitz=3/4;cfg=BLITZ_CONTESTED_ALL_SUICIDERS=true")`
---     and the enemy needs brain = "../tests/brains/idle.lua".
+-- B1: a GO fired, so the arena ran the same experiment.
+-- GATE: log expect id=B1_go bot=0,1,2 /BLITZ_GO(?:_ENROUTE)? t=(?P<gt>\d+) (?:ready=\d+\/\d+ party=\d+\/\d+|set_inwait=\d+) .*?contested\{(?P<c>[^}]*)\}/
 --
--- GATE: ticks=2700 bots=4 ai=yesfull gametype=open limit=20
--- GATE: skip=B1-B4 are all BLITZ_GO / BLITZ_CONTESTED / ENGINE_DUMP print2 lines; nobody being designated leaves no trace in world state
+-- B2: the enemy was handed to an attacker as a HOSTILE tank (ENGINE_DUMP
+-- ty0, info bit 0x1), and never within 9 tiles of the pill (129,126).
+-- GATE: log expect id=B2_seen bot=0,1,2 /ty0#\d+@\(\d+,\d+\)info=0x/ each /ty0#\d+@\((?P<x>\d+),(?P<y>\d+)\)info=0x(?P<i>[0-9A-Fa-f]+)/ where hexint(i) & 1
+-- GATE: log forbid id=B2_far bot=0,1,2 /ty0#\d+@\(\d+,\d+\)info=0x/ each /ty0#\d+@\((?P<x>\d+),(?P<y>\d+)\)info=0x(?P<i>[0-9A-Fa-f]+)/ where hexint(i) & 1 and dist(x, y, 129, 126) <= 9
+--
+-- B3: no BLITZ_CONTESTED line anywhere.
+-- GATE: log forbid id=B3 bot=0,1,2 /BLITZ_CONTESTED t=(?P<ct>\d+) pill=#\d+ enemy=p(?P<enemy>\d+) dist=(?P<dist>[\d.]+) party=(?P<party>\d+) -> (?P<want>\d+) suiciders? designate=\[(?P<names>.*?)\]/
+--
+-- B4: nobody becomes a suicider, no contested `bsu` arrives, and every GO
+-- line reads contested{no}.
+-- GATE: log forbid id=B4_su bot=0,1,2 /\[role\] t=\d+ suicider=true src=\S+ harasser=\w+ forced=\S+ suicider_map=\S+/
+-- GATE: log forbid id=B4_bsu bot=0,1,2 /BLITZ_RX bsu from p\d+ pill=\d+ -> p(?P<to>\d+) why=contested(?P<us> \(US\))? t=\d+/
+-- GATE: log forbid id=B4_label bot=0,1,2 /BLITZ_GO(?:_ENROUTE)? t=(?P<gt>\d+) (?:ready=\d+\/\d+ party=\d+\/\d+|set_inwait=\d+) .*?contested\{(?P<c>[^}]*)\}/ where c != 'no'
+
+VERDICT_CHECK = function(g)
+  if not pill_n then return false, "the arena never found its pill" end
+  return true, "the round ran; the GATE log checks decide"
+end

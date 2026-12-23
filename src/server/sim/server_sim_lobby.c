@@ -108,8 +108,16 @@ void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cf
    * lobby serverSimCreate* made, so the test is the sim's own flag, not
    * cfg->lobbyEnabled. A skipLobby start (-nolobby, -maprotate, and the
    * local sims of bg_game, braintest and the gym) has no lobby and keeps
-   * placing teams with no side, as it always has. */
+   * placing teams with no side, as it always has.
+   *
+   * The exception is -teamsides (cfg->teamSidesNoLobby). A skipLobby start
+   * with that flag gets the same default pair a lobby gets. The map is
+   * loaded here, so the pair follows its shape. The round has already
+   * started with no players, so the sides do not move any tank yet. The
+   * caller adds the players and then calls serverSimReassignStarts. */
   if (!cfg->skipLobby && sim->lobbyEnabled) {
+    serverSimApplyDefaultTeamSides(sim);
+  } else if (cfg->skipLobby && cfg->teamSidesNoLobby) {
     serverSimApplyDefaultTeamSides(sim);
   }
 

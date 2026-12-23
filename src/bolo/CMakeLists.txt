@@ -25,8 +25,10 @@ add_library(bolo_static STATIC
     brain_capacity.c
     brain_capacity_lua.c
     brain_data.c
+    brain_gc.c
     brain_list.c
     brain_overlay.c
+    brain_record_slice.c
     brain_record.c
     brain_record_body.c
     brain_record_io.c
@@ -42,9 +44,11 @@ add_library(bolo_static STATIC
     machine_id.c
     bot_host_machine.c
     bot_host_lockstep.c
+    brain_record_dij.c
     brain_pathfinder.c
     brain_pathfinder_serial.c
     brain_sandbox.c
+    brain_value_pack.c
     brain_worldsim.c
     braincore.c
     building.c
@@ -89,6 +93,7 @@ add_library(bolo_static STATIC
     obs_builder.c
     overview_map.c
     pillbox.c
+    pool_render_host.c
     ping_display.c
     playername_validate.c
     players.c

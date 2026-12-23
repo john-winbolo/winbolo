@@ -67,11 +67,19 @@ local PILL_OK_SUB = { plan_position = true, approach = true }
 
 -- Shared push/start eligibility (goal-shape only — the mine push adds its
 -- own DEMINE_ENABLE + shells gates; the repair job needs neither).
-local function eligible(state, info)
+-- for_repair: the terrain-repair job's own question. C.BUILDER_FREE_COMBAT_GOALS
+-- (2026-11-04) lets that job start during attack_tank, which only denied it
+-- to keep the builder in for the fight; the mine push keeps the full list.
+local function eligible(state, info, for_repair)
   if state.command_goal then return false end
   if info.inboat then return false end
   local g = state.goal
-  if not g or DENY_KINDS[g.kind] then return false end
+  if not g then return false end
+  if DENY_KINDS[g.kind]
+     and not (for_repair and C.BUILDER_FREE_COMBAT_GOALS
+              and g.kind == "attack_tank") then
+    return false
+  end
   if g.kind == "attack_pill" and not PILL_OK_SUB[g.substate or ""] then
     return false
   end
@@ -118,7 +126,7 @@ local function find_target(state, world, info)
             rej = "our LGM near"
           else
             local bearing = U.aim_at(info.tankx, info.tanky, wx, wy)
-            local adiff   = math.abs(U.adiff(info.direction, bearing))
+            local adiff   = math.abs(U.adiff(U.gun_angle(info), bearing))
             cost = dist * (1.0 + (C.DEMINE_BEHIND_MULT or 2.0) * (adiff / 128.0))
             if not best_cost or cost < best_cost then
               best_cost, best_mx, best_my = cost, mx2, my2
@@ -174,6 +182,65 @@ local function repair_threatened(state, info)
   return false
 end
 
+-- True when (mx, my) is a wall square of the live base-shield plan
+-- (state._bss.walls, builder.lua base_shield_sustain).
+local function bss_wall_square(state, mx, my)
+  local S = state._bss
+  if not (S and S.walls) then return false end
+  for _, w in ipairs(S.walls) do
+    if w.mx == mx and w.my == my then return true end
+  end
+  return false
+end
+
+-- C.TREPAIR_ON_ROUTE: the squares of the route the tank drives on, steps 1
+-- to n ahead of the tank, as a set { [my*256+mx] = step }. Step 1 is the
+-- nav's next square (state.pf.next_mx / next_my, the square steering drives
+-- to, as in capture_keep_builder). Steps 2..n follow it along the traced
+-- route (state.pf.path_chain, a flat x, y list from the search's start to
+-- its end). A chain traced for another goal is not the route steering
+-- drives (the same test as danger.our_track_long), so it adds nothing. No
+-- next square: the chain is walked on from the tank's own square. No route
+-- at all: the set is empty (only the tank's own square is then allowed).
+local function route_ahead(state, info, n)
+  local set = {}
+  local pf = state.pf
+  if not pf or n < 1 then return set end
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+  local chain = pf.path_chain
+  if chain and pf.chain_goal_kind then
+    local g = state.goal
+    if not g or g.kind ~= pf.chain_goal_kind or g.target_id ~= pf.chain_goal_tid then
+      chain = nil
+    end
+  end
+  local nwp = chain and math.floor(#chain / 2) or 0
+  local got, from = 0, nil
+  local nx, ny = pf.next_mx, pf.next_my
+  local fx, fy = tmx, tmy                -- the square the chain walk starts after
+  if nx and nx >= 0 and ny and pf.status ~= "failed" and not (nx == tmx and ny == tmy) then
+    got = 1
+    set[ny * 256 + nx] = 1
+    fx, fy = nx, ny
+  end
+  for i = 1, nwp do
+    if chain[2 * i - 1] == fx and chain[2 * i] == fy then from = i; break end
+  end
+  if from then
+    local i = from + 1
+    while got < n and i <= nwp do
+      local k = chain[2 * i] * 256 + chain[2 * i - 1]
+      if not set[k] then
+        got = got + 1
+        set[k] = got
+      end
+      i = i + 1
+    end
+  end
+  return set
+end
+M._route_ahead = route_ahead   -- tests
+
 -- Nearest repairable tile within TREPAIR_RADIUS, or nil.
 local function find_repair_target(state, world, info)
   local now = state.tick or 0
@@ -184,6 +251,13 @@ local function find_repair_target(state, world, info)
   local cd = state._trepair_cooldown
   local rt = repair_tt()
   local best_mx, best_my, best_d2, best_cost
+  -- C.TREPAIR_ON_ROUTE: only the tank's own square (route step 0) and route
+  -- steps 1..TREPAIR_ON_ROUTE_AHEAD may be paved. The route is read once,
+  -- when the first tile passes every other check. old_* is the tile the old
+  -- rule would have picked, for the log line.
+  local on_route = C.TREPAIR_ON_ROUTE
+  local route = nil
+  local old_mx, old_my, old_d2
   local dbg = BRAIN_DEBUG_MODE and { tick = now, tmx = tmx, tmy = tmy,
                                      range = R, cands = {} } or nil
   for dy = -R, R do
@@ -224,13 +298,32 @@ local function find_repair_target(state, world, info)
           if infl <= 0 then rej = "not our ground"
           elseif cd and cd[k] and cd[k] > now then rej = "cooldown"
           elseif not ok then rej = "open water"
-          elseif mx2 == tmx and my2 == tmy then rej = "under tank"
+          -- The engine paves the tank's own square (lgmCheckNewRequest
+          -- refuses only a river square with the tank on a boat on it), so
+          -- with C.TREPAIR_ON_ROUTE on only that case is refused here.
+          -- Off: the old rule, the tank's square is never paved.
+          elseif mx2 == tmx and my2 == tmy
+                 and (not on_route or (info.inboat and tt == C.T_RIVER)) then rej = "under tank"
+          -- C.BASE_SHIELD_V2_SCHED: a base-shield wall square is the
+          -- loop's. The builder builds the wall on the rubble or crater
+          -- itself; a road there first is a wasted trip.
+          elseif C.BASE_SHIELD_V2_SCHED and bss_wall_square(state, mx2, my2) then rej = "shield wall square"
           -- Dynamic reserve (lazy require; builder never requires demine, so
           -- no cycle): terrain repair is a luxury road too — don't pave with
           -- trees an imminent pill place/repair needs.
           elseif (info.trees or 0) < cost + require("builder").road_tree_reserve(state, world, info) then rej = "low trees"
           else
-            if not best_d2 or d2 < best_d2 then
+            -- C.TREPAIR_ON_ROUTE (g06 hvm1211 bot2 t=7278): a tile the tank
+            -- will not drive over sends the builder out for nothing, maybe
+            -- under pill fire. Only the tank's square or route steps 1..N.
+            if on_route then
+              if not old_d2 or d2 < old_d2 then old_d2, old_mx, old_my = d2, mx2, my2 end
+              if not (mx2 == tmx and my2 == tmy) then
+                route = route or route_ahead(state, info, C.TREPAIR_ON_ROUTE_AHEAD or 3)
+                if not route[k] then rej = "off route" end
+              end
+            end
+            if not rej and (not best_d2 or d2 < best_d2) then
               best_d2, best_mx, best_my, best_cost = d2, mx2, my2, cost
             end
           end
@@ -239,13 +332,33 @@ local function find_repair_target(state, world, info)
       end
     end
   end
+  -- C.TREPAIR_ON_ROUTE log: the tile the old rule would have picked was
+  -- refused for being off the route. One line per tile, then at most one
+  -- every TREPAIR_OFF_ROUTE_LOG_TICKS for the same tile.
+  if old_mx and not (old_mx == best_mx and old_my == best_my) then
+    local lk = old_my * 256 + old_mx
+    local L = state._trepair_off_route_log
+    if not L or L.k ~= lk or now - L.t >= (C.TREPAIR_OFF_ROUTE_LOG_TICKS or 100) then
+      state._trepair_off_route_log = { k = lk, t = now }
+      local pf = state.pf
+      local g = state.goal
+      print2(string.format("TREPAIR_OFF_ROUTE t=%d tile@(%d,%d) tank=(%d,%d) next=(%s,%s) during %s -> %s",
+        now, old_mx, old_my, tmx, tmy,
+        tostring(pf and pf.next_mx), tostring(pf and pf.next_my),
+        tostring(g and g.kind),
+        best_mx and string.format("route tile@(%d,%d)", best_mx, best_my) or "no repair"))
+    end
+  end
   if dbg then dbg.best_mx, dbg.best_my = best_mx, best_my; state._trepair_viz = dbg end
   if not best_mx then return nil end
   -- The LGM must be able to walk there (bless the dest — the target tile
   -- itself is the unwalkable thing we're fixing) and the walk must be safe.
   local reach = cpf_lgm_travel_ticks_map(tmx, tmy, best_mx, best_my, best_mx, best_my, 2000, 150) ~= -1
-  local safe  = reach and require("danger").lgm_path_safe_enhanced(info, best_mx, best_my,
-                                                     C.LGM_DANGER_LOW, now, world)
+  -- BUILDER_SEND_CERTAIN_DEATH_ONLY: the danger sample is a fire check, so it
+  -- is off; builder.decide's trepair send asks danger.lgm_certain_death.
+  local safe  = reach and (C.BUILDER_SEND_CERTAIN_DEATH_ONLY
+                           or require("danger").lgm_path_safe_enhanced(info, best_mx, best_my,
+                                                     C.LGM_DANGER_LOW, now, world))
   if not (reach and safe) then
     state._trepair_cooldown = state._trepair_cooldown or {}
     state._trepair_cooldown[best_my * 256 + best_mx] = now + 300
@@ -267,6 +380,8 @@ end
 -- kill_mine back to the saved goal, or — when a shootable mine / repairable
 -- tile exists over an interruptible goal — pushes a kill_mine goal (mines
 -- first) or starts a parallel repair job.
+M._find_repair_target = find_repair_target   -- tests
+
 function M.update(state, world, info)
   local now = state.tick or 0
   local g = state.goal
@@ -282,7 +397,7 @@ function M.update(state, world, info)
     local timeout    = (now - (job.start or now)) > (C.TREPAIR_MAX_TICKS or 400)
     local threatened = repair_threatened(state, info)
     local left_behind = info.man_status == C.LGM_INTANK
-      and U.mdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), job.mx, job.my)
+      and U.rdist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), job.mx, job.my)
           > (C.TREPAIR_ABANDON_DIST or 6)
     if paved or timeout or threatened or left_behind then
       if not paved then
@@ -324,12 +439,13 @@ function M.update(state, world, info)
   end
 
   -- ── No interrupt active: consider a mine push / repair job start ────
-  if not eligible(state, info) then return end
+  local mine_ok = eligible(state, info)
+  if not (mine_ok or eligible(state, info, true)) then return end
   if (now - (state._demine_scan_tick or -1e9)) < (C.DEMINE_SCAN_PERIOD or 5) then
     return
   end
   state._demine_scan_tick = now
-  if C.DEMINE_ENABLE ~= false
+  if mine_ok and C.DEMINE_ENABLE ~= false
      and (info.shells or 0) >= (C.DEMINE_MIN_SHELLS or 3) then
     local mx, my, cost = find_target(state, world, info)
     if mx then

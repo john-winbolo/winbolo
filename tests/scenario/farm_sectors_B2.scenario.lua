@@ -25,7 +25,15 @@
 -- VALUE_FARM (15) and can never clear MIN_SCORE. 99 is what a 5-tree woodpile
 -- would produce. B and B2 differ by ONE token, and that is
 -- what makes the pair a control rather than two experiments.
-local TOKENS = "cfg=TREE_OPPORTUNISTIC_MAX=41;cfg=BUILDER_POOL_VALUE_FARM=99;cfg=BUILDER_POOL_RETURN_PREDICT=false"
+-- B2 ALSO TURNS OFF BUILDER_FORWARD_BIAS (2026-12-18), so B and B2 now differ
+-- by TWO tokens. That knob (2026-12-07) makes a forest ahead of a moving tank
+-- cheaper and one behind dearer on its own: with only the prediction off, B2
+-- sent the man ahead too (allbot1217). And with only the forward bias off, B
+-- dispatches nothing at the plant -- the prediction now prices the walk home
+-- as a chase to the base ten tiles on (back ~156t), below MIN_SCORE. So the
+-- pair now shows that the two direction terms TOGETHER send the man ahead;
+-- the forward bias alone is unit-tested in test_builder_forward_bias.lua.
+local TOKENS = "cfg=TREE_OPPORTUNISTIC_MAX=41;cfg=BUILDER_POOL_VALUE_FARM=99;cfg=BUILDER_POOL_RETURN_PREDICT=false;cfg=BUILDER_FORWARD_BIAS=false"
 local OUR_BRAIN = "../brains/GoalHunter/init.lua"
 
 local SPAWN = { 116, 126 }

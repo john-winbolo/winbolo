@@ -45,8 +45,12 @@ local p0 = 0
 local BOT_BRAIN = "../brains/GoalHunter/init.lua"
 -- The driver's TOKENS["B"]: capture priced out so the tank leaves the corpses
 -- alone, and both seeding feeders priced out so the pool's own ordering runs.
+-- CAPTURE_FREE_PILL_WSIM=false: since 74d106825 (Dec 11) a capture the world
+-- sim says we survive costs at most CAPTURE_FREE_PILL_COST_CAP (8), which undid
+-- the 1e30 capture price (CAPTURE_FREE ... cost=1e30 -> 8.0). This arena tests
+-- the builder pool's repair order, not that pricing.
 local TOKENS = "cfg=CAPTURE_PILL_BASE_COST=1e30;cfg=REPAIR_BASE_COST=1e30;" ..
-               "cfg=DEFEND_REPAIR_COST=1e30"
+               "cfg=DEFEND_REPAIR_COST=1e30;cfg=CAPTURE_FREE_PILL_WSIM=false"
 
 local filled = false
 local traced = nil               -- { { index, x, y, start_hp }, ... }
@@ -122,16 +126,23 @@ function on_choose_start(g, p)
 end
 
 function on_tick(g, tick)
-  -- ...but only once the tank is ASHORE and off its boat. Filling the tile
-  -- while the tank is still sitting on it leaves the boat state stuck and the
-  -- LGM never becomes available -- the pool then reads `no_man` for the whole
-  -- run.
+  -- 2026-12-18: fill it at FILL_TICK with the tank still on it, then put the
+  -- tank back on the (now grass) spawn square out of its boat. The old script
+  -- waited for the tank to drive ashore, and since the explore goal heads west
+  -- the tank left its boat straight onto the swamp: the slow-terrain road rung
+  -- (road under the tank) took the builder first, the tank crossed the swamp,
+  -- and by the time the builder was free the west pill was 2 squares away --
+  -- so west correctly went first and the arena failed (allbot1217). This way
+  -- the pool sees both dead pills at the same moment from the spawn square,
+  -- which is the ordering question the arena asks. set_boat(false) clears the
+  -- boat state that a plain fill under the tank used to leave stuck.
   if not filled and tick >= FILL_TICK then
     local tk = g.tank(p0)
-    if tk and not tk.boat and not tk.dead
-       and (tk.mx ~= SPAWN[1] or tk.my ~= SPAWN[2]) then
+    if tk and not tk.dead then
       filled = true
       g.set_tile(SPAWN[1], SPAWN[2], GRASS)
+      g.teleport(p0, SPAWN[1], SPAWN[2], 0)
+      g.set_boat(p0, false); g.set_speed(p0, 0)
       g.message(string.format(
         "REPAIR_PRIORITY_B filled the spawn pond at (%d,%d) with grass at t=%d",
         SPAWN[1], SPAWN[2], tick))

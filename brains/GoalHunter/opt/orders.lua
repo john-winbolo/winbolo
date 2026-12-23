@@ -39,6 +39,7 @@ local U          = require("util")
 local cpf        = require("cpathfinder")
 local ally_state = require("ally_state")
 local print2     = require("print2")
+local PR         = require("pool_render")   -- focus_label text
 local bit        = require('bitcompat')
 local CMDS       = require("commands")
 local GA         = require("decoy_getaway")
@@ -306,7 +307,8 @@ function M.parse(text, roster, all_roster)
   --
   -- The short form has no shooter tile, which is what a human typing
   -- "!goto 40 40" sends.  That keeps the old rule: within
-  -- ORDER_NEARBY_TILES of the TARGET, by Manhattan distance.
+  -- ORDER_NEARBY_TILES of the TARGET, by U.rdist (straight line with
+  -- C.RANGE_EUCLID, Manhattan with it off).
   if forced and toks[1] == "goto" then
     local mx, my = tonumber(toks[2]), tonumber(toks[3])
     local sx, sy = tonumber(toks[4]), tonumber(toks[5])
@@ -750,7 +752,7 @@ function M.travel_cost(state, world, info, ord)
   if best >= 1e29 then
     local tmx = bit.rshift(info.tankx or 0, 8)
     local tmy = bit.rshift(info.tanky or 0, 8)
-    best = U.mdist(tmx, tmy, mx, my) * (C.ORDER_TILE_COST or 4)
+    best = U.rdist(tmx, tmy, mx, my) * (C.ORDER_TILE_COST or 4)
   end
   return best
 end
@@ -770,7 +772,7 @@ function M.refuel_stop(info, spec)
 end
 
 -- The nearest friendly base by this bot's own path cost, and that cost.
--- The Dijkstra slate first, as in travel_cost; Manhattan x ORDER_TILE_COST
+-- The Dijkstra slate first, as in travel_cost; U.rdist x ORDER_TILE_COST
 -- when the slate has not reached the base.  Ties go to the lower base id.
 -- The base rules are the refuel goal's own (U.refuel_base_verdict), with
 -- the stop's reason as the one resource we need (why = "shells" or
@@ -798,7 +800,7 @@ local function nearest_friendly_base(world, info, why, now)
       if not reject then
         local c = cpf.smart_cost_dij_only(cpf.KIND_NORMAL, b.mx, b.my, boat)
         if not c or c >= 1e29 then
-          c = U.mdist(tmx, tmy, b.mx, b.my) * (C.ORDER_TILE_COST or 4)
+          c = U.rdist(tmx, tmy, b.mx, b.my) * (C.ORDER_TILE_COST or 4)
         end
         c = c * mult
         if not best or c < best then best, bid, bb = c, id, b end
@@ -812,12 +814,12 @@ end
 -- price a leg that starts at the base.  The straight-line terrain estimate
 -- (cpf.estimate_cost: terrain + danger cost sampled along the line, the same
 -- units as the slate) is used, on land (a bot leaves a base on its tracks).
--- Manhattan x ORDER_TILE_COST when the estimate is not there (the unit tests)
+-- U.rdist x ORDER_TILE_COST when the estimate is not there (the unit tests)
 -- or says the line is blocked.
 local function base_to_target(bmx, bmy, mx, my)
   local ok, c = pcall(cpf.estimate_cost, bmx, bmy, mx, my, 0)
   if ok and type(c) == "number" and c < 1e29 then return c, "est" end
-  return U.mdist(bmx, bmy, mx, my) * (C.ORDER_TILE_COST or 4), "mdist"
+  return U.rdist(bmx, bmy, mx, my) * (C.ORDER_TILE_COST or 4), "mdist"
 end
 
 -- THE BID (ORDER_BID_STOP_AWARE, 2026-10-04).  Answers the total and a table
@@ -2203,7 +2205,14 @@ function M.goto_reachable_near(info, mx, my, after)
     end
   end
   if #slates == 0 then return nil, nil, false end
+  -- C.ORDER_GOTO_DRY_LAND: a tank with no boat cannot hold on water (a
+  -- river drains its shells), so no river or deep-sea square counts.
+  local dry = C.ORDER_GOTO_DRY_LAND and boat == 0
   local function cost(x, y)
+    if dry then
+      local tt = U.ttype(x, y)
+      if tt == C.T_RIVER or tt == C.T_DEEPSEA then return COST_UNREACHED end
+    end
     local best = COST_UNREACHED
     for k = 1, #slates do
       if srcs[k][1] == x and srcs[k][2] == y then return 0 end
@@ -2707,8 +2716,7 @@ function M.focus_mult(state, kind)
 end
 -- The ONE breakdown string, so every panel spells it the same way.
 function M.focus_label(state)
-  return string.format("focus: x%.1f (%s)", C.FOCUS_OTHER_COST_MULT or 1.0,
-                       tostring(state and state._focus or "off"))
+  return PR.focus_label(state and state._focus)
 end
 
 -- REPOSITIONING with human allies.  `reposition on` / `off` overrides
@@ -3032,7 +3040,7 @@ local function start_order(state, world, info, spec, who, now, want)
       local mx, my = M.target_tile(world, state, spec)
       local tmx = bit.rshift(info.tankx or 0, 8)
       local tmy = bit.rshift(info.tanky or 0, 8)
-      take = mx ~= nil and U.mdist(tmx, tmy, mx, my) <= (C.ORDER_NEARBY_TILES or 10)
+      take = mx ~= nil and U.rdist(tmx, tmy, mx, my) <= (C.ORDER_NEARBY_TILES or 10)
     end
     if take then
       take_order(state, world, info, spec, M.travel_cost(state, world, info, spec) or 0,
@@ -3058,7 +3066,8 @@ local function start_order(state, world, info, spec, who, now, want)
   -- the shooter's 29x29 view, so the only bots that take a three-shot order
   -- are the ones the shooter could see when it fired.  Without it (a human
   -- typing "!goto x y", who has no tile of their own to send) the tile is
-  -- the target and the distance is the old Manhattan one.
+  -- the target and the distance is U.rdist (straight line with
+  -- C.RANGE_EUCLID, the old Manhattan one with it off).
   if cost and who.near then
     local tmx = bit.rshift(info.tankx or 0, 8)
     local tmy = bit.rshift(info.tanky or 0, 8)
@@ -3068,7 +3077,7 @@ local function start_order(state, world, info, spec, who, now, want)
       if (dx > dy and dx or dy) > who.near then cost = nil end
     else
       local mx, my = M.target_tile(world, state, spec)
-      if not mx or U.mdist(tmx, tmy, mx, my) > who.near then cost = nil end
+      if not mx or U.rdist(tmx, tmy, mx, my) > who.near then cost = nil end
     end
   end
   o.auctions[spec.oid] = {
@@ -3773,7 +3782,7 @@ function M.hint_update(state, world, info, now)
     local my = tonumber(ally_state.get_key(e.pn, "my"))
     if not mx or not my then return false end
     if e.mx ~= nil and h ~= nil
-       and U.mdist(e.mx, e.my, mx, my) <= (e.near or 3) then
+       and U.rdist(e.mx, e.my, mx, my) <= (e.near or 3) then
       return false
     end
     if hint_inside(o.hint_avoid, mx, my) then return false end
@@ -3813,6 +3822,22 @@ function M.shooting_pill(state)
   return g ~= nil and g.kind == "attack_pill" and SHOOTING_PILL[g.substate] == true
 end
 
+-- C.ORDER_BEATS_SELF_ABANDON: true when the bot holds a person's
+-- attack_pill order (not a scenario hint), runs it (goal attack_pill on that
+-- pill), and its tank is inside the pill's fire (PILLBOX_RANGE_WU, euclid).
+function M.ordered_take_in_fire(state, info)
+  if not C.ORDER_BEATS_SELF_ABANDON then return false end
+  local o = state and state._order
+  local g = state and state.goal
+  if not (o and o.kind == "attack_pill" and o.sender ~= (M.HINT_SENDER or 255)) then return false end
+  if not (g and g.kind == "attack_pill" and g.target_id == o.tid and g.mx and g.my) then return false end
+  if not (info and info.tankx and info.tanky) then return false end
+  local dx = info.tankx - (g.mx * 256 + 128)
+  local dy = info.tanky - (g.my * 256 + 128)
+  local r = C.PILLBOX_RANGE_WU or 2048
+  return dx * dx + dy * dy <= r * r
+end
+
 -- `retreat` = true for a caution-ping retreat on this bot: getting out of a
 -- pill's fire is the one order a pill take must not refuse.
 function M.busy(state, info, retreat)
@@ -3826,6 +3851,11 @@ function M.busy(state, info, retreat)
   -- it chose the pill or was ordered to it.  The set-up phases (trees,
   -- planning, the approach, blockers) do not count.
   if C.ORDER_HANDOFF and not retreat and M.shooting_pill(state) then
+    return true, "taking pill"
+  end
+  -- C.ORDER_BEATS_SELF_ABANDON: a bot on a person's attack_pill order that
+  -- is inside the pill's fire is taking it, whatever the phase.
+  if C.ORDER_HANDOFF and not retreat and M.ordered_take_in_fire(state, info) then
     return true, "taking pill"
   end
   -- THE MAN BEING OUT DOES NOT MAKE A BOT BUSY (Andrew, 2026-09-24:
@@ -5124,6 +5154,8 @@ function M.update(state, world, info, now)
         local nmx, nmy, checked = M.goto_reachable_near(info, h.mx, h.my, h.since)
         if checked then h.reach_checked = true end
         if nmx then
+          if C.ORDER_GOTO_DRY_LAND and not info.inboat then
+          end
           h.asked_mx, h.asked_my = h.mx, h.my
           h.mx, h.my = nmx, nmy
           h.near_since, h.near_best = nil, nil
@@ -5189,7 +5221,7 @@ function M.update(state, world, info, now)
           -- 2026-10-15 (Andrew): "if it's blocked, just say you're there and
           -- move on to the next goal".  A blocked square counts as arrived,
           -- and the order is over on this think: no hold, no park beside it,
-          -- and goal selection takes over at once.  On pilltag_fort_last_shot
+          -- and goal selection takes over at once.  On pilltag_fort_guard_kills_own_pillbox_to_keep_it
           -- (seed 42) a go-there onto the guard's own dead prize pill held
           -- beside it, then picked take_cover, and the pill was never picked
           -- up; with the order gone capture_pill picks it up.

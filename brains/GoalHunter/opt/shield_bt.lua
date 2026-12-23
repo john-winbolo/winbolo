@@ -209,7 +209,7 @@ function M.engage_tick(ctx)
   local tmy = bit.rshift(info.tanky, 8)
   local now = state.tick
 
-  local sdist   = U.mdist(tmx, tmy, goal.standoff_mx, goal.standoff_my)
+  local sdist   = U.rdist(tmx, tmy, goal.standoff_mx, goal.standoff_my)
   local tank_tt = U.ttype(tmx, tmy)
   local hazard  = (tank_tt == C.T_RIVER or tank_tt == C.T_DEEPSEA
                    or tank_tt == C.T_BUILDING or tank_tt == C.T_HALFBUILD)

@@ -1370,3 +1370,91 @@ int run_lobby_ds_bot_default_brain(void) {
     UT_ASSERT(!serverSimStartWantsDefaultBrain(true, true, 2));
     return 0;
 }
+
+/* A slot's tank is in the half of the cross layout that belongs to its
+ * team: team 1 east, team 2 west, split at x=125. */
+static bool tank_on_team_side_ew(ServerSim *sim, BYTE slot) {
+    WORLD wx;
+    WORLD wy;
+    int mx;
+    BYTE team = sim->lobbyPlayers[slot].teamNumber;
+    if (sim->sim.tanks[slot] == NULL) return false;
+    tankGetWorld(&sim->sim.tanks[slot], &wx, &wy);
+    mx = (int)(wx >> M_W_SHIFT_SIZE);
+    return team == 1 ? (mx > 125) : (mx < 125);
+}
+
+/* (20) -teamsides on a -nolobby server. With the flag, a skipLobby start
+ *      gives teams 1 and 2 the default pair, as a lobby start does. The
+ *      skipLobby start reloads the map from the file, so the pair follows
+ *      the file's shape: Everard Island is wide, so team 1 east and team 2
+ *      west. The bots join the running round on no team, the batch moves
+ *      them, and serverSimReassignStarts (what servermain calls next) puts
+ *      every tank on its team's side. Without the flag, every team keeps
+ *      no side. */
+int run_lobby_default_sides_nolobby_teamsides(void) {
+    ServerInstanceConfig cfg;
+    ServerSim *sim;
+    BYTE i;
+
+    /* Without the flag: no sides, as test (1) shows for -nolobby. */
+    sim = make_wide_sim();
+    UT_ASSERT(sim != NULL);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.skipLobby = true;
+    cfg.botAiType = (BYTE)aiNone;
+    serverSimApplyInstanceConfig(sim, &cfg);
+    UT_ASSERT_MSG(serverSimGetState(sim) == serverStateRunning, "setup: no-lobby boot");
+    UT_ASSERT_MSG(sides_are(sim, START_SIDE_ANY, START_SIDE_ANY),
+                  "-nolobby without -teamsides must leave every team with no side "
+                  "(got %u/%u)", sim->teams[1].startSide, sim->teams[2].startSide);
+    serverSimDestroy(sim);
+
+    /* With the flag: east/west, filled in, as a lobby on this map opens. */
+    sim = make_wide_sim();
+    UT_ASSERT(sim != NULL);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.skipLobby        = true;
+    cfg.teamSidesNoLobby = true;
+    cfg.botAiType        = (BYTE)aiNone;
+    serverSimApplyInstanceConfig(sim, &cfg);
+    UT_ASSERT_MSG(serverSimGetState(sim) == serverStateRunning, "setup: no-lobby boot");
+    UT_ASSERT_MSG(sides_are(sim, START_SIDE_E, START_SIDE_W),
+                  "-nolobby -teamsides on a wide map must put team 1 east, "
+                  "team 2 west (got %u/%u)",
+                  sim->teams[1].startSide, sim->teams[2].startSide);
+    UT_ASSERT_MSG(sim->teams[1].sideAutoFilled && sim->teams[2].sideAutoFilled,
+                  "the -teamsides pair is filled-in, not named");
+
+    /* The DS bot seating in a running round: four bots join on no team,
+     * the batch moves them to 1, 2, 1, 2, and the starts are placed again. */
+    inject_cross(sim);
+    for (i = 0; i < 4; i++) add_bot(sim, i, 0);
+    serverSimSetTeamBatch(sim, 0, 1);
+    serverSimSetTeamBatch(sim, 1, 2);
+    serverSimSetTeamBatch(sim, 2, 1);
+    serverSimSetTeamBatch(sim, 3, 2);
+    serverSimReapplyTeamAlliances(sim);
+    bolo_srand(11);
+    serverSimReassignStarts(sim);
+    for (i = 0; i < 4; i++) {
+        UT_ASSERT_MSG(tank_on_team_side_ew(sim, i),
+                      "bot %u (team %u) must start on its team's side", i,
+                      sim->lobbyPlayers[i].teamNumber);
+    }
+    serverSimDestroy(sim);
+
+    /* The flag alone, with no skipLobby, changes nothing for a lobby. */
+    sim = make_sim();
+    UT_ASSERT(sim != NULL);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.lobbyEnabled     = true;
+    cfg.teamSidesNoLobby = true;
+    cfg.botAiType        = (BYTE)aiNone;
+    serverSimApplyInstanceConfig(sim, &cfg);
+    UT_ASSERT_MSG(serverSimGetState(sim) == serverStateLobby, "setup: lobby boot");
+    UT_ASSERT_MSG(sides_are(sim, START_SIDE_N, START_SIDE_S),
+                  "a lobby start with the flag keeps its usual pair");
+    serverSimDestroy(sim);
+    return 0;
+}

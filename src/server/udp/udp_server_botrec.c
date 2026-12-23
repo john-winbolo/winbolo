@@ -1166,8 +1166,13 @@ static uint8_t recOpenFlags(int *poolMode) {
     if (p2) f |= BOT_HOST_REC_F_PRINT2;
     if (jsonl) f |= BOT_HOST_REC_F_JSONL;
     if (pool && *poolMode != 0) f |= BOT_HOST_REC_F_POOL;
-    /* No BOT_HOST_REC_F_POOL_RAW: this server records the pool as JSON and
-     * its reader takes only JSON, so the hosts record JSON too. */
+    /* The hosts record the pool in the server's own format: raw when this
+     * server records raw (-bd-pool-format raw, the default), else JSON. The
+     * reader takes both. */
+    if ((f & BOT_HOST_REC_F_POOL) &&
+        brainRecordGetPoolFormat() == BRAINREC_POOL_FORMAT_RAW) {
+        f |= BOT_HOST_REC_F_POOL_RAW;
+    }
     return f;
 }
 

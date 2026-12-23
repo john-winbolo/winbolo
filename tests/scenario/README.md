@@ -1,11 +1,13 @@
 # The scenario arenas
 
-A hundred and eighty-one small maps, each with a scenario script beside it.
+A hundred and ninety-five small maps, each with a scenario script beside it.
 Most are built to make one bot decision happen on purpose and then say whether
 the bot made it. Thirty-nine check a shipped script instead: the twenty-four
 `pilltag_*` arenas, the seven `rule_roulette_*` arenas, the four `virus_*`
 arenas and the four `survival_pushout*` arenas, which play Survival's own map
-and script. `deep_sea_safe_rule` checks one gameplay rule. The twenty-three `tutorial_*`
+and script. `deep_sea_safe_rule` checks one gameplay rule.
+`bases_only_no_pills` checks the Bases Only script in `tests/mods/`, which is
+for bot tests only and does not ship. The twenty-three `tutorial_*`
 arenas check the shipped Tutorial map's script: the checkpoint respawn,
 re-arming and the RESET pens, the Station 2 goals, the popups and the white
 lines that follow them, the Station 5A demo take, its watch spot and its
@@ -161,6 +163,61 @@ to know which one is in force, and call the script's own `command` (the
 put a `scenario` table of its own over the script's (a mod may not end the
 round, and the verdict does) and take over the script's hooks, which take no
 `game` argument, so the tail does not wrap them a second time.
+
+An arena about a brain decision can check the brain's own lines, which a
+scenario cannot see:
+
+```
+-- GATE: print2=BLITZ_SPOT_UNSAFE,BLITZ_REJECT_NO_SAFE_SPOT
+-- GATE: print2_not=BLITZ_GO\s
+-- GATE: brainrec=_unsafe_rej_mult
+```
+
+Each item is a regular expression with no spaces. The runner then adds
+`-brain-debug`, labels the debug session (`WINBOLO_BRAINDBG_LABEL`, or
+`g_<arena>`), and after the round reads the session's `print2_bot*.log`.
+A `print2=` item in no line, a `print2_not=` item in any line, or a
+`brainrec=` item missing from `brainrec.btr` turns a PASS into a FAIL.
+The matches are written into the arena's log. The `blitz_safety_*` arenas
+use this. Note: the server writes no session below 30 GiB free on the drive
+of `debug_sessions`, and the check then fails.
+
+`print2=` asks only whether a line is there. A `log` line asks what the old
+python drivers asked of print2: on which bot, at which tick, with which
+numbers, and next to which other line. One check goes on each line:
+
+```
+-- GATE: log <mode> [id=<name>] [bot=<n,n|*>] [first] [tick=<a>..<b>]
+--       /<re>/ [until /<re>/] [with|withbot|withany /<re>/]...
+--       [each /<re>/] [count<op><n> | distinct(<name>)<op><n>] [where <expr>]
+```
+
+- `expect` needs at least one hit. `forbid` needs none. `every` needs every
+  main line to be a hit.
+- The main `/<re>/` is searched in each line of the named bots'
+  `print2_bot<N>.log`. Its named groups `(?P<x>...)` become names in `where`,
+  and a group that reads as a number is a number.
+- `tick=a..b` and `until /re/` cut the main lines by brain tick. The tick is
+  read from the log's `===TICK N===` markers. `first` keeps the first main
+  line per bot that is left.
+- `with` joins a line of the same bot at the same tick. `withbot` joins one of
+  the same bot at any tick. `withany` joins one of any bot, and gives `jbot`
+  and `jtick`. `each` walks every match inside the last line, such as the
+  objects of an `ENGINE_DUMP`.
+- `where` is a Python expression over the names, `bot`, `tick` and `line`. It
+  can use `abs min max len int float str`, `hexint`, `words`, `dist` (straight
+  line) and `mdist` (Manhattan).
+- A check too long for one line continues on `-- GATE: + <more>`. Write a
+  slash inside a regex as `\/`.
+
+Log checks also turn on `-brain-debug`. A PASS from `VERDICT_CHECK` becomes a
+FAIL when any check fails. It also fails when there is no session, or a named
+bot has no log or no `===TICK` marker; the message then says "log checks need
+-brain-debug". A Lua error in a named bot's log fails it too. Each check writes
+a `[gate] log ok|FAIL <id>: ...` line into the arena's log. An arena that
+only has log checks still needs a `VERDICT_CHECK`, one that says the round
+ran. The `blitz_contested_*` arenas use this. The full syntax is in the docstring of `run_gate.py`, and
+`test_run_gate.py` checks the parser and the evaluator.
 
 ## Traps, all of them paid for once already
 

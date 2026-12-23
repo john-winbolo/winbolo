@@ -201,8 +201,24 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
                            double lastThinkMs,
                            double targetMs,
                            bool   wasKilled,
-                           int    tierOverride) {
+                           int    tierOverride,
+                           int    hostTier) {
   (void)inst; (void)lastThinkMs; (void)targetMs; (void)wasKilled; (void)tierOverride;
+  (void)hostTier;
+}
+
+bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[6]) {
+  (void)inst; (void)out;
+  return false;
+}
+
+void luaBrainSetDeadline(LuaBrainInstance *inst, double deadlineUs,
+                         double lastRetUs, double lastPostUs) {
+  (void)inst; (void)deadlineUs; (void)lastRetUs; (void)lastPostUs;
+}
+
+void luaBrainSetGap(LuaBrainInstance *inst, const LuaBrainGap *g) {
+  (void)inst; (void)g;
 }
 
 void luaBrainInstanceSetDebugMode(LuaBrainInstance *inst, bool enabled) {

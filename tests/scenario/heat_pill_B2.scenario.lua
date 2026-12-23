@@ -333,10 +333,9 @@ VERDICT_CHECK = function(g)
     return false, string.format("pill changed hands or was taken at t=%d",
                                 stolen_at)
   end
-  if min_speed < HEAT_FLOOR then
-    return false, string.format("period reached %d, past this arena's stop "
-                                .. "at %d", min_speed, HEAT_FLOOR)
-  end
+  -- Andrew (2026-12-17): "let it pass with more heating". Extra heat on
+  -- our pill (the legacy drive-by heat shot in steering.lua, a stray
+  -- shell) is allowed; it is reported, not failed.
   if floor_tick == nil then
     return false, string.format("period never reached %d (lowest %d)",
                                 HEAT_FLOOR, min_speed)
@@ -354,7 +353,7 @@ VERDICT_CHECK = function(g)
                                 .. "wanted %d", lost, WANT_DROPS)
   end
   return true, string.format("period 100->%d in %d halvings, armour "
-                             .. "%d->%d, by t=%d",
+                             .. "%d->%d, by t=%d; lowest period %d",
                              HEAT_FLOOR, WANT_DROPS, first_armour,
-                             floor_armour, floor_tick)
+                             floor_armour, floor_tick, min_speed)
 end
