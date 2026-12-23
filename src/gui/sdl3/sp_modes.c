@@ -182,6 +182,8 @@ static bool spReadMode(const cJSON *obj, const SpModeList *list, SpMode *m) {
             b->end   = spJsonFloat(item, "end", 0.0f);
             if (b->start < 0.0f) b->start = 0.0f;
             if (b->end < 0.0f) b->end = 0.0f;
+            b->zoom  = spJsonFloat(item, "zoom", 0.0f);
+            if (!(b->zoom > 0.0f)) b->zoom = 0.0f;
             spJsonString(item, "follow", b->follow, sizeof(b->follow));
             spJsonString(item, "caption", b->caption, sizeof(b->caption));
             spJsonString(item, "text", b->text, sizeof(b->text));

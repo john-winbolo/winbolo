@@ -50,7 +50,6 @@
 
 extern "C" {
 #include "../sdl3draw.h"
-#include "../bg_game.h"
 #include "../view3d_switch.h"
 #include "../../gamefront.h"
 #include "../../lang.h"
@@ -103,6 +102,7 @@ struct SpClip {
     bool   open = false;      /* the reel is up */
     bool   missing = false;   /* no recording, or it would not load */
     int    beat = 0;          /* the beat playing */
+    int    zoomStep = -1;     /* the 2D zoom step set, -1 none yet */
     /* Beats that start at or past the end of the recording, found once its
      * length is known, are left out. With none left the whole recording
      * plays, with no caption. */
@@ -178,6 +178,37 @@ static uint8_t *spClipRead(const char *rel, size_t *outLen) {
     return buf;
 }
 
+/* The clip width, in points, that the zoom values in single_player.json are
+ * chosen for: the clip in a 1024 by 768 window. A wider clip is zoomed in by
+ * as much again, so it shows about the same squares around the action at
+ * any window size. */
+#define SP_CLIP_ZOOM_REF_W 440.0f
+
+/* The Log Viewer's zoom step nearest zoom. */
+static int spClipZoomStep(float zoom) {
+    static const float steps[] = { LV_ZOOM_STEP_LIST };
+    int best = 0;
+    for (int i = 1; i < (int)SDL_arraysize(steps); i++) {
+        if (SDL_fabsf(steps[i] - zoom) < SDL_fabsf(steps[best] - zoom)) best = i;
+    }
+    return best;
+}
+
+/* The 2D zoom for the beat playing, the beat's own or else the recording's,
+ * scaled to the clip's width. Set as each beat starts and when the clip is
+ * resized, not on every frame: a zoom the player turned the wheel to stays
+ * for the rest of the beat. */
+static void spClipApplyZoom(const SpMode *m, const SpBeat *b, float clipW) {
+    if (!s_clip.open) return;
+    float zoom = (b != nullptr && b->zoom > 0.0f) ? b->zoom : m->zoom;
+    if (clipW > 0.0f) zoom *= clipW / SP_CLIP_ZOOM_REF_W;
+    const int step = spClipZoomStep(zoom);
+    if (step != s_clip.zoomStep) {
+        lvEmbedSetZoomStep(step);
+        s_clip.zoomStep = step;
+    }
+}
+
 /* Puts the reel at the start of beat i, or the next after it not left out,
  * and plays it. */
 static void spClipStartBeat(const SpMode *m, int i) {
@@ -189,6 +220,8 @@ static void spClipStartBeat(const SpMode *m, int i) {
         }
     }
     s_clip.beat = at;
+    /* The beat's zoom is set afresh (spClipApplyZoom). */
+    s_clip.zoomStep = -1;
     const SpBeat *b = spClipBeat(m);
     lvEmbedSeekToTime(b != nullptr ? (uint32_t)(b->start * 1000.0f) : 0u);
     lvEmbedPlay();
@@ -199,16 +232,6 @@ static void spClipStartBeat(const SpMode *m, int i) {
     s_clip.standIn = -1;
     /* No smoke or wrecks carried over from the beat before. */
     if (s_clip.view3d) lvEmbed3dRestart();
-}
-
-/* The Log Viewer's zoom step nearest zoom. */
-static int spClipZoomStep(float zoom) {
-    static const float steps[] = { LV_ZOOM_STEP_LIST };
-    int best = 0;
-    for (int i = 1; i < (int)SDL_arraysize(steps); i++) {
-        if (SDL_fabsf(steps[i] - zoom) < SDL_fabsf(steps[best] - zoom)) best = i;
-    }
-    return best;
 }
 
 static void spClipOpen(int modeIdx, const SpMode *m, ImVec2 rect) {
@@ -243,8 +266,7 @@ static void spClipOpen(int modeIdx, const SpMode *m, ImVec2 rect) {
      * the lobby's reel shows only the map. */
     lvEmbedSetShowPanels(true);
     /* The viewer opens the reel at its widest zoom (0.5x); the clip is shown
-     * at the mode's own. */
-    lvEmbedSetZoomStep(spClipZoomStep(m->zoom));
+     * at the beat's or the mode's own (spClipApplyZoom). */
     spClipStartBeat(m, 0);
 }
 
@@ -641,6 +663,7 @@ static void spDrawClip(SpPickerState *st, const SpMode *m, float s, float belowH
     }
     spClipTick(m);
     const SpBeat *beat = s_clip.open ? spClipBeat(m) : nullptr;
+    spClipApplyZoom(m, beat, w);
 
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -844,9 +867,9 @@ extern "C" int imguiSpPickerShow(SpPickerChoice *out) {
     ImGui_ImplSDLRenderer3_Init(renderer);
     dialogApplyScaling(s);
 
-    BgGame *bg = bgGameGetShared();
-    const bool hasBg = (bg != nullptr);
-    Uint64 lastTickTime = SDL_GetTicks();
+    /* The menu's background game is neither run nor drawn here, as in the
+     * lobby: the screen covers it, and its bots and picture would cost as
+     * much again as the clip. It carries on from where it was on Back. */
 
     int result = SP_PICKER_BACK;
     bool running = true;
@@ -864,12 +887,6 @@ extern "C" int imguiSpPickerShow(SpPickerChoice *out) {
                 result = SP_PICKER_BACK;
                 running = false;
             }
-        }
-
-        if (hasBg && !bg->paused) {
-            bgGameTickFixed(bg, &lastTickTime);
-        } else if (hasBg) {
-            lastTickTime = SDL_GetTicks();
         }
 
         ImGui_ImplSDLRenderer3_NewFrame();
@@ -966,8 +983,18 @@ extern "C" int imguiSpPickerShow(SpPickerChoice *out) {
              * follows on the same line when there is room before the
              * buttons, and is a tooltip otherwise. */
             const float rowY = ImGui::GetCursorPosY();
-            const char *hint = langGetText(st.dontShow ? STR_SPPICK_DONT_SHOW_ON
-                                                       : STR_SPPICK_DONT_SHOW_OFF);
+            /* Ticked, it names the Settings tab that turns the screen back
+             * on (imgui_settings.cpp, its General tab). */
+            char hint[256];
+            if (st.dontShow) {
+                MessageArgs tabArgs = {};
+                SDL_strlcpy(tabArgs.string1, langGetText(STR_DLGLOBBY_CHAT_GENERAL),
+                            sizeof(tabArgs.string1));
+                SDL_strlcpy(hint, langGetTextFmt(STR_SPPICK_DONT_SHOW_ON, &tabArgs),
+                            sizeof(hint));
+            } else {
+                SDL_strlcpy(hint, langGetText(STR_SPPICK_DONT_SHOW_OFF), sizeof(hint));
+            }
             ImGui::SetCursorPosY(rowY + (buttonH - ImGui::GetFrameHeight()) * 0.5f);
             ImGui::Checkbox(langGetText(STR_SPPICK_DONT_SHOW), &st.dontShow);
             const bool checkHovered = ImGui::IsItemHovered();
@@ -1036,13 +1063,6 @@ extern "C" int imguiSpPickerShow(SpPickerChoice *out) {
         ImGui::Render();
         SDL_SetRenderDrawColor(renderer, 30, 30, 30, 255);
         SDL_RenderClear(renderer);
-        if (hasBg) {
-            bgGameRender(bg, renderer, winW, winH);
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 140);
-            SDL_FRect overlayRect = { 0, 0, (float)winW, (float)winH };
-            SDL_RenderFillRect(renderer, &overlayRect);
-        }
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);

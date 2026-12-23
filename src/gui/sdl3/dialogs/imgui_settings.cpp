@@ -2910,20 +2910,6 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
         if (settingsRowCheckbox(langGetText(STR_MENU_BASE_LABELS), &bl)) windowShowBaseLabels_toggle(roundCs);
     }
 
-#if WB_SP_PICKER
-    /* ---- Single Player ----
-     * The picker Single Player shows before the lobby, which its own "Don't
-     * show this again" turns off; this is the way to turn it back on. */
-    settingsRowHeading(langGetText(STR_SPPICK_TITLE));
-    {
-        bool picker = spPickerEnabled();
-        if (settingsRowCheckbox(langGetText(STR_SPPICK_SETTING), &picker,
-                                langGetText(STR_SPPICK_SETTING_TIP))) {
-            spPickerSetEnabled(picker);
-        }
-    }
-#endif
-
     /* ---- Messages ---- */
     settingsRowHeading(langGetText(STR_DLGSETTINGS_MESSAGES));
     { bool nw = (bool)showNewswireMessages;      if (settingsRowCheckbox(langGetText(STR_MENU_NEWSWIRE_MSGS),  &nw)) windowMenuNewswire_toggle(cs); }
@@ -4210,6 +4196,21 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                         }
                     }
                 }
+
+#if WB_SP_PICKER
+                /* ---- Single Player ----
+                 * The screen of game types and scenarios Single Player
+                 * opens on, which its own "Don't show this again" turns
+                 * off; this turns it back on. Its hint names this tab. */
+                if (!inTool) {
+                    settingsRowHeading(langGetText(STR_SPPICK_TITLE));
+                    bool picker = spPickerEnabled();
+                    if (settingsRowCheckbox(langGetText(STR_SPPICK_SETTING), &picker,
+                                            langGetText(STR_SPPICK_SETTING_TIP))) {
+                        spPickerSetEnabled(picker);
+                    }
+                }
+#endif
 
 #if defined(__IPHONEOS__)
                 imguiSettingsRenderCrashReporting();

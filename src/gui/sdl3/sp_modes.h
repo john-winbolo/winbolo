@@ -78,11 +78,13 @@ typedef struct {
 /* One stretch of a mode's recording: from start to end, in seconds from the
    start of the round (end 0 or at or before start: the end of the
    recording), the view on the player named follow ("" leaves the view
-   alone), and the caption in big letters over the picture with the line of
-   text under it. */
+   alone), the 2D clip's zoom for the stretch ("zoom" in the beat, 0 when
+   not given: the recording's own), and the caption in big letters over the
+   picture with the line of text under it. */
 typedef struct {
     float start;
     float end;
+    float zoom;
     char  follow[SP_LABEL_LEN];
     char  caption[SP_LABEL_LEN];
     char  text[SP_LINE_LEN];
@@ -116,7 +118,7 @@ typedef struct {
     SpBeat beats[SP_BEATS_MAX];
     int    beatCount;
     /* The 2D clip's zoom ("zoom" in the recording, 1 when not given): the
-       Log Viewer's zoom step nearest it. */
+       Log Viewer's zoom step nearest it. A beat's own zoom wins over it. */
     float  zoom;
 } SpMode;
 
