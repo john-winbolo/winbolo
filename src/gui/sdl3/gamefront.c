@@ -146,6 +146,8 @@ bool spectatorRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
 #endif
 #include "dialogs/imgui_onboarding.h"
 #include "dialogs/imgui_lobby.h"
+#include "sp_modes.h"                /* WB_SP_PICKER, the picked game's plan */
+#include "dialogs/imgui_sp_picker.h" /* the Single Player picker */
 
 #include "../../bothost/bothost_embed.h" /* botHostEmbedService / Leave */
 #include "../../bothost/bothost_optout.h" /* botHostMaxParse */
@@ -276,6 +278,10 @@ bool gameFrontRemeber;
 int gameFrontBotCount = LOCAL_GAME_NUM_BOTS;
 char gameFrontBrainPath[FILENAME_MAX] = "";
 GameFrontBotSetup gameFrontBotSetupData = {0};
+/* True while a game picked in the Single Player picker is being started: its
+ * bot setup is the picker's, so no default enemy is seeded, and the bots a
+ * scenario's own lobby leaves no room for are handed to the lobby instead. */
+static bool s_spPickerStart = FALSE;
 
 /* UDP stuff */
 char gameFrontName[PLAYER_NAME_LEN];
@@ -1500,6 +1506,47 @@ static bool gameFrontRunSpectator(ClientSim *spectatorSim,
 }
 #endif /* !__EMSCRIPTEN__ */
 
+#if WB_SP_PICKER
+/* Set up the Single Player start for a game picked in the picker: its map,
+ * its bots on their teams, and what the lobby does once it opens — the
+ * scripts on the list and, for Play, the start. The bot setup it replaces is
+ * kept in *saved for the caller to put back once the start is made. */
+static void gameFrontSpPickerApply(const SpPickerChoice *pick,
+                                   GameFrontBotSetup *saved) {
+  const SpMode *m = &pick->mode;
+  SpLobbyPlan *plan;
+  uint8_t teams[SP_BOTS_MAX];
+  uint8_t playerTeam = 0;
+  int n;
+
+  /* "" is the map Single Player opens on with none given. */
+  SDL_strlcpy(fileName, m->map, FILENAME_MAX);
+
+  *saved = gameFrontBotSetupData;
+  memset(&gameFrontBotSetupData, 0, sizeof(gameFrontBotSetupData));
+  n = spModeBotTeams(m, pick->values, &playerTeam, teams);
+  if (n > MAX_BOT_SLOTS) n = MAX_BOT_SLOTS;
+  gameFrontBotSetupData.count = n;
+  gameFrontBotSetupData.playerTeamNumber = playerTeam;
+  for (int i = 0; i < n; i++) {
+    gameFrontBotSetupData.bots[i].teamNumber = teams[i];
+  }
+  s_spPickerStart = TRUE;
+
+  spLobbyPlanClear();
+  plan = spLobbyPlan();
+  plan->active = TRUE;
+  plan->autoStart = pick->play;
+  plan->scriptCount = m->scriptCount;
+  for (int i = 0; i < m->scriptCount; i++) {
+    SDL_strlcpy(plan->scripts[i], m->scripts[i], sizeof(plan->scripts[i]));
+  }
+  WB_LOG_INFO(WB_LOG_CAT_GUI,
+              "Single Player picker: %s (%s), map '%s', %d bot(s), %d script(s)",
+              m->name, pick->play ? "play" : "lobby", m->map, n, m->scriptCount);
+}
+#endif
+
 static bool gameFrontDialogs(void) {
   bool done = FALSE;
   bool userQuit = FALSE;
@@ -1643,6 +1690,30 @@ static bool gameFrontDialogs(void) {
        * settings and runs the appropriate finisher (lobby host, SP
        * lobby, or tutorial). */
       s_isLanOnly = (dlgState == openLanSetup);
+#if WB_SP_PICKER
+      /* Single Player from the menu shows the picker first, unless the
+       * player turned it off. Not when a map came with the launch (-spmap,
+       * a map file opened with WinBolo): that start already says what to
+       * play. Nor for WINBOLO_DEBUG_AUTOSTART, which has nobody to pick. */
+      GameFrontBotSetup spSavedBots;
+      bool spPicked = FALSE;
+      if (dlgState == openSetup && fileName[0] == '\0' &&
+          debugSwitchGet("WINBOLO_DEBUG_AUTOSTART") == NULL &&
+          spPickerEnabled()) {
+        SpPickerChoice *pick = (SpPickerChoice *)SDL_calloc(1, sizeof(*pick));
+        int picked = (pick != NULL) ? imguiSpPickerShow(pick) : SP_PICKER_SKIP;
+        if (picked == SP_PICKER_BACK) {
+          SDL_free(pick);
+          dlgState = openWelcome;
+          break;
+        }
+        if (picked == SP_PICKER_START) {
+          gameFrontSpPickerApply(pick, &spSavedBots);
+          spPicked = TRUE;
+        }
+        SDL_free(pick);
+      }
+#endif
       /* A failed finisher has already torn down whatever it built and left
        * humanSim NULL, but dlgState was committed to openFinished before the
        * failure was known. Ending the loop there would hand that NULL sim to
@@ -1655,7 +1726,23 @@ static bool gameFrontDialogs(void) {
                           IMGUI_MSG_ERROR, IMGUI_MSG_OK);
         bgGameSetHiddenByForeground(bgGameGetShared(), false);
         dlgState = openStart;
+#if WB_SP_PICKER
+        /* The picked map is not the next start's: Single Player from the
+         * menu shows the picker again only with no map set. */
+        if (spPicked) {
+          fileName[0] = '\0';
+          spLobbyPlanClear();
+        }
+#endif
       }
+#if WB_SP_PICKER
+      /* The picker's bots were this start's only; the setup goes back to
+       * what it was for the next start that does not come from the picker. */
+      if (spPicked) {
+        gameFrontBotSetupData = spSavedBots;
+        s_spPickerStart = FALSE;
+      }
+#endif
       break;
     }
     case openInternet: {
@@ -2867,6 +2954,12 @@ bool gameFrontSetDlgState(openingStates newState) {
         bool     spHiddenMines = hiddenMines;
         int32_t  spStartDelay  = startDelay;
         int32_t  spTimeLen     = timeLen;
+        /* A game picked with bots in it has to allow them: a saved "no
+         * computer tanks" gives way to the policy a player who never picked
+         * gets. */
+        if (s_spPickerStart && spAiPolicy == aiNone) {
+          spAiPolicy = aiFull;
+        }
         if (isScenarioTutorial) {
           spGameType    = gameOpen;
           spAiPolicy    = aiFull;
@@ -2878,7 +2971,8 @@ bool gameFrontSetDlgState(openingStates newState) {
          * on team 1, the bot on team 2 so they oppose each other. A setup
          * the user already configured (count > 0) is left untouched. With
          * the saved AI policy on none, the bot loop below makes nothing. */
-        if (!isScenarioTutorial && gameFrontBotSetupData.count == 0) {
+        if (!isScenarioTutorial && !s_spPickerStart &&
+            gameFrontBotSetupData.count == 0) {
           memset(&gameFrontBotSetupData, 0, sizeof(gameFrontBotSetupData));
           gameFrontBotSetupData.count              = 1;
           gameFrontBotSetupData.playerTeamNumber   = 1;
@@ -3222,6 +3316,23 @@ bool gameFrontSetDlgState(openingStates newState) {
             bool scriptSeats = (spScenarioHost != NULL) &&
                                serverSimScenarioHasLobbyTemplate(spServerSim);
             int botsToMake = scriptSeats ? 0 : gameFrontBotSetupData.count;
+#if WB_SP_PICKER
+            /* A picked game's bots in such a lobby go in through the lobby's
+             * Add Bot once it is up, onto the teams the picker gave them,
+             * after the script's own seats. */
+            if (scriptSeats && s_spPickerStart) {
+              SpLobbyPlan *plan = spLobbyPlan();
+              int n = gameFrontBotSetupData.count;
+              if (n > SP_BOTS_MAX) n = SP_BOTS_MAX;
+              for (int bi = 0; bi < n; bi++) {
+                plan->botTeams[bi] = gameFrontBotSetupData.bots[bi].teamNumber;
+              }
+              plan->botCount = n;
+              WB_LOG_INFO(WB_LOG_CAT_GUI,
+                          "Single Player picker: %d bot(s) left for the "
+                          "lobby to add beside the scenario's seats", n);
+            }
+#endif
             if (spAiPolicy != aiNone && gameFrontBotSetupData.count > 0 && haveBrain) {
               for (int bi = 0; bi < botsToMake && bi < MAX_BOT_SLOTS; bi++) {
                 BYTE slot = (BYTE)(bi + 1);

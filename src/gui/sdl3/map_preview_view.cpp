@@ -2466,6 +2466,54 @@ static bool viewCornerButton(const char *label, ImVec2 pos, ImVec2 size,
 }
 #endif
 
+extern "C" bool mapPreviewDrawViewSwitch(float x, float y, float w, float h,
+                                         bool topRight, bool canDraw,
+                                         bool loading, const char *to3dTip,
+                                         const char *to2dTip,
+                                         const char *cannotTip) {
+#if defined(WINBOLO_SCENE3D)
+    if (w < 1.0f || h < 1.0f) return false;
+    const bool chosen3d = mapPreviewModeIs3d();
+    const bool deviceCan3d = mapPreview3dCanDraw();
+    const bool can3d = canDraw && deviceCan3d;
+    const char *tip;
+    if (!can3d && deviceCan3d && cannotTip != NULL) {
+        /* The device draws 3D; the host's own picture is what cannot. */
+        tip = cannotTip;
+    } else if (!can3d) {
+        tip = langGetText(sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEXT_START
+                              ? STR_MAPPREVIEW_3D_NEXT_START
+                              : STR_MAPPREVIEW_3D_NEVER);
+    } else {
+        tip = chosen3d ? to2dTip : to3dTip;
+    }
+    const ImVec2 saved = ImGui::GetCursorScreenPos();
+    const float pad = 6.0f;
+    const float btnH = ImGui::GetFrameHeight();
+    float btnW = ImGui::CalcTextSize("3D").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    if (btnW < btnH) btnW = btnH;
+    const bool spin = loading && chosen3d && can3d;
+    const float spinR = btnH * 0.30f;
+    if (spin) btnW += spinR * 2.0f + ImGui::GetStyle().ItemInnerSpacing.x;
+    const ImVec2 pos(topRight ? x + w - pad - btnW : x + pad, y + pad);
+    bool used = false;
+    if (viewCornerButton(chosen3d && can3d ? "2D###viewSwitch" : "3D###viewSwitch",
+                         pos, ImVec2(btnW, btnH), tip, can3d,
+                         spin ? spinR : 0.0f)) {
+        mapPreviewModeSet3d(!chosen3d);
+        used = true;
+    }
+    used |= ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) ||
+            ImGui::IsItemActive();
+    ImGui::SetCursorScreenPos(saved);
+    return used;
+#else
+    (void)x; (void)y; (void)w; (void)h; (void)topRight; (void)canDraw;
+    (void)loading; (void)to3dTip; (void)to2dTip; (void)cannotTip;
+    return false;
+#endif
+}
+
 extern "C" bool mapPreviewViewDrawControls(MapPreviewView *v, float x, float y,
                                            float w, float h) {
     return mapPreviewViewDrawControlsAt(v, x, y, w, h, false);

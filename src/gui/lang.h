@@ -4700,6 +4700,34 @@
 #define STR_DLG3D_HEADING_MANUAL                 4849
 /* The Camera heading tip on the web, which does not offer Manual. */
 #define STR_DLG3D_HEADING_TIP_WEB                4850
+#define STR_SPPICK_TITLE                         4851
+#define STR_SPPICK_INTRO                         4852
+#define STR_SPPICK_HOW_IT_WORKS                  4853
+#define STR_SPPICK_HOW_TO_WIN                    4854
+#define STR_SPPICK_WHOS_PLAYING                  4855
+#define STR_SPPICK_RANGE                         4856
+#define STR_SPPICK_ONE_FEWER                     4857
+#define STR_SPPICK_ONE_MORE                      4858
+#define STR_SPPICK_BOT_ONE                       4859
+#define STR_SPPICK_BOT_MANY                      4860
+#define STR_SPPICK_SUM_FFA                       4861
+#define STR_SPPICK_SUM_VS                        4862
+#define STR_SPPICK_SUM_TEAM_VS                   4863
+#define STR_SPPICK_SUM_WAVES                     4864
+#define STR_SPPICK_SUM_ALONE_WAVES               4865
+#define STR_SPPICK_CAP                           4866
+#define STR_SPPICK_DONT_SHOW                     4867
+#define STR_SPPICK_DONT_SHOW_ON                  4868
+#define STR_SPPICK_DONT_SHOW_OFF                 4869
+#define STR_SPPICK_LOBBY                         4870
+#define STR_SPPICK_LOBBY_TIP                     4871
+#define STR_SPPICK_PLAY                          4872
+#define STR_SPPICK_NO_CLIP                       4873
+#define STR_SPPICK_SETTING                       4875
+#define STR_SPPICK_SETTING_TIP                   4876
+#define STR_SPPICK_CLIP_TO_3D_TIP                4877
+#define STR_SPPICK_CLIP_TO_2D_TIP                4878
+#define STR_SPPICK_CLIP_3D_FAILED                4879
 
 /* The 3D view's keys and controls */
 /* Key Setup's rows for the 3D view's keys and the controller's rows for

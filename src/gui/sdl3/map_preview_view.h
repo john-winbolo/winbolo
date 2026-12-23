@@ -230,6 +230,21 @@ bool mapPreviewViewDrawControls(MapPreviewView *v, float x, float y,
 bool mapPreviewViewDrawControlsAt(MapPreviewView *v, float x, float y,
                                   float w, float h, bool topRight);
 
+/* The same switch alone, for a host that draws its own 2D or 3D picture
+ * over (x, y, w, h) and reads mapPreviewModeIs3d itself: the button in the
+ * top-left corner, or the top-right with topRight, captioned with the view
+ * it goes to and turning the one choice every preview shares. Disabled, on
+ * 2D, with the reason in its tooltip where the 3D view cannot be drawn on
+ * the game's device or where the host says it cannot (canDraw false).
+ * loading turns the spinner after its caption while 3D is chosen. to3dTip
+ * and to2dTip are its tooltips, and cannotTip the one for a host that says
+ * it cannot while the device can (NULL: the device's reason). Returns as
+ * mapPreviewViewDrawControls. No button in builds with no 3D. */
+bool mapPreviewDrawViewSwitch(float x, float y, float w, float h,
+                              bool topRight, bool canDraw, bool loading,
+                              const char *to3dTip, const char *to2dTip,
+                              const char *cannotTip);
+
 /* True once, on the frame a left press on the 3D picture is let go
  * having hardly moved: a click, where a drag moves the camera. */
 bool mapPreviewViewTakeClick(MapPreviewView *v);

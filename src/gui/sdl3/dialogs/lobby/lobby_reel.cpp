@@ -1673,12 +1673,22 @@ void lobbyReelRenderSpectator(ImVec2 rect) {
     lobbyReelRenderPlayer(NULL, rect, false, false);
 }
 
+/* The 2D picture alone of a reel opened by lobbyReelOpenStandalone, sized
+ * to rect: no transport row, for a screen that plays a recording as an
+ * example of play, runs the playback itself and draws any 3D picture of it
+ * itself. */
+void lobbyReelRenderPreview(ImVec2 rect) {
+    if (!s_reel.active) return;
+    lobbyReelRenderPlayer(NULL, rect, false, false);
+}
+
 /* The playing reel itself, sized to rect: the picture with its pan and zoom
  * input, then the transport row under it. Shared by the lobby's recap and by
  * a reel opened outside the lobby. chatTime adds the button that drops the
  * playhead's time into the lobby's chat box. cs names the round's map for a
  * clip export and may be NULL, which leaves the export button doing nothing.
- * transport false leaves the transport row out, for the live spectator feed. */
+ * transport false leaves the transport row out, and the reel 2D, for the
+ * live spectator feed and the preview. */
 static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
                                   bool transport) {
     /* The frame-end hook pauses a reel the recap stopped drawing, which is

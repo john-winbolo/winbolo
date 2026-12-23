@@ -390,6 +390,10 @@ void lvEmbedPlay(void);
 void lvEmbedPause(void);
 bool lvEmbedIsPlaying(void);
 void lvEmbedWheel(int localX, int localY, float wheelY);
+/* Puts the 2D view at zoom step index (0 the widest, 0.5x; see
+ * LV_ZOOM_STEP_LIST), about the middle of the rect, and fits the tile grid to
+ * the rect again. lvEmbedBegin opens at step 0. */
+void lvEmbedSetZoomStep(int index);
 void lvEmbedPanBegin(void);
 void lvEmbedPanDelta(float dxScreenPx, float dyScreenPx);
 void lvEmbedViewKeep(void);

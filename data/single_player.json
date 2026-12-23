@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "groups": [
+    { "id": "types", "label": "Game types" },
+    { "id": "scenarios", "label": "Scenarios" }
+  ],
+  "modes": [
+    {
+      "id": "classic",
+      "group": "types",
+      "name": "Classic",
+      "summary": "The original game: take bases and pillboxes, build, outfight the bots.",
+      "facts": [
+        { "label": "Players", "value": "You + bots" },
+        { "label": "Map", "value": "Any map" }
+      ],
+      "rules": [
+        "Bases refill your shells, mines and armour. Drive onto a neutral base to take it.",
+        "Pillboxes shoot at anyone who is not on their side. Shoot one until it is dead, drive over it to pick it up, and put it down where it will guard what you hold.",
+        "Your builder leaves the tank to cut trees, and builds roads, walls and boats with the wood."
+      ],
+      "how_to_win": "",
+      "map": "",
+      "scripts": [],
+      "bots": [
+        { "id": "enemies", "label": "Enemy bots", "side": "enemy", "min": 1, "max": 15, "default": 3 },
+        { "id": "mates", "label": "Bot teammates", "side": "ally", "min": 0, "max": 14, "default": 1 }
+      ],
+      "max_total": 15,
+      "bot_note": "",
+      "recording": {
+        "file": "data/recordings/classic.wbv",
+        "beats": [
+          { "start": 0.5, "end": 9.5, "follow": "Perseus",
+            "caption": "Take the bases",
+            "text": "Drive onto a neutral base to take it." },
+          { "start": 23, "end": 39.8, "follow": "Perseus",
+            "caption": "Turn their pillboxes",
+            "text": "Shoot a pillbox until it is dead, drive over it to pick it up, and put it down where it will guard what you hold." },
+          { "start": 729, "end": 741, "follow": "Perseus",
+            "caption": "Fight over the pillboxes",
+            "text": "Pillboxes shoot at anyone who is not on their side." },
+          { "start": 212, "end": 224.5, "follow": "Perseus",
+            "caption": "Steal their bases",
+            "text": "Shoot an enemy base until it is dead, then drive onto it to take it." }
+        ]
+      }
+    },
+    {
+      "id": "pillbox_tag",
+      "group": "types",
+      "name": "Pillbox Tag",
+      "summary": "One pillbox. Grab it, keep it, score while you hold it.",
+      "facts": [
+        { "label": "Players", "value": "You + bots" },
+        { "label": "Length", "value": "10 min" },
+        { "label": "Map", "value": "Any map" }
+      ],
+      "rules": [
+        "There is one dead pillbox loose on the map, and an arrow on your screen always points to it. Drive over it to pick it up.",
+        "While you carry it you score a point every second. Carrying it slows you down and takes away your shells, so you run and everybody else hunts you.",
+        "Kill the holder, or drive over the pillbox where it falls, and it is yours. Each time it changes hands, the new holder gets a burst of speed and two seconds where nothing can hurt them."
+      ],
+      "how_to_win": "When the clock runs out (ten minutes unless the host changes it), the player with the most points wins.",
+      "map": "",
+      "scripts": [ "PillboxTag.scenario.lua" ],
+      "bots": [
+        { "id": "ai", "label": "AI players", "side": "free_for_all", "min": 1, "max": 15, "default": 5 }
+      ],
+      "max_total": 0,
+      "bot_note": "",
+      "recording": {
+        "file": "data/recordings/pillbox_tag.wbv",
+        "beats": [
+          { "start": 1.5, "end": 10, "follow": "Hera",
+            "caption": "Pick up the pillbox",
+            "text": "The arrow always points to it. Drive over it to pick it up." },
+          { "start": 10, "end": 19.5, "follow": "Hera",
+            "caption": "Run with it",
+            "text": "While you carry it you score a point every second, and everybody else hunts you." },
+          { "start": 19.5, "end": 29, "follow": "Hera",
+            "caption": "Bases help you run",
+            "text": "Drive over a base for armour, mines and a burst of speed." },
+          { "start": 32.8, "end": 43.5, "follow": "Hera",
+            "caption": "Steal it",
+            "text": "Kill the holder and drive over the pillbox where it falls, and it is yours." }
+        ]
+      }
+    },
+    {
+      "id": "virus",
+      "group": "types",
+      "name": "Virus",
+      "summary": "Everyone starts as friends. Then one tank turns, and the horde grows.",
+      "facts": [
+        { "label": "Players", "value": "You + bots" },
+        { "label": "Length", "value": "10 min" },
+        { "label": "Map", "value": "Any map" }
+      ],
+      "rules": [
+        "Everybody starts on the same side. Ten seconds in, one tank turns.",
+        "From then on, a survivor killed by an infected tank comes back infected. The infected come back three seconds after they die, so the horde only grows.",
+        "Only survivors can take bases and pillboxes, and only they carry mines. The infected get a trickle of shells, and their builders still build. Nobody can hurt their own side."
+      ],
+      "how_to_win": "The infected win when the last survivor turns. The survivors win if one of them is still standing when the clock runs out (ten minutes unless the host changes it).",
+      "map": "",
+      "scripts": [ "Virus.scenario.lua" ],
+      "bots": [
+        { "id": "ai", "label": "AI players", "side": "free_for_all", "min": 1, "max": 15, "default": 7 }
+      ],
+      "max_total": 0,
+      "bot_note": "",
+      "recording": {
+        "file": "data/recordings/virus.wbv",
+        "beats": [
+          { "start": 3.5, "end": 13.5, "follow": "Heracles",
+            "caption": "One tank turns",
+            "text": "Everybody starts on the same side. Ten seconds in, one tank turns." },
+          { "start": 15.5, "end": 25.3, "follow": "Heracles",
+            "caption": "The horde grows",
+            "text": "A survivor killed by an infected tank comes back infected." },
+          { "start": 32, "end": 43.8, "follow": "Heracles",
+            "caption": "Last one standing",
+            "text": "The survivors win if one of them is still standing when the clock runs out." }
+        ]
+      }
+    },
+    {
+      "id": "joust",
+      "group": "scenarios",
+      "name": "Joust",
+      "summary": "Everyone on a boat in a round sea. One hit sinks you.",
+      "facts": [
+        { "label": "Players", "value": "Up to 16" },
+        { "label": "Map", "value": "Joust" },
+        { "label": "Teams", "value": "Free for all" }
+      ],
+      "rules": [
+        "A round arena of deep sea with no land in it. Every tank starts on a boat and comes back on one.",
+        "Any hit on a boat sinks it, so one hit kills.",
+        "By default every tank is on its own. The host can switch to lobby teams, where a team's kills add up."
+      ],
+      "how_to_win": "The first side to reach the kill count the host picked wins.",
+      "map": "data/maps/Joust.map",
+      "scripts": [],
+      "bots": [
+        { "id": "ai", "label": "AI players", "side": "free_for_all", "min": 1, "max": 15, "default": 5 }
+      ],
+      "max_total": 0,
+      "bot_note": "",
+      "recording": {
+        "file": "data/recordings/joust.wbv",
+        "beats": [
+          { "start": 1.5, "end": 10.5, "follow": "ALF",
+            "caption": "Everyone on a boat",
+            "text": "Every tank starts on a boat in a round sea." },
+          { "start": 19.5, "end": 27.5, "follow": "ALF",
+            "caption": "One hit and you sink",
+            "text": "Any hit on a boat sinks it, so one hit kills." },
+          { "start": 27.5, "end": 39.5, "follow": "ALF",
+            "caption": "First to the kill count",
+            "text": "Every tank comes back on a boat, and the first side to reach the kill count wins." }
+        ]
+      }
+    },
+    {
+      "id": "survival",
+      "group": "scenarios",
+      "name": "Survival",
+      "summary": "Hold the middle of an island against waves of bot tanks.",
+      "facts": [
+        { "label": "Players", "value": "Up to 6" },
+        { "label": "Length", "value": "5 waves × 4 min" },
+        { "label": "Map", "value": "Survival" }
+      ],
+      "rules": [
+        "Up to six defenders hold the middle of a round island against waves of ten bot tanks.",
+        "You start with six bases in the centre and six dead pillboxes just beyond them. Pick them up and place them. You have ten seconds to dig in before the first wave.",
+        "Five waves of four minutes unless the host changes it, with a 30 second break between waves. Played under tournament rules."
+      ],
+      "how_to_win": "Outlast the last wave to win. Lose all six centre bases and you lose.",
+      "map": "data/maps/Survival.map",
+      "scripts": [],
+      "bots": [
+        { "id": "mates", "label": "Bot defenders", "side": "ally", "min": 0, "max": 5, "default": 2 }
+      ],
+      "max_total": 0,
+      "bot_note": "The attackers are always bots: ten a wave, whatever you pick here.",
+      "recording": {
+        "file": "data/recordings/survival.wbv",
+        "beats": [
+          { "start": 1.2, "end": 9.5, "follow": "Bot 1",
+            "caption": "Dig in",
+            "text": "Pick up your dead pillbox and place it. You have ten seconds before the first wave." },
+          { "start": 10, "end": 20, "follow": "Bot 1",
+            "caption": "Here comes a wave",
+            "text": "Bot tanks come ashore from every side." },
+          { "start": 37.5, "end": 47.5, "follow": "Bot 1",
+            "caption": "Hold the middle",
+            "text": "Outlast the last wave to win. Lose all six centre bases and you lose." }
+        ]
+      }
+    }
+  ]
+}

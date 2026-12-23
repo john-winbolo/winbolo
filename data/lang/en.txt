@@ -3827,7 +3827,37 @@ STR_VIEW3D_HINT_SHORT_MOUSE_WHEEL=Right drag: turn the camera; wheel: zoom
 STR_VIEW3D_HINT_SHORT_KEYS_ARROWS={string1}, {string2}: tilt; arrows: move; {string3}, Home: back
 STR_VIEW3D_HINT_SHORT_KEYS_SCROLL={string1}, {string2}: tilt; scroll keys: move; {string3}, Home: back
 STR_DLG3D_HEADING_MANUAL=Manual
+
+# The Camera heading tip on the web, which does not offer Manual.
 STR_DLG3D_HEADING_TIP_WEB=How the camera behind your tank chooses its direction. Follow Aim (default): always straight behind where the tank aims. Bubble: the camera stays still while the tank moves inside an invisible area round it. When the tank drives slowly against the edge, the area and camera move with it; driving towards the camera also zooms out a little until you drive forward again. When the tank drives fast through the edge, the camera quickly swings round behind the tank. If you look round or move the camera and leave it there, the camera stays on your tank and turns with its aim until Home or the follow key moves it back.
+STR_SPPICK_TITLE=Single Player
+STR_SPPICK_INTRO=Pick a game to play against bots. You can change the map and settings in the lobby.
+STR_SPPICK_HOW_IT_WORKS=How it works
+STR_SPPICK_HOW_TO_WIN=How to win
+STR_SPPICK_WHOS_PLAYING=Who's playing
+STR_SPPICK_RANGE={number} to {number2}
+STR_SPPICK_ONE_FEWER=One fewer: {string1}
+STR_SPPICK_ONE_MORE=One more: {string1}
+STR_SPPICK_BOT_ONE=1 bot
+STR_SPPICK_BOT_MANY={number} bots
+STR_SPPICK_SUM_FFA=You against {string1}, every tank for itself
+STR_SPPICK_SUM_VS=You against {string1}
+STR_SPPICK_SUM_TEAM_VS=You and {string1} against {string2}
+STR_SPPICK_SUM_WAVES=You and {string1} against the waves
+STR_SPPICK_SUM_ALONE_WAVES=You alone against the waves
+STR_SPPICK_CAP=At most {number} bots in all.
+STR_SPPICK_DONT_SHOW=Don't show this again
+STR_SPPICK_DONT_SHOW_ON=Next time Single Player opens the lobby. Bring this back in Settings.
+STR_SPPICK_DONT_SHOW_OFF=Skip this screen and go straight to the lobby next time.
+STR_SPPICK_LOBBY=Lobby settings
+STR_SPPICK_LOBBY_TIP=Open the lobby set up for this game, to change the map, the bots or the rules before you start.
+STR_SPPICK_PLAY=Play {string1}
+STR_SPPICK_NO_CLIP=No clip for this game yet
+STR_SPPICK_SETTING=Show the game picker before Single Player
+STR_SPPICK_SETTING_TIP=Single Player first shows the game types and scenarios to pick from, with a clip and the rules of each. Off, Single Player goes straight to the lobby.
+STR_SPPICK_CLIP_TO_3D_TIP=Show the clip in 3D
+STR_SPPICK_CLIP_TO_2D_TIP=Show the clip in 2D
+STR_SPPICK_CLIP_3D_FAILED=The 3D clip could not be made, so it plays in 2D.
 
 # The 3D view's keys and controls
 STR_DLGKEYSETUP_VIEW3D=3D view on / off

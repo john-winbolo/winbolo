@@ -98,6 +98,7 @@ extern "C" {
 #include "../../../bothost/bothost_embed.h"  /* botHostEmbedGet/SetMax — the Bot Host Max bots row */
 #include "../../../bothost/bothost_optout.h" /* BOT_HOST_MAX_*, botHostMaxFormat */
 #include "../../../common/prefs.h"           /* prefsSetString — the saved Max bots */
+#include "../sp_modes.h"  /* WB_SP_PICKER, the Single Player picker preference */
 #if defined(WINBOLO_VOICE)
 #include "../../voice.h"
 #include "voice_core.h"  /* VOICE_DEVICE_NAME_MAX — the device name buffers */
@@ -2908,6 +2909,20 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
         bool bl = (bool)showBaseLabels;
         if (settingsRowCheckbox(langGetText(STR_MENU_BASE_LABELS), &bl)) windowShowBaseLabels_toggle(roundCs);
     }
+
+#if WB_SP_PICKER
+    /* ---- Single Player ----
+     * The picker Single Player shows before the lobby, which its own "Don't
+     * show this again" turns off; this is the way to turn it back on. */
+    settingsRowHeading(langGetText(STR_SPPICK_TITLE));
+    {
+        bool picker = spPickerEnabled();
+        if (settingsRowCheckbox(langGetText(STR_SPPICK_SETTING), &picker,
+                                langGetText(STR_SPPICK_SETTING_TIP))) {
+            spPickerSetEnabled(picker);
+        }
+    }
+#endif
 
     /* ---- Messages ---- */
     settingsRowHeading(langGetText(STR_DLGSETTINGS_MESSAGES));
