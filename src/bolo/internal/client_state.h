@@ -125,7 +125,6 @@ void clientStateTankUpdate(struct GameSim *sim, tank *predictedTank, tankButton 
  *  the same physics as the server (tankTurn/tankUpdate).
  *
  *ARGUMENTS:
- *  cs            - Pointer to ClientState
  *  pkt           - The InputPacket being applied
  *  predictedTank - Pointer to the predicted tank
  *  sim           - Pointer to GameSim
@@ -133,7 +132,7 @@ void clientStateTankUpdate(struct GameSim *sim, tank *predictedTank, tankButton 
  *                  FALSE for full game tick (tankUpdate)
  *  inBrain       - TRUE if a brain is running
  *********************************************************/
-void clientStatePredictTick(struct ClientSim *csim, ClientState *cs, const InputPacket *pkt,
+void clientStatePredictTick(const InputPacket *pkt,
                             tank *predictedTank, struct GameSim *sim,
                             bool isKeysTick, bool inBrain);
 

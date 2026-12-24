@@ -95,7 +95,6 @@ void frontEndApplyLocalTankPrefs(struct ClientSim *cs) { (void)cs; }
 void frontEndSetActiveClientSim(struct ClientSim *cs) { (void)cs; }
 void frontEndEnableRequestAllyMenu(bool enabled) { (void)enabled; }
 void frontEndEnableLeaveAllyMenu(bool enabled) { (void)enabled; }
-void frontEndShowGunsight(ClientSim *cs, bool isShown) { (void)cs; (void)isShown; }
 void frontEndRedrawAll(ClientSim *cs) { (void)cs; }
 
 /* No screen stubs. screenTanksAddItem and screenLgmAddItem used to be

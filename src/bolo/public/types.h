@@ -219,7 +219,6 @@ struct tankObj {
   BoatState boatState;      /* Granular boat state tracking */
   BYTE lastBoatRiverX;     /* Last river X map position while on boat */
   BYTE lastBoatRiverY;     /* Last river Y map position while on boat */
-  bool showSight;     /* Is the gunsight on or not */
   BYTE sightLen;      /* Length of the gunsight measured in map units */
   int32_t numKills;   /* Number of kills the tank has had — was int, fixed to 32-bit */
   int32_t numDeaths;  /* Number of deaths the tank has had — was int, fixed to 32-bit */
@@ -228,7 +227,6 @@ struct tankObj {
   bool obstructed;    /* Used by brains. Did the tank hit anything */
   bool newTank;       /* Is this a new tank or not (ie just died */
   bool autoSlowdown;  /* Do we use autoslowdown or not */
-  bool autoHideGunsight;  /* Auto show/hide of gunsight enabled/disabled */
   BYTE justFired;         /* Tick countdown — set to just_fired_ticks on shell fire, decremented each tankUpdate. Non-zero means "recently fired" and bypasses tree-hide for pillbox targeting. */
   BYTE tankHitCount;  /* Number of times a tank has been hit to determine if they are cheating */
   WORLD x_prev;       /* World Coordinates at last tick */

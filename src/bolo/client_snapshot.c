@@ -1477,19 +1477,16 @@ void clientApplySnapshot(ClientSim *csPtr,
          * fire effects only apply on game ticks. */
         {
           uint32_t tick;
-          BYTE sightLen = tankGetGunsightLength(&MY_TANK(csPtr));
           for (tick = csPtr->clientState.oldestUnacked; tick <= csPtr->clientState.newestInput; tick++) {
             uint8_t idx = tick & (CLIENT_INPUT_HISTORY_SIZE - 1);
             InputPacket *histPkt = &csPtr->clientState.history[idx];
             uint8_t gsAdj;
             if (histPkt->tick != tick) continue;
-            /* Replay only the range, not the auto-hide/UI side effects of
-             * tankGunsightIncrease/Decrease: those already ran locally. */
             gsAdj = (histPkt->flags & INPUT_FLAG_GUNSIGHT_MASK) >> INPUT_FLAG_GUNSIGHT_SHIFT;
-            if (gsAdj == 1 && sightLen < csPtr->sim.rules.gunsight_max) {
-              sightLen++;
-            } else if (gsAdj == 2 && sightLen > csPtr->sim.rules.gunsight_min) {
-              sightLen--;
+            if (gsAdj == 1) {
+              tankGunsightIncrease(&csPtr->sim, &MY_TANK(csPtr));
+            } else if (gsAdj == 2) {
+              tankGunsightDecrease(&csPtr->sim, &MY_TANK(csPtr));
             }
             if ((tick % 2) == 1) continue; /* keys tick — no fire */
             /* Decrement reload like tankUpdate would */
@@ -1504,7 +1501,6 @@ void clientApplySnapshot(ClientSim *csPtr,
               tankSetShells(&csPtr->sim, &MY_TANK(csPtr), tankGetShells(&MY_TANK(csPtr)) - 1);
             }
           }
-          tankSetGunsightLength(&MY_TANK(csPtr), sightLen);
         }
       }
       /* Count down the base-unblock enlarged-clamp window once per local-tank

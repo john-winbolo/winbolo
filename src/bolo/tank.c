@@ -619,7 +619,6 @@ void tankCreate(GameSim *sim, tank *value) {
   (*value)->lastBoatRiverY = 0;
   (*value)->leavingBoatTimer = 0;
   (*value)->leavingBoatAxis = 0;
-  (*value)->showSight = FALSE;
   (*value)->sightLen = (BYTE) sim->rules.gunsight_max;
   (*value)->numKills = 0;
   (*value)->numDeaths = 0;
@@ -631,7 +630,6 @@ void tankCreate(GameSim *sim, tank *value) {
   (*value)->obstructed = FALSE;
   (*value)->newTank = TRUE;
   (*value)->autoSlowdown = FALSE;
-  (*value)->autoHideGunsight = FALSE;
   (*value)->justFired = 0;
   (*value)->tankHitCount = 0;
   (*value)->firstLeft = 0;
@@ -1312,21 +1310,6 @@ void tankSetStats(tank *value, BYTE shellsAmount, BYTE minesAmount, BYTE armourA
 }
 
 /*********************************************************
-*NAME:          tankIsGunsightShow
-*AUTHOR:        John Morrison
-*CREATION DATE: 24/12/98
-*LAST MODIFIED: 24/12/98
-*PURPOSE:
-*  Returns whether the gunsight is visible or not
-*
-*ARGUMENTS:
-*  value  - Pointer to the tank structure
-*********************************************************/
-bool tankIsGunsightShow(tank *value) {
-  return (*value)->showSight;
-}
-
-/*********************************************************
 *NAME:          tankGetGunsight
 *AUTHOR:        John Morrison
 *CREATION DATE: 24/12/98
@@ -1440,20 +1423,14 @@ void tankGetGunsightAt(GameSim *sim, tank *value, WORLD posX, WORLD posY, TURNTY
 *CREATION DATE: 24/12/98
 *LAST MODIFIED: 4/1/00
 *PURPOSE:
-*  Adds a map unit on to the tank gunsight range
+*  Increases the gunsight range by half a map square
 *
 *ARGUMENTS:
 *  value  - Pointer to the tank structure
 *********************************************************/
-void tankGunsightIncrease(ClientSim *csParam, GameSim *sim, tank *value) {
-  bool isServer = sim->isServer;
+void tankGunsightIncrease(GameSim *sim, tank *value) {
   if ((*value)->sightLen < sim->rules.gunsight_max) {
     (*value)->sightLen++;
-  } else if ((*value)->autoHideGunsight == TRUE && (*value)->showSight == TRUE) {
-    (*value)->showSight = FALSE;
-    if (!isServer) {
-      frontEndShowGunsight(csParam, FALSE);
-    }
   }
 }
 
@@ -1463,44 +1440,15 @@ void tankGunsightIncrease(ClientSim *csParam, GameSim *sim, tank *value) {
 *CREATION DATE: 24/12/98
 *LAST MODIFIED: 4/1/00
 *PURPOSE:
-*  Adds a map unit on to the tank gunsight range
+*  Decreases the gunsight range by half a map square
 *
 *ARGUMENTS:
 *  value  - Pointer to the tank structure
 *********************************************************/
-void tankGunsightDecrease(ClientSim *csParam, GameSim *sim, tank *value) {
-  bool isServer = sim->isServer;
+void tankGunsightDecrease(GameSim *sim, tank *value) {
   if ((*value)->sightLen > sim->rules.gunsight_min) {
     (*value)->sightLen--;
   }
-  if ((*value)->showSight == FALSE && (*value)->autoHideGunsight == TRUE) {
-    (*value)->showSight = TRUE;
-    if (!isServer) {
-      frontEndShowGunsight(csParam, TRUE);
-    }
-  }
-}
-
-/*********************************************************
-*NAME:          tankSetGunsight
-*AUTHOR:        John Morrison
-*CREATION DATE: 24/12/98
-*LAST MODIFIED: 24/12/98
-*PURPOSE:
-*  Sets the gunsight on or off
-*
-*ARGUMENTS:
-*  sim    - The game whose gunsight range the reset uses
-*  value  - Pointer to the tank structure
-*  shown  - if TRUE then gunsight shown
-*********************************************************/
-void tankSetGunsight(GameSim *sim, tank *value, bool shown) {
- if ((*value) != NULL) {
-   (*value)->showSight = shown;
-   if (shown == FALSE) {
-     (*value)->sightLen = (BYTE) sim->rules.gunsight_max;
-   }
- }
 }
 
 /*********************************************************
@@ -3671,41 +3619,6 @@ bool tankGetAutoSlowdown(tank *value) {
 void tankSetAutoSlowdown(tank *value, bool useSlowdown) {
   if ((*value) != NULL) {
     (*value)->autoSlowdown = useSlowdown;
-  }
-}
-
-/*********************************************************
-*NAME:          tankGetAutoHideGunsight
-*AUTHOR:        John Morrison
-*CREATION DATE: 4/1/00
-*LAST MODIFIED: 4/1/00
-*PURPOSE:
-*  Returns whether tank auto show/hide gunsight is enabled
-*  or not
-*
-*ARGUMENTS:
-*  value - Pointer to the tank structure
-*********************************************************/
-bool tankGetAutoHideGunsight(tank *value) {
-  return (*value)->autoHideGunsight;
-}
-
-/*********************************************************
-*NAME:          tankSetAutoHideGunsight
-*AUTHOR:        John Morrison
-*CREATION DATE: 4/1/00
-*LAST MODIFIED: 4/1/00
-*PURPOSE:
-*  Sets whether tank auto show/hide gunsight is enabled
-*  or not
-*
-*ARGUMENTS:
-*  value       - Pointer to the tank structure
-*  useAutohide - TRUE if auto slowdown is used
-*********************************************************/
-void tankSetAutoHideGunsight(tank *value, bool useAutohide) {
-  if ((*value) != NULL) {
-    (*value)->autoHideGunsight = useAutohide;
   }
 }
 

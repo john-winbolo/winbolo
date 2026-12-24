@@ -7,8 +7,8 @@
  * that it is a copy.
  *
  * mirror: after a fill the snapshot's map is byte for byte the live memory and
- * every scalar matches the accessor it was read from, across a living tank, a
- * shown gunsight, an item view, a dead tank and a fill from no sim.
+ * every scalar matches the accessor it was read from, across a living tank and
+ * its gunsight, an item view, a dead tank and a fill from no sim.
  *
  * isolation: writing to the live memory after a fill, straight into it and
  * through a display tick, leaves the snapshot as it was, and the next fill
@@ -467,7 +467,7 @@ int run_overview_snapshot_mirror(void) {
     const OverviewMap *live = clientSimGetOverviewMap(f.cs);
     UT_ASSERT_MSG(live != NULL, "clientSimGetOverviewMap returned NULL");
 
-    /* A living tank, sight hidden, tank view. */
+    /* A living tank in tank view. */
     clientSimFillOverviewSnapshot(f.cs, f.snap);
     const OverviewMap *got = overviewSnapshotMap(f.snap);
     UT_ASSERT_MSG(got != NULL, "the snapshot has no map after a fill from a live sim");
@@ -499,17 +499,6 @@ int run_overview_snapshot_mirror(void) {
                   "the snapshot's blackout flag disagrees with the sim's");
     UT_ASSERT_MSG(overviewSnapshotBlackout(f.snap) == FALSE,
                   "a living tank reads as in the death blackout");
-    {
-        BYTE mx = SNAP_SENTINEL, my = SNAP_SENTINEL;
-        BYTE px = SNAP_SENTINEL, py = SNAP_SENTINEL;
-        UT_ASSERT_MSG(overviewSnapshotGunsight(f.snap, &mx, &my, &px, &py) == FALSE,
-                      "a hidden gunsight reported a position through the snapshot");
-        UT_ASSERT_MSG(mx == SNAP_SENTINEL && my == SNAP_SENTINEL &&
-                          px == SNAP_SENTINEL && py == SNAP_SENTINEL,
-                      "a declined gunsight read wrote %u,%u %u,%u to the "
-                      "caller's variables", (unsigned)mx, (unsigned)my,
-                      (unsigned)px, (unsigned)py);
-    }
     UT_ASSERT_MSG(overviewSnapshotInItemView(f.snap) == FALSE,
                   "the tank view reads as an item view");
     UT_ASSERT_MSG(overviewSnapshotViewKind(f.snap) == clientSimGetViewKind(f.cs),
@@ -536,17 +525,15 @@ int run_overview_snapshot_mirror(void) {
     err = snapListsMatch(&f);
     UT_ASSERT_MSG(err == NULL, "%s", err);
 
-    /* Sight shown: the gunsight comes through with the accessor's answer. */
-    clientSimSetGunsight(f.cs, true);
-    clientSimFillOverviewSnapshot(f.cs, f.snap);
+    /* The first snapshot already carries the tank's gunsight. */
     {
         BYTE smx = 0, smy = 0, spx = 0, spy = 0;
         BYTE lmx = 1, lmy = 1, lpx = 1, lpy = 1;
         UT_ASSERT_MSG(overviewSnapshotGunsight(f.snap, &smx, &smy, &spx, &spy) == TRUE,
-                      "a shown gunsight on a living tank reported nothing "
+                      "a living tank's gunsight reported nothing "
                       "through the snapshot");
         UT_ASSERT_MSG(clientSimGetGunsightPos(f.cs, &lmx, &lmy, &lpx, &lpy) == TRUE,
-                      "clientSimGetGunsightPos declined for a shown sight");
+                      "clientSimGetGunsightPos declined for a living tank");
         UT_ASSERT_MSG(smx == lmx && smy == lmy && spx == lpx && spy == lpy,
                       "the snapshot's gunsight %u,%u %u,%u is not the sim's "
                       "%u,%u %u,%u", (unsigned)smx, (unsigned)smy,

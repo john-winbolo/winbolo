@@ -130,8 +130,8 @@ static bool appHasFocus(void) {
    A menu shortcut is the primary modifier and a letter, and that letter is
    usually bound to something in the game as well: Ctrl+M opens Send Message
    and M is the default Base View key, so the message window came up and the
-   view jumped to a base behind it. Ctrl+S, Ctrl+G and Ctrl+1/2/3 collide with
-   turn-left, pill view and the quick-build keys the same way.
+   view jumped to a base behind it. Ctrl+S, Ctrl+Shift+G and Ctrl+1/2/3 collide
+   with turn-left, pill view and the quick-build keys the same way.
 
    The event that ran the shortcut cannot simply be dropped, because the
    bindings are not read from events: keyDown polls SDL's keyboard state, and

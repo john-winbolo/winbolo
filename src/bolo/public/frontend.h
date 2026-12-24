@@ -352,10 +352,8 @@ void frontEndSetPlayerCheckState(struct ClientSim *cs, playerNumbers value, bool
 *PURPOSE:
 * Called by the client connect path right after the local
 * player's tank has been created via clientSimSetupSelf, so
-* the frontend can
-* push per-tank preferences (Auto Slowdown, Auto Hide Gunsight)
-* onto the freshly created tank pointer. Previously the
-* preferences were applied earlier in the boot sequence — before
+* the frontend can apply Auto Slowdown to the new tank.
+* Previously this preference was applied earlier in the boot sequence — before
 * clientSimSetupSelf had run — which silently no-op'd against
 * the still-NULL tank pointer; tankCreate then defaulted the
 * tank to autoSlowdown=false, and gameFrontEnd's tank-readback
@@ -410,20 +408,6 @@ void frontEndEnableRequestAllyMenu(bool enabled);
 *  enabled - TRUE for enabled/FALSE for diabled
 *********************************************************/
 void frontEndEnableLeaveAllyMenu(bool enabled);
-
-/*********************************************************
-*NAME:          frontEndShowGunsight
-*AUTHOR:        John Morrison
-*CREATION DATE: 4/1/00
-*LAST MODIFIED: 4/1/00
-*PURPOSE:
-* Set the front end whether the gunsight is visible or not
-* (Called by auto show/hide gunsight being triggered)
-* 
-*ARGUMENTS:
-*  isShown - Is the gunsight shown or not
-*********************************************************/
-void frontEndShowGunsight(struct ClientSim *cs, bool isShown);
 
 /*********************************************************
 *NAME:          frontEndRedrawAll

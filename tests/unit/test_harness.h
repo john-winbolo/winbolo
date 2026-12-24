@@ -2609,7 +2609,7 @@ int run_base_death_prediction_authority(void);
 /* Gunsight reconciliation (test_gunsight_reconciliation.c): unacknowledged
  * range inputs replay on top of the server's snapshot value so the range does
  * not snap back. Covers acknowledgement, both tick parities, clamping to the
- * configured min and max, local-only visibility and a reused ring-buffer slot. */
+ * configured limits, visibility at max range and a reused ring-buffer slot. */
 int run_gunsight_reconciliation(void);
 
 /* Tank destroyed state (test_tank_death_state.c): armour is a plain
@@ -3075,11 +3075,13 @@ int run_overview_entities(void);
 int run_overview_removed_item_has_no_region(void);
 
 /* Overview gunsight accessor (test_overview_map.c): clientSimGetGunsightPos
- * reports the crosshair's square and pixel offset while the tank is alive and
- * the sight is shown, and declines — writing nothing — for a hidden sight and
- * for a tank that is dead and waiting to respawn, where clientSimGetGunsightTile
+ * reports the crosshair's square and pixel offset while the tank is alive.
+ * It writes nothing for a dead tank, where clientSimGetGunsightTile
  * still answers with the map origin. */
 int run_overview_gunsight(void);
+
+/* Whether the last frontEndDrawMainScreen call included a gunsight. */
+bool ut_main_gunsight_shown(void);
 
 /* My-tank position accessor (test_overview_map.c): clientSimGetMyTankMapPos
  * reports the tank's square while it is alive, fails while it is dead and
@@ -3091,7 +3093,7 @@ int run_tank_pos_dead(void);
  * clientSimFillOverviewSnapshot copies out of the sim under the client mutex
  * for the render to draw from after it. The snapshot's map is byte for byte
  * the live memory and every scalar matches the accessor it came from, across
- * a living tank, a shown gunsight, an item view, a dead tank and a fill from
+ * a living tank and its gunsight, an item view, a dead tank and a fill from
  * no sim; a write to the live memory after a fill, direct or through a
  * display tick, leaves the snapshot alone until the next fill; the entity
  * lists match what the renderer's own filter produced from the whole-map

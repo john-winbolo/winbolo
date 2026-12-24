@@ -51,11 +51,10 @@ extern "C" {
 #include "../../lang.h"
 #include "../../ui_mode.h"
 #include "../../gamefront.h"   /* gameFrontPutPrefs — persist on OK */
-#include "client_sim.h"        /* clientSim{Get,Set}Tank{AutoSlowdown,AutoHideGunsight} */
+#include "client_sim.h"        /* clientSim{Get,Set}TankAutoSlowdown */
 #include "imgui_keysetup.h"
 
 extern bool useAutoslow;
-extern bool useAutohide;
 }
 
 
@@ -82,7 +81,6 @@ enum KeySetupField {
 
 static keyItems      s_keys;
 static bool          s_autoSlowdown;
-static bool          s_autoGunsight;
 static KeySetupField s_waiting = ksNone;
 
 static const char *scancodeLabel(int scancode) {
@@ -517,7 +515,7 @@ static void sensitivityRow(const char *label, float *value,
 }
 
 /* -------------------------------------------------------
- * Binding rows + the two checkboxes — the visible body of the
+ * Binding rows + the Auto Slowdown checkbox — the visible body of the
  * key-setup form, minus any footer or commit logic. Shared by
  * renderFormBody (standalone dialog + in-game popup) and the
  * embedded wizard path (imguiKeySetupRenderEmbedded), so the
@@ -531,7 +529,7 @@ static bool s_requestControllerTabDefault = false;
 
 static void renderKeyRows(float extraFooterReserve = 0.0f) {
     /* Scrollable region containing all binding rows. footerH reserves space
-     * for the two checkboxes below the child; extraFooterReserve lets an
+     * for the Auto Slowdown checkbox below the child; extraFooterReserve lets an
      * embedding caller (the onboarding wizard) also reserve room for its own
      * button row beneath, so the rows scroll inside the child rather than
      * pushing the host window past its fixed height. */
@@ -785,8 +783,6 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
 
     ImGui::Separator();
     ImGui::Checkbox(langGetText(STR_DLGKEYSETUP_AUTOSLOWDOWN), &s_autoSlowdown);
-    ImGui::SameLine();
-    ImGui::Checkbox(langGetText(STR_DLGKEYSETUP_AUTOGUNSIGHT), &s_autoGunsight);
     ImGui::Spacing();
 }
 
@@ -801,13 +797,8 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
  *          -1 = Cancel clicked / Escape pressed
  *           0 = still showing this frame
  *
- * On OK, this function commits the shared file-static state
- * to the frontend globals (useAutoslow / useAutohide), pushes
- * the typed keys via windowSetKeys, optionally pushes the
- * auto-slowdown / auto-gunsight flags onto the live tank when
- * cs != NULL (in-game path — pre-game cs is always NULL since
- * no tank exists yet), and flushes everything to INI via
- * gameFrontPutPrefs so the choice is durable immediately.
+ * On OK, apply the bindings and save them with the auto-slowdown
+ * preference. In game, apply that preference to the live tank too.
  * ------------------------------------------------------- */
 static int renderFormBody(struct ClientSim *cs) {
     /* If the controller vanished mid-capture, drop the capture so the
@@ -843,14 +834,12 @@ static int renderFormBody(struct ClientSim *cs) {
             windowSetKeys(&s_keys);
             inputGamepadBindingsSetAll(&s_pad);  /* push controller bindings live */
             useAutoslow = s_autoSlowdown;
-            useAutohide = s_autoGunsight;
             if (cs != NULL) {
-                /* In-game path: push the new flags onto the live tank so
-                 * the next sim tick respects them. Pre-game (cs==NULL) skips
+                /* In-game path: push the new setting onto the live tank so
+                 * the next sim tick respects it. Pre-game (cs==NULL) skips
                  * this — no tank exists yet, and the next clientSimSetupSelf
                  * path applies useAutoslow via frontEndApplyLocalTankPrefs. */
                 clientSimSetTankAutoSlowdown(cs, s_autoSlowdown);
-                clientSimSetTankAutoHideGunsight(cs, s_autoGunsight);
             }
             /* gameFrontPutPrefs writes both [KEYS] and [GAMEPAD] (the latter
              * read back from the global we just set above). */
@@ -928,7 +917,6 @@ extern "C" int imguiKeySetupShow(void) {
     windowGetKeys(&s_keys);
     inputGamepadBindingsGetAll(&s_pad);
     s_autoSlowdown = useAutoslow;
-    s_autoGunsight = useAutohide;
     s_waiting = ksNone;
     s_padWaitAction = -1;
     s_pingWaitSlot = -1;
@@ -1192,11 +1180,8 @@ extern "C" void imguiKeySetupRenderInGamePopup(struct ClientSim *cs) {
         windowGetKeys(&s_keys);
         inputGamepadBindingsGetAll(&s_pad);
         s_padWaitAction = -1;
-        /* Seed checkboxes from the live tank so the dialog opens
-         * showing what the tank currently has — this matches the
-         * old in-game popup's behavior. */
+        /* Show the live tank's auto-slowdown setting when in game. */
         s_autoSlowdown = cs ? clientSimGetTankAutoSlowdown(cs) : useAutoslow;
-        s_autoGunsight = cs ? clientSimGetTankAutoHideGunsight(cs) : useAutohide;
         s_waiting      = ksNone;
         s_pingWaitSlot = -1;
     }
@@ -1314,7 +1299,6 @@ extern "C" void imguiKeySetupBeginEmbedded(void) {
     s_requestControllerTabDefault = true;
     windowGetKeys(&s_keys);
     s_autoSlowdown = useAutoslow;
-    s_autoGunsight = useAutohide;
     s_waiting      = ksNone;
     s_pingWaitSlot = -1;
 }
@@ -1326,6 +1310,5 @@ extern "C" void imguiKeySetupRenderEmbedded(float reserveBottom) {
 extern "C" void imguiKeySetupCommitEmbedded(void) {
     windowSetKeys(&s_keys);
     useAutoslow = s_autoSlowdown;
-    useAutohide = s_autoGunsight;
     gameFrontPutPrefs(&s_keys);
 }

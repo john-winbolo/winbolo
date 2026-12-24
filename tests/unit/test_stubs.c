@@ -321,11 +321,18 @@ void frontEndPlaySound(ClientSim *cs, sndEffects value) {
   frontEndPlaySoundPan(cs, value, SOUND_GAIN_UNITY, SOUND_GAIN_UNITY);
 }
 
+static bool s_ut_main_gunsight;
+
+bool ut_main_gunsight_shown(void) {
+  return s_ut_main_gunsight;
+}
+
 void frontEndDrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, screenTanks *tks,
                             screenGunsight *gs, screenBullets *sBullet, screenLgm *lgms,
                             int32_t srtDelay, bool isPillView,
                             int edgeX, int edgeY) {
-  (void)cs; (void)value; (void)mineView; (void)tks; (void)gs; (void)sBullet;
+  s_ut_main_gunsight = gs != NULL && gs->mapX != NO_GUNSIGHT;
+  (void)cs; (void)value; (void)mineView; (void)tks; (void)sBullet;
   (void)lgms; (void)srtDelay; (void)isPillView;
   (void)edgeX; (void)edgeY;
 }
@@ -440,10 +447,6 @@ void frontEndEnableRequestAllyMenu(bool enabled) {
 
 void frontEndEnableLeaveAllyMenu(bool enabled) {
   (void)enabled;
-}
-
-void frontEndShowGunsight(ClientSim *cs, bool isShown) {
-  (void)cs; (void)isShown;
 }
 
 void frontEndRedrawAll(ClientSim *cs) {
