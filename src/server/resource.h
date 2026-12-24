@@ -65,7 +65,6 @@
 #define   STR_DLGKEYSETUP_VIEW    "Change Views:"
 #define   STR_DLGKEYSETUP_SCROLL  "Scroll:"
 #define   STR_DLGKEYSETUP_AUTOSLOWDOWN "Auto slowdown"
-#define   STR_DLGKEYSETUP_AUTOGUNSIGHT "Enable Automatic show and hide of gunsight"
 #define   STR_DLGKEYSETUP_FASTER  "Accelerate"
 #define   STR_DLGKEYSETUP_SLOWER  "Decelerate"
 #define   STR_DLGKEYSETUP_TURNLEFT "Anti-clockwise"

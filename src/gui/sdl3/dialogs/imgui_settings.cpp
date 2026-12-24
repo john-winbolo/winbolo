@@ -118,7 +118,6 @@ extern "C" {
 
 /* Globals from winbolo.c */
 extern "C" {
-  extern bool showGunsight;
   extern bool autoScrollingEnabled;
   extern bool smoothScrollingEnabled;
   extern bool letterboxBarsGray;
@@ -144,7 +143,6 @@ extern "C" {
   void windowSetFrameRate(int newFrameRate, bool setTimer);
   void windowAutomaticScrolling_toggle(struct ClientSim *cs);
   void windowSmoothScrolling_toggle(void);
-  void windowShowGunsight_toggle(struct ClientSim *cs);
   void windowLetterboxBarsGray_toggle(void);
   void windowShowPillLabels_toggle(struct ClientSim *cs);
   void windowShowBaseLabels_toggle(struct ClientSim *cs);
@@ -2833,8 +2831,8 @@ extern "C" void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx) {
 
 /* -------------------------------------------------------
  * Game/HUD tab — gameplay/HUD controls shared by the pre-game
- * dialog and the in-game overlay: scrolling behaviour, the
- * gunsight, label controls, and message toggles.  ctx->cs is
+ * dialog and the in-game overlay: scrolling behaviour, label
+ * controls, and message toggles.  ctx->cs is
  * NULL pre-game (the toggles tolerate it).
  * ------------------------------------------------------- */
 extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
@@ -2857,16 +2855,6 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
         bool ss = (bool)smoothScrollingEnabled;
         if (settingsRowCheckbox(langGetText(STR_MENU_SMOOTH_SCROLLING), &ss)) {
             windowSmoothScrolling_toggle();
-        }
-    }
-
-    /* ---- Show gunsight ---- */
-    {
-        bool gs = (bool)showGunsight;
-        if (settingsRowCheckbox(langGetText(STR_MENU_SHOW_GUNSIGHT), &gs)) {
-            /* In a lobby too: the player's tank is already there, and the web
-               client does not set its gunsight again when the game starts. */
-            windowShowGunsight_toggle(ctx->cs);
         }
     }
 

@@ -205,8 +205,7 @@ void gameFrontBotHostService(struct ClientSim *cs);
 /*********************************************************
 *NAME:          gameFrontSaveTankPrefs
 *PURPOSE:
-*  Copies auto-slowdown and auto-hide-gunsight from the
-*  active tank into the frontend globals so they survive
+*  Preserves the auto-slowdown preference across
 *  a return-to-lobby cycle (which skips gameFrontEnd).
 *
 *ARGUMENTS:
@@ -421,9 +420,8 @@ void gameFrontSetAIType(aiType ait);
 *ARGUMENTS:
 *  keys - Pointer to keys structure
 *  useAutoslow - Pointer to hold auto slowdown
-*  useAutohide - Pointer to hold auto gunsight show/hide
 *********************************************************/
-bool gameFrontGetPrefs(keyItems *keys, bool *useAutoslow, bool *useAutohide);
+bool gameFrontGetPrefs(keyItems *keys, bool *useAutoslow);
 
 /*********************************************************
 *NAME:          gameFrontPutPrefs

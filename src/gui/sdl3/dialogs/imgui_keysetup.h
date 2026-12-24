@@ -44,7 +44,7 @@ int  imguiKeySetupShow(void);
  * (sets a pending flag, seeded from the current tank on the next
  * render call). Each render frame calls imguiKeySetupRenderInGamePopup
  * with the live ClientSim so the OK handler can push the new auto-
- * slowdown / auto-gunsight values onto the active tank directly.
+ * slowdown setting onto the active tank directly.
  *
  * The two wrappers share the form body — sections, key rows,
  * checkboxes — by both calling into the static renderForm helper.
@@ -91,8 +91,8 @@ void imguiKeySetupHandleInGamePadButton(int sdlGamepadButton);
 void imguiKeySetupHandleInGamePadTrigger(int sdlGamepadAxis);
 void imguiKeySetupCancelInGamePad(void);
 
-/* Embedded variant — draws the key-binding rows and the two
- * checkboxes inside a caller-owned ImGui context (the first-run
+/* Embedded variant — draws the key-binding rows and the Auto
+ * Slowdown checkbox inside a caller-owned ImGui context (the first-run
  * onboarding wizard), without this dialog's own OK/Cancel footer.
  * Seed the shared form state once with imguiKeySetupBeginEmbedded,
  * draw the rows each frame with imguiKeySetupRenderEmbedded, and

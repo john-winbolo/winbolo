@@ -208,7 +208,6 @@ extern "C" void utilStripName(char *name);
 extern "C" void windowGetKeys(keyItems *value);
 extern "C" void windowSetKeys(keyItems *value);
 extern "C" bool useAutoslow;
-extern "C" bool useAutohide;
 extern "C" void windowKeyPressed(struct ClientSim *cs, int keyCode);
 extern "C" void inputTouchSetAbsoluteSteering(bool enabled);
 extern "C" bool inputTouchGetAbsoluteSteering(void);
@@ -234,7 +233,6 @@ extern "C" bool inputTouchGetAbsoluteSteering(void);
  * ------------------------------------------------------- */
 
 /* Direct menu command handlers in winbolo.c */
-extern "C" void windowShowGunsight_toggle(struct ClientSim *cs);
 extern "C" void windowAutomaticScrolling_toggle(struct ClientSim *cs);
 extern "C" void windowSmoothScrolling_toggle(void);
 extern "C" void windowShowPillLabels_toggle(struct ClientSim *cs);
@@ -278,7 +276,6 @@ static bool s_lastTutorialPause = false;
    waited for the first look at the map (tutorialMapsPopupMayOpen). */
 static Uint64 s_popupMapUnseenSince = 0;
 
-extern "C" bool showGunsight;
 extern "C" bool autoScrollingEnabled;
 extern "C" bool smoothScrollingEnabled;
 extern "C" bool letterboxBarsGray;
@@ -3871,13 +3868,11 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
             stockY = (float)y + 0.5f;
             stockShown = true;
         }
-        /* Where the tank's shell would land from where it is, as the
-           gunsight marks it, whether or not the sight is shown: the stock
-           marks are kept off the line to there. */
+        /* Keep the stock marks off the line from the tank to its gunsight. */
         float tankX = 0.0f, tankY = 0.0f;
         BYTE  sightX = 0, sightY = 0, sightPx = 0, sightPy = 0;
         if (stockShown && clientSimGetMyTankMapPosF(cs, &tankX, &tankY) &&
-            clientSimGetShotEnd(cs, &sightX, &sightY, &sightPx, &sightPy)) {
+            clientSimGetGunsightPos(cs, &sightX, &sightY, &sightPx, &sightPy)) {
             shotDX = (float)sightX + ((float)sightPx + 8.5f) / 16.0f - tankX;
             shotDY = (float)sightY + ((float)sightPy + 8.5f) / 16.0f - tankY;
             haveShot = true;
@@ -12731,7 +12726,6 @@ static void renderMenuBar(ClientSim *cs) {
 
         ImGui::Separator();
         if (ImGui::MenuItem(langGetText(STR_MENU_AUTO_SCROLLING), KMOD_PRIMARY_LABEL "A", (bool)autoScrollingEnabled)) windowAutomaticScrolling_toggle(cs);
-        if (ImGui::MenuItem(langGetText(STR_MENU_SHOW_GUNSIGHT),  KMOD_PRIMARY_LABEL "G", (bool)showGunsight))        windowShowGunsight_toggle(cs);
 
         if (ImGui::BeginMenu(langGetText(STR_MENU_MSG_NAMES_SUB))) {
             if (ImGui::MenuItem(langGetText(STR_SHORT), nullptr, labelMsg == lblShort)) windowSetMessageLabelLen(cs, lblShort);
@@ -14232,18 +14226,13 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 windowSaveMap(cs);
                 break;
             case SDL_SCANCODE_G:
-                /* Shift+G is the WinBolo menu's Pause Game item: it pauses or
-                   resumes the game wherever that item is shown, and does
-                   nothing while the item is greyed. Where the item is not
-                   shown it stays the gunsight toggle, as it was before. This
-                   switch runs whether or not the game is paused, so the same
-                   keys resume it. */
+                /* Ctrl+Shift+G pauses or resumes wherever Pause Game is shown. */
                 if (ev.key.mod & SDL_KMOD_SHIFT) {
                     const ClientPauseControl pc = pauseControlNow(cs);
                     if (pc.state != CLIENT_PAUSE_CONTROL_HIDDEN) pauseControlAct(cs, pc);
-                    else                                         windowShowGunsight_toggle(cs);
+                    else shortcutTook = false;
                 } else {
-                    windowShowGunsight_toggle(cs);
+                    shortcutTook = false;
                 }
                 break;
             case SDL_SCANCODE_A:
@@ -14861,7 +14850,6 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
     s->zoomFactor      = (int)zoomFactor;
     s->smoothScrolling = smoothScrollingEnabled;
     s->autoScrolling   = autoScrollingEnabled;
-    s->showGunsight    = showGunsight;
     s->showPillLabels  = showPillLabels;
     s->showBaseLabels  = showBaseLabels;
     s->noOwnLabel      = !labelSelf;

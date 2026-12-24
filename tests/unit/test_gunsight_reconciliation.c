@@ -1,6 +1,6 @@
 /* Pending range inputs must survive snapshots, even with no pose correction.
  * Exercise the live snapshot handler, including acknowledgement, tick parity,
- * range limits and the local-only gunsight visibility preference. */
+ * range limits and gunsight visibility at maximum range. */
 #include <string.h>
 
 #include "client_sim.h"
@@ -80,21 +80,23 @@ int run_gunsight_reconciliation(void) {
    * and use the configured limits rather than the classic constants. */
   cs->sim.rules.gunsight_min = 5;
   cs->sim.rules.gunsight_max = 11;
-  tankSetAutoHideGunsight(&MY_TANK(cs), TRUE);
-  tankSetGunsight(&cs->sim, &MY_TANK(cs), TRUE);
+  BYTE mx, my, px, py;
+  tankSetGunsightLength(&MY_TANK(cs), 11);
+  tankGunsightIncrease(&cs->sim, &MY_TANK(cs));
+  UT_ASSERT(tankGetGunsightLength(&MY_TANK(cs)) == 11);
+  UT_ASSERT(clientSimGetGunsightPos(cs, &mx, &my, &px, &py));
+
   record_range(cs, 21, 1);
   record_range(cs, 22, 2);
   apply_range_snapshot(cs, 20, 11, FALSE);
   UT_ASSERT(tankGetGunsightLength(&MY_TANK(cs)) == 10);
-  UT_ASSERT(tankIsGunsightShow(&MY_TANK(cs)));
+  UT_ASSERT(clientSimGetGunsightPos(cs, &mx, &my, &px, &py));
 
-  /* Replaying an earlier decrease must not undo a later local hide. */
-  tankSetGunsight(&cs->sim, &MY_TANK(cs), FALSE);
   record_range(cs, 23, 2);
   record_range(cs, 24, 1);
   apply_range_snapshot(cs, 22, 5, FALSE);
   UT_ASSERT(tankGetGunsightLength(&MY_TANK(cs)) == 6);
-  UT_ASSERT(!tankIsGunsightShow(&MY_TANK(cs)));
+  UT_ASSERT(clientSimGetGunsightPos(cs, &mx, &my, &px, &py));
 
   /* A reused ring-buffer slot is not a pending input for the missing tick. */
   record_range(cs, 25 + CLIENT_INPUT_HISTORY_SIZE, 1);

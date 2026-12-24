@@ -74,7 +74,6 @@ extern ClientSim *humanSim;
    value is here for the shared preferences code, which loads and saves it. */
 int frameRate = FRAME_LIMIT_DISPLAY;
 
-bool showGunsight = FALSE;
 bool soundEffects = TRUE;
 bool backgroundSound = TRUE;
 bool useSoundKeepalive = FALSE;

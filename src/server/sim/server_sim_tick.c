@@ -415,9 +415,9 @@ static void serverSimApplyOneInput(ServerSim *sim, BYTE count,
         /* Apply gunsight adjustment (bits 2-3 of flags) */
         uint8_t gsAdj = (applied.flags & INPUT_FLAG_GUNSIGHT_MASK) >> INPUT_FLAG_GUNSIGHT_SHIFT;
         if (gsAdj == 1) {
-            tankGunsightIncrease(NULL, &sim->sim, &sim->sim.tanks[count]);
+            tankGunsightIncrease(&sim->sim, &sim->sim.tanks[count]);
         } else if (gsAdj == 2) {
-            tankGunsightDecrease(NULL, &sim->sim, &sim->sim.tanks[count]);
+            tankGunsightDecrease(&sim->sim, &sim->sim.tanks[count]);
         }
     }
 

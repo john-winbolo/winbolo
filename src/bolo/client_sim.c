@@ -616,7 +616,7 @@ void clientSimKeysTick(ClientSim *cs, const InputPacket *pkt) {
     /* Recorded but not predicted, for the reason clientSimGameTick gives. */
     return;
   }
-  clientStatePredictTick(cs, &cs->clientState, pkt, &MY_TANK(cs), &cs->sim, TRUE, FALSE);
+  clientStatePredictTick(pkt, &MY_TANK(cs), &cs->sim, TRUE, FALSE);
 }
 
 /*********************************************************
@@ -668,7 +668,7 @@ void clientSimGameTick(ClientSim *cs, const InputPacket *pkt, bool isBrain) {
    * it onto any base its hit is about to kill. Cleared once the tick is done
    * so nothing outside prediction sees a stale value. */
   cs->sim.replayTick = pkt->tick;
-  clientStatePredictTick(cs, &cs->clientState, pkt, &MY_TANK(cs), &cs->sim, FALSE, isBrain);
+  clientStatePredictTick(pkt, &MY_TANK(cs), &cs->sim, FALSE, isBrain);
 
   /* Create predicted shell using pre-movement position to match server */
   if (canFire) {
@@ -2131,18 +2131,6 @@ bool clientSimGetTankAutoSlowdown(ClientSim *cs) {
 
 void clientSimSetTankAutoSlowdown(ClientSim *cs, bool useSlowdown) {
   tankSetAutoSlowdown(&MY_TANK(cs), useSlowdown);
-}
-
-bool clientSimGetTankAutoHideGunsight(ClientSim *cs) {
-  return tankGetAutoHideGunsight(&MY_TANK(cs));
-}
-
-void clientSimSetTankAutoHideGunsight(ClientSim *cs, bool useAutohide) {
-  tankSetAutoHideGunsight(&MY_TANK(cs), useAutohide);
-}
-
-void clientSimSetGunsight(ClientSim *cs, bool shown) {
-  tankSetGunsight(&cs->sim, &MY_TANK(cs), shown);
 }
 
 BYTE clientSimGetTank256Dir(ClientSim *cs) {
@@ -4682,22 +4670,12 @@ bool clientSimGetGunsightTile(ClientSim *cs, BYTE *mapX, BYTE *mapY) {
 
 bool clientSimGetGunsightPos(ClientSim *cs, BYTE *mapX, BYTE *mapY,
                              BYTE *pixelX, BYTE *pixelY) {
-  if (!cs || MY_TANK(cs) == NULL) return false;
   if (!clientSimIsMyTankAlive(cs)) return false;
-  if (!tankIsGunsightShow(&MY_TANK(cs))) return false;
   /* tankGetGunsight reads the raw sim pose, not the render-smoothed one the
    * main view feeds tankGetGunsightAt. That view also redraws the own hull at
    * the smoothed pose, so the two agree there; a caller that draws the tank
    * straight from screenTanksPrepare has no such fixup, and smoothing only the
    * crosshair would put it out of step with the tank sprite beside it. */
-  tankGetGunsight(&cs->sim, &MY_TANK(cs), mapX, mapY, pixelX, pixelY);
-  return true;
-}
-
-bool clientSimGetShotEnd(ClientSim *cs, BYTE *mapX, BYTE *mapY,
-                         BYTE *pixelX, BYTE *pixelY) {
-  if (!cs || MY_TANK(cs) == NULL) return false;
-  if (!clientSimIsMyTankAlive(cs)) return false;
   tankGetGunsight(&cs->sim, &MY_TANK(cs), mapX, mapY, pixelX, pixelY);
   return true;
 }
