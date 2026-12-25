@@ -8833,8 +8833,10 @@ M.PHASE_WEIGHTS = {
 --           ml_goal_log/<ML_GOAL_LOG_NAME>_p<player>.jsonl in the brain folder.
 --   "term"  the multiplier is applied. Needs ml_weights.lua; without it
 --           every multiplier is 1.
--- On by default; per bot: -bot-init "0-3=<init.lua>[cfg=ML_GOAL_MODE=off]" for plain GoalHunter.
-M.ML_GOAL_MODE     = "term"
+-- Off by default. To turn it on: the lobby mode "Learned goals" (modes.txt,
+-- M.MODE_LEVELS.learned), or per bot -bot-init "0-3=<init.lua>[cfg=ML_GOAL_MODE=term]".
+-- PRESETS.mast and PRESETS.keel need no entry while the default is "off".
+M.ML_GOAL_MODE     = "off"
 -- How hard a score moves a cost: mult = (1 + a*max(-d,0)) / (1 + a*max(d,0))
 -- with d = score - mean score and a = this. 0 = every multiplier is 1.
 M.ML_GOAL_LAMBDA   = 0.5
@@ -15876,6 +15878,19 @@ do
     turtle[level] = t
   end
   M.MODE_LEVELS.turtle = turtle
+end
+
+-- Learned goals mode: each level is the matching default level plus the
+-- learned goal-cost multiplier (ML_GOAL_MODE, above).
+do
+  local learned = {}
+  for level, bundle in pairs(M.MODE_LEVELS.default) do
+    local t = {}
+    for k, v in pairs(bundle) do t[k] = v end
+    t.ML_GOAL_MODE = "term"
+    learned[level] = t
+  end
+  M.MODE_LEVELS.learned = learned
 end
 
 -- Joust Easy plays on the general Medium bundle (2026-10-01). For every

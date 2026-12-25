@@ -54,3 +54,13 @@ about = Builds its pillboxes close together in one cluster at home instead of sp
 levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
 default = hard
 standard_levels = yes
+
+# Learned goals. The same three levels as default, plus the learned goal-cost
+# multiplier (ML_GOAL_MODE): a small network trained on replays makes each
+# goal cheaper or dearer. constants.lua builds its bundles from default's.
+[learned]
+label = Learned goals
+about = Plays like Default, but a small network trained on recorded games helps it choose its next goal.
+levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
+default = hard
+standard_levels = yes

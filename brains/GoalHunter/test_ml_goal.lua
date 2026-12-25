@@ -34,14 +34,17 @@ end
 local function near(a, b) return math.abs(a - b) < 1e-12 end
 
 print("knobs")
-check("mode term by default", C.ML_GOAL_MODE == "term", C.ML_GOAL_MODE)
+check("mode off by default", C.ML_GOAL_MODE == "off", C.ML_GOAL_MODE)
 check("lambda default 0.5", C.ML_GOAL_LAMBDA == 0.5, C.ML_GOAL_LAMBDA)
 check("term logging off by default", C.ML_GOAL_LOG == false, C.ML_GOAL_LOG)
 check("slim log line off by default", C.ML_GOAL_LOG_SLIM == false, C.ML_GOAL_LOG_SLIM)
-local set_in = nil
+local on_in, on_n = nil, 0
 local function scan(name, t, depth)
   if type(t) ~= "table" or depth > 4 then return end
-  if t.ML_GOAL_MODE ~= nil then set_in = name end
+  if t.ML_GOAL_MODE ~= nil and t.ML_GOAL_MODE ~= "off" then
+    on_n = on_n + 1
+    if not name:find("^MODE_LEVELS%.learned%.") then on_in = name end
+  end
   for k, v in pairs(t) do
     if type(v) == "table" then scan(name .. "." .. tostring(k), v, depth + 1) end
   end
@@ -49,7 +52,13 @@ end
 scan("PRESETS", C.PRESETS, 0)
 scan("MODE_LEVELS", C.MODE_LEVELS, 0)
 scan("SIDE_PRESETS", rawget(C, "SIDE_PRESETS"), 0)
-check("no preset or level sets the mode", set_in == nil, set_in)
+check("only the learned mode turns it on", on_in == nil, on_in)
+check("the learned mode turns it on at all 3 levels", on_n == 3, on_n)
+for level, bundle in pairs(C.MODE_LEVELS.default) do
+  local same = true
+  for k, v in pairs(bundle) do same = same and C.MODE_LEVELS.learned[level][k] == v end
+  check("learned " .. level .. " keeps the default level's values", same)
+end
 
 print("hooks")
 local function slurp(path)
