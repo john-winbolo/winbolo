@@ -8822,6 +8822,34 @@ M.PHASE_WEIGHTS = {
   },
 }
 
+-- Learned goal-cost multiplier (ml_goal.lua). A small network scores each
+-- pool's best candidate from a snapshot of the game (features.lua), and the
+-- score against the mean of all rows becomes a multiplier on the row's cost,
+-- applied right after the phase weight above and held to 1/3..3.
+--   "off"   nothing runs and ml_goal.lua is never loaded.
+--   "log"   the decision is unchanged; each replan writes one JSON line (the
+--           snapshot, each row's features, the model's scores when there is
+--           a weights file, the goal that won) to
+--           ml_goal_log/<ML_GOAL_LOG_NAME>_p<player>.jsonl in the brain folder.
+--   "term"  the multiplier is applied. Needs ml_weights.lua; without it
+--           every multiplier is 1.
+-- Off by default. To turn it on: the lobby mode "Learned goals" (modes.txt,
+-- M.MODE_LEVELS.learned), or per bot -bot-init "0-3=<init.lua>[cfg=ML_GOAL_MODE=term]".
+-- PRESETS.mast and PRESETS.keel need no entry while the default is "off".
+M.ML_GOAL_MODE     = "off"
+-- How hard a score moves a cost: mult = (1 + a*max(-d,0)) / (1 + a*max(d,0))
+-- with d = score - mean score and a = this. 0 = every multiplier is 1.
+M.ML_GOAL_LAMBDA   = 0.5
+-- First part of the "log" mode file name (letters, digits, _ . - only).
+M.ML_GOAL_LOG_NAME = "mlgoal"
+-- "term" mode also writes the "log" mode line for each played replan, with
+-- the multipliers it applied. Does nothing in "off" or "log" mode.
+M.ML_GOAL_LOG      = false
+-- A shorter log line ("log" mode, or "term" with ML_GOAL_LOG): no snapshot
+-- and no features, only the tick, the player, each row's cost, score and
+-- multiplier, and the goal that won.
+M.ML_GOAL_LOG_SLIM = false
+
 -- Forward world simulation (cworldsim)
 M.WSIM_ENABLED             = true   -- enable forward sim for goal evaluation
 M.WSIM_MAX_TICKS           = 300    -- max ticks to simulate per path
@@ -15850,6 +15878,19 @@ do
     turtle[level] = t
   end
   M.MODE_LEVELS.turtle = turtle
+end
+
+-- Learned goals mode: each level is the matching default level plus the
+-- learned goal-cost multiplier (ML_GOAL_MODE, above).
+do
+  local learned = {}
+  for level, bundle in pairs(M.MODE_LEVELS.default) do
+    local t = {}
+    for k, v in pairs(bundle) do t[k] = v end
+    t.ML_GOAL_MODE = "term"
+    learned[level] = t
+  end
+  M.MODE_LEVELS.learned = learned
 end
 
 -- Joust Easy plays on the general Medium bundle (2026-10-01). For every

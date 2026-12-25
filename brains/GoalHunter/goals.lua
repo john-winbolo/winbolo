@@ -25118,6 +25118,13 @@ local function goal_selection(state, world, info, quiet)
     local phase_weights = C.PHASE_WEIGHTS[state.phase]
     local pool = {}
     local now = state.tick or 0
+    -- Learned goal multiplier (C.ML_GOAL_MODE, ml_goal.lua): one multiplier
+    -- per pool row for this replan, applied below beside the phase weight.
+    -- nil in "off" and "log" mode, so the row costs are untouched there.
+    state._mlg_mult = nil
+    if C.ML_GOAL_MODE ~= "off" then
+      state._mlg_mult = require("ml_goal").replan(state, world, info, pc, quiet)
+    end
     -- Count pools available (verbose summary, suppressed in quiet mode)
     if not quiet and BRAIN_DEBUG_MODE then
       local pc_count = 0
@@ -25391,6 +25398,12 @@ local function goal_selection(state, world, info, quiet)
                                    entry.goal and entry.goal.mx, entry.goal and entry.goal.my, info)
         if cost and cost > 0 then
           cost = cost * pw
+          -- Learned goal multiplier, 1/3..3 (see the replan call above).
+          -- Here, before every flat pin, reject, lock and hysteresis pass
+          -- below, so all of those still have the last word.
+          if state._mlg_mult then
+            cost = cost * (state._mlg_mult[idx] or 1)
+          end
         end
         -- Mid-take engage-break: hard-cap under pool-6's mid-take floor
         -- (10) so phase weight can't push it back over.
@@ -27425,6 +27438,10 @@ function M.pick_goal(state, world, info, quiet)
   -- the safest friendly base (haul_avoid.lua M.explore_guard).
   if C.HAUL_AVOID_COVER and g and g.kind == "explore" then
     g = M.HA.explore_guard(state, world, info, g, quiet)
+  end
+  -- C.ML_GOAL_MODE "log": write this replan's line with the goal that won.
+  if C.ML_GOAL_MODE ~= "off" and not quiet then
+    require("ml_goal").picked(state, g)
   end
   return g
 end
