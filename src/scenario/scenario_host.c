@@ -138,6 +138,7 @@
 #include "scenario_pack.h"         /* scnPackScript — a loose script packed
                                     * for publishing */
 #include "scenario_sandbox.h"      /* the libraries a scenario state gets */
+#include "scenario_store.h"
 #include "scenario_validate.h"     /* ScnParseReport, and the parse this file
                                     * shares with the validator */
 
@@ -5261,6 +5262,7 @@ static void scnTick(void *ctx) {
     if (h == NULL) {
         return;
     }
+    scenarioStoreFlush(false);
     scnLockEnter(&h->lock);
     /* Timed from inside the lock, so what the operator's info reads is the
        script's own work and not a wait on a GUI-thread ask. */
@@ -11179,6 +11181,7 @@ void scenarioHostDetach(ScenarioHost *h) {
     if (h->L != NULL) {
         scnCloseVm(h->L);
     }
+    scenarioStoreFlush(true);
     scnLockDestroy(&h->lock);
     /* And the list itself, both halves of every slot. The references in it
        belonged to the state just closed; the tables and the scripts' bytes

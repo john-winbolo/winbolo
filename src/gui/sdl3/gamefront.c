@@ -72,6 +72,7 @@
 #include "../clientmutex.h"
 #include "../gamefront.h"
 #include "../../scenario/scenario_host.h"
+#include "../../scenario/scenario_store.h"
 #include "../../server/threads.h"
 #include "../input.h"
 #include "key_claims.h"  /* keyDefaultGiveWay */
@@ -1096,6 +1097,9 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
       /* Sound failure is non-fatal — disable sound */
       soundEffects = FALSE;
     }
+
+    /* What scenarios save is kept in files on a player's own machine. */
+    scenarioStoreUseFiles(NULL);
 
     if (brainsHandlerLoadBrains() == FALSE) {
       /* Brain loading failure is non-fatal */

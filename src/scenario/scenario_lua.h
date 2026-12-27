@@ -218,6 +218,7 @@ typedef enum {
     SCN_PARAM_NUMBER,
     SCN_PARAM_STRING,    /* free text */
     SCN_PARAM_BOOL,
+    SCN_PARAM_VALUE,     /* a bool, a number or a string: what a save holds */
     SCN_PARAM_TAG,       /* a scenario tag; a derived field's type */
     SCN_PARAM_REGION,    /* a declared region's name */
     SCN_PARAM_TABLE,     /* a Lua table of named fields, or a list */

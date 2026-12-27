@@ -79,6 +79,7 @@
 
 #include "scenario_host.h"
 #include "scenario_manifest.h"
+#include "scenario_store.h"
 #include "scenario_page_eval.h"  /* scnPageNodeProblem, scnPresetPut */
 #include "scenario_lua.h"
 
@@ -1663,6 +1664,83 @@ static int scnLuaSetting(lua_State *L) {
             c->sim, scnLuaSettingFile(c->runningFile), id, &v);
     }
     scenarioLuaPushSetting(L, s, scnSettingResolve(s, chosen, v));
+    return 1;
+}
+
+/* game.save_get(key[, default]) and game.save_set(key, value): the script's
+ * own save (scenario_store.h), named after the running file. */
+static int scnLuaSaveGet(lua_State *L) {
+    const ScnLuaCtx *c   = scnCtx(L);
+    const char      *key = scnArgStr(L, 1, "key");
+    ScnSaveValue     v;
+
+    if (!scenarioStoreKeyOk(key)) {
+        return luaL_argerror(L, 1, "a key is 1 to 47 letters, digits, '_' "
+                                   "and '.'");
+    }
+    if (c->runningFile == NULL ||
+        !scenarioStoreGet(scnLuaSettingFile(c->runningFile), key, &v)) {
+        lua_settop(L, 2);   /* the default, or nil */
+        return 1;
+    }
+    if (v.kind == SCN_SAVE_BOOL) {
+        lua_pushboolean(L, v.number != 0);
+    } else if (v.kind == SCN_SAVE_NUMBER) {
+        if (v.number == (double)(lua_Integer)v.number) {
+            lua_pushinteger(L, (lua_Integer)v.number);
+        } else {
+            lua_pushnumber(L, (lua_Number)v.number);
+        }
+    } else {
+        lua_pushstring(L, v.text);
+    }
+    return 1;
+}
+
+static int scnLuaSaveSet(lua_State *L) {
+    const ScnLuaCtx *c   = scnCtx(L);
+    const char      *key = scnArgStr(L, 1, "key");
+    const char      *why;
+    ScnSaveValue     v;
+    size_t           len;
+
+    memset(&v, 0, sizeof(v));
+    switch (lua_type(L, 2)) {
+    case LUA_TNONE:
+    case LUA_TNIL:
+        break;
+    case LUA_TBOOLEAN:
+        v.kind   = SCN_SAVE_BOOL;
+        v.number = lua_toboolean(L, 2) ? 1 : 0;
+        break;
+    case LUA_TNUMBER:
+        v.kind   = SCN_SAVE_NUMBER;
+        v.number = (double)lua_tonumber(L, 2);
+        if (!(v.number >= -DBL_MAX && v.number <= DBL_MAX)) {
+            return luaL_argerror(L, 2, "a saved number is finite");
+        }
+        break;
+    case LUA_TSTRING: {
+        const char *text = lua_tolstring(L, 2, &len);
+
+        if (len >= sizeof(v.text) || memchr(text, 0, len) != NULL) {
+            return luaL_argerror(L, 2, "saved text is at most 127 characters");
+        }
+        v.kind = SCN_SAVE_TEXT;
+        memcpy(v.text, text, len);
+        break;
+    }
+    default:
+        return luaL_argerror(L, 2, "a save holds true, false, a number or a "
+                                   "string");
+    }
+    why = scenarioStoreSet(c->runningFile != NULL
+                               ? scnLuaSettingFile(c->runningFile) : "",
+                           key, &v);
+    if (why != NULL) {
+        return luaL_error(L, "save_set: %s", why);
+    }
+    lua_pushboolean(L, 1);
     return 1;
 }
 
@@ -5731,6 +5809,15 @@ static const ScnLuaOpParam kScnOpArgs_input[] = {
 static const ScnLuaOpParam kScnOpArgs_setting[] = {
     { "id", SCN_PARAM_WORD, false }, SCN_OP_ARG_END
 };
+/* A save's key is the script's own word, out of no set the check knows. */
+static const ScnLuaOpParam kScnOpArgs_save_get[] = {
+    { "key", SCN_PARAM_STRING, false }, { "default", SCN_PARAM_VALUE, true },
+    SCN_OP_ARG_END
+};
+static const ScnLuaOpParam kScnOpArgs_save_set[] = {
+    { "key", SCN_PARAM_STRING, false }, { "value", SCN_PARAM_VALUE, true },
+    SCN_OP_ARG_END
+};
 static const ScnLuaOpParam kScnOpArgs_tags[] = {
     { "kind", SCN_PARAM_WORD, false }, { "n", SCN_PARAM_ITEM, false },
     SCN_OP_ARG_END
@@ -6141,6 +6228,18 @@ static const ScnLuaRow kScnLuaRows[] = {
       "true or false for a bool setting, or the chosen word for a choice "
       "setting; an id the script never declared raises.",
       SCN_OP_PARAMS(setting), SCN_OP_READS },
+    { "save_get", scnLuaSaveGet,
+      "save_get(key[, default]) — what this script saved under key in this "
+      "game or an earlier one: true or false, a number or a string. A key "
+      "never saved answers default, or nil without one.",
+      SCN_OP_PARAMS(save_get), SCN_OP_READS },
+    { "save_set", scnLuaSaveSet,
+      "save_set(key, value) — saves true, false, a number or a string of up "
+      "to 127 characters under key, for this script to read with save_get "
+      "in a later game; nil removes it. A key is up to 47 letters, digits, "
+      "'_' and '.', and a script keeps up to 64. The save is on the machine "
+      "the game is hosted on.",
+      SCN_OP_PARAMS(save_set), SCN_OP_ACTS },
     { "tags", scnLuaTags,
       "tags(kind, n) — the tags the scenario put on a \"pill\", \"base\" or "
       "\"start\", as an array of strings.",

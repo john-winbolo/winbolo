@@ -2272,7 +2272,8 @@ static bool meScnCondValue(const MEScenarioForm *f,
                 changed = meScnCondString(label, act, v);
                 break;
             case ME_SCN_PARAM_TARGET:
-            case ME_SCN_PARAM_COLOUR: {
+            case ME_SCN_PARAM_COLOUR:
+            case ME_SCN_PARAM_VALUE: {
                 /* A seat or a word, a palette word or its number, and the
                    chooser above says which. The widget follows what the
                    value holds, so the box drawn is the box that writes the

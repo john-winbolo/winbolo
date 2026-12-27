@@ -122,6 +122,13 @@ static int scnStubSetting(lua_State *L) {
     return 1;
 }
 
+/* game.save_get on the stub: the default, since a check has no save to read
+ * and a top level that does sums on the answer has to get a number. */
+static int scnStubSaveGet(lua_State *L) {
+    lua_settop(L, 2);
+    return 1;
+}
+
 /* The shape of the game table with none of its substance. The names come off
  * the registry the real table is built from, so a row added to the surface is
  * on this table too with no second edit.
@@ -146,6 +153,8 @@ static void scnInstallStubGame(lua_State *L, bool popup) {
         }
         lua_pushcclosure(L, strcmp(rows[i].name, "setting") == 0
                                 ? scnStubSetting
+                            : strcmp(rows[i].name, "save_get") == 0
+                                ? scnStubSaveGet
                                 : scnStubRow,
                          0);
         lua_setfield(L, -2, rows[i].name);
@@ -1210,6 +1219,7 @@ static unsigned scnParamLiterals(ScnLuaParamType type) {
             return SCN_LIT_NUM | SCN_LIT_STR;
 
         case SCN_PARAM_NONE:
+        case SCN_PARAM_VALUE:
         case SCN_PARAM_TABLE:
         case SCN_PARAM_FUNCTION:
         default:
