@@ -942,6 +942,7 @@ void serverSimSetMapScript(ServerSim *sim, const ScnDirEntry *entry) {
        answers with another script's details. */
     sim->scenarioMapScriptDetailsLen = 0;
     sim->scenarioMapScriptSettingsLen = 0;
+    sim->scenarioMapScriptPageLen = 0;
     if (entry == NULL || entry->file[0] == '\0') {
         memset(&sim->scenarioMapScript, 0, sizeof(sim->scenarioMapScript));
         /* No script, or one that is not playing for a reason other than the
@@ -1053,6 +1054,18 @@ void serverSimSetMapScriptSettings(ServerSim *sim, const uint8_t *settings,
     }
     memcpy(sim->scenarioMapScriptSettings, settings, len);
     sim->scenarioMapScriptSettingsLen = (uint16_t)len;
+}
+
+void serverSimSetMapScriptPage(ServerSim *sim, const uint8_t *page,
+                               size_t len) {
+    if (sim == NULL) return;
+    sim->scenarioMapScriptPageLen = 0;
+    if (page == NULL || len == 0 || sim->scenarioMapScript.file[0] == '\0' ||
+        len > sizeof(sim->scenarioMapScriptPage)) {
+        return;
+    }
+    memcpy(sim->scenarioMapScriptPage, page, len);
+    sim->scenarioMapScriptPageLen = (uint16_t)len;
 }
 
 /* The two together, which is the list the lobby is told and a chooser draws:
@@ -2044,6 +2057,26 @@ int serverSimScenarioSettingsDecl(ServerSim *sim, const char *file,
     return sim->scenarioSettingsReader(sim->scenarioSettingsReaderCtx,
                                        serverSimGetScenarioDir(sim), file,
                                        out, cap);
+}
+
+int serverSimScenarioPage(ServerSim *sim, const char *file, uint8_t *out,
+                          size_t cap) {
+    if (sim == NULL || file == NULL || file[0] == '\0' || out == NULL) {
+        return -1;
+    }
+    /* The map's own script first, for the reason serverSimScenarioDetails
+       looks there first. */
+    if (sim->scenarioMapScript.file[0] != '\0' &&
+        strcmp(sim->scenarioMapScript.file, file) == 0) {
+        if (sim->scenarioMapScriptPageLen > cap) return -1;
+        memcpy(out, sim->scenarioMapScriptPage,
+               sim->scenarioMapScriptPageLen);
+        return (int)sim->scenarioMapScriptPageLen;
+    }
+    if (sim->scenarioPageReader == NULL) return -1;
+    return sim->scenarioPageReader(sim->scenarioPageReaderCtx,
+                                   serverSimGetScenarioDir(sim), file, out,
+                                   cap);
 }
 
 /* How many directory rows serverSimScenarioIdentity reads through. */

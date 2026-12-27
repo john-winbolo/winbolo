@@ -1336,7 +1336,8 @@ static void handleLobbyMapPreviewReq(ServerSim *sim, uint8_t *buf, int len,
 static void handleLobbyScenarioDetailsReq(ServerSim *sim, uint8_t *buf,
                                           int len,
                                           BoloAddr *fromAddr) {
-    /* [header 8] [fileLen 1] [file N]. One script file's details, for the
+    /* [header 8] [fileLen 1] [file N] [flags 1, not sent by a client from
+     * before it]. One script file's details, for the
      * lobby's details dialog, streamed back over CHANNEL_BULK behind a
      * BULK_KIND_SCENARIO_DETAILS stream header: the committed map's own
      * script if the name is its, else the file of that name in the
@@ -1353,6 +1354,7 @@ static void handleLobbyScenarioDetailsReq(ServerSim *sim, uint8_t *buf,
     char        file[BULK_PATH_MAX + 1];
     uint8_t    *blob;
     int         got;
+    bool        wantPage;
     BulkStreamHeader sh;
     static uint32_t s_detailsSeq = 0;
 
@@ -1364,6 +1366,8 @@ static void handleLobbyScenarioDetailsReq(ServerSim *sim, uint8_t *buf,
     file[fileLen] = '\0';
     /* A name with a NUL inside it is not a name either list could hold. */
     if (strlen(file) != fileLen) return;
+    rpos += fileLen;
+    wantPage = rpos < len && (buf[rpos] & BULK_SCN_DETAILS_WANT_PAGE) != 0;
     if (bulkSenderBusy(&udpServer.bulkSend[clientIdx])) return;
 
     blob = (uint8_t *)malloc(BULK_SCN_DETAILS_BLOB_MAX);
@@ -1393,6 +1397,14 @@ static void handleLobbyScenarioDetailsReq(ServerSim *sim, uint8_t *buf,
         at += (int)scnIdentityBlobWrite(blob + at,
                                         BULK_SCN_DETAILS_BLOB_MAX - (size_t)at,
                                         author, updated);
+        if (wantPage) {
+            int pGot = serverSimScenarioPage(sim, file, blob + at + 2,
+                                             SCN_PAGE_BLOB_MAX);
+            if (pGot < 0) pGot = 0;
+            blob[at]     = (uint8_t)((unsigned)pGot >> 8);
+            blob[at + 1] = (uint8_t)((unsigned)pGot & 0xFFu);
+            at += 2 + pGot;
+        }
         got = at - 1;
     } else {
         blob[0] = BULK_SCN_DETAILS_NOT_FOUND;

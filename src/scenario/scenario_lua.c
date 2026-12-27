@@ -56,6 +56,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <lua.h>
@@ -78,6 +79,7 @@
 
 #include "scenario_host.h"
 #include "scenario_manifest.h"
+#include "scenario_page_eval.h"  /* scnPageNodeProblem, scnPresetPut */
 #include "scenario_lua.h"
 
 /* The window an argument is read in. A number outside it cannot be
@@ -1232,6 +1234,340 @@ int scenarioLuaReadSettings(lua_State *L, int tbl, ScnSetting *out, int max,
     }
     lua_pop(L, 1); /* settings */
     return n;
+}
+
+/* The value at the top of the stack as a page holds one: a string as it is,
+ * a number or a bool as its text. NULL for anything else. buf backs a number
+ * and a bool; a string is the state's own and lasts while it is on the
+ * stack. */
+static const char *scnPageLuaText(lua_State *L, char *buf, size_t bufLen,
+                                  size_t *len) {
+    switch (lua_type(L, -1)) {
+    case LUA_TSTRING:
+        return lua_tolstring(L, -1, len);
+    case LUA_TNUMBER:
+        scnPageNumberText((double)lua_tonumber(L, -1), buf, bufLen);
+        break;
+    case LUA_TBOOLEAN:
+        snprintf(buf, bufLen, "%s", lua_toboolean(L, -1) ? "true" : "false");
+        break;
+    default:
+        return NULL;
+    }
+    *len = strlen(buf);
+    return buf;
+}
+
+typedef struct {
+    ScnPage            *page;
+    const ScnSetting   *rows;
+    int                 numRows;
+    const char         *path;
+    ScnSettingsReportFn report;
+    void               *ud;
+} ScnPageRead;
+
+/* The attributes of the element at index row into node. NULL when they read,
+ * else the reason; a key this build does not know is named in bad. */
+static const char *scnPageReadAttrs(lua_State *L, int row, ScnPageRead *r,
+                                    int node, char *bad, size_t badLen) {
+    const char *why = NULL;
+
+    lua_pushnil(L);
+    while (lua_next(L, row) != 0) {
+        /* A number key is a child, read after this. The key's type is asked
+           before its text: lua_tostring would change a number key in place
+           and break the walk. */
+        if (lua_type(L, -2) == LUA_TSTRING) {
+            const char *key  = lua_tostring(L, -2);
+            int         attr = scnPageAttrFind(key);
+            char        buf[64];
+            size_t      len  = 0;
+            const char *text = scnPageLuaText(L, buf, sizeof(buf), &len);
+
+            if (strcmp(key, "type") == 0) {
+                /* Read already. */
+            } else if (attr == SCN_PAGE_A_NONE) {
+                snprintf(bad, badLen, "%s", key);
+            } else if (text == NULL) {
+                why = "has a value that is not text, a number or a bool";
+            } else if (!scnPageSet(r->page, node, attr, text, len)) {
+                why = "has text too long for it, or the page is full";
+            }
+        }
+        lua_pop(L, 1);
+        if (why != NULL) {
+            lua_pop(L, 1);
+            break;
+        }
+    }
+    return why;
+}
+
+/* The elements of the list at index list under parent. where is the list's
+ * own name for a report, "page" or "page[2]". */
+static void scnPageReadList(lua_State *L, int list, int parent,
+                            const char *where, ScnPageRead *r) {
+    int total = (int)lua_rawlen(L, list);
+    int i;
+
+    if (!lua_checkstack(L, 8)) {
+        return;
+    }
+    for (i = 1; i <= total; i++) {
+        char        key[96];
+        char        type[16];
+        char        bad[32] = "";
+        const char *why     = NULL;
+        int         kind;
+        int         node;
+        int         row;
+
+        snprintf(key, sizeof(key), "%s[%d]", where, i);
+        lua_rawgeti(L, list, i);
+        row = lua_gettop(L);
+        if (!lua_istable(L, row)) {
+            scnSettingsSay(r->report, r->ud, key,
+                           "scenario: %s: %s is not a table; dropped",
+                           r->path, key);
+            lua_pop(L, 1);
+            continue;
+        }
+        if (!scnSettingsStr(L, row, "type", type, sizeof(type))) {
+            type[0] = '\0';
+        }
+        kind = scnPageTypeFind(type);
+        if (kind == SCN_PAGE_UNKNOWN) {
+            scnSettingsSay(r->report, r->ud, key,
+                           "scenario: %s: %s has no type a page can hold; "
+                           "dropped", r->path, key);
+            lua_pop(L, 1);
+            continue;
+        }
+        node = scnPageAdd(r->page, parent, kind);
+        if (node < 0) {
+            scnSettingsSay(r->report, r->ud, key,
+                           "scenario: %s: %s is past the %d elements or %d "
+                           "levels a page holds; dropped", r->path, key,
+                           SCN_PAGE_NODES_MAX, SCN_PAGE_DEPTH_MAX);
+            lua_pop(L, 1);
+            continue;
+        }
+        why = scnPageReadAttrs(L, row, r, node, bad, sizeof(bad));
+        if (why == NULL) {
+            why = scnPageNodeProblem(r->page, node, r->rows, r->numRows);
+        }
+        if (why != NULL) {
+            scnSettingsSay(r->report, r->ud, key,
+                           "scenario: %s: %s (%s): %s; dropped", r->path,
+                           key, type, why);
+            scnPageDropLast(r->page, parent);
+            lua_pop(L, 1);
+            continue;
+        }
+        if (bad[0] != '\0') {
+            scnSettingsSay(r->report, r->ud, key,
+                           "scenario: %s: %s (%s) has a key '%s' a page does "
+                           "not use", r->path, key, type, bad);
+        }
+        if (scnPageTypeHolds(kind)) {
+            scnPageReadList(L, row, node, key, r);
+        } else if (lua_rawlen(L, row) > 0) {
+            scnSettingsSay(r->report, r->ud, key,
+                           "scenario: %s: %s (%s) holds no elements; those "
+                           "inside it are dropped", r->path, key, type);
+        }
+        lua_pop(L, 1);
+    }
+}
+
+/* The presets list at index list. */
+static void scnPageReadPresets(lua_State *L, int list, ScnPageRead *r) {
+    int total = (int)lua_rawlen(L, list);
+    int i;
+
+    for (i = 1; i <= total; i++) {
+        ScnPreset  *pr = &r->page->presets[r->page->numPresets];
+        const char *why = NULL;
+        char        key[48];
+        int         row;
+
+        snprintf(key, sizeof(key), "presets[%d]", i);
+        if (r->page->numPresets >= SCN_PRESETS_MAX) {
+            scnSettingsSay(r->report, r->ud, key,
+                           "scenario: %s: more than %d presets; %s dropped",
+                           r->path, SCN_PRESETS_MAX, key);
+            return;
+        }
+        memset(pr, 0, sizeof(*pr));
+        lua_rawgeti(L, list, i);
+        row = lua_gettop(L);
+        if (!lua_istable(L, row) ||
+            !scnSettingsStr(L, row, "name", pr->name, sizeof(pr->name)) ||
+            pr->name[0] == '\0') {
+            scnSettingsSay(r->report, r->ud, key,
+                           "scenario: %s: %s has no name of up to %d "
+                           "characters; dropped", r->path, key,
+                           SCN_PRESET_NAME_LEN - 1);
+            lua_settop(L, row - 1);
+            continue;
+        }
+        lua_pushstring(L, "settings");
+        lua_rawget(L, row);
+        if (lua_istable(L, -1)) {
+            int values = lua_gettop(L);
+
+            lua_pushnil(L);
+            while (why == NULL && lua_next(L, values) != 0) {
+                char        buf[64];
+                size_t      len  = 0;
+                const char *text = scnPageLuaText(L, buf, sizeof(buf), &len);
+
+                if (lua_type(L, -2) != LUA_TSTRING || text == NULL) {
+                    why = "has settings that are not id = value";
+                } else {
+                    why = scnPresetPut(pr, r->rows, r->numRows,
+                                       lua_tostring(L, -2), text);
+                }
+                lua_pop(L, 1);
+            }
+        } else if (!lua_isnil(L, -1)) {
+            why = "has settings that are not a table";
+        }
+        if (why != NULL) {
+            scnSettingsSay(r->report, r->ud, key,
+                           "scenario: %s: %s (%s) %s; dropped", r->path, key,
+                           pr->name, why);
+        } else {
+            r->page->numPresets++;
+        }
+        lua_settop(L, row - 1);
+    }
+}
+
+size_t scenarioLuaReadPage(lua_State *L, int tbl, const ScnSetting *rows,
+                           int numRows, uint8_t *blob, size_t cap,
+                           const char *path, ScnSettingsReportFn report,
+                           void *ud) {
+    ScnPageRead r;
+    size_t      len = 0;
+
+    if (L == NULL || blob == NULL) {
+        return 0;
+    }
+    if (tbl < 0) {
+        tbl = lua_gettop(L) + tbl + 1;
+    }
+    r.rows    = rows;
+    r.numRows = numRows;
+    r.path    = path != NULL ? path : "script";
+    r.report  = report;
+    r.ud      = ud;
+    r.page    = (ScnPage *)malloc(sizeof(*r.page));
+    if (r.page == NULL) {
+        return 0;
+    }
+    scnPageInit(r.page);
+    lua_pushstring(L, "presets");
+    lua_rawget(L, tbl);
+    if (lua_istable(L, -1)) {
+        scnPageReadPresets(L, lua_gettop(L), &r);
+    } else if (!lua_isnil(L, -1)) {
+        scnSettingsSay(report, ud, "presets",
+                       "scenario: %s: presets is not a list of presets",
+                       r.path);
+    }
+    lua_pop(L, 1);
+    lua_pushstring(L, "page");
+    lua_rawget(L, tbl);
+    if (lua_istable(L, -1)) {
+        scnPageReadList(L, lua_gettop(L), -1, "page", &r);
+    } else if (!lua_isnil(L, -1)) {
+        scnSettingsSay(report, ud, "page",
+                       "scenario: %s: page is not a list of elements",
+                       r.path);
+    }
+    lua_pop(L, 1);
+    if (r.page->numNodes > 0 || r.page->numPresets > 0) {
+        len = scnPageBlobWrite(r.page, blob, cap);
+        if (len == 0) {
+            scnSettingsSay(report, ud, "page",
+                           "scenario: %s: the page and its presets take more "
+                           "than %d bytes together; dropped", r.path,
+                           (int)cap);
+        }
+    }
+    free(r.page);
+    return len;
+}
+
+/* The page's elements under parent as a list of tables, left on the stack. */
+static void scnPagePushList(lua_State *L, const ScnPage *p, int first,
+                            int table) {
+    int i;
+    int n = 0;
+
+    if (!lua_checkstack(L, 8)) {
+        return;
+    }
+    for (i = first; i >= 0; i = p->nodes[i].next) {
+        int a;
+
+        lua_newtable(L);
+        lua_pushstring(L, scnPageTypeName(p->nodes[i].type));
+        lua_setfield(L, -2, "type");
+        for (a = 1; a < SCN_PAGE_A_COUNT; a++) {
+            if (scnPageHas(p, i, a)) {
+                lua_pushstring(L, scnPageAttr(p, i, a));
+                lua_setfield(L, -2, scnPageAttrName(a));
+            }
+        }
+        scnPagePushList(L, p, p->nodes[i].child, lua_gettop(L));
+        lua_rawseti(L, table, ++n);
+    }
+}
+
+void scenarioLuaSetPage(lua_State *L, int tbl, const uint8_t *blob,
+                        size_t len, const ScnSetting *rows, int numRows) {
+    ScnPage *p;
+    int      i;
+    int      j;
+
+    if (tbl < 0) {
+        tbl = lua_gettop(L) + tbl + 1;
+    }
+    p = len > 0 ? (ScnPage *)malloc(sizeof(*p)) : NULL;
+    if (p == NULL) {
+        return;
+    }
+    if (scnPageBlobRead(blob, len, p)) {
+        if (p->numPresets > 0) {
+            lua_newtable(L);
+            for (i = 0; i < (int)p->numPresets; i++) {
+                const ScnPreset *pr = &p->presets[i];
+
+                lua_newtable(L);
+                lua_pushstring(L, pr->name);
+                lua_setfield(L, -2, "name");
+                lua_newtable(L);
+                for (j = 0; j < (int)pr->numValues; j++) {
+                    scenarioLuaPushSetting(
+                        L, scnSettingFind(rows, numRows, pr->id[j]),
+                        pr->value[j]);
+                    lua_setfield(L, -2, pr->id[j]);
+                }
+                lua_setfield(L, -2, "settings");
+                lua_rawseti(L, -2, i + 1);
+            }
+            lua_setfield(L, tbl, "presets");
+        }
+        if (p->numNodes > 0) {
+            lua_newtable(L);
+            scnPagePushList(L, p, p->first, lua_gettop(L));
+            lua_setfield(L, tbl, "page");
+        }
+    }
+    free(p);
 }
 
 void scenarioLuaPushSetting(lua_State *L, const ScnSetting *s, int32_t v) {

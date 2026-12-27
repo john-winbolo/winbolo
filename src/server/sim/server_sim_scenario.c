@@ -5463,6 +5463,16 @@ void serverSimSetScenarioSettingsReader(ServerSim *sim,
     sim->scenarioSettingsReaderCtx = ctx;
 }
 
+void serverSimSetScenarioPageReader(ServerSim *sim,
+                                    int (*read)(void *ctx, const char *dir,
+                                                const char *file,
+                                                uint8_t *out, size_t cap),
+                                    void *ctx) {
+    if (sim == NULL) return;
+    sim->scenarioPageReader    = read;
+    sim->scenarioPageReaderCtx = ctx;
+}
+
 int serverSimScenarioListDir(const ServerSim *sim, ScnDirEntry *out, int max) {
     if (sim == NULL || out == NULL || max <= 0) {
         return 0;

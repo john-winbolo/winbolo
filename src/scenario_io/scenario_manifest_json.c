@@ -51,6 +51,7 @@
 #include "server_sim.h"   /* serverSimConsoleMessage, and the entity counts */
 #include "sim_rules_names.h" /* simRulesRuleIndex, simRulesRuleName */
 #include "scenario_manifest_json.h"
+#include "scenario_page_eval.h" /* scnPageNodeProblem, scnPresetPut */
 #include "scenario_table.h" /* scnTableClear, scnTableSet, scnTableGet */
 
 /* One report or refusal line. The same length the host gives its own. */
@@ -1403,6 +1404,272 @@ static void mjDecodeSettings(const cJSON *root, ScenarioManifest *m,
     }
 }
 
+/* A JSON value as a page holds one: a string as it is, a number or a bool as
+ * its text. NULL for anything else. */
+static const char *mjPageText(const cJSON *it, char *buf, size_t bufLen) {
+    if (cJSON_IsString(it)) {
+        return it->valuestring;
+    }
+    if (cJSON_IsNumber(it)) {
+        scnPageNumberText(it->valuedouble, buf, bufLen);
+        return buf;
+    }
+    if (cJSON_IsBool(it)) {
+        snprintf(buf, bufLen, "%s", cJSON_IsTrue(it) ? "true" : "false");
+        return buf;
+    }
+    return NULL;
+}
+
+/* The elements of arr under parent, on the terms scenarioLuaReadPage reads
+ * the Lua list on. An element's children are its "children" array. */
+static void mjDecodePageList(const cJSON *arr, ScnPage *page, int parent,
+                             const char *where, const ScenarioManifest *m,
+                             ScnParseReport *rep) {
+    const cJSON *row;
+    int          at = 0;
+
+    cJSON_ArrayForEach(row, arr) {
+        const cJSON *it;
+        const cJSON *children = NULL;
+        const char  *why      = NULL;
+        const char  *type;
+        char         key[96];
+        int          kind;
+        int          node;
+
+        at++;
+        snprintf(key, sizeof(key), "%s[%d]", where, at);
+        type = cJSON_GetStringValue(
+            cJSON_GetObjectItemCaseSensitive(row, "type"));
+        kind = scnPageTypeFind(type);
+        if (kind == SCN_PAGE_UNKNOWN) {
+            mjReport(rep, key,
+                     "scenario: %s has no type a page can hold; dropped",
+                     key);
+            continue;
+        }
+        node = scnPageAdd(page, parent, kind);
+        if (node < 0) {
+            mjReport(rep, key,
+                     "scenario: %s is past the %d elements or %d levels a "
+                     "page holds; dropped", key, SCN_PAGE_NODES_MAX,
+                     SCN_PAGE_DEPTH_MAX);
+            continue;
+        }
+        cJSON_ArrayForEach(it, row) {
+            char        buf[64];
+            const char *text;
+            int         attr = scnPageAttrFind(it->string);
+
+            if (it->string == NULL || strcmp(it->string, "type") == 0) {
+                continue;
+            }
+            if (strcmp(it->string, "children") == 0) {
+                children = it;
+                continue;
+            }
+            if (attr == SCN_PAGE_A_NONE) {
+                mjReport(rep, key,
+                         "scenario: %s (%s) has a key '%s' a page does not "
+                         "use", key, type, it->string);
+                continue;
+            }
+            text = mjPageText(it, buf, sizeof(buf));
+            if (text == NULL) {
+                why = "has a value that is not text, a number or a bool";
+            } else if (!scnPageSet(page, node, attr, text, strlen(text))) {
+                why = "has text too long for it, or the page is full";
+            }
+        }
+        if (why == NULL) {
+            why = scnPageNodeProblem(page, node, m->settings,
+                                     (int)m->numSettings);
+        }
+        if (why != NULL) {
+            mjReport(rep, key, "scenario: %s (%s): %s; dropped", key, type,
+                     why);
+            scnPageDropLast(page, parent);
+            continue;
+        }
+        if (children != NULL && scnPageTypeHolds(kind)) {
+            mjDecodePageList(children, page, node, key, m, rep);
+        } else if (children != NULL) {
+            mjReport(rep, key,
+                     "scenario: %s (%s) holds no elements; those inside it "
+                     "are dropped", key, type);
+        }
+    }
+}
+
+static void mjDecodePresets(const cJSON *arr, ScnPage *page,
+                            const ScenarioManifest *m, ScnParseReport *rep) {
+    const cJSON *row;
+    int          at = 0;
+
+    cJSON_ArrayForEach(row, arr) {
+        const cJSON *values = cJSON_GetObjectItemCaseSensitive(row,
+                                                               "settings");
+        const cJSON *it;
+        const char  *why = NULL;
+        ScnPreset   *pr  = &page->presets[page->numPresets];
+        char         key[48];
+
+        at++;
+        snprintf(key, sizeof(key), "presets[%d]", at);
+        if (page->numPresets >= SCN_PRESETS_MAX) {
+            mjReport(rep, key, "scenario: more than %d presets; %s dropped",
+                     SCN_PRESETS_MAX, key);
+            return;
+        }
+        memset(pr, 0, sizeof(*pr));
+        if (!mjSettingStr(row, "name", pr->name, sizeof(pr->name)) ||
+            pr->name[0] == '\0') {
+            mjReport(rep, key,
+                     "scenario: %s has no name of up to %d characters; "
+                     "dropped", key, SCN_PRESET_NAME_LEN - 1);
+            continue;
+        }
+        cJSON_ArrayForEach(it, values) {
+            char        buf[64];
+            const char *text = mjPageText(it, buf, sizeof(buf));
+
+            why = text == NULL || it->string == NULL
+                      ? "has settings that are not id = value"
+                      : scnPresetPut(pr, m->settings, (int)m->numSettings,
+                                     it->string, text);
+            if (why != NULL) {
+                break;
+            }
+        }
+        if (why != NULL) {
+            mjReport(rep, key, "scenario: %s (%s) %s; dropped", key,
+                     pr->name, why);
+            continue;
+        }
+        page->numPresets++;
+    }
+}
+
+/* The page and presets keys into the struct's packed page. Read after the
+ * settings, which both name. */
+static void mjDecodePage(const cJSON *root, ScenarioManifest *m,
+                         ScnParseReport *rep) {
+    const cJSON *page    = cJSON_GetObjectItemCaseSensitive(root, "page");
+    const cJSON *presets = cJSON_GetObjectItemCaseSensitive(root, "presets");
+    ScnPage     *p;
+
+    m->pageLen = 0;
+    if (page == NULL && presets == NULL) {
+        return;
+    }
+    p = (ScnPage *)malloc(sizeof(*p));
+    if (p == NULL) {
+        return;
+    }
+    scnPageInit(p);
+    if (cJSON_IsArray(presets)) {
+        mjDecodePresets(presets, p, m, rep);
+    } else if (presets != NULL) {
+        mjReport(rep, "presets",
+                 "scenario: presets is not a list of presets");
+    }
+    if (cJSON_IsArray(page)) {
+        mjDecodePageList(page, p, -1, "page", m, rep);
+    } else if (page != NULL) {
+        mjReport(rep, "page", "scenario: page is not a list of elements");
+    }
+    m->pageLen = (uint16_t)scnPageBlobWrite(p, m->page, sizeof(m->page));
+    if (m->pageLen == 0 && (p->numNodes > 0 || p->numPresets > 0)) {
+        mjReport(rep, "page",
+                 "scenario: the page and its presets take more than %d bytes "
+                 "together; dropped", (int)sizeof(m->page));
+    }
+    free(p);
+}
+
+static void mjPutNumber(cJSON *obj, const char *key, double v);
+static void mjPutString(cJSON *obj, const char *key, const char *v);
+static void mjPutBool(cJSON *obj, const char *key, bool v);
+
+/* The elements from first on, and what each holds, as an array. */
+static cJSON *mjPageList(const ScnPage *p, int first) {
+    cJSON *arr = cJSON_CreateArray();
+    int    i;
+
+    for (i = first; arr != NULL && i >= 0; i = p->nodes[i].next) {
+        cJSON *row = cJSON_CreateObject();
+        int    a;
+
+        if (row == NULL) {
+            break;
+        }
+        mjPutString(row, "type", scnPageTypeName(p->nodes[i].type));
+        for (a = 1; a < SCN_PAGE_A_COUNT; a++) {
+            if (scnPageHas(p, i, a)) {
+                mjPutString(row, scnPageAttrName(a), scnPageAttr(p, i, a));
+            }
+        }
+        if (p->nodes[i].child >= 0) {
+            cJSON_AddItemToObject(row, "children",
+                                  mjPageList(p, p->nodes[i].child));
+        }
+        cJSON_AddItemToArray(arr, row);
+    }
+    return arr;
+}
+
+/* The packed page back into the tree as its two keys, written fresh like the
+ * settings and left out when the script declares none. A value is written as
+ * text whatever its type, which reads back as the same bytes. */
+static void mjEncodePage(cJSON *root, const ScenarioManifest *m) {
+    ScnPage *p;
+    int      i;
+    int      j;
+
+    cJSON_DeleteItemFromObjectCaseSensitive(root, "page");
+    cJSON_DeleteItemFromObjectCaseSensitive(root, "presets");
+    p = m->pageLen > 0 ? (ScnPage *)malloc(sizeof(*p)) : NULL;
+    if (p == NULL) {
+        return;
+    }
+    if (scnPageBlobRead(m->page, m->pageLen, p)) {
+        cJSON *arr = p->numPresets > 0
+                         ? cJSON_AddArrayToObject(root, "presets") : NULL;
+
+        for (i = 0; arr != NULL && i < (int)p->numPresets; i++) {
+            const ScnPreset *pr     = &p->presets[i];
+            cJSON           *row    = cJSON_CreateObject();
+            cJSON           *values = cJSON_CreateObject();
+
+            mjPutString(row, "name", pr->name);
+            for (j = 0; j < (int)pr->numValues; j++) {
+                const ScnSetting *s = scnSettingFind(
+                    m->settings, (int)m->numSettings, pr->id[j]);
+                char text[SCN_SETTING_CHOICE_LEN];
+
+                if (s == NULL) {
+                    continue;
+                }
+                scnSettingToText(s, pr->value[j], text, sizeof(text));
+                if (s->type == SCN_SETTING_TYPE_INT) {
+                    mjPutNumber(values, s->id, (double)pr->value[j]);
+                } else if (s->type == SCN_SETTING_TYPE_BOOL) {
+                    mjPutBool(values, s->id, pr->value[j] != 0);
+                } else {
+                    mjPutString(values, s->id, text);
+                }
+            }
+            cJSON_AddItemToObject(row, "settings", values);
+            cJSON_AddItemToArray(arr, row);
+        }
+        if (p->numNodes > 0) {
+            cJSON_AddItemToObject(root, "page", mjPageList(p, p->first));
+        }
+    }
+    free(p);
+}
+
 /* Everything the schema names, out of the tree and into the struct.
  *
  * triggers is read here and written back from the struct, so a key inside a
@@ -1442,6 +1709,7 @@ static bool mjDecode(ScnManifestDoc *d, ScnParseReport *rep,
     mjDecodeTriggers(d->root, m, rep);
     mjDecodeCallbacks(d->root, m);
     mjDecodeSettings(d->root, m, rep);
+    mjDecodePage(d->root, m, rep);
     mjDecodeBrains(d->root, d, rep);
     return true;
 }
@@ -2038,6 +2306,8 @@ static void mjEmit(cJSON *root, const ScnManifestDoc *d) {
         }
     }
 
+    mjEncodePage(root, m);
+
     mjPutString(root, "script", d->script);
 
     brains = cJSON_CreateArray();
@@ -2366,6 +2636,13 @@ bool scnManifestAgrees(const ScenarioManifest *fromJson,
                             "scenario: the manifest and the script's table "
                             "declare setting %d differently", i + 1);
         }
+    }
+    /* And the page, whose presets are values the script is played with. */
+    if (fromJson->pageLen != fromLua->pageLen ||
+        memcmp(fromJson->page, fromLua->page, fromJson->pageLen) != 0) {
+        return mjDiffer(key, keyLen, err, errLen, "page",
+                        "scenario: the manifest and the script's table "
+                        "declare the page or its presets differently");
     }
 
     if (fromJson->lobby.maxPlayers != fromLua->lobby.maxPlayers) {

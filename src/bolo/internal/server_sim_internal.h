@@ -39,6 +39,7 @@
 #include "scenario_defs.h"  /* ScenarioPolicy — the vtable pointer below */
 #include "scenario_details.h" /* SCN_DETAILS_MAX — the map script's details */
 #include "scenario_settings.h" /* SCN_SETTINGS_BLOB_MAX — its settings */
+#include "scenario_page.h"    /* SCN_PAGE_BLOB_MAX */
 #include "server_text.h"    /* SERVER_NAME_LEN / SERVER_DESC_LEN — the finder text below */
 
 /* PlayerRoundStats, NotableType, NotableEvent and NOTABLE_EVENTS_MAX are the
@@ -1313,6 +1314,9 @@ struct ServerSim {
        forgotten by serverSimSetMapScript. */
     uint8_t      scenarioMapScriptSettings[SCN_SETTINGS_BLOB_MAX];
     uint16_t     scenarioMapScriptSettingsLen;
+    /* And its page (scenario_page.h), on the same terms again. */
+    uint8_t      scenarioMapScriptPage[SCN_PAGE_BLOB_MAX];
+    uint16_t     scenarioMapScriptPageLen;
 
     /* The scripts the operator named on the dedicated server's command line
        (-mod, -mod-required, -mod-locked), in the order they were named, each
@@ -1508,6 +1512,11 @@ struct ServerSim {
                                                    const char *file,
                                                    uint8_t *out, size_t cap);
     void                  *scenarioSettingsReaderCtx;
+    /* Reads one directory file's page for serverSimScenarioPage. */
+    int                  (*scenarioPageReader)(void *ctx, const char *dir,
+                                               const char *file, uint8_t *out,
+                                               size_t cap);
+    void                  *scenarioPageReaderCtx;
     /* What a lobby host's reload request runs. NULL means no scenario is
        attached and a request answers so. */
     bool                 (*scenarioReload)(void *ctx, char *err, size_t errLen);

@@ -3037,6 +3037,11 @@ ServerScriptReadResult serverSimScriptFileRead(ServerSim *sim,
 int serverSimScenarioSettingsDecl(ServerSim *sim, const char *file,
                                   uint8_t *out, size_t cap);
 
+/* One script file's page (scenario_page.h), packed into out, which holds cap
+ * bytes, looked up and answered the way serverSimScenarioSettingsDecl is. */
+int serverSimScenarioPage(ServerSim *sim, const char *file, uint8_t *out,
+                          size_t cap);
+
 /* Who wrote one script file and when it last changed, as its manifest
  * states them (scenario_identity.h), into author and updated, which hold
  * authorCap and updatedCap bytes; each "" for not stated. Looked up the

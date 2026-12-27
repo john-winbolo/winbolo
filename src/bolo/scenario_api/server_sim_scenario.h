@@ -482,6 +482,19 @@ void serverSimSetScenarioSettingsReader(ServerSim *sim,
                                         void *ctx);
 
 /*********************************************************
+ *NAME:          serverSimSetScenarioPageReader
+ *PURPOSE:
+ *  Registers the read of one directory file's page
+ *  (scenario_page.h) for serverSimScenarioPage, on the
+ *  same terms. NULL clears it.
+ *********************************************************/
+void serverSimSetScenarioPageReader(ServerSim *sim,
+                                    int (*read)(void *ctx, const char *dir,
+                                                const char *file,
+                                                uint8_t *out, size_t cap),
+                                    void *ctx);
+
+/*********************************************************
  *NAME:          serverSimSetScenarioLobbyTemplate
  *PURPOSE:
  *  Hands the sim the lobby a scenario asks for. The sim
@@ -811,6 +824,17 @@ void serverSimSetMapScriptDetails(ServerSim *sim, const uint8_t *details,
  *********************************************************/
 void serverSimSetMapScriptSettings(ServerSim *sim, const uint8_t *settings,
                                    size_t len);
+
+/*********************************************************
+ *NAME:          serverSimSetMapScriptPage
+ *PURPOSE:
+ *  The page (scenario_page.h) of the row
+ *  serverSimSetMapScript just recorded, on the same terms.
+ *  Ignored when no row is recorded, and for a blob longer
+ *  than SCN_PAGE_BLOB_MAX.
+ *********************************************************/
+void serverSimSetMapScriptPage(ServerSim *sim, const uint8_t *page,
+                               size_t len);
 
 /*********************************************************
  *NAME:          serverSimGetLobbyScriptCount /

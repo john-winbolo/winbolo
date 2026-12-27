@@ -821,6 +821,33 @@ int scenarioLuaReadSettings(lua_State *L, int tbl, ScnSetting *out, int max,
                             void *ud);
 
 /*********************************************************
+ *NAME:          scenarioLuaReadPage
+ *PURPOSE:
+ *  The page and presets keys of the scenario table at stack
+ *  index tbl, packed as scenario_page.h lays them out into
+ *  blob, which holds cap bytes. Answers the length, 0 for a
+ *  script that declares neither.
+ *
+ *  rows are the settings the same table declared, which an
+ *  element or a preset naming a setting is checked against.
+ *  Whatever cannot be used is reported and dropped and the
+ *  rest is kept. Raw reads throughout.
+ *********************************************************/
+size_t scenarioLuaReadPage(lua_State *L, int tbl, const ScnSetting *rows,
+                           int numRows, uint8_t *blob, size_t cap,
+                           const char *path, ScnSettingsReportFn report,
+                           void *ud);
+
+/*********************************************************
+ *NAME:          scenarioLuaSetPage
+ *PURPOSE:
+ *  The other way round: a packed page back out as the page
+ *  and presets keys of the table at stack index tbl.
+ *********************************************************/
+void scenarioLuaSetPage(lua_State *L, int tbl, const uint8_t *blob,
+                        size_t len, const ScnSetting *rows, int numRows);
+
+/*********************************************************
  *NAME:          scenarioLuaPushSetting
  *PURPOSE:
  *  Pushes v, a value of setting s, as the script reads it:

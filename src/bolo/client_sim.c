@@ -3958,6 +3958,37 @@ void clientSimLobbyScenarioDetailsPut(ClientSim *cs, const char *file,
   cs->lobbyScnDetails[i].identityKnown = false;
   cs->lobbyScnDetails[i].author[0]     = 0;
   cs->lobbyScnDetails[i].updated[0]    = 0;
+  cs->lobbyScnDetails[i].pageLen       = 0;
+  cs->lobbyScnDetails[i].pageRev       = ++cs->lobbyScnPageRev;
+}
+
+void clientSimLobbyScenarioPagePut(ClientSim *cs, const char *file,
+                                   const uint8_t *bytes, size_t len) {
+  int i;
+  if (cs == NULL || !clientSimScnDetailsNameOk(file)) return;
+  i = clientSimScnDetailsFind(cs, file);
+  if (i < 0 || cs->lobbyScnDetails[i].state != LOBBY_SCN_DETAILS_FOUND) {
+    return;
+  }
+  if (len > SCN_PAGE_BLOB_MAX || bytes == NULL) len = 0;
+  cs->lobbyScnDetails[i].pageLen = (uint16_t)len;
+  cs->lobbyScnDetails[i].pageRev = ++cs->lobbyScnPageRev;
+  if (len > 0) memcpy(cs->lobbyScnDetails[i].page, bytes, len);
+}
+
+bool clientSimGetLobbyScenarioPage(const ClientSim *cs, const char *file,
+                                   const uint8_t **bytes, size_t *len,
+                                   uint32_t *rev) {
+  int i;
+  if (cs == NULL || file == NULL || file[0] == '\0') return false;
+  i = clientSimScnDetailsFind(cs, file);
+  if (i < 0 || cs->lobbyScnDetails[i].state != LOBBY_SCN_DETAILS_FOUND) {
+    return false;
+  }
+  if (bytes != NULL) *bytes = cs->lobbyScnDetails[i].page;
+  if (len != NULL) *len = cs->lobbyScnDetails[i].pageLen;
+  if (rev != NULL) *rev = cs->lobbyScnDetails[i].pageRev;
+  return true;
 }
 
 void clientSimLobbyScenarioDetailsForget(ClientSim *cs) {

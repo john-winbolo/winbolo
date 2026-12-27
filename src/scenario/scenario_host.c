@@ -2359,6 +2359,10 @@ static void scnReadSettings(lua_State *L, int tbl, ScenarioManifest *m,
     int n = scenarioLuaReadSettings(L, tbl, m->settings, SCN_SETTINGS_MAX,
                                     path, scnSettingsReport, rep);
     m->numSettings = (uint8_t)(n < 0 ? 0 : n);
+    /* The page after them, because its elements name them. */
+    m->pageLen = (uint16_t)scenarioLuaReadPage(
+        L, tbl, m->settings, (int)m->numSettings, m->page, sizeof(m->page),
+        path, scnSettingsReport, rep);
 }
 
 /* The whole table into the struct. A file with no scenario table at all is
@@ -2895,6 +2899,8 @@ void scnPushManifestGlobal(lua_State *L, int envRef,
         }
         lua_setfield(L, t, "settings");
     }
+    scenarioLuaSetPage(L, t, m->page, m->pageLen, m->settings,
+                       (int)m->numSettings);
 
     scnEnvPush(L, envRef);
     lua_pushstring(L, "scenario");
@@ -8168,13 +8174,25 @@ typedef enum {
    On SCN_DIR_ONE_FOUND, *got is the length copied into out, or -1 when the
    details do not fit in cap.
 
-   settings picks which of the record's two blobs is copied: the details, or
-   the settings block. */
-static int scnDirRecordCopy(const ScnDirDetails *d, bool settings,
-                            uint8_t *out, size_t cap) {
-    const uint8_t *bytes = settings ? d->settings : d->bytes;
-    size_t         len   = settings ? d->settingsLen : d->len;
+   part picks which of the record's blobs is copied. */
+typedef enum {
+    SCN_DIR_PART_DETAILS,
+    SCN_DIR_PART_SETTINGS,
+    SCN_DIR_PART_PAGE
+} ScnDirPart;
 
+static int scnDirRecordCopy(const ScnDirDetails *d, ScnDirPart part,
+                            uint8_t *out, size_t cap) {
+    const uint8_t *bytes = d->bytes;
+    size_t         len   = d->len;
+
+    if (part == SCN_DIR_PART_SETTINGS) {
+        bytes = d->settings;
+        len   = d->settingsLen;
+    } else if (part == SCN_DIR_PART_PAGE) {
+        bytes = d->page;
+        len   = d->pageLen;
+    }
     if (len > cap) {
         return -1;
     }
@@ -8185,13 +8203,13 @@ static int scnDirRecordCopy(const ScnDirDetails *d, bool settings,
 /* The file's record in a slot found fresh: FOUND with *got set as
    scnDirRecordCopy answers, or ABSENT. Called with the lock held. */
 static ScnDirOne scnDirCacheFind(const ScnDirCache *c, const char *file,
-                                 bool settings, uint8_t *out, size_t cap,
+                                 ScnDirPart part, uint8_t *out, size_t cap,
                                  int *got) {
     int i;
 
     for (i = 0; i < c->count; i++) {
         if (strcmp(c->details[i].file, file) == 0) {
-            *got = scnDirRecordCopy(&c->details[i], settings, out, cap);
+            *got = scnDirRecordCopy(&c->details[i], part, out, cap);
             return SCN_DIR_ONE_FOUND;
         }
     }
@@ -8199,7 +8217,7 @@ static ScnDirOne scnDirCacheFind(const ScnDirCache *c, const char *file,
 }
 
 static ScnDirOne scnDirDetailsOneCached(const char *dir, const char *file,
-                                        int max, bool settings, uint8_t *out,
+                                        int max, ScnDirPart part, uint8_t *out,
                                         size_t cap, int *got) {
     SDL_PathInfo info;
     ScnDirCache *c;
@@ -8225,7 +8243,7 @@ static ScnDirOne scnDirDetailsOneCached(const char *dir, const char *file,
     c = scnDirCacheSlot(dir);
     if (c->count <= max &&
         scnDirCacheRecent(c, dir, info.modify_time, gen, now)) {
-        result = scnDirCacheFind(c, file, settings, out, cap, got);
+        result = scnDirCacheFind(c, file, part, out, cap, got);
     }
     scnLockLeave(&scnDirCacheLock);
     if (result != SCN_DIR_ONE_UNKNOWN) {
@@ -8240,7 +8258,7 @@ static ScnDirOne scnDirDetailsOneCached(const char *dir, const char *file,
     if (c->count <= max &&
         scnDirCacheFresh(c, dir, info.modify_time, gen, stamps, stampCount)) {
         c->stampTicks = now;
-        result = scnDirCacheFind(c, file, settings, out, cap, got);
+        result = scnDirCacheFind(c, file, part, out, cap, got);
     }
     scnLockLeave(&scnDirCacheLock);
     free(stamps);
@@ -8260,7 +8278,7 @@ static ScnDirOne scnDirDetailsOneCached(const char *dir, const char *file,
    again because nothing is kept for it or it changed since, which is what
    the listing would do. */
 static int scnDirRecordRead(void *ctx, const char *dir, const char *file,
-                            bool settings, uint8_t *out, size_t cap) {
+                            ScnDirPart part, uint8_t *out, size_t cap) {
     char           dirs[SCN_MOD_DIRS_MAX][SCN_SCRIPT_PATH_MAX];
     ScnDirEntry   *rows    = NULL;
     ScnDirDetails *details = NULL;
@@ -8278,7 +8296,7 @@ static int scnDirRecordRead(void *ctx, const char *dir, const char *file,
         int       i;
 
         one = scnDirDetailsOneCached(dirs[d], file, SCN_DIR_DETAILS_ROWS,
-                                     settings, out, cap, &got);
+                                     part, out, cap, &got);
         if (one == SCN_DIR_ONE_FOUND) {
             /* Found, fitting or not: the search stops here for the same
                reason it stops on a match in a directory read below. */
@@ -8302,7 +8320,7 @@ static int scnDirRecordRead(void *ctx, const char *dir, const char *file,
             if (strcmp(details[i].file, file) != 0) {
                 continue;
             }
-            got = scnDirRecordCopy(&details[i], settings, out, cap);
+            got = scnDirRecordCopy(&details[i], part, out, cap);
             /* Found, fitting or not: a lower directory's copy of the name is
                not the file the listing offers. */
             d = count;
@@ -8316,14 +8334,21 @@ static int scnDirRecordRead(void *ctx, const char *dir, const char *file,
 
 static int scnDirDetailsCb(void *ctx, const char *dir, const char *file,
                            uint8_t *out, size_t cap) {
-    return scnDirRecordRead(ctx, dir, file, false, out, cap);
+    return scnDirRecordRead(ctx, dir, file, SCN_DIR_PART_DETAILS, out, cap);
 }
 
 /* One file's settings block, in the shape serverSimSetScenarioSettingsReader
    takes, found exactly as scnDirDetailsCb finds the details. */
 static int scnDirSettingsCb(void *ctx, const char *dir, const char *file,
                             uint8_t *out, size_t cap) {
-    return scnDirRecordRead(ctx, dir, file, true, out, cap);
+    return scnDirRecordRead(ctx, dir, file, SCN_DIR_PART_SETTINGS, out,
+                            cap);
+}
+
+/* And its page, in the shape serverSimSetScenarioPageReader takes. */
+static int scnDirPageCb(void *ctx, const char *dir, const char *file,
+                        uint8_t *out, size_t cap) {
+    return scnDirRecordRead(ctx, dir, file, SCN_DIR_PART_PAGE, out, cap);
 }
 
 /* One file's raw bytes, in the shape serverSimSetScriptFileReader takes: the
@@ -8689,6 +8714,7 @@ void scenarioHostRegisterScenarioLister(ServerSim *sim) {
     serverSimSetScenarioDetailsReader(sim, scnDirDetailsCb, sim);
     serverSimSetScriptFileReader(sim, scnDirReadCb, sim);
     serverSimSetScenarioSettingsReader(sim, scnDirSettingsCb, sim);
+    serverSimSetScenarioPageReader(sim, scnDirPageCb, sim);
     serverSimSetScriptUploadAccept(sim, scnUploadAccept, sim);
 }
 
@@ -10306,6 +10332,8 @@ bool scenarioHostReload(ScenarioHost *h, char *err, size_t errLen) {
 
                 serverSimSetMapScriptSettings(h->sim, settings, sLen);
             }
+            serverSimSetMapScriptPage(h->sim, reloaded[i].manifest->page,
+                                      reloaded[i].manifest->pageLen);
             break;
         }
     }
@@ -10381,6 +10409,8 @@ static void scnPublishMapScript(ServerSim *sim, const ScenarioHost *h,
 
         serverSimSetMapScriptSettings(sim, settings, len);
     }
+    serverSimSetMapScriptPage(sim, h->entry[which].manifest->page,
+                              h->entry[which].manifest->pageLen);
 }
 
 /* One console line per script the round loads, in load order: its name, who

@@ -234,6 +234,31 @@ size_t scnDirSettingsFromManifest(uint8_t *out, size_t cap,
     return len;
 }
 
+size_t scnDirPageFromManifest(uint8_t *out, size_t cap,
+                              const ScenarioManifest *m) {
+    if (out == NULL || m == NULL || m->pageLen > cap) return 0;
+    memcpy(out, m->page, m->pageLen);
+    return m->pageLen;
+}
+
+bool scnDirReadManifest(const char *path, ScenarioManifest *out) {
+    ScnValidateResult *check;
+    bool               ok;
+
+    if (path == NULL || out == NULL) return false;
+    if (scnDirHasExt(path, SCN_SCENARIO_PACKAGE_EXT)) {
+        return scnDirReadPackage(path, out);
+    }
+    if (!scnDirHasExt(path, SCN_SCENARIO_SCRIPT_EXT)) return false;
+    check = (ScnValidateResult *)calloc(1, sizeof(*check));
+    if (check == NULL) return false;
+    (void)scenarioValidateScript(NULL, path, check);
+    ok = check->haveManifest;
+    if (ok) *out = check->manifest;
+    free(check);
+    return ok;
+}
+
 void scnDirEntryFromManifest(ScnDirEntry *e, const char *file,
                              const ScenarioManifest *m) {
     memset(e, 0, sizeof(*e));
@@ -362,6 +387,9 @@ int scnDirListDetails(const char *dir, ScnDirEntry *out,
                     (uint16_t)scnDirSettingsFromManifest(
                         details[n].settings, sizeof(details[n].settings),
                         &check->manifest);
+                details[n].pageLen = (uint16_t)scnDirPageFromManifest(
+                    details[n].page, sizeof(details[n].page),
+                    &check->manifest);
             }
             n++;
         }

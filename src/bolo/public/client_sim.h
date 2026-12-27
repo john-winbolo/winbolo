@@ -1864,6 +1864,17 @@ void clientSimLobbyScenarioSettingsPut(ClientSim *cs, const char *file,
 bool clientSimGetLobbyScenarioSettings(const ClientSim *cs, const char *file,
                                        const uint8_t **bytes, size_t *len);
 
+/* One file's page (scenario_page.h), beside its details. Put goes after
+ * clientSimLobbyScenarioDetailsPut with found true; the bytes are kept as
+ * they came and checked by whoever unpacks them. Get answers false while no
+ * answer is held for file, and true with *len 0 for a file that declares no
+ * page. *rev changes whenever the bytes may have. */
+void clientSimLobbyScenarioPagePut(ClientSim *cs, const char *file,
+                                   const uint8_t *bytes, size_t len);
+bool clientSimGetLobbyScenarioPage(const ClientSim *cs, const char *file,
+                                   const uint8_t **bytes, size_t *len,
+                                   uint32_t *rev);
+
 /* Who wrote one file and when it last changed (scenario_identity.h), beside
  * its details. Put stores the pair on the slot the details were put on, so
  * it goes after clientSimLobbyScenarioDetailsPut with found true; the author
