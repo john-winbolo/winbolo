@@ -276,6 +276,21 @@ endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/cmake/patches/sdl3_d3d12_frame_latency.cmake)
 
+# SDL's Direct3D 12 GPU backend frees its swapchain textures a second time
+# after a failed resize (heap corruption on Windows), and uses a swapchain it
+# no longer has after failing to make a new one. Patched the same way, after
+# the frame latency patch, which it builds on. See the script for the details.
+execute_process(
+    COMMAND ${CMAKE_COMMAND} -P
+            ${CMAKE_SOURCE_DIR}/cmake/patches/sdl3_d3d12_swapchain_failure.cmake
+    WORKING_DIRECTORY ${sdl3_SOURCE_DIR}
+    RESULT_VARIABLE _sdl3_patch_result)
+if(NOT _sdl3_patch_result EQUAL 0)
+    message(FATAL_ERROR "SDL3: the Direct3D 12 swapchain failure patch failed")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/cmake/patches/sdl3_d3d12_swapchain_failure.cmake)
+
 # Lua backend for the bot brains.
 #   Default: LuaJIT (Lua 5.1) on every platform that can build it — LuaJIT source
 #   is fetched (pinned by commit below) and built with its own native build
