@@ -7,11 +7,12 @@
  * The random map options: no two controls share an ImGui ID.
  *
  * ImGui makes a control's ID from its label, so two labels that are the same
- * word in a translation gave two controls one ID (Outline and Shape in the
- * Map Maker style panel are both one word in Polish). This draws the options
- * for every map type and Map Maker preset in every language of data/lang and
- * moves the mouse down the controls. Each ID must be hovered in one unbroken
- * stretch: an ID that comes back lower down belongs to two controls.
+ * word in a translation give two controls one ID unless each has its own
+ * (Outline and Shape in the Map Maker style panel are both one word in
+ * Polish). This draws the options for every map type and Map Maker preset in
+ * every language of data/lang and moves the mouse down the controls. Each ID
+ * must be hovered in one unbroken stretch: an ID that comes back lower down
+ * belongs to two controls.
  */
 #include <stdio.h>
 #include <string.h>
