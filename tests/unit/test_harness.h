@@ -2293,6 +2293,11 @@ int run_settings_rows_name_click_toggles(void);
 int run_settings_rows_narrow_stacks(void);
 int run_settings_rows_nav_order(void);
 int run_settings_rows_group(void);
+
+/* The random map options (test_mapgen_imgui_ids.cpp): in every language, no
+ * two controls share an ID. */
+int run_mapgen_imgui_ids_unique(void);
+
 /* Boxes another popup can take the place of (test_popup_reshow.cpp): the
  * Controller Disconnected box and the tutorial message come back once that
  * popup closes, and a reconnect or the round's end drops them instead. */

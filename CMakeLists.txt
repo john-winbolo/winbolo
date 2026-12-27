@@ -889,6 +889,12 @@ target_include_directories(imgui_backends PUBLIC
     ${imgui_SOURCE_DIR}/backends
 )
 target_link_libraries(imgui_backends PUBLIC SDL3::SDL3)
+# ImGui's debug tools are for Debug builds only. They show players a
+# "Programmer error" box when two controls share an ID, and that box's Item
+# Picker button stops the program with a breakpoint, which is a crash with no
+# debugger attached. Releases are RelWithDebInfo, so that has them off too.
+target_compile_definitions(imgui_backends PUBLIC
+    $<$<NOT:$<CONFIG:Debug>>:IMGUI_DISABLE_DEBUG_TOOLS>)
 
 # Enable C++ for ImGui
 enable_language(CXX)
@@ -6348,6 +6354,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # name ticking its box, the narrow stacked form and the up/down order
     # (test_settings_rows.cpp, header-only imgui_settings_rows.h).
     tests/unit/test_settings_rows.cpp
+    # The random map options: no two controls share an ID in any language
+    # (test_mapgen_imgui_ids.cpp).
+    tests/unit/test_mapgen_imgui_ids.cpp
     # The Controller Disconnected box and the tutorial message come back after
     # another popup took their place (test_popup_reshow.cpp).
     tests/unit/test_popup_reshow.cpp
@@ -6609,6 +6618,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/winbolonet/wbn_game_search.c
     # The focus outline, for test_nav_outline.cpp (needs imgui_backends).
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
+    # The random map options, for test_mapgen_imgui_ids.cpp.
+    src/mapeditor/mapgen_imgui.cpp
     # The Controller Disconnected box and the tutorial message, for
     # test_popup_reshow.cpp, which stubs what they call outside themselves.
     src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp
@@ -8020,6 +8031,7 @@ set(_unit_test_names
     settings_rows_narrow_stacks
     settings_rows_nav_order
     settings_rows_group
+    mapgen_imgui_ids_unique
     controller_disconnect_reshows_after_popup
     controller_disconnect_reconnect_while_replaced
     controller_disconnect_reconnect_as_replaced

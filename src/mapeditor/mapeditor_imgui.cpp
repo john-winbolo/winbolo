@@ -1991,10 +1991,13 @@ bool mapEditorImguiTextDialog(bool *open, TextConfig *cfg,
                     if (ImGui::BeginCombo(langGetText(STR_MAPEDIT_TEXT_STYLE), currentStyle)) {
                         for (int i = 0; i < numStyles; i++) {
                             bool selected = (*fontStyleIdx == i);
+                            /* A family can have two files with one style name. */
+                            ImGui::PushID(i);
                             if (ImGui::Selectable(fontList->entries[styleIndices[i]].styleName, selected)) {
                                 *fontStyleIdx = i;
                             }
                             if (selected) ImGui::SetItemDefaultFocus();
+                            ImGui::PopID();
                         }
                         ImGui::EndCombo();
                     }

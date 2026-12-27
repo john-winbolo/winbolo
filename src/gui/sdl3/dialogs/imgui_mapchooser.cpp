@@ -2478,10 +2478,12 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
                                           ImVec4(1,1,1,0.08f));
                     ImGui::PushStyleColor(ImGuiCol_ButtonActive,
                                           ImVec4(1,1,1,0.15f));
+                    ImGui::PushID(ctx->rowSeq);
                     bool toggled = s_iconStarFull
                         ? ImGui::ImageButton(btnId,
                             (ImTextureID)s_iconStarFull, ImVec2(sz, sz))
                         : ImGui::SmallButton("*");
+                    ImGui::PopID();
                     imguiHelpTooltip(langGetText(STR_MAPCHOOSER_UNSTAR_TIP));
                     ImGui::PopStyleColor(3);
                     ImGui::PopStyleVar();
@@ -2780,8 +2782,10 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
                         ImGui::PopStyleVar();
                     } else {
                         /* Textual fallback if the SVG didn't load. */
+                        ImGui::PushID(btnId);
                         toggled = ImGui::SmallButton(
                             isStarred ? "*" : "+");
+                        ImGui::PopID();
                         imguiHelpTooltip(langGetText(isStarred
                             ? STR_MAPCHOOSER_UNSTAR_TIP
                             : STR_MAPCHOOSER_STAR_TIP));
