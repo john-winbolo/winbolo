@@ -9455,6 +9455,8 @@ function Brain.think(info)
     -- has chosen which commander we're negotiating with). Does not change our goal.
     attack.blitz_negotiate(state, world, info, now)
     if state.squad_role then bsi.role = state.squad_role end
+    -- C.LONG_SEND (long_send.lua): "no builder", so allies do not count us.
+    if C.LONG_SEND and info.man_status == C.LGM_DEAD then bsi.nol = "1" end
     if state.is_harasser then bsi.har = "1" end   -- harasser flag (decoupled from role)
     if state.is_pill_suicider then bsi.psu = "1" end  -- pill_suicider flag (same slate as har, map-selected or forced per-bot via BRAIN_INIT_ARG; mutually exclusive with it)
     if state.squad_cmdr then bsi.cmdr = tostring(state.squad_cmdr) end

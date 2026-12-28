@@ -100,10 +100,13 @@ M._short_send = short_send
 local function race_terms(state, pn, land, short)
   local lim = C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5
   local margin = land and (C.TRIP_RACE_LAND_MARGIN or 0) or 0
-  if not (C.DOSSIER_SNIPER and state) then return lim, margin, nil end
-  local step, dl, dm = dossier().adj(state, pn)
-  if not step or (short and dl < 0) then return lim, margin, nil end
-  return lim + dl, land and math.max(0, margin + dm) or 0, step
+  local step, dl, dm
+  if C.DOSSIER_SNIPER and state then step, dl, dm = dossier().adj(state, pn) end
+  if step and short and dl < 0 then step = nil end
+  if step then lim, margin = lim + dl, land and math.max(0, margin + dm) or 0 end
+  -- C.LONG_SEND: many allied bots = more danger accepted (long_send.lua).
+  if C.LONG_SEND and state then lim, margin = require("long_send").race(state, lim, margin) end
+  return lim, margin, step
 end
 
 -- true = enemy (danger, lim) is worse than the worst so far: the one
@@ -128,7 +131,13 @@ function M.radius(info, pn, state)
     r, kind = C.BUILDER_ENEMY_BOT_KEEPOUT_TILES or 6, "bot"
   end
   -- Third value: the radius for a short send (no larger than the plain one).
-  return r + off, kind, r + math.min(off, 0)
+  local rs = r + math.min(off, 0)
+  r = r + off
+  if C.LONG_SEND and state then
+    local ls = require("long_send")
+    r, rs = ls.keepout(state, r), ls.keepout(state, rs)
+  end
+  return r, kind, rs
 end
 
 -- The visible enemy tanks this tick: a flat list { mx, my, pn, r, kind }.

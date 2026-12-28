@@ -178,7 +178,8 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
      and not goal._focus_spike and (threat.coverage_at(gmx, gmy) or 0) > 0 then
     path, send_i = wsim.place_send_path(path, tmx, tmy, gmx, gmy,
       function(x, y) return (threat.coverage_at(x, y) or 0) > 0 end, U.leash_dist,
-      C.PLACE_COVERAGE_DRIVE_CLOSER and (C.PLACE_COVERAGE_SEND_DIST or 5)
+      C.PLACE_COVERAGE_DRIVE_CLOSER and (C.LONG_SEND and require("long_send").cover_dist(state)
+                                         or C.PLACE_COVERAGE_SEND_DIST or 5)
         or C.PLACE_DISPATCH_MAX_DIST,
       M.wsim_place_max_send(goal, state))
   end

@@ -2653,6 +2653,21 @@ M.DOSSIER_EASY_TILES    = 4
 M.DOSSIER_SHORT_SEND_TILES = 2.5  -- tank to the square's centre; about 2 tiles
 -- TEST_DOSSIER_SEED (test only): "pn:step[:count][+...]" = start steps.
 M.TEST_DOSSIER_SEED     = ""
+-- LONG_SEND (Andrew, 2026-12-28): "the more bots there are the more they long
+-- send the lgm, as if they don't trust the enemy will be able to kill the
+-- lgm". Level 0 at FREE_ALLIES allied bots with a live builder, 1 at
+-- FULL_ALLIES. At level 1 the trip race's danger limit goes up by DANGER, its
+-- land margin is 0, the keep-out radius shrinks by KEEPOUT tiles, a pill
+-- placement is sent from PLACE_DIST tiles on safe ground and from COVER_DIST
+-- on a square a hostile pill covers. Module long_send.lua. Log: LONG_SEND;
+-- DISPATCH reason=long_send. PRESETS.mast and PRESETS.keel = false.
+M.LONG_SEND             = false
+M.LONG_SEND_FREE_ALLIES = 2
+M.LONG_SEND_FULL_ALLIES = 8
+M.LONG_SEND_DANGER      = 0.50
+M.LONG_SEND_KEEPOUT     = 3       -- tiles
+M.LONG_SEND_PLACE_DIST  = 8       -- tiles, U.leash_dist
+M.LONG_SEND_COVER_DIST  = 10      -- tiles, U.leash_dist
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -14410,6 +14425,8 @@ M.PRESETS = {
     BUILDER_TRIP_RACE_MEMORY = false,
     -- 2026-12-28 (Andrew): one trip rule for every enemy, no sniper dossier.
     DOSSIER_SNIPER = false,
+    -- 2026-12-28 (Andrew): the send rules did not depend on the team's size.
+    LONG_SEND = false,
     -- 2026-12-13 (Andrew): FAST_APPROACH held KEY_FASTER while it turned (wide loop).
     FAST_APPROACH_TURN_FIRST = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
@@ -15574,6 +15591,7 @@ M.PRESETS.mast = {
   TRIP_RACE_OWNER_AGREE             = false,  -- 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_MEMORY          = false,  -- 2026-12-13 Andrew: 2.2.1 had no enemy race for a builder trip
   DOSSIER_SNIPER                    = false,  -- 2026-12-28 Andrew: 2.2.1 kept no record of an enemy's aim
+  LONG_SEND                         = false,  -- 2026-12-28 Andrew: 2.2.1's send rules did not depend on the team's size
   FAST_APPROACH_TURN_FIRST          = false,  -- 2026-12-13 Andrew: 2.2.1 held KEY_FASTER while the fast approach turned
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair
