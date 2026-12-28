@@ -6305,6 +6305,11 @@ function Brain.think(info)
      and (state._rescue_pf_blocks or state._rescue_hold_until) then
     require("lgm_bless").note_rescue_ok(state, true)
   end
+  -- C.DOSSIER_SNIPER: this tick's evidence on each enemy's aim (dossier.lua),
+  -- before any builder send is tested.
+  if C.DOSSIER_SNIPER then
+    require("dossier").update(state, info, now)
+  end
   if C.TRIP_RACE_PROJECT_NAV then
     require("builder_keepout").trip_update(state, info, now)
   end

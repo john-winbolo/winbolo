@@ -2617,6 +2617,38 @@ M.TRIP_RACE_OWNER_AGREE = true
 -- false.
 M.BUILDER_TRIP_RACE_MEMORY = true         -- Andrew 2026-12-13
 M.BUILDER_TRIP_RACE_MEMORY_TICKS = 100    -- Andrew 2026-12-13: 2 s (brain 3,000 = 1 min)
+-- DOSSIER_SNIPER (Andrew, 2026-12-28): "keep track of how good enemies are at
+-- sniping builders and allow closer sends". Each enemy has a step 1 (poor) to
+-- 9 (very good), start 5 = the rules above unchanged. His step sets, for him
+-- only, the race's danger limit (0.80 .. 0.20), the land margin (0 .. 60) and
+-- the keep-out radius (4 .. 8). Module dossier.lua: the table, what counts as
+-- evidence, and the no-cheating rule (the shooter is a tank we see).
+--   DOSSIER_KILL_BUILDER   steps up when he shoots our builder
+--   DOSSIER_HARD_HIT       steps up when he hits our moving tank from
+--                          DOSSIER_HARD_TILES or farther
+--   DOSSIER_WALK_SURVIVED  steps down when our builder comes home from a walk
+--                          on which he had a clear shot in time
+--   DOSSIER_EASY_MISS      steps down when he misses our still tank from
+--                          DOSSIER_EASY_TILES or nearer
+--   DOSSIER_DECAY_TICKS    no evidence for this long: one step toward 5
+-- Log: DOSSIER; step= on BUILDER_TRIP_RACE. false = one rule for every enemy.
+-- PRESETS.mast and PRESETS.keel = false.
+M.DOSSIER_SNIPER        = false
+M.DOSSIER_KILL_BUILDER  = 2       -- Andrew 2026-12-28
+M.DOSSIER_HARD_HIT      = 1       -- Andrew 2026-12-28
+M.DOSSIER_WALK_SURVIVED = 1       -- Andrew 2026-12-28
+M.DOSSIER_EASY_MISS     = 0.5     -- Andrew 2026-12-28
+M.DOSSIER_DECAY_TICKS   = 6000    -- Andrew 2026-12-28: 2 min (brain 3,000 = 1 min)
+M.DOSSIER_HARD_TILES    = 5
+-- Trust (Andrew, 2026-12-28): "after a certain number of statistically correct
+-- data let's resist changing the values". With TRUST_EVIDENCE pieces of
+-- evidence on an enemy his step no longer drifts back to 5, and a new piece
+-- moves it only TRUST_MOVE of its size; both fade in from the first piece.
+M.DOSSIER_TRUST_EVIDENCE = 12
+M.DOSSIER_TRUST_MOVE     = 0.25
+M.DOSSIER_EASY_TILES    = 4
+-- TEST_DOSSIER_SEED (test only): "pn:step[:count][+...]" = start steps.
+M.TEST_DOSSIER_SEED     = ""
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -14372,6 +14404,8 @@ M.PRESETS = {
     TRIP_RACE_OWNER_AGREE = false,
     -- 2026-12-13 (Andrew): the race saw only enemy tanks in view now.
     BUILDER_TRIP_RACE_MEMORY = false,
+    -- 2026-12-28 (Andrew): one trip rule for every enemy, no sniper dossier.
+    DOSSIER_SNIPER = false,
     -- 2026-12-13 (Andrew): FAST_APPROACH held KEY_FASTER while it turned (wide loop).
     FAST_APPROACH_TURN_FIRST = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
@@ -15535,6 +15569,7 @@ M.PRESETS.mast = {
   TRIP_RACE_REACH_TIME_ORDER        = false,  -- 2.2.1 had no enemy race for a builder trip
   TRIP_RACE_OWNER_AGREE             = false,  -- 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_MEMORY          = false,  -- 2026-12-13 Andrew: 2.2.1 had no enemy race for a builder trip
+  DOSSIER_SNIPER                    = false,  -- 2026-12-28 Andrew: 2.2.1 kept no record of an enemy's aim
   FAST_APPROACH_TURN_FIRST          = false,  -- 2026-12-13 Andrew: 2.2.1 held KEY_FASTER while the fast approach turned
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair

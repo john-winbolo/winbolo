@@ -1,0 +1,156 @@
+-- dossier_trust_off -- no data: back to the baseline after 2 minutes.
+--
+-- THE FEATURE. C.DOSSIER_SNIPER (brains/GoalHunter/dossier.lua, Andrew,
+-- 2026-12-28; off by default): each enemy has a step 1 (poor shot at our
+-- builder) to 9 (very good), start 5 = one rule for all. The step sets, for
+-- that enemy only, the builder trip race's danger limit (0.80 .. 0.20), its
+-- land margin (0 .. 60) and the keep-out radius (4 .. 8 tiles).
+--
+-- THE CASE. Open grass. Our HELM bot stands still at (120,128) with 40 trees
+-- and no shells; our worn pill 10 tiles east wants a repair, a 10-tile walk.
+-- An idle enemy tank on a one-square island stands 6.3 tiles from the pill.
+-- TEST_DOSSIER_SEED puts him at step 6 (keep-out 6.5): no walk. With no new
+-- evidence for 2 minutes a step goes back toward 5 (keep-out 6): the walk is
+-- legal again. With C.DOSSIER_TRUST_EVIDENCE (12) pieces of evidence it stays.
+--
+-- THIS ARENA: the knob is on; the step rests on 0 pieces of evidence.
+-- PASS: the builder is sent once the step is back at 5.
+-- GATE: ticks=15000 bots=0 ai=yesfull gametype=open seed=2
+-- GATE: print2=DOSSIER t=\d+ enemy=p1 step 6\.00 -> 5\.00 n=0 why=no_evidence
+
+local S = {
+  foe = { x = 136, y = 130 }, foe_dir = 192, moat = 3,
+  foe_brain = "../tests/brains/idle.lua",
+  pills = { { x = 130, y = 128 } },
+  watch = 14000,   -- ticks, 100 a second
+  tokens = "cfg=DOSSIER_SNIPER=true;cfg=TEST_DOSSIER_SEED=1:6:0",
+  want = "no data: back to the baseline after 2 minutes",
+  pass = function(walks, deaths, home, sent) return walks > 0 end,
+}
+local P0, FOE = 0, 1
+local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
+local TANK = { x = 120, y = 128 }             -- our tank, held still
+local WORN = 6                                -- a worn pill's armour (15 = full)
+local STOCKS = { armour = 40, shells = 0, trees = 40, mines = 0 }
+local FOE_AT, PILLS, WATCH = S.foe, S.pills, S.watch
+
+local frame, phase, start = 0, "setup", nil
+local spawned, ids = {}, {}
+local out, n_out, n_dead, n_home, sent_to = false, 0, 0, 0, {}
+
+local function say(f, ...) game.log("DOS " .. string.format(f, ...)) end
+
+function on_choose_start(g, p) return 1 end
+
+function can_die(g, kind, n, killer, cause, pill)
+  if kind == "tank" then return false end
+  return nil
+end
+
+-- The pill's shells fly on past the foe: a hit would push him off his square.
+function can_hit(attacker, kind, n, pill)
+  if kind == "tank" and n == FOE then return false end
+  return nil
+end
+
+function on_lgm_died(g, p, killer, mx, my, scripted)
+  if p ~= P0 or phase ~= "run" then return end
+  n_dead = n_dead + 1
+  say("tick %d builder died at (%d,%d) killer %s", g.tick() - start, mx, my, tostring(killer))
+  g.builder_parachute(P0, TANK.x, TANK.y, 4)
+  out = false
+end
+
+local function home_tanks(g, foe_too)
+  local t0, tf = g.tank(P0), g.tank(FOE)
+  if t0 and not t0.dead and (t0.mx ~= TANK.x or t0.my ~= TANK.y) then
+    g.teleport(P0, TANK.x, TANK.y); g.set_speed(P0, 0)
+  end
+  if foe_too and tf and not tf.dead and (tf.mx ~= FOE_AT.x or tf.my ~= FOE_AT.y) then
+    g.teleport(FOE, FOE_AT.x, FOE_AT.y, S.foe_dir); g.set_speed(FOE, 0)
+  end
+end
+
+local function finish(g)
+  local s = string.format("walks=%d deaths=%d home=%d", n_out, n_dead, n_home)
+  for i = 1, #PILLS do s = s .. string.format(" pill%d=%d", i, sent_to[i] or 0) end
+  local ok = S.pass(n_out, n_dead, n_home, sent_to)
+  verdict(ok, s .. " (" .. S.want .. ")")
+end
+
+function on_tick(g, tick)
+  frame = frame + 1
+  if not spawned[P0] and frame >= 2 then
+    spawned[P0] = true
+    local u, err = g.spawn_bot{ slot = P0, name = "HELM0", team = 2, start = 1,
+                                init = g.init_tokens(PINS .. ";" .. S.tokens) }
+    if u == nil then say("spawn_bot(p0) failed: %s", tostring(err)) end
+  end
+  if not spawned[FOE] and frame >= 6 then
+    spawned[FOE] = true
+    local u, err = g.spawn_bot{ slot = FOE, name = "Foe", brain = S.foe_brain, team = 1, start = 1 }
+    if u == nil then say("spawn_bot(foe) failed: %s", tostring(err)) end
+  end
+  if frame <= 240 then g.set_team(P0, 2); g.set_team(FOE, 1) end
+  if not g.tank(P0) or not g.tank(FOE) then return end
+
+  if phase == "setup" then
+    if frame == 60 then
+      g.fill_rect(TANK.x - 20, TANK.y - 20, TANK.x + 40, TANK.y + 24, g.TERRAIN.grass)
+    end
+    if frame == 100 and S.moat then
+      -- Deep sea round the foe: he can shoot over it but not drive.
+      local r = S.moat
+      g.fill_rect(FOE_AT.x - r, FOE_AT.y - r, FOE_AT.x + r, FOE_AT.y + r, g.TERRAIN.deep_sea)
+      g.fill_rect(FOE_AT.x, FOE_AT.y, FOE_AT.x, FOE_AT.y, g.TERRAIN.grass)
+    end
+    if frame == 140 then
+      g.teleport(P0, TANK.x, TANK.y, 64); g.set_boat(P0, false); g.set_speed(P0, 0)
+      g.set_modifiers(P0, { speed = 1 })
+      g.teleport(FOE, FOE_AT.x, FOE_AT.y, S.foe_dir); g.set_boat(FOE, false); g.set_speed(FOE, 0)
+    end
+    if frame == 150 then
+      for i, p in ipairs(PILLS) do
+        local n, e = g.add_pill(p.x, p.y, P0, WORN)
+        if not n then say("add_pill %d refused: %s", i, tostring(e)) end
+        ids[i] = n
+      end
+    end
+    if frame == 154 then
+      g.set_stocks(P0, STOCKS)
+      start = g.tick()
+      phase = "run"
+      say("start tick %d foe (%d,%d) %s", start, FOE_AT.x, FOE_AT.y, S.tokens)
+    end
+    return
+  end
+  if phase ~= "run" then return end
+
+  local b = g.builder(P0)
+  local isout = b and (b.state == "going" or b.state == "returning") or false
+  if isout and not out then
+    n_out = n_out + 1
+    say("tick %d walk %d starts", tick - start, n_out)
+  elseif out and not isout and b and b.state == "in_tank" then
+    n_home = n_home + 1
+    say("tick %d home", tick - start)
+  end
+  out = isout
+  home_tanks(g, S.foe_brain:find("idle") or not isout)
+  -- A repaired pill counts as a send to it; it is worn again at once, and
+  -- the bot's trees and the foe's shells are kept full. S.once: after that
+  -- many repairs pill 1 stays whole, so only pill 2 is left to repair.
+  for i, n in pairs(ids) do
+    local q = g.pill(n)
+    if q and q.armour > WORN and not (S.once and i == 1 and (sent_to[1] or 0) >= S.once) then
+      sent_to[i] = (sent_to[i] or 0) + 1
+      say("tick %d pill%d repaired", tick - start, i)
+    end
+    if q and q.armour ~= WORN and not (S.once and i == 1 and (sent_to[1] or 0) >= S.once) then g.set_pill_armour(n, WORN) end
+  end
+  if (tick - start) % 200 == 0 then
+    g.set_stocks(P0, STOCKS)
+    g.set_stocks(FOE, { armour = 40, shells = 40, trees = 0, mines = 0 })
+  end
+  if tick >= start + WATCH then phase = "done"; finish(g) end
+end

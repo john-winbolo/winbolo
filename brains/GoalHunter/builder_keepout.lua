@@ -71,13 +71,45 @@ local print2 = require("print2")
 
 local M = {}
 
+-- dossier.lua, loaded on first use (it requires this module too).
+local _dossier
+local function dossier()
+  _dossier = _dossier or require("dossier")
+  return _dossier
+end
+
+-- C.DOSSIER_SNIPER: the race's danger limit and land margin for enemy pn,
+-- and its step (nil = step 5, the plain knobs). land = the margin counts.
+local function race_terms(state, pn, land)
+  local lim = C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5
+  local margin = land and (C.TRIP_RACE_LAND_MARGIN or 0) or 0
+  if not (C.DOSSIER_SNIPER and state) then return lim, margin, nil end
+  local step, dl, dm = dossier().adj(state, pn)
+  if not step then return lim, margin, nil end
+  return lim + dl, land and math.max(0, margin + dm) or 0, step
+end
+
+-- true = enemy (danger, lim) is worse than the worst so far: the one
+-- farthest over its own limit; one limit for all = the highest danger.
+local function worse(danger, lim, best)
+  if not best then return true end
+  if lim == best.lim then return danger > best.danger end
+  return danger - lim > best.danger - best.lim
+end
+
 -- The radius for enemy player pn (nil = unknown: the human radius).
-function M.radius(info, pn)
+-- C.DOSSIER_SNIPER: plus the enemy's step offset (dossier.lua; state needed).
+function M.radius(info, pn, state)
+  local off = 0
+  if C.DOSSIER_SNIPER and state then
+    local step, _, _, dr = dossier().adj(state, pn)
+    if step then off = dr end
+  end
   local bots = info and info.player_bots or 0
   if pn and pn >= 0 and bit.band(bots, bit.lshift(1, pn)) ~= 0 then
-    return C.BUILDER_ENEMY_BOT_KEEPOUT_TILES or 6, "bot"
+    return (C.BUILDER_ENEMY_BOT_KEEPOUT_TILES or 6) + off, "bot"
   end
-  return C.BUILDER_ENEMY_HUMAN_KEEPOUT_TILES or 6, "human"
+  return (C.BUILDER_ENEMY_HUMAN_KEEPOUT_TILES or 6) + off, "human"
 end
 
 -- The visible enemy tanks this tick: a flat list { mx, my, pn, r, kind }.
@@ -93,7 +125,7 @@ function M.enemies(state, info)
   if et then
     for _, e in ipairs(et) do
       if e.mx and e.my then
-        local r, kind = M.radius(info, e.id)
+        local r, kind = M.radius(info, e.id, state)
         list[#list + 1] = { mx = e.mx, my = e.my, pn = e.id, r = r, kind = kind,
                             wx = e.wx and e.wx / 256 or e.mx + 0.5,
                             wy = e.wy and e.wy / 256 or e.my + 0.5,
@@ -104,7 +136,7 @@ function M.enemies(state, info)
     local OT, OH = _G.OBJECT_TANK, _G.OBJECT_HOSTILE or 0
     for _, ob in ipairs(info and info.objects or {}) do
       if ob.type == OT and ob.x and ob.y and bit.band(ob.info or 0, OH) ~= 0 then
-        local r, kind = M.radius(info, ob.idnum)
+        local r, kind = M.radius(info, ob.idnum, state)
         list[#list + 1] = { mx = bit.rshift(ob.x, 8), my = bit.rshift(ob.y, 8),
                             pn = ob.idnum, r = r, kind = kind,
                             wx = ob.x / 256, wy = ob.y / 256, dir = ob.direction }
@@ -191,7 +223,7 @@ local function race_list(state, info, list)
     for i = 1, list and #list or 0 do out[i] = list[i] end
     for _, pn in ipairs(add) do
       local m = mem[pn]
-      local r, kind = M.radius(info, pn)
+      local r, kind = M.radius(info, pn, state)
       out[#out + 1] = { mx = m.mx, my = m.my, pn = pn, r = r, kind = kind,
                         wx = m.wx, wy = m.wy, mem = true, seen_t = m.tick, dir = m.dir }
     end
@@ -273,7 +305,7 @@ function M.log(state, now, job, mx, my, hit, action, extra, key_ov)
   local sub = key_ov and "*" or (my * 256 + mx)
   if not edge(state, "_bko_log", site, sub, key, now) then return end
   print2(string.format(
-    "BUILDER_KEEPOUT t=%d job=%s target=(%d,%d) enemy=p%s@(%d,%d) dist=%.1f r=%d %s action=%s on=%s%s",
+    "BUILDER_KEEPOUT t=%d job=%s target=(%d,%d) enemy=p%s@(%d,%d) dist=%.1f r=%g %s action=%s on=%s%s",
     now or 0, site, mx, my, tostring(e.pn), e.mx, e.my, hit.dist, e.r, e.kind,
     action, hit.on, extra and (" " .. extra) or ""))
 end
@@ -1152,7 +1184,7 @@ function race.log_reach(now, e, ce, mx, my, T, samples, hits, nd)
   print2(string.format(
     "BUILDER_TRIP_RACE_REACH t=%d enemy=p%s start=(%.1f,%.1f) pushed=(%.1f,%.1f) target=(%d,%d) cap=%d%s danger=%d/%d union=%d reached=%d flood_us=%d win_us=%d samples=%s shooters=%s reach=%s",
     now or 0, tostring(e.pn), e.wx or ce.px, e.wy or ce.py, ce.px, ce.py, mx, my, math.floor((ce.t_flood or T) + 0.5),
-    C.TRIP_RACE_LAND_TIME and string.format(" land=M%g dir=%s", C.TRIP_RACE_LAND_MARGIN or 0,
+    C.TRIP_RACE_LAND_TIME and string.format(" land=M%g dir=%s", ce.margin or C.TRIP_RACE_LAND_MARGIN or 0,
                                             e.dir and string.format("%.0f", e.dir) or "nil") or "",
     nd, #samples, ce.union or 0, ce.reach_n or 0, math.floor((ce.flood_us or 0) + 0.5),
     math.floor((ce.win_us or 0) + 0.5), table.concat(ss, ";"),
@@ -1180,8 +1212,8 @@ function race.eval_reach(state, world, info, list, mx, my, tiles)
   -- C.TRIP_RACE_LAND_TIME: the flood runs to the last sample plus the
   -- margin (a shot that lands within the margin counts).
   local land = C.TRIP_RACE_LAND_TIME and true or false
-  local margin = land and (C.TRIP_RACE_LAND_MARGIN or 0) or 0
-  local Tf = T + margin
+  -- The margin and the danger limit are per enemy (race_terms: his
+  -- dossier step; the plain knobs with C.DOSSIER_SNIPER off).
   local kbase = (my * 256 + mx) * 65536
                 + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
   local can_flood = type(cpf_reach_flood) == "function"
@@ -1200,10 +1232,13 @@ function race.eval_reach(state, world, info, list, mx, my, tiles)
       ce = { tick = now, px = qx, py = qy, pushd = qd, pn = qn }
       cache[key] = ce
     end
+    local lim, margin, step = race_terms(state, e.pn, land)
+    local Tf = T + margin
     local far = race.far(ce.px, ce.py, samples, gun, vmax, margin)
     local fresh = not far and can_flood and (ce.reach == nil or (ce.t_flood or -1) < Tf)
     if fresh then need = true end
-    rows[i] = { e = e, ce = ce, far = far, fresh = fresh }
+    rows[i] = { e = e, ce = ce, far = far, fresh = fresh,
+                lim = lim, margin = margin, step = step, Tf = Tf }
   end
   -- The danger union: once per evaluation, only when a flood runs.
   local union, win_us = 0, 0
@@ -1232,7 +1267,8 @@ function race.eval_reach(state, world, info, list, mx, my, tiles)
   local best, block
   for i = 1, #rows do
     local r = rows[i]
-    local e, ce = r.e, r.ce
+    local e, ce, margin, Tf = r.e, r.ce, r.margin, r.Tf
+    ce.margin = margin
     local nd, hits = 0, {}
     if r.far then
       n_skip = n_skip + 1
@@ -1260,11 +1296,11 @@ function race.eval_reach(state, world, info, list, mx, my, tiles)
         local key = (math.floor(sm[3] + 0.5) * 256 + sm[2]) * 256 + sm[1]
         local c = not race.nocache and sc[key]
         local hx, hy, ha, hl
-        if c and now >= c.tick and now - c.tick < win_ticks and c.land == land then
+        if c and now >= c.tick and now - c.tick < win_ticks and c.land == land and c.margin == margin then
           hx, hy, ha, hl = c[1], c[2], c[3], c[4]
         else
           hx, hy, ha, hl = race.shooter(world, ce.reach, sm, gun, land, e.dir, margin)
-          sc[key] = { hx or false, hy, ha, hl, tick = now, land = land }
+          sc[key] = { hx or false, hy, ha, hl, tick = now, land = land, margin = margin }
         end
         if hx then
           nd = nd + 1
@@ -1276,13 +1312,14 @@ function race.eval_reach(state, world, info, list, mx, my, tiles)
       end
     end
     local danger = ns > 0 and nd / ns or 0
-    if not best or danger > best.danger then
-      best = { danger = danger, nd = nd, nt = ns, e = e, push = ce.pushd, shells = ce.pn, hits = hits }
+    if worse(danger, r.lim, best) then
+      best = { danger = danger, nd = nd, nt = ns, e = e, push = ce.pushd, shells = ce.pn, hits = hits,
+               lim = r.lim, margin = margin, step = r.step }
     end
   end
   if not best then return nil end
   best.skip, best.reuse, best.astar = n_skip, n_reuse, n_flood
-  best.refuse = best.danger > (C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5)
+  best.refuse = best.danger > best.lim
   best.us = t0 and (clock() - t0) or nil
   return best
 end
@@ -1373,13 +1410,15 @@ function race.eval(state, world, info, list, mx, my, tiles)
     if BRAIN_DEBUG_MODE then
       if fresh then race.log_path(world, now, e, ce, px, py, mx, my, T, tiles, gun2, nd, nt) end
     end
-    if not best or danger > best.danger then
-      best = { danger = danger, nd = nd, nt = nt, e = e, push = pushd, shells = pn }
+    local lim, _, step = race_terms(state, e.pn, false)
+    if worse(danger, lim, best) then
+      best = { danger = danger, nd = nd, nt = nt, e = e, push = pushd, shells = pn,
+               lim = lim, step = step }
     end
   end
   if not best then return nil end
   if fast then best.skip, best.reuse, best.astar = n_skip, n_reuse, n_astar end
-  best.refuse = best.danger > (C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5)
+  best.refuse = best.danger > best.lim
   best.us = t0 and (_G.clock_us() - t0) or nil
   return best
 end
@@ -1721,7 +1760,8 @@ local function trip_race(state, info, list, mx, my)
     r = res and { trip = true, race = true, refuse = res.refuse, danger = res.danger,
                   nd = res.nd, nt = res.nt, e = res.e, push = res.push,
                   shells = res.shells, us = res.us, skip = res.skip,
-                  reuse = res.reuse, astar = res.astar, proj = res.proj } or false
+                  reuse = res.reuse, astar = res.astar, proj = res.proj,
+                  lim = res.lim, margin = res.margin, step = res.step } or false
     memo[key] = r
   end
   return r or nil
@@ -1778,10 +1818,11 @@ function M.trip_log(state, now, job, mx, my, th, extra, key_ov)
   if th.race then
     print2(string.format(
       "BUILDER_TRIP_RACE t=%d job=%s dest=(%d,%d) danger=%.2f (%d/%d) max=%.2f%s enemy=p%s%s push=%.1f shells=%d%s%s -> %s%s",
-      now or 0, site, mx, my, th.danger, th.nd, th.nt, C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5,
+      now or 0, site, mx, my, th.danger, th.nd, th.nt, th.lim or C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5,
       (C.TRIP_RACE_LAND_TIME and C.BUILDER_TRIP_RACE_REACH)
-        and string.format(" land=M%g", C.TRIP_RACE_LAND_MARGIN or 0) or "",
-      tostring(th.e.pn),
+        and string.format(" land=M%g", th.margin or C.TRIP_RACE_LAND_MARGIN or 0) or "",
+      -- C.DOSSIER_SNIPER: his step, when it is not 5
+      tostring(th.e.pn) .. (th.step and string.format(" step=%g", th.step) or ""),
       -- C.BUILDER_TRIP_RACE_MEMORY: the worst enemy is a remembered tank
       -- (not in view): its last-seen tick and square.
       th.e.mem and string.format(" mem_seen_t=%d mem_at=(%d,%d)", th.e.seen_t or 0, th.e.mx, th.e.my) or "",
@@ -2009,7 +2050,7 @@ function M.pool_deny(state, info, now, row)
                                tostring(hit.e.pn),
                                hit.e.mem and string.format(" mem@t=%d", hit.e.seen_t or 0) or "",
                                hit.danger, hit.nd, hit.nt,
-                               C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5, hit.push or 0)
+                               hit.lim or C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5, hit.push or 0)
     row.reject_key = "trip_race:p" .. tostring(hit.e.pn)
     return true
   end
@@ -2020,7 +2061,7 @@ function M.pool_deny(state, info, now, row)
     row.reject_key = "trip_limit:p" .. tostring(hit.e.pn)
     return true
   end
-  row.reject = string.format("enemy_keepout(p%s %s d=%.1f r=%d on=%s)",
+  row.reject = string.format("enemy_keepout(p%s %s d=%.1f r=%g on=%s)",
                              tostring(hit.e.pn), hit.e.kind, hit.dist, hit.e.r, hit.on)
   row.reject_key = "enemy_keepout:p" .. tostring(hit.e.pn)
   return true

@@ -3428,6 +3428,16 @@ M.C_NAMES = {
   "DEFEND_STAY_ROAM_RADIUS",      -- 2026-12-10
   "DEFEND_STAY_SPOT",             -- 2026-12-10
   "DEFEND_WD_COUNT_BY_TARGET",
+  "DOSSIER_DECAY_TICKS",               -- 2026-12-28 Andrew
+  "DOSSIER_EASY_MISS",                 -- 2026-12-28 Andrew
+  "DOSSIER_EASY_TILES",                -- 2026-12-28 Andrew
+  "DOSSIER_HARD_HIT",                  -- 2026-12-28 Andrew
+  "DOSSIER_HARD_TILES",                -- 2026-12-28 Andrew
+  "DOSSIER_KILL_BUILDER",              -- 2026-12-28 Andrew
+  "DOSSIER_SNIPER",                    -- 2026-12-28 Andrew
+  "DOSSIER_TRUST_EVIDENCE",            -- 2026-12-28 Andrew
+  "DOSSIER_TRUST_MOVE",                -- 2026-12-28 Andrew
+  "DOSSIER_WALK_SURVIVED",             -- 2026-12-28 Andrew
   "FAST_APPROACH_TURN_FIRST",          -- 2026-12-13 Andrew
   "FAST_APPROACH_TURN_FIRST_DEG",      -- 2026-12-13 Andrew
   "FOCUS_OTHER_COST_MULT",
