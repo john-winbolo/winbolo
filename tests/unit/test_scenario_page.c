@@ -283,7 +283,7 @@ int run_scenario_page_shipped(void) {
                      &n, &p));
     UT_ASSERT_MSG(strcmp(leaf, "Survival.scenario.lua") == 0, "leaf is %s",
                   leaf);
-    UT_ASSERT(p.numPresets == 3 && n == 4);
+    UT_ASSERT(p.numPresets == 3 && n == 5);
     for (i = 0; i < n; i++) {
         UT_ASSERT_MSG(scnPresetsCover(&p, rows[i].id),
                       "no preset sets %s", rows[i].id);
