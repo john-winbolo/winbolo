@@ -57,8 +57,48 @@ static int cycle(void) {
     UT_ASSERT(hudChatDestStep(HUD_CHAT_ALL, -1, true) == HUD_CHAT_SELECTED);
     UT_ASSERT(hudChatDestStep(HUD_CHAT_ALL, -1, false) == HUD_CHAT_NEARBY);
     UT_ASSERT(hudChatDestStep(HUD_CHAT_ALLIES, -1, false) == HUD_CHAT_ALL);
-    /* The line shows All Players here, so Tab goes on from there. */
-    UT_ASSERT(hudChatDestStep(HUD_CHAT_SELECTED, 1, false) == HUD_CHAT_ALLIES);
+    /* Text typed for selected players and none selected any more: the line
+       still shows Selected Players, and Tab goes on from there. */
+    UT_ASSERT(hudChatDestStep(HUD_CHAT_SELECTED, 1, false) == HUD_CHAT_ALL);
+    UT_ASSERT(hudChatDestStep(HUD_CHAT_SELECTED, -1, false) == HUD_CHAT_NEARBY);
+    return 0;
+}
+
+/* Who the text in the line goes to while the selection changes under it. */
+static int audience(void) {
+    const HudChatDest opened = HUD_CHAT_DEST_COUNT;
+
+    /* Selected Players chosen: a line just opened, and an empty one, use All
+       Players while nobody is selected and come back when somebody is. */
+    UT_ASSERT(hudChatDestInForce(opened, HUD_CHAT_SELECTED, false, false) == HUD_CHAT_ALL);
+    UT_ASSERT(hudChatDestInForce(opened, HUD_CHAT_SELECTED, true, false) == HUD_CHAT_ALL);
+    UT_ASSERT(hudChatDestInForce(opened, HUD_CHAT_SELECTED, true, true) == HUD_CHAT_SELECTED);
+    UT_ASSERT(hudChatDestInForce(HUD_CHAT_SELECTED, HUD_CHAT_SELECTED, false, false)
+              == HUD_CHAT_ALL);
+    UT_ASSERT(hudChatDestInForce(HUD_CHAT_ALL, HUD_CHAT_SELECTED, false, true)
+              == HUD_CHAT_SELECTED);
+
+    /* With text in it the line stays on Selected Players when the selection
+       empties, and that destination takes no message. */
+    const HudChatDest d =
+        hudChatDestInForce(HUD_CHAT_SELECTED, HUD_CHAT_SELECTED, true, false);
+    UT_ASSERT(d == HUD_CHAT_SELECTED);
+    UT_ASSERT(!hudChatDestOffered(d, false));
+
+    /* Nor does text shown as going to everybody move to a new selection. */
+    UT_ASSERT(hudChatDestInForce(HUD_CHAT_ALL, HUD_CHAT_SELECTED, true, true)
+              == HUD_CHAT_ALL);
+    return 0;
+}
+
+/* A message waiting to be sent. */
+static int pending(void) {
+    for (int p = 0; p < HUD_CHAT_DEST_COUNT; p++)
+        for (int f = 0; f < HUD_CHAT_DEST_COUNT; f++)
+            UT_ASSERT(hudChatPendingGoes((HudChatDest)p, (HudChatDest)f, true) == (p == f));
+    UT_ASSERT(hudChatPendingGoes(HUD_CHAT_ALL, HUD_CHAT_ALL, false));
+    UT_ASSERT(!hudChatPendingGoes(HUD_CHAT_SELECTED, HUD_CHAT_SELECTED, false));
+    UT_ASSERT(!hudChatPendingGoes(HUD_CHAT_SELECTED, HUD_CHAT_ALL, false));
     return 0;
 }
 
@@ -169,6 +209,8 @@ extern "C" int run_hud_chat(void) {
     rc |= offered();
     rc |= fallback();
     rc |= cycle();
+    rc |= audience();
+    rc |= pending();
     rc |= colours();
     rc |= words();
     rc |= classicPlace();

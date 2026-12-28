@@ -36,9 +36,21 @@ HudChatDest hudChatDestEffective(HudChatDest chosen, bool haveSelected) {
     return hudChatDestOffered(chosen, haveSelected) ? chosen : HUD_CHAT_ALL;
 }
 
-HudChatDest hudChatDestStep(HudChatDest chosen, int step, bool haveSelected) {
-    int dest = (int)hudChatDestEffective(chosen, haveSelected);
-    if (step == 0) return (HudChatDest)dest;
+HudChatDest hudChatDestInForce(HudChatDest shown, HudChatDest chosen,
+                               bool haveText, bool haveSelected) {
+    if (haveText && shown >= 0 && shown < HUD_CHAT_DEST_COUNT) return shown;
+    return hudChatDestEffective(chosen, haveSelected);
+}
+
+bool hudChatPendingGoes(HudChatDest pending, HudChatDest inForce,
+                        bool haveSelected) {
+    return pending == inForce && hudChatDestOffered(pending, haveSelected);
+}
+
+HudChatDest hudChatDestStep(HudChatDest inForce, int step, bool haveSelected) {
+    if (step == 0) return inForce;
+    int dest = (int)inForce;
+    if (dest < 0 || dest >= HUD_CHAT_DEST_COUNT) dest = HUD_CHAT_ALL;
     const int move = step > 0 ? 1 : HUD_CHAT_DEST_COUNT - 1;
     do {
         dest = (dest + move) % HUD_CHAT_DEST_COUNT;

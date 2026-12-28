@@ -53,14 +53,30 @@ typedef enum {
    least one player is selected; the others always are. */
 bool hudChatDestOffered(HudChatDest dest, bool haveSelected);
 
-/* The destination in force for the one the player chose: the choice itself
-   where it is offered, else All Players. The caller keeps the choice, so
-   Selected Players comes back by itself once somebody is selected. */
+/* The destination an empty line starts from for the one the player chose: the
+   choice itself where it is offered, else All Players. The caller keeps the
+   choice, so Selected Players comes back by itself once somebody is
+   selected. */
 HudChatDest hudChatDestEffective(HudChatDest chosen, bool haveSelected);
 
+/* The destination in force this frame. shown is the one the line showed last,
+   or HUD_CHAT_DEST_COUNT for a line just opened. An open line with text in it
+   stays on the one shown whatever happens to the selection: a message typed
+   for the selected players must never turn into one for everybody, nor the
+   other way round. Only the player moves it, with Tab or the list. */
+HudChatDest hudChatDestInForce(HudChatDest shown, HudChatDest chosen,
+                               bool haveText, bool haveSelected);
+
+/* Whether a message Enter was pressed for during the wait goes out when the
+   wait ends: only to the destination it was sent to, so not once the line
+   shows another, and not to selected players when none is selected. */
+bool hudChatPendingGoes(HudChatDest pending, HudChatDest inForce,
+                        bool haveSelected);
+
 /* The offered destination after (step above 0) or before (step below 0) the
-   one in force, going round at the ends. */
-HudChatDest hudChatDestStep(HudChatDest chosen, int step, bool haveSelected);
+   one in force, going round at the ends. The one in force need not be offered
+   itself (text typed for selected players, none selected any more). */
+HudChatDest hudChatDestStep(HudChatDest inForce, int step, bool haveSelected);
 
 /* A destination's colour: green for allies, red for all, yellow for nearby
    and blue for the selected players, each light enough to read on the line's

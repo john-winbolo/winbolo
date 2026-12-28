@@ -1016,6 +1016,14 @@ static char   s_hudChatText[PACKET_MAX_CHAT_MESSAGE + 1] = "";
  * up and sends to s_hudChatPendingDest when the wait ends. */
 static bool        s_hudChatPending     = false;
 static HudChatDest s_hudChatPendingDest = HUD_CHAT_ALL;
+/* Who the text in the line goes to, HUD_CHAT_DEST_COUNT before the line's
+ * first frame. gameFrontChatDest is what the player last chose, which can be
+ * Selected Players with nobody selected. */
+static HudChatDest s_hudChatDest = HUD_CHAT_DEST_COUNT;
+/* SDL_GetTicks() value of the last Enter that did not send because nobody is
+ * selected; 0 for none. The destination lights up for HUD_CHAT_REFUSE_MS. */
+static Uint64 s_hudChatRefusedAt = 0;
+#define HUD_CHAT_REFUSE_MS 700
 /* SDL_GetTicks() value the wait after a message ends at; 0 for none. Only a
  * send sets it and only time ends it, so closing and opening the line does
  * not shorten SEND_MSG_WAIT_MS. */
@@ -7595,26 +7603,37 @@ static void renderBrainSettingsWindow(void) {
  * controller.
  * ------------------------------------------------------- */
 
-/* A key that closes the line is still down when the game next reads the
-   keyboard, and the game would take it as its own: Enter bound to
-   gunsight-shorter shortened the gunsight with each message. The game reads
-   these keys as up until the player lets go. */
+/* A key still down when the line gives the keyboard back was meant for the
+   line, and the game would take it as its own: Enter bound to
+   gunsight-shorter shortened the gunsight with each message, and so would the
+   last letter typed if Enter came before the finger was off it. The game
+   reads every key that is down now as up until the player lets go. */
 static void hudChatSwallowKeys(void) {
-    static const SDL_Scancode kKeys[] = {
-        SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER,
-        SDL_SCANCODE_ESCAPE, SDL_SCANCODE_TAB
-    };
-    const bool *held = SDL_GetKeyboardState(NULL);
+    int count = 0;
+    const bool *held = SDL_GetKeyboardState(&count);
     if (!held) return;
-    for (SDL_Scancode key : kKeys)
-        if (held[key]) inputSwallowKeyUntilRelease((int)key);
+    for (int key = 0; key < count; key++)
+        if (held[key]) inputSwallowKeyUntilRelease(key);
+}
+
+/* Does the line have the keyboard, or is it on its way to getting it? Not so
+   after a click on the map, which leaves the line on screen but hands the
+   keys back to the game: then it is no more in the way than the newswire. A
+   pad drives the line and the tank with the same buttons, and on a touch
+   layout the line is one of the panels, so there an open line always has. */
+static bool hudChatHoldsKeys(void) {
+    return s_hudChatOpen &&
+           (s_hudChatState.focused || s_hudChatState.wantCaret ||
+            uiModeIsTablet() || uiShouldUseControllerMode());
 }
 
 /* Takes the line off the screen. The text stays for the next time it is
    opened; a send clears it first. */
 static void hudChatClose(void) {
-    s_hudChatOpen    = false;
-    s_hudChatPending = false;
+    s_hudChatOpen      = false;
+    s_hudChatPending   = false;
+    s_hudChatDest      = HUD_CHAT_DEST_COUNT;
+    s_hudChatRefusedAt = 0;
     hudChatLineClosed(&s_hudChatState);
     hudChatSwallowKeys();
     /* ImGui would hand the focus to whatever panel had it before, and that
@@ -7645,7 +7664,9 @@ static void hudChatSend(ClientSim *cs, HudChatDest dest) {
 /* The player picked a destination: the one in force from now on, in this
    game and the next. */
 static void hudChatChoose(HudChatDest dest) {
-    s_hudChatPending = false;
+    s_hudChatPending   = false;
+    s_hudChatRefusedAt = 0;
+    s_hudChatDest      = dest;
     if (gameFrontChatDest == (int)dest) return;
     gameFrontChatDest = (int)dest;
     gameFrontSaveWindowSettings();
@@ -7702,15 +7723,19 @@ static void hudChatRender(ClientSim *cs) {
     const Uint64 now       = SDL_GetTicks();
     const bool   selected  = hudChatHaveSelected(cs);
 
+    s_hudChatDest = hudChatDestInForce(s_hudChatDest, (HudChatDest)gameFrontChatDest,
+                                       s_hudChatText[0] != '\0', selected);
+
     /* The wait after the last message is over: the message Enter was pressed
        for goes out, unless it was for selected players and none is selected
        any more. That one must not go to everybody, so it stays in the line. */
     if (s_hudChatPending && now >= s_sendMsgCooldownEnd) {
         s_hudChatPending = false;
-        if (hudChatDestOffered(s_hudChatPendingDest, selected)) {
+        if (hudChatPendingGoes(s_hudChatPendingDest, s_hudChatDest, selected)) {
             hudChatSend(cs, s_hudChatPendingDest);
             return;
         }
+        s_hudChatRefusedAt = now;
     }
 
     /* Escape and the pad's B close the line, with its list open too. Read
@@ -7728,7 +7753,7 @@ static void hudChatRender(ClientSim *cs) {
     HudChatLineIn in = {};
     in.rect         = hudChatPlace();
     in.haveSelected = selected;
-    in.dest         = hudChatDestEffective((HudChatDest)gameFrontChatDest, selected);
+    in.dest         = s_hudChatDest;
     in.names[HUD_CHAT_ALL]      = langGetText(STR_DLGMSG_ALLPLAYERS);
     in.names[HUD_CHAT_ALLIES]   = langGetText(STR_DLGMSG_ALLALLIES);
     in.names[HUD_CHAT_NEARBY]   = langGetText(STR_DLGMSG_NEARBY);
@@ -7737,6 +7762,8 @@ static void hudChatRender(ClientSim *cs) {
     in.touch        = uiModeIsTablet();
     if (s_hudChatPending)
         in.waitShare = (float)(s_sendMsgCooldownEnd - now) / (float)SEND_MSG_WAIT_MS;
+    if (s_hudChatRefusedAt != 0 && now - s_hudChatRefusedAt < HUD_CHAT_REFUSE_MS)
+        in.refuseShare = 1.0f - (float)(now - s_hudChatRefusedAt) / (float)HUD_CHAT_REFUSE_MS;
 
     const HudChatLineOut out =
         hudChatLineDraw(&in, &s_hudChatState, s_hudChatText, sizeof(s_hudChatText));
@@ -7753,11 +7780,17 @@ static void hudChatRender(ClientSim *cs) {
     if (out.edited) s_hudChatPending = false;
     if (out.picked >= 0) hudChatChoose((HudChatDest)out.picked);
     else if (out.step != 0)
-        hudChatChoose(hudChatDestStep((HudChatDest)gameFrontChatDest, out.step, selected));
+        hudChatChoose(hudChatDestStep(s_hudChatDest, out.step, selected));
 
     if (out.enter) {
         if (s_hudChatText[0] == '\0') {
             hudChatClose();
+        } else if (!hudChatDestOffered(in.dest, selected)) {
+            /* Typed for selected players, and the last of them has left or
+               been unticked. It is not for anybody else to read: the text
+               stays, and the player selects somebody or picks another
+               destination. */
+            s_hudChatRefusedAt = now;
         } else if (now < s_sendMsgCooldownEnd) {
             s_hudChatPending     = true;
             s_hudChatPendingDest = in.dest;
@@ -13531,6 +13564,12 @@ static bool mainWindowTyping(void) {
            s_mainImguiCtx->WantTextInputNextFrame == 1;
 }
 
+/* The same for a menu shortcut, and true as well for the frames on which the
+   chat line has the keyboard but its text is between two carets. */
+bool sdl3ImguiMainWindowTyping(void) {
+    return mainWindowTyping() || hudChatHoldsKeys();
+}
+
 /* The key the last in-game Key Setup capture took, while it is still down. */
 static SDL_Scancode s_keySetupHeldKey = SDL_SCANCODE_UNKNOWN;
 
@@ -14084,9 +14123,13 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
            KMOD_PRIMARY is Cmd on Apple, as an iPad keyboard expects and as
            the menus' "Cmd+" labels already say. */
 #if !defined(__APPLE__) || TARGET_OS_IOS
+        /* A text box that has the caret keeps every one of them but Ctrl+M,
+           so Ctrl+A selects its text and does not also turn autoscroll off.
+           ImGui has had the key already. */
         if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
             ev.key.windowID == SDL_GetWindowID(s_window) &&
-            (ev.key.mod & KMOD_PRIMARY) != 0) {
+            (ev.key.mod & KMOD_PRIMARY) != 0 &&
+            (ev.key.scancode == SDL_SCANCODE_M || !sdl3ImguiMainWindowTyping())) {
             /* Set by every case below that acts; cleared by default, so the
                tail can tell a shortcut that ran from a chord this switch has
                nothing for. */
@@ -14699,7 +14742,7 @@ bool sdl3ImguiMouseOverWindow(void) {
 bool sdl3ImguiIsDialogOpen(void) {
     ImGuiContext *g = ImGui::GetCurrentContext();
     return s_showSysInfo || s_showNetInfo || s_showGameInfo ||
-           s_hudChatOpen || s_showPlayersPanel || s_showSettings ||
+           hudChatHoldsKeys() || s_showPlayersPanel || s_showSettings ||
            s_brainSettingsOpen || s_allianceVisible ||
            (g && g->OpenPopupStack.Size > 0);
 }
@@ -14719,7 +14762,7 @@ static bool any_popup_modal_open(void) {
     return deckPauseIsOpen() ||
            tutorialOverlayIsOpen() ||
            quickChatIsOpen() ||
-           s_hudChatOpen ||
+           hudChatHoldsKeys() ||
            s_showPlayersPanel ||
            s_showSettings;
 }
@@ -15235,7 +15278,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        not among them, because this would pull the focus its text is asking
        for on the frames before WantTextInput comes up. */
     bool onlySharingPanels = panelsShareKeyboard() &&
-        !s_hudChatOpen && !s_showSettings && !s_brainSettingsOpen &&
+        !hudChatHoldsKeys() && !s_showSettings && !s_brainSettingsOpen &&
         !s_allianceVisible && GImGui->OpenPopupStack.Size == 0;
     if (cs && !clientSimIsInLobby(cs) &&
         (!sdl3ImguiIsDialogOpen() || onlySharingPanels) &&
@@ -16426,12 +16469,8 @@ bool sdl3ImguiWantsKeyboard(void) {
        the line, and the game reads its keys by polling the keyboard, so keys
        still held then reached the game (Enter bound to gunsight-shorter
        shortened the gunsight with each message). A click on the map drops the
-       focus and hands the keys back. A pad drives the line and the tank with
-       the same buttons, and on a touch layout the line is one of the panels
-       above, so there an open line keeps them throughout. */
-    bool hudChatBlocks = s_hudChatOpen &&
-                         (s_hudChatState.focused || s_hudChatState.wantCaret ||
-                          uiModeIsTablet() || uiShouldUseControllerMode());
+       focus and hands the keys back. */
+    bool hudChatBlocks = hudChatHoldsKeys();
 
     InputGateState st;
     st.textInputActive             = io.WantTextInput;

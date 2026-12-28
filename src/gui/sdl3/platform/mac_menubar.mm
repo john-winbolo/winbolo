@@ -19,6 +19,7 @@
 extern "C" void sdl3ImguiShowAbout(void);
 extern "C" void sdl3ImguiOpenSettings(void);
 extern "C" bool imguiLobbyIsTyping(void);
+extern "C" bool sdl3ImguiMainWindowTyping(void);
 
 struct ClientSim;
 extern "C" void windowNewGame(void);
@@ -301,6 +302,16 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onDockOpenLogViewer:(id)sender;
 @end
 
+/* AppKit runs a menu item for its key equivalent even while the player is
+ * typing, in a lobby's chat or in the game window's own text boxes and chat
+ * line. The key is the text's there (⌘A selects it), so the items that have
+ * one do nothing. A click on the item is a mouse event and still works. */
+static bool keyWhileTyping(void) {
+    NSEvent *event = [NSApp currentEvent];
+    return event != nil && [event type] == NSEventTypeKeyDown &&
+           (imguiLobbyIsTyping() || sdl3ImguiMainWindowTyping());
+}
+
 @implementation WBMenuBridge
 /* Posted as SDL_EVENT_QUIT rather than calling windowSetQuitting directly.
  * This menu bar is installed when a game starts and is never taken down, so
@@ -324,10 +335,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onPreferences:(id)sender {
     (void)sender;
-    /* Cmd+, reaches this item even while the player is typing in a lobby's
-       chat, where the key does nothing. A click on the item still opens it. */
-    NSEvent *event = [NSApp currentEvent];
-    if (event != nil && [event type] == NSEventTypeKeyDown && imguiLobbyIsTyping()) return;
+    if (keyWhileTyping()) return;
     /* Opens or brings forward, as the key does on the other platforms; on
        the welcome screen it opens the welcome screen's Settings, and in a
        lobby the lobby's. */
@@ -339,6 +347,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onSaveMap:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     if (g_clientSim) windowSaveMap((struct ClientSim *)g_clientSim);
 }
 - (void)onShowGameInfo:(id)sender {
@@ -355,6 +364,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onShowMapOverview:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     sdl3ImguiShowMapOverview(!sdl3ImguiIsMapOverviewOpen());
 }
 - (void)onToggleOverviewInWindow:(id)sender {
@@ -371,10 +381,12 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onAutoScrolling:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     if (g_clientSim) windowAutomaticScrolling_toggle((struct ClientSim *)g_clientSim);
 }
 - (void)onShowGunsight:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     if (g_clientSim) windowShowGunsight_toggle((struct ClientSim *)g_clientSim);
 }
 - (void)onLabelOwnTank:(id)sender {
@@ -383,10 +395,12 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onPillboxLabels:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     if (g_clientSim) windowShowPillLabels_toggle((struct ClientSim *)g_clientSim);
 }
 - (void)onBaseLabels:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     if (g_clientSim) windowShowBaseLabels_toggle((struct ClientSim *)g_clientSim);
 }
 - (void)onSetZoom:(id)sender {
@@ -398,6 +412,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
     if (g_clientSim) sdl3ImguiSetMessageLabelLen((struct ClientSim *)g_clientSim, (int)[item tag]);
 }
 - (void)onSetTankLabel:(id)sender {
+    if (keyWhileTyping()) return;
     NSMenuItem *item = (NSMenuItem *)sender;
     if (g_clientSim) sdl3ImguiSetTankLabelLen((struct ClientSim *)g_clientSim, (int)[item tag]);
 }
@@ -407,6 +422,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onShowKeySetup:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     sdl3ImguiShowKeySetup();
 }
 - (void)onShowChangeName:(id)sender {
@@ -451,6 +467,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onRequestAlliance:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     /* Set the cooldown before firing — mirrors the in-window menu's
      * order at sdl3imgui.cpp:~2272-2274 so a request that fails (no
      * eligible targets, network drop) still triggers the cooldown. */
@@ -463,6 +480,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onPauseGame:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     /* A held ⇧⌘G repeats the key equivalent; say so, since a network game
      * must not send a resume straight after its pause. */
     NSEvent *trigger = [NSApp currentEvent];
@@ -498,6 +516,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onShowPlayersPanel:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     /* Two behaviours behind one action, the same two the in-window bar has.
        A click on the menu item toggles: the tick this item carries has to be
        able to come off again, and clicking a ticked item is an explicit "put

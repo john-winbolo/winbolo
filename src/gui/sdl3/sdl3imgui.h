@@ -371,6 +371,11 @@ void sdl3ImguiToggleScnPanelShown(int owner);
 *********************************************************/
 bool sdl3ImguiWantsKeyboard(void);
 
+/* True while a text box in the game window has the caret, or the HUD's chat
+ * line has the keyboard. A menu shortcut other than Send Message's does
+ * nothing then: the key is the text's. */
+bool sdl3ImguiMainWindowTyping(void);
+
 /*********************************************************
 *NAME:          sdl3ImguiPhotoModeOn / sdl3ImguiPhotoModeOffered
 *               / sdl3ImguiPhotoModeEnter

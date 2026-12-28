@@ -45,11 +45,15 @@ static float drawDestButton(const HudChatLineIn *in, HudChatLineState *state) {
     const char *name  = in->names[in->dest];
     const float arrow = r.fontPx * 0.5f;
     const float gap   = r.pad;
+    /* The count says why a message for selected players does not go. It is
+       kept out of the name's clipping. */
+    const char *count  = hudChatDestOffered(in->dest, in->haveSelected) ? "" : " (0)";
+    const float countW = ImGui::CalcTextSize(count).x;
     float textW = ImGui::CalcTextSize(name).x;
-    const float maxText = r.w * 0.45f - 2.0f * r.pad - gap - arrow;
+    const float maxText = r.w * 0.45f - 2.0f * r.pad - gap - arrow - countW;
     if (textW > maxText) textW = maxText;
     if (textW < 1.0f) textW = 1.0f;
-    const float w = r.pad + textW + gap + arrow + r.pad;
+    const float w = r.pad + textW + countW + gap + arrow + r.pad;
 
     ImGui::SetCursorScreenPos(ImVec2(r.x, r.y));
     /* With a keyboard and mouse the arrow keys and Tab must not leave the
@@ -60,17 +64,20 @@ static float drawDestButton(const HudChatLineIn *in, HudChatLineState *state) {
     const bool hovered = ImGui::IsItemHovered();
     if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     if (pressed) ImGui::OpenPopup("##destlist");
-    if (hovered || state->listOpen)
+    int fill = hovered || state->listOpen ? 56 : 0;
+    if (in->refuseShare > 0.0f) fill = 56 + (int)(199.0f * in->refuseShare);
+    if (fill > 0)
         dl->AddRectFilled(ImVec2(r.x, r.y), ImVec2(r.x + w, r.y + r.h),
-                          destColour(in->dest, 56));
+                          destColour(in->dest, fill));
 
-    const ImU32 col = destColour(in->dest, 255);
+    const ImU32 col = fill > 140 ? IM_COL32(0, 0, 0, 255) : destColour(in->dest, 255);
     const ImVec2 at(r.x + r.pad, r.y + r.pad);
     dl->PushClipRect(at, ImVec2(at.x + textW, r.y + r.h), true);
     dl->AddText(at, col, name);
     dl->PopClipRect();
+    dl->AddText(ImVec2(at.x + textW, at.y), col, count);
     /* The arrow points the way the list opens. */
-    const float ax = at.x + textW + gap;
+    const float ax = at.x + textW + countW + gap;
     const float ay = r.y + r.h * 0.5f;
     const float ah = arrow * 0.3f;
     if (in->rect.atTop)
@@ -146,9 +153,12 @@ HudChatLineOut hudChatLineDraw(const HudChatLineIn *in, HudChatLineState *state,
 
     /* The caret. A modal popup still on its way out (quick chat hands over
        from inside one) keeps the focus to itself, so the request waits for
-       it, and it stands until the text really has the caret. */
+       it, and it stands until the text really has the caret. It also waits
+       for a press on the destination, or on any other item, to be let go:
+       asking takes the item's active id away, and the click never lands. */
+    const bool pressing = ImGui::IsMouseDown(ImGuiMouseButton_Left) && g.ActiveId != 0;
     if (state->retry > 0) state->retry--;
-    if (state->wantCaret && state->retry == 0 && !state->listOpen &&
+    if (state->wantCaret && state->retry == 0 && !state->listOpen && !pressing &&
         ImGui::GetTopMostPopupModal() == nullptr) {
         ImGui::SetWindowFocus();
         ImGui::SetKeyboardFocusHere(0);
@@ -203,9 +213,9 @@ HudChatLineOut hudChatLineDraw(const HudChatLineIn *in, HudChatLineState *state,
 
     /* The line has the focus but the text lost the caret (Enter takes it
        out, and so do the list and a click beside the text): put it back at
-       the end. */
+       the end, once the mouse button is up. */
     if (lineFocused && !state->caret && !state->wantCaret && !state->listOpen &&
-        !in->controller && !in->touch && !clicked)
+        !in->controller && !in->touch && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
         state->wantCaret = true;
     /* A pick from the list goes back to typing for everybody. */
     if (out.picked >= 0) state->wantCaret = true;

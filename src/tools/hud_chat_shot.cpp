@@ -23,12 +23,14 @@
  *                checks, the same way, what keys and clicks in
  *                the line do.
  *
- *   HudChatShot shot BACK.png OUT.png classic|full DEST [list] [wait] TEXT
+ *   HudChatShot shot BACK.png OUT.png classic|full DEST
+ *               [list] [wait] [none] [refused] TEXT
  *       BACK is the classic window at a whole zoom, or the full
  *       screen map with its HUD, as WbvRender draws them. DEST is
  *       All, Allies, Nearby or Selected. With "list" the mouse
  *       clicks the destination first, and with "wait" a message
- *       is waiting to be sent.
+ *       is waiting to be sent. With "none" nobody is selected,
+ *       and "refused" is the moment after Enter was pressed so.
  *   HudChatShot check
  *
  * The line is hud_chat_line.cpp, the code the game draws it
@@ -77,12 +79,20 @@ static HudChatLineOut frame(void) {
     return out;
 }
 
+/* A hand holds the button for 50 to 100 ms, not for one frame, and the line
+   must leave the press alone for all of it. press is what the line reported
+   while the button was down. */
 static void click(float x, float y, HudChatLineOut *press, HudChatLineOut *release) {
     ImGuiIO &io = ImGui::GetIO();
     io.AddMousePosEvent(x, y);
     frame();
     io.AddMouseButtonEvent(0, true);
     *press = frame();
+    for (int i = 1; i < 6; i++) {
+        const HudChatLineOut held = frame();
+        if (held.picked >= 0) press->picked = held.picked;
+        if (held.clickedAway) press->clickedAway = true;
+    }
     io.AddMouseButtonEvent(0, false);
     *release = frame();
 }
@@ -188,6 +198,20 @@ static int check(void) {
     CHECK(press.clickedAway || release.clickedAway);
     CHECK(strcmp(s_text, "hi!") == 0);
 
+    /* Text for selected players and none selected: Enter leaves it alone, and
+       the caret comes back to it. The caller shows the refusal. */
+    s_in.dest         = HUD_CHAT_SELECTED;
+    s_in.haveSelected = false;
+    s_in.refuseShare  = 1.0f;
+    s_line.wantCaret  = true;   /* the click on the map took it */
+    for (int i = 0; i < 6; i++) frame();
+    out = key(ImGuiKey_Enter, false);
+    CHECK(out.enter && out.picked < 0 && strcmp(s_text, "hi!") == 0);
+    for (int i = 0; i < 6; i++) frame();
+    CHECK(s_line.caret);
+    s_in.haveSelected = true;
+    s_in.refuseShare  = 0.0f;
+
     /* Closed with its list open, the list goes too. */
     click(r.x + 10, r.y + r.h * 0.5f, &press, &release);
     frame();
@@ -225,6 +249,11 @@ static int shot(int argc, char **argv) {
     for (int i = 6; i < argc; i++) {
         if (strcmp(argv[i], "list") == 0) list = true;
         else if (strcmp(argv[i], "wait") == 0) s_in.waitShare = 0.6f;
+        else if (strcmp(argv[i], "none") == 0) s_in.haveSelected = false;
+        else if (strcmp(argv[i], "refused") == 0) {
+            s_in.haveSelected = false;
+            s_in.refuseShare  = 1.0f;
+        }
         else SDL_strlcpy(s_text, argv[i], sizeof(s_text));
     }
     for (int i = 0; i < 6; i++) frame();
@@ -244,7 +273,8 @@ static int shot(int argc, char **argv) {
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "check") == 0) return check();
     if (argc >= 6 && strcmp(argv[1], "shot") == 0) return shot(argc, argv);
-    fprintf(stderr, "HudChatShot shot BACK.png OUT.png classic|full DEST [list] [wait] TEXT\n"
+    fprintf(stderr, "HudChatShot shot BACK.png OUT.png classic|full DEST "
+                    "[list] [wait] [none] [refused] TEXT\n"
                     "HudChatShot check\n");
     return 2;
 }
