@@ -3033,7 +3033,7 @@ M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_NEXT_TICKS = 500  -- brain ticks (10 s) from t
 -- (place_fallback.lua free_clock). BUSY_MAX_TICKS: the longest total pause for
 -- a busy goal; then the clock runs as before, so a bot that is never free does
 -- not carry its pill for good. Log: PLACE_FALLBACK_CLOCK. false = old clock.
-M.PLACE_FALLBACK_FREE_CLOCK = false
+M.PLACE_FALLBACK_FREE_CLOCK = true
 M.PLACE_FALLBACK_BUSY_MAX_TICKS = 1500  -- brain ticks (30 s)
 -- PLACE_FALLBACK_SPACING (bug fix 2026-12-05, Andrew): the step 1 fallback
 -- pick (place_fallback.pick) chose by depth behind the front and tank

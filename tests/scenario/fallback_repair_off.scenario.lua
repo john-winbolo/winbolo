@@ -9,7 +9,7 @@
 -- won the pool; the tank waited for him, and 2 ticks after he was back the
 -- fallback tile took the front spot's place.
 --
--- THE FIX. C.PLACE_FALLBACK_FREE_CLOCK (off by default): the clock runs only
+-- THE FIX. C.PLACE_FALLBACK_FREE_CLOCK (HELM on): the clock runs only
 -- while the bot is free to build, so a repair does not use up the front try.
 --
 -- THE ARENA copies the game at t=42800: the land, the pills on the field, their

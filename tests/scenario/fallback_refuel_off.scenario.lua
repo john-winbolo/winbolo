@@ -9,7 +9,7 @@
 -- base, and the pill went down at (116,126), 8 squares from the nearest
 -- defender pill, out of range of all of them.
 --
--- THE FIX. C.PLACE_FALLBACK_FREE_CLOCK (off by default): the clock runs only
+-- THE FIX. C.PLACE_FALLBACK_FREE_CLOCK (HELM on): the clock runs only
 -- while the bot is free to build, so refuelling does not use up the front try.
 --
 -- THE ARENA copies the game at t=15831: the land, the 12 pills on the field or

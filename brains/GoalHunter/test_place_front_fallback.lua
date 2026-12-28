@@ -31,6 +31,8 @@ package.loaded["print2"] = cap
 _G.print2 = cap
 
 local C       = require("constants")
+local FREE_CLOCK_DEFAULT = C.PLACE_FALLBACK_FREE_CLOCK
+C.PLACE_FALLBACK_FREE_CLOCK = false   -- the sections above "free clock" test the plain clock
 local U       = require("util")
 local cpf     = require("cpathfinder")
 local threat  = require("threat")
@@ -1128,8 +1130,8 @@ end
 print("free clock (PLACE_FALLBACK_FREE_CLOCK)")
 do
   local PF = require("place_fallback")
-  check("default off, cap 1500; mast / keel off",
-        C.PLACE_FALLBACK_FREE_CLOCK == false and C.PLACE_FALLBACK_BUSY_MAX_TICKS == 1500
+  check("HELM on, cap 1500; mast / keel off",
+        FREE_CLOCK_DEFAULT == true and C.PLACE_FALLBACK_BUSY_MAX_TICKS == 1500
         and C.PRESETS.mast.PLACE_FALLBACK_FREE_CLOCK == false
         and C.PRESETS.keel.PLACE_FALLBACK_FREE_CLOCK == false)
   floor(HIGH_FLOOR)
