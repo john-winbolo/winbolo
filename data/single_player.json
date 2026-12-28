@@ -185,6 +185,17 @@
       ],
       "max_total": 0,
       "bot_note": "The attackers are always bots. Set their numbers above."
+    },
+    {
+      "id": "challenges",
+      "group": "scenarios",
+      "name": "Challenges",
+      "summary": "Beat six bosses, one at a time. Each one plays its own way.",
+      "map": "data/maps/Challenges.map",
+      "scripts": [],
+      "bots": [],
+      "max_total": 0,
+      "bot_note": "The game brings the boss."
     }
   ]
 }

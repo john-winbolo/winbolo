@@ -272,12 +272,15 @@ static bool pgRead(const char *map, const char *file, const char *dir,
 }
 
 int run_scenario_page_shipped(void) {
+    static const char *const bosses[] = { "Wally",  "Lance",  "Basil",
+                                          "Carrie", "Shelly", "Max" };
     static ScnPage p;
     ScnSetting     rows[SCN_SETTINGS_MAX];
     int32_t        v[SCN_SETTINGS_MAX];
     char           leaf[128];
     int            n = 0;
     int            i;
+    int            found = 0;
 
     UT_ASSERT(pgRead(WB_DATA_MAPS_DIR "/Survival.map", NULL, NULL, leaf, rows,
                      &n, &p));
@@ -303,6 +306,21 @@ int run_scenario_page_shipped(void) {
     UT_ASSERT(pgRead(WB_DATA_MAPS_DIR "/BuildAndDefend.map", NULL, NULL, leaf,
                      rows, &n, &p));
     UT_ASSERT(p.numNodes > 0 && p.numPresets == 3);
+    UT_ASSERT(pgRead(WB_DATA_MAPS_DIR "/Challenges.map", NULL, NULL, leaf,
+                     rows, &n, &p));
+    for (i = 0; i < p.numNodes; i++) {
+        const ScnPageNode *e = &p.nodes[i];
+
+        if (e->type != SCN_PAGE_OPTION) continue;
+        UT_ASSERT(found < 6);
+        UT_ASSERT(strcmp(p.text + e->attr[SCN_PAGE_A_SETTING], "boss") == 0);
+        UT_ASSERT_MSG(strcmp(p.text + e->attr[SCN_PAGE_A_VALUE],
+                             bosses[found]) == 0,
+                      "boss %d is %s, wanted %s", found + 1,
+                      p.text + e->attr[SCN_PAGE_A_VALUE], bosses[found]);
+        found++;
+    }
+    UT_ASSERT_MSG(found == 6, "%d bosses on the page, wanted 6", found);
     UT_ASSERT(pgRead(NULL, "Virus.scenario.lua", WB_DATA_MAPS_DIR "/../mods",
                      leaf, rows, &n, &p));
     UT_ASSERT(p.numNodes > 0);
