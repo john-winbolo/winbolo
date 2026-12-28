@@ -161,6 +161,30 @@
             "text": "Survive the last wave to win. Lose all six centre bases and you lose." }
         ]
       }
+    },
+    {
+      "id": "open_season",
+      "group": "scenarios",
+      "name": "Open Season",
+      "summary": "Builders run in from every side. Shoot as many as you can.",
+      "map": "data/maps/OpenSeason.map",
+      "scripts": [],
+      "bots": [],
+      "max_total": 0,
+      "bot_note": "The game brings the builders."
+    },
+    {
+      "id": "hold_the_fort",
+      "group": "scenarios",
+      "name": "Hold the Fort",
+      "summary": "Build a fort on an island, then hold it against growing waves of bots.",
+      "map": "data/maps/HoldTheFort.map",
+      "scripts": [],
+      "bots": [
+        { "id": "mates", "label": "Bot teammates", "side": "ally", "min": 0, "max": 5, "default": 0 }
+      ],
+      "max_total": 0,
+      "bot_note": "The attackers are always bots. Set their numbers above."
     }
   ]
 }
