@@ -1017,8 +1017,10 @@ static char   s_hudChatText[PACKET_MAX_CHAT_MESSAGE + 1] = "";
 static bool        s_hudChatPending     = false;
 static HudChatDest s_hudChatPendingDest = HUD_CHAT_ALL;
 /* Who the text in the line goes to, HUD_CHAT_DEST_COUNT before the line's
- * first frame. gameFrontChatDest is what the player last chose, which can be
- * Selected Players with nobody selected. */
+ * first frame. It outlives a close along with the text, so text kept in a
+ * closed line comes back under the destination it was typed for, whichever
+ * way the line is opened. gameFrontChatDest is what the player last chose,
+ * which an empty line starts from if somebody is there to get it. */
 static HudChatDest s_hudChatDest = HUD_CHAT_DEST_COUNT;
 /* SDL_GetTicks() value of the last Enter that did not send because nobody is
  * selected; 0 for none. The destination lights up for HUD_CHAT_REFUSE_MS. */
@@ -7628,11 +7630,11 @@ static bool hudChatHoldsKeys(void) {
 }
 
 /* Takes the line off the screen. The text stays for the next time it is
-   opened; a send clears it first. */
+   opened, and so does its destination (s_hudChatDest); a send clears the text
+   first. */
 static void hudChatClose(void) {
     s_hudChatOpen      = false;
     s_hudChatPending   = false;
-    s_hudChatDest      = HUD_CHAT_DEST_COUNT;
     s_hudChatRefusedAt = 0;
     hudChatLineClosed(&s_hudChatState);
     hudChatSwallowKeys();

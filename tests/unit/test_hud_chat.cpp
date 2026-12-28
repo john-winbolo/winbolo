@@ -66,13 +66,12 @@ static int cycle(void) {
 
 /* Who the text in the line goes to while the selection changes under it. */
 static int audience(void) {
-    const HudChatDest opened = HUD_CHAT_DEST_COUNT;
+    const HudChatDest never = HUD_CHAT_DEST_COUNT;
 
-    /* Selected Players chosen: a line just opened, and an empty one, use All
-       Players while nobody is selected and come back when somebody is. */
-    UT_ASSERT(hudChatDestInForce(opened, HUD_CHAT_SELECTED, false, false) == HUD_CHAT_ALL);
-    UT_ASSERT(hudChatDestInForce(opened, HUD_CHAT_SELECTED, true, false) == HUD_CHAT_ALL);
-    UT_ASSERT(hudChatDestInForce(opened, HUD_CHAT_SELECTED, true, true) == HUD_CHAT_SELECTED);
+    /* Selected Players chosen: a line with no text uses All Players while
+       nobody is selected and comes back when somebody is. */
+    UT_ASSERT(hudChatDestInForce(never, HUD_CHAT_SELECTED, false, false) == HUD_CHAT_ALL);
+    UT_ASSERT(hudChatDestInForce(never, HUD_CHAT_SELECTED, false, true) == HUD_CHAT_SELECTED);
     UT_ASSERT(hudChatDestInForce(HUD_CHAT_SELECTED, HUD_CHAT_SELECTED, false, false)
               == HUD_CHAT_ALL);
     UT_ASSERT(hudChatDestInForce(HUD_CHAT_ALL, HUD_CHAT_SELECTED, false, true)
@@ -88,6 +87,33 @@ static int audience(void) {
     /* Nor does text shown as going to everybody move to a new selection. */
     UT_ASSERT(hudChatDestInForce(HUD_CHAT_ALL, HUD_CHAT_SELECTED, true, true)
               == HUD_CHAT_ALL);
+
+    /* Text always keeps the destination it was typed under, open or closed
+       and opened again, whatever the choice and the selection are. */
+    for (int s = 0; s < HUD_CHAT_DEST_COUNT; s++)
+        for (int c = 0; c < HUD_CHAT_DEST_COUNT; c++)
+            for (int sel = 0; sel < 2; sel++)
+                UT_ASSERT(hudChatDestInForce((HudChatDest)s, (HudChatDest)c, true, sel != 0)
+                          == (HudChatDest)s);
+    UT_ASSERT(hudChatDestInForce(never, HUD_CHAT_SELECTED, true, false)
+              == HUD_CHAT_SELECTED);
+    return 0;
+}
+
+/* Text typed for selected players, closed with the line and opened again once
+   nobody is selected, as the game calls the rules frame by frame. */
+static int keptText(void) {
+    HudChatDest chosen = HUD_CHAT_SELECTED;
+    HudChatDest shown  = hudChatDestInForce(HUD_CHAT_DEST_COUNT, chosen, false, true);
+    UT_ASSERT(shown == HUD_CHAT_SELECTED);
+    /* Closed with text in it, the selection gone, opened again: refused. */
+    shown = hudChatDestInForce(shown, chosen, true, false);
+    UT_ASSERT(shown == HUD_CHAT_SELECTED && !hudChatDestOffered(shown, false));
+    /* The player's own Tab moves it, and the text stays there. */
+    HudChatDest moved = hudChatDestStep(shown, 1, false);
+    UT_ASSERT(hudChatDestInForce(moved, moved, true, false) == HUD_CHAT_ALL);
+    /* Without Tab, emptying the text is what frees the line. */
+    UT_ASSERT(hudChatDestInForce(shown, chosen, false, false) == HUD_CHAT_ALL);
     return 0;
 }
 
@@ -210,6 +236,7 @@ extern "C" int run_hud_chat(void) {
     rc |= fallback();
     rc |= cycle();
     rc |= audience();
+    rc |= keptText();
     rc |= pending();
     rc |= colours();
     rc |= words();

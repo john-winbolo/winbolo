@@ -38,8 +38,11 @@ HudChatDest hudChatDestEffective(HudChatDest chosen, bool haveSelected) {
 
 HudChatDest hudChatDestInForce(HudChatDest shown, HudChatDest chosen,
                                bool haveText, bool haveSelected) {
-    if (haveText && shown >= 0 && shown < HUD_CHAT_DEST_COUNT) return shown;
-    return hudChatDestEffective(chosen, haveSelected);
+    if (!haveText) return hudChatDestEffective(chosen, haveSelected);
+    if (shown >= 0 && shown < HUD_CHAT_DEST_COUNT) return shown;
+    /* Text that was never shown under a destination: the player's choice, and
+       no fallback to everybody. */
+    return hudChatDestEffective(chosen, true);
 }
 
 bool hudChatPendingGoes(HudChatDest pending, HudChatDest inForce,

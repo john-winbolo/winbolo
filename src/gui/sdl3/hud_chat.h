@@ -60,10 +60,13 @@ bool hudChatDestOffered(HudChatDest dest, bool haveSelected);
 HudChatDest hudChatDestEffective(HudChatDest chosen, bool haveSelected);
 
 /* The destination in force this frame. shown is the one the line showed last,
-   or HUD_CHAT_DEST_COUNT for a line just opened. An open line with text in it
-   stays on the one shown whatever happens to the selection: a message typed
-   for the selected players must never turn into one for everybody, nor the
-   other way round. Only the player moves it, with Tab or the list. */
+   before it was closed too, or HUD_CHAT_DEST_COUNT if it has not been drawn
+   yet. Text belongs to the destination it was typed under, while the line is
+   open and when a line closed with text in it opens again, whatever happens
+   to the selection: a message typed for the selected players must never turn
+   into one for everybody, nor the other way round. Only the player moves it,
+   with Tab or the list. A line with no text starts from the player's
+   choice. */
 HudChatDest hudChatDestInForce(HudChatDest shown, HudChatDest chosen,
                                bool haveText, bool haveSelected);
 
