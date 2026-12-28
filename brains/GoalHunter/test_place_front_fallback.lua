@@ -1124,5 +1124,60 @@ do
   check("panic rows and step 2 log lines: knob on = knob off", on == off, on .. "\n--\n" .. off)
 end
 
+-- ── C.PLACE_FALLBACK_FREE_CLOCK ──────────────────────────────────────────
+print("free clock (PLACE_FALLBACK_FREE_CLOCK)")
+do
+  local PF = require("place_fallback")
+  check("default off, cap 1500; mast / keel off",
+        C.PLACE_FALLBACK_FREE_CLOCK == false and C.PLACE_FALLBACK_BUSY_MAX_TICKS == 1500
+        and C.PRESETS.mast.PLACE_FALLBACK_FREE_CLOCK == false
+        and C.PRESETS.keel.PLACE_FALLBACK_FREE_CLOCK == false)
+  floor(HIGH_FLOOR)
+  -- First tick with a fallback row, one eval every 50 brain ticks.
+  local function first(goal_at, opt_at, t_end)
+    LOG = {}
+    local st = new_state(30000)
+    ev(st, nil, opt_at and opt_at(0))
+    while st.tick < 30000 + t_end do
+      local rel = st.tick + 50 - 30000
+      st.goal = goal_at and goal_at(rel) or nil
+      st.tick = st.tick + 50
+      local r = ev(st, nil, opt_at and opt_at(rel))
+      if r and r.goal._place_fallback then return rel, st end
+    end
+    return nil, st
+  end
+  local function busy_to(kind, t)
+    return function(rel) return rel <= t and { kind = kind, mx = 1, my = 1 } or nil end
+  end
+  C.PLACE_FALLBACK_FREE_CLOCK = false
+  check("off: refuel for 400 ticks counts, fallback at 500", first(busy_to("refuel_at_base", 400), nil, 3000) == 500)
+  C.PLACE_FALLBACK_FREE_CLOCK = true
+  check("on, never busy: fallback at 500 as before", first(nil, nil, 3000) == 500)
+  for _, k in ipairs{ "refuel_at_base", "flee_to_base", "attack_pill", "capture_pill", "take_cover", "repair_pill" } do
+    local t = first(busy_to(k, 400), nil, 3000)
+    check("on: 400 ticks of " .. k .. " do not count, fallback at 900", t == 900, t)
+  end
+  local t = first(busy_to("explore", 400), nil, 3000)
+  check("on: explore is free time, fallback at 500", t == 500, t)
+  t = first(busy_to("refuel_at_base", 9999), nil, 4000)
+  check("on: always busy, the pause stops at 1500, fallback at 2000", t == 2000, t)
+  t = first(nil, function(rel) return { man = rel > 0 and rel <= 400 and C.LGM_MOVING or nil } end, 3000)
+  -- The scan is not reached while he is out, so the first tick back is held too.
+  check("on: builder out for 400 ticks does not count", t == 900 or t == 950, t)
+  local _, st = first(busy_to("refuel_at_base", 400), nil, 500)
+  st.goal = { kind = "place_pill_strategic", mx = 1, my = 1 }
+  st.tick = st.tick + 50
+  ev(st)
+  st.goal = nil
+  check("a front try resets the clock and the busy total", st._pff.busy == 0, st._pff.busy)
+  if HAS_PRINT2 then
+    first(busy_to("refuel_at_base", 400), nil, 600)
+    check("log: paused, then runs", logged("PLACE_FALLBACK_CLOCK t=30050 paused why=refuel_at_base") ~= nil
+          and logged("PLACE_FALLBACK_CLOCK t=30450 runs") ~= nil, LOG[1])
+  end
+  C.PLACE_FALLBACK_FREE_CLOCK = false
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

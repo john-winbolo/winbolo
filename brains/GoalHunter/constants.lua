@@ -3024,6 +3024,17 @@ M.PLACE_FRONT_FALLBACK_PICK_CACHE_TICKS = 25  -- brain ticks (0.5 s)
 -- LOW_ARMOUR_TICKS again).
 M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_TICKS = 1500  -- brain ticks (30 s). Andrew approved 30 s on 2026-12-05: give refuel a chance first
 M.PLACE_FRONT_FALLBACK_LOW_ARMOUR_NEXT_TICKS = 500  -- brain ticks (10 s) from the previous low-armour drop. Andrew approved 10 s on 2026-12-05
+-- PLACE_FALLBACK_FREE_CLOCK (Andrew, 2026-12-28): the PLACE_FRONT_FALLBACK
+-- clock ran while the bot attacked, refuelled, fled or had its builder out, so
+-- the fallback tile (cost 1, 8+ tiles from the enemy pills) took the place of
+-- a front spot the bot never had time to try. Debug session
+-- 20261228_022417_1__2v2_combined_ML (Build and Defend East): 8 of 8 checked
+-- fallback builds. true => the clock runs only while the bot is free to build
+-- (place_fallback.lua free_clock). BUSY_MAX_TICKS: the longest total pause for
+-- a busy goal; then the clock runs as before, so a bot that is never free does
+-- not carry its pill for good. Log: PLACE_FALLBACK_CLOCK. false = old clock.
+M.PLACE_FALLBACK_FREE_CLOCK = false
+M.PLACE_FALLBACK_BUSY_MAX_TICKS = 1500  -- brain ticks (30 s)
 -- PLACE_FALLBACK_SPACING (bug fix 2026-12-05, Andrew): the step 1 fallback
 -- pick (place_fallback.pick) chose by depth behind the front and tank
 -- distance only, with no friendly pill spacing: it placed pills at
@@ -14532,6 +14543,8 @@ M.PRESETS = {
     REFUEL_BASE_USABLE_STOCK = false,
     -- 2026-12-05: the fallback pill pick had no friendly pill spacing (old rule).
     PLACE_FALLBACK_SPACING = false,
+    -- 2026-12-28: the front fallback clock ran while the bot was busy (old rule).
+    PLACE_FALLBACK_FREE_CLOCK = false,
     -- 2026-12-05: the wsim re-sort could undo a hysteresis stick (old rule).
     HYST_STICK_HOLDS = false,
     -- 2026-12-04: the old 20/45/20/15 portfolio (15% utility reserve).
@@ -15605,6 +15618,7 @@ M.PRESETS.mast = {
   REFUEL_PAD_PARK                   = false,  -- 2.2.1: a pill reaching part of a refuel base counted against the whole base
   REFUEL_BASE_USABLE_STOCK          = false,  -- 2.2.1: a base's raw stock counted, even armour it cannot give
   PLACE_FALLBACK_SPACING            = false,  -- 2.2.1 had no fallback pick (PLACE_FRONT_FALLBACK); old pick had no pill spacing
+  PLACE_FALLBACK_FREE_CLOCK         = false,  -- 2.2.1 had no fallback clock (PLACE_FRONT_FALLBACK)
   HYST_STICK_HOLDS                  = false,  -- 2.2.1: the wsim re-sort could undo a hysteresis stick
   LGM_SHELL_HULL_TRACK              = false,  -- 2.2.1: the certain-death hull test held our tank still
   BUILDER_CERTAIN_DEATH_ENGINE_WALK = false,  -- 2.2.1: the certain-death walk was the walk sim's, out and back

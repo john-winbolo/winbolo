@@ -58,6 +58,53 @@ local M = {}
 -- front try failing.
 local PLACE_FRONT_FALLBACK_GAP_TICKS = 100
 M.GAP_TICKS = PLACE_FRONT_FALLBACK_GAP_TICKS   -- test_place_front_fallback.lua
+
+-- C.PLACE_FALLBACK_FREE_CLOCK (Andrew, 2026-12-28): the clock runs only while
+-- the bot is free to build. clock() moves `since` forward by the time since
+-- the last eval when, over that time, one of these was true:
+--   * the builder was out of the tank now or at the last eval;
+--   * the last eval did not reach decide() (a hold, or no row), or no eval
+--     ran for more than GAP_TICKS;
+--   * the current goal was one of BUSY. This pause alone is capped: after
+--     PLACE_FALLBACK_BUSY_MAX_TICKS of it the clock runs again, so a bot that
+--     is never free still gets rid of its pill.
+-- Extra fields of state._pff:
+--   ct       brain tick of the last clock() call
+--   reached  decide() ran in the last eval
+--   out      the builder was out of the tank at the last eval
+--   busy     BUSY ticks paused since the clock started
+local BUSY = {
+  attack_pill = true, attack_tank = true, attack_base = true, kill_lgm = true,
+  refuel_at_base = true, flee_to_base = true, flee_pill = true,
+  take_cover = true, capture_pill = true, capture_base = true,
+  repair_pill = true,
+}
+local function free_clock(state, info, s, g)
+  local now = state.tick or 0
+  local dt = now - (s.ct or now)
+  local reached = s.reached
+  local out = info.man_status ~= C.LGM_INTANK
+  local was_out = s.out
+  s.ct, s.reached, s.out = now, false, out
+  if not s.since then s.busy, s.why = 0, nil; return end
+  if dt <= 0 then return end
+  local why
+  if out or was_out then why = "builder_out"
+  elseif not reached or dt > PLACE_FRONT_FALLBACK_GAP_TICKS then why = "held"
+  elseif g and BUSY[g.kind] then
+    if (s.busy or 0) < C.PLACE_FALLBACK_BUSY_MAX_TICKS then
+      why = g.kind
+      s.busy = (s.busy or 0) + dt
+    end
+  end
+  if why then s.since = s.since + dt end
+  if why ~= s.why then
+    s.why = why
+    print2(string.format("PLACE_FALLBACK_CLOCK t=%d %s front_fail_ticks=%d busy=%d/%d",
+      now, why and ("paused why=" .. why) or "runs", now - s.since,
+      s.busy or 0, C.PLACE_FALLBACK_BUSY_MAX_TICKS))
+  end
+end
 function M.clock(state, info)
   local carry = info.carried_pills or 0
   if carry < 1 then state._pff = nil; return end
@@ -80,6 +127,7 @@ function M.clock(state, info)
   s.front = g ~= nil and g.kind == "place_pill_strategic"
             and not g._place_fallback and not g._place_fallback_panic
   if s.front then s.since = nil end
+  if C.PLACE_FALLBACK_FREE_CLOCK then free_clock(state, info, s, g) end
   -- The low-armour clock (s.low_since): ticked here, on every real eval, not
   -- in decide(). The state it times (armour and carry) is the tank's own, so
   -- it must see a refuel or a placement even while decide() is not reached
@@ -499,7 +547,9 @@ function M.decide(state, world, info, tmx, tmy, sq_mx, sq_my, sq_r, usable,
   -- Checked before s.last is set: the plan hold is held time like the holds
   -- that return before decide(), so the gap pause below covers it.
   if vote and vote.my_tiles(state, info) then return nil end
-  if s.since and s.last and now - s.last > PLACE_FRONT_FALLBACK_GAP_TICKS then
+  s.reached = true   -- C.PLACE_FALLBACK_FREE_CLOCK: clock() does the pausing
+  if not C.PLACE_FALLBACK_FREE_CLOCK
+     and s.since and s.last and now - s.last > PLACE_FRONT_FALLBACK_GAP_TICKS then
     s.since = s.since + (now - s.last)
   end
   s.last = now
