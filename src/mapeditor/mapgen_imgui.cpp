@@ -519,6 +519,9 @@ static void styleCombo(MapGenConfig *cfg, int lever, langid labelId,
     int *v = &k.style[lever];
     const char *fromSeed = langGetText(STR_MAPGEN_STYLE_FROM_SEED);
     const char *preview = (*v >= lo && *v <= hi) ? langGetText(names[*v - 1]) : fromSeed;
+    /* The lever is part of the ID: two labels in the style panel can be the
+     * same word in a translation (Outline and Shape are in Polish). */
+    ImGui::PushID(lever);
     if (ImGui::BeginCombo(langGetText(labelId), preview)) {
         if (ImGui::Selectable(fromSeed, *v == 0)) *v = 0;
         if (*v == 0) ImGui::SetItemDefaultFocus();
@@ -532,6 +535,7 @@ static void styleCombo(MapGenConfig *cfg, int lever, langid labelId,
         }
         ImGui::EndCombo();
     }
+    ImGui::PopID();
     /* AllowWhenDisabled: the tooltip still shows if the combo is greyed. */
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("%s", langGetText(tipId));
@@ -565,9 +569,12 @@ static void styleSlider(MapGenConfig *cfg, int lever, langid labelId, langid tip
     } else {
         SDL_snprintf(fmt, sizeof(fmt), "%%d");
     }
+    /* The lever is part of the ID, as in styleCombo. */
+    ImGui::PushID(lever);
     if (ImGui::SliderInt(langGetText(labelId), &v, lo - 1, hi, fmt)) {
         k.style[lever] = (v < lo) ? 0 : v;
     }
+    ImGui::PopID();
     /* AllowWhenDisabled: a greyed slider (Corner cut) still shows its
      * tooltip, which is when the player needs it. */
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {

@@ -113,6 +113,11 @@ target_include_directories(imgui_backends PUBLIC
     ${imgui_SOURCE_DIR}/backends
 )
 target_link_libraries(imgui_backends PUBLIC SDL3::SDL3)
+# ImGui's debug tools are for Debug builds only, as in the top-level
+# CMakeLists.txt: their "Programmer error" box has an Item Picker button that
+# stops the program with a breakpoint.
+target_compile_definitions(imgui_backends PUBLIC
+    $<$<NOT:$<CONFIG:Debug>>:IMGUI_DISABLE_DEBUG_TOOLS>)
 
 ###
 # nanosvg + stb_image — vendored header-only libraries used by the
