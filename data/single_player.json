@@ -52,17 +52,6 @@
       "group": "types",
       "name": "Pillbox Tag",
       "summary": "One pillbox. Grab it, keep it, score while you hold it.",
-      "facts": [
-        { "label": "Players", "value": "You + bots" },
-        { "label": "Length", "value": "10 min" },
-        { "label": "Map", "value": "Any map" }
-      ],
-      "rules": [
-        "One dead pillbox is loose on the map. The arrow on your screen always points to it. Drive over it to pick it up.",
-        "Carry it to score a point every second. It slows you down and takes your shells, so run. Everyone else hunts you.",
-        "Kill the holder, or drive over the pillbox where it falls, and it's yours. Each time it changes hands, the new holder gets a speed boost and two seconds where nothing can hurt them."
-      ],
-      "how_to_win": "Most points when the clock runs out wins. The clock is ten minutes unless the host changes it.",
       "map": "",
       "scripts": [ "PillboxTag.scenario.lua" ],
       "bots": [
@@ -94,17 +83,6 @@
       "group": "types",
       "name": "Virus",
       "summary": "Everyone starts on one side. Then one tank is infected. Survive.",
-      "facts": [
-        { "label": "Players", "value": "You + bots" },
-        { "label": "Length", "value": "10 min" },
-        { "label": "Map", "value": "Any map" }
-      ],
-      "rules": [
-        "Everyone starts on the same side. After ten seconds, one tank is infected.",
-        "A survivor killed by an infected tank comes back infected. The infected come back three seconds after they die, so their numbers only grow.",
-        "Only survivors can take bases and pillboxes, and only they carry mines. The infected get shells slowly, and their builders still build. No one can hurt their own side."
-      ],
-      "how_to_win": "The infected win when the last survivor is infected. The survivors win if one of them is still alive when the clock runs out (ten minutes unless the host changes it).",
       "map": "",
       "scripts": [ "Virus.scenario.lua" ],
       "bots": [
@@ -133,17 +111,6 @@
       "group": "scenarios",
       "name": "Joust",
       "summary": "Everyone on a boat in a round sea. One hit sinks you.",
-      "facts": [
-        { "label": "Players", "value": "Up to 16" },
-        { "label": "Map", "value": "Joust" },
-        { "label": "Teams", "value": "Free for all" }
-      ],
-      "rules": [
-        "A round arena of deep sea with no land. Every tank starts on a boat and comes back on one.",
-        "Any hit on a boat sinks it. One hit kills.",
-        "Every tank for itself by default. The host can switch to lobby teams, where a team's kills add up."
-      ],
-      "how_to_win": "The first side to reach the host's kill count wins.",
       "map": "data/maps/Joust.map",
       "scripts": [],
       "bots": [
@@ -172,17 +139,6 @@
       "group": "scenarios",
       "name": "Survival",
       "summary": "Hold the middle of an island against waves of bot tanks.",
-      "facts": [
-        { "label": "Players", "value": "Up to 6" },
-        { "label": "Length", "value": "5 waves × 4 min" },
-        { "label": "Map", "value": "Survival" }
-      ],
-      "rules": [
-        "Up to six defenders hold the middle of a round island against waves of ten bot tanks.",
-        "You start with six bases in the centre and six dead pillboxes just past them. Pick up the pillboxes and place them. You have ten seconds before the first wave.",
-        "Five waves of four minutes unless the host changes it, with a 30 second break between waves. Tournament rules."
-      ],
-      "how_to_win": "Survive the last wave to win. Lose all six centre bases and you lose.",
       "map": "data/maps/Survival.map",
       "scripts": [],
       "bots": [

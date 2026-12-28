@@ -86,7 +86,7 @@ scenario = {
     .. "dead pillboxes, fort up in the forest.",
   api  = 1,
   author  = "WinBolo",
-  updated = "2026-10-17T00:04Z",
+  updated = "2026-12-27T19:30Z",
   -- This file ends its own round, from on_tick, when the last wave is beaten
   -- or the defenders are wiped out, so it is a scenario rather than a mod.
   -- Written out rather than left to the default, because the default is what
@@ -136,6 +136,45 @@ scenario = {
       min = 0, max = 5, step = 1, default = 3 },
     { id = "camp_window_s", label = "Start camp window (s)", type = "int",
       min = 5, max = 60, step = 1, default = 18 },
+  },
+
+  -- The lobby's and the Single Player screen's one-press choices. Medium is
+  -- the settings' own defaults. "Custom" is added by the game, and shows the
+  -- controls of the settings named here.
+  presets = {
+    { name = "Easy",   settings = { rounds = 3, round_minutes = 3,
+                                    camp_deaths = 2, camp_window_s = 30 } },
+    { name = "Medium", settings = { rounds = 5, round_minutes = 4,
+                                    camp_deaths = 3, camp_window_s = 18 } },
+    { name = "Hard",   settings = { rounds = 5, round_minutes = 6,
+                                    camp_deaths = 0, camp_window_s = 18 } },
+  },
+
+  -- What the Single Player screen and the lobby show for this script
+  -- (docs/SCENARIO_API.md, scenario.page). {setting.<id>} is what the host
+  -- has chosen.
+  page = {
+    { type = "fact", label = "Players", value = "Up to 6" },
+    { type = "fact", label = "Length", value = "{setting.rounds} waves × {setting.round_minutes} min" },
+    { type = "fact", label = "Map", value = "Survival" },
+    { type = "presets" },
+    { type = "setting", setting = "rounds" },
+    { type = "setting", setting = "round_minutes" },
+    { type = "setting", setting = "camp_deaths" },
+    { type = "setting", setting = "camp_window_s" },
+    { type = "rule",
+      text = "Up to six defenders hold the middle of a round island " ..
+        "against waves of ten bot tanks." },
+    { type = "rule",
+      text = "You start with six bases in the centre and six dead " ..
+        "pillboxes just past them. Pick up the pillboxes and " ..
+        "place them. You have ten seconds before the first wave." },
+    { type = "rule",
+      text = "There is a 30 second break between waves. Tournament " ..
+        "rules." },
+    { type = "goal",
+      text = "Survive the last wave to win. Lose all six centre bases " ..
+        "and you lose." },
   },
 
   -- What each callback below does, in a line a player reads: the lobby's

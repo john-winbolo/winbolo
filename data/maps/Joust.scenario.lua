@@ -1079,7 +1079,7 @@ scenario = {
                 "every tank for itself or as lobby teams.",
   api         = 1,
   author      = "WinBolo",
-  updated     = "2026-10-10T16:29Z",
+  updated     = "2026-12-27T19:30Z",
   game        = "open",
 
   -- The script cuts the map's own starts into arcs of the ring.
@@ -1108,6 +1108,28 @@ scenario = {
 
     -- Back on a boat after about three seconds.
     tank_death_ticks = 150,
+  },
+
+  -- What the Single Player screen and the lobby show for this script
+  -- (docs/SCENARIO_API.md, scenario.page). {setting.<id>} is what the host
+  -- has chosen.
+  page = {
+    { type = "fact", label = "Players", value = "Up to 16" },
+    { type = "fact", label = "Map", value = "Joust" },
+    { type = "fact", label = "Teams", value = "{setting.teams}" },
+    { type = "setting", setting = "kills_to_win" },
+    { type = "setting", setting = "teams" },
+    { type = "rule",
+      text = "A round arena of deep sea with no land. Every tank " ..
+        "starts on a boat and comes back on one." },
+    { type = "rule",
+      text = "Any hit on a boat sinks it. One hit kills." },
+    { type = "rule",
+      text = "Every tank for itself, or lobby teams, where a team's " ..
+        "kills add up." },
+    { type = "goal",
+      text = "The first side to reach {setting.kills_to_win} kills " ..
+        "wins." },
   },
 
   callbacks = {

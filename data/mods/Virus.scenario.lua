@@ -1493,7 +1493,7 @@ scenario = {
                 "tougher.",
   api         = 1,
   author      = "WinBolo",
-  updated     = "2026-12-05T10:07Z",
+  updated     = "2026-12-27T19:30Z",
   kind        = "scenario",
   game        = "open",
 
@@ -1523,6 +1523,34 @@ scenario = {
     -- even with "Drowning infects" off: the bite wins.
     { id = "bite_seconds", label = "Bite time (s)", type = "int",
       min = 0, max = 60, step = 1, default = BITE_SECONDS },
+  },
+
+  -- What the Single Player screen and the lobby show for this script
+  -- (docs/SCENARIO_API.md, scenario.page). {setting.<id>} is what the host
+  -- has chosen.
+  page = {
+    { type = "fact", label = "Players", value = "You + bots" },
+    { type = "fact", label = "Length", value = "{setting.round_minutes} min" },
+    { type = "fact", label = "Map", value = "Any map" },
+    { type = "setting", setting = "round_minutes" },
+    { type = "setting", setting = "zero_human" },
+    { type = "setting", setting = "bite_seconds" },
+    { type = "rule",
+      text = "Everyone starts on the same side. After ten seconds, one " ..
+        "tank is infected." },
+    { type = "rule",
+      text = "A survivor killed by an infected tank comes back " ..
+        "infected. The infected come back three seconds after " ..
+        "they die, so their numbers only grow." },
+    { type = "rule",
+      text = "Only survivors can take bases and pillboxes, and only " ..
+        "they carry mines. The infected get shells slowly, and " ..
+        "their builders still build. No one can hurt their own " ..
+        "side." },
+    { type = "goal",
+      text = "The infected win when the last survivor is infected. The " ..
+        "survivors win if one of them is still alive when the " ..
+        "clock runs out." },
   },
 
   -- What each callback below does, in a line a player reads: the lobby's
