@@ -311,6 +311,12 @@ void serverSimStartBotTeams(int numBots, int allyTeam,
                             const int *teamSizes, int numTeamSizes,
                             int numTeams, int *botTeam);
 
+/* The seat each of the dedicated server's -bots start bots takes: the
+ * first numBots seats nobody holds, in order, written to botSeat. A seat
+ * a scenario holds for a bot that is not on the field yet is not free,
+ * though an add would accept it. Returns how many bots found a seat. */
+int serverSimStartBotSeats(const ServerSim *sim, int numBots, BYTE *botSeat);
+
 /* Whether the dedicated server looks for a default brain file at start-up.
  * brainGiven is whether -brain named one, aiAllowed whether -ai is
  * anything but "no", numBots the -bots count after it is clamped. True

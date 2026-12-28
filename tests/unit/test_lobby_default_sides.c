@@ -1348,6 +1348,25 @@ int run_lobby_ds_bot_start_teams(void) {
     start_teams_clear(out);
     serverSimStartBotTeams(0, 3, NULL, 0, 0, out);
     UT_ASSERT(start_teams_are(out, NULL, 0));
+
+    /* serverSimStartBotSeats: the bots go round a seat a scenario holds. */
+    {
+        BYTE       seat[MAX_TANKS];
+        ServerSim *sim = make_sim();
+        UT_ASSERT(sim != NULL);
+        boot_sim(sim, false, false);
+        UT_ASSERT(serverSimStartBotSeats(sim, 3, seat) == 3);
+        UT_ASSERT(seat[0] == 0 && seat[1] == 1 && seat[2] == 2);
+        UT_ASSERT(serverSimAddUnfieldedSeat(sim, 0, "Held", 2));
+        UT_ASSERT(serverSimAddUnfieldedSeat(sim, 2, "Held 2", 2));
+        UT_ASSERT(serverSimStartBotSeats(sim, 3, seat) == 3);
+        UT_ASSERT_MSG(seat[0] == 1 && seat[1] == 3 && seat[2] == 4,
+                      "a held seat is not free (got %d %d %d)",
+                      seat[0], seat[1], seat[2]);
+        UT_ASSERT(serverSimStartBotSeats(sim, MAX_TANKS, seat) ==
+                  MAX_TANKS - 2);
+        serverSimDestroy(sim);
+    }
     return 0;
 }
 

@@ -1087,6 +1087,16 @@ void serverSimStartBotTeams(int numBots, int allyTeam,
     }
 }
 
+int serverSimStartBotSeats(const ServerSim *sim, int numBots, BYTE *botSeat) {
+    int seat;
+    int found = 0;
+    if (sim == NULL || botSeat == NULL) return 0;
+    for (seat = 0; seat < MAX_TANKS && found < numBots; seat++) {
+        if (!sim->playerConnected[seat]) botSeat[found++] = (BYTE)seat;
+    }
+    return found;
+}
+
 bool serverSimStartWantsDefaultBrain(bool brainGiven, bool aiAllowed,
                                      int numBots) {
     if (brainGiven) return false;

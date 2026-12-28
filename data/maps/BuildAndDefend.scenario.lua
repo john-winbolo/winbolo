@@ -7,25 +7,25 @@
 --   Creative    No attack, no time limit and free supplies. A player can
 --               call in one attacker at a time to test the fort.
 --   Last Stand  Only what the island has, then waves of bot tanks that
---               grow until the attackers take all eight of the fort's bases.
+--               keep adding more until they take all eight of the fort's bases.
 --
 -- THE MAP is one island, all road, with patches of trees that mirror each
 -- other. The defenders' part is the disc of radius 14.5 round its middle. A
--- line on the map shows its edge, and a player who drives over it is put
--- back. The attackers start on the land outside it. The only water is four
+-- line on the map shows its edge, and a defender, person or bot, who drives
+-- over it is put back. The attackers start on the land outside it. The only water is four
 -- squares inside the border: a crater beside water floods, so a line of mines
 -- set off from one of them becomes a moat. The fort's eight bases touch, in one
 -- group in the middle, and the attackers have eight of their own, spread out
 -- round the land outside the border.
 --
--- THE ATTACKERS are ten held seats on team 2, fielded with spawn_bot and
--- handed back with remove_bot, the way Survival does it. Each attacker has
--- one life. A wave larger than the seats there are sends the rest in as
--- seats come free, so waves go on growing past ten. A wave that is not
--- destroyed in time stays, and the next one joins it with no break. Waves
--- count as beaten only when the field is clear, so hiding earns nothing.
--- Every second attacker lands with a pillbox in its tank. Eight can be out at
--- once, beside the defenders' own eight, which start dead by their bases.
+-- THE ATTACKERS are ten held seats on team 2, fielded with spawn_bot the way
+-- Survival does it. They come to stay: a destroyed attacker gets a new tank,
+-- and each wave adds more until all ten are in. A wave is beaten when its time
+-- runs out with a fort base still held, and the next one starts at once. The
+-- numbers are the same on every difficulty; the "skill" setting says how well
+-- the attackers play. Every second attacker lands with a pillbox in its tank.
+-- Eight can be out at once, beside the defenders' own eight, which start dead
+-- by their bases.
 --
 -- Nothing here is reset between rounds: the host runs this file afresh for
 -- every round.
@@ -39,13 +39,19 @@ local DEF, ATT = 1, 2                 -- the two teams
 -- which difficulty a best belongs to. They must not name "mode": choosing a
 -- difficulty would then change the mode as well.
 local PRESETS = {
-  { name = "Easy",   settings = { build_s = 300, first_wave = 1, add_bots = 1,
-      breather_s = 60, wave_s = 240, mines = 30 } },
-  { name = "Medium", settings = { build_s = 240, first_wave = 2, add_bots = 1,
-      breather_s = 45, wave_s = 240, mines = 20 } },
-  { name = "Hard",   settings = { build_s = 150, first_wave = 3, add_bots = 2,
-      breather_s = 30, wave_s = 240, mines = 10 } },
+  { name = "Easy",   settings = { skill = "Easy", build_s = 300,
+      first_wave = 2, add_bots = 1, wave_s = 240, mines = 30 } },
+  { name = "Medium", settings = { skill = "Medium", build_s = 240,
+      first_wave = 2, add_bots = 1, wave_s = 240, mines = 20 } },
+  { name = "Hard",   settings = { skill = "Hard", build_s = 150,
+      first_wave = 2, add_bots = 1, wave_s = 240, mines = 10 } },
 }
+
+-- What a held seat's brain is made ready with. "horde" makes the brain go for
+-- the defenders' pillboxes and bases and "normal" lets them refuel, which
+-- "horde" alone turns off.
+local ORDERS = { horde = "1", normal = "1", portfolio = "0/25/75",
+                 blitz = "2/4" }
 
 local STAND    = "setting.mode == \"Last Stand\""
 local CREATIVE = "setting.mode == \"Creative\""
@@ -62,7 +68,7 @@ scenario = {
     .. "just build.",
   api     = 1,
   author  = "WinBolo",
-  updated = "2026-12-28T04:00Z",
+  updated = "2026-12-28T08:00Z",
   kind    = "scenario",
   game    = "open",
   needs_bots = true,
@@ -72,29 +78,27 @@ scenario = {
     time_limit = 0,
     teams = {
       { id = DEF, bots = 0, max_bots = 6 },
-      -- "horde" makes the brain go for the defenders' pillboxes and bases
-      -- and "normal" lets them refuel, which "horde" alone turns off. The
-      -- table sits here, on the team, because the seats' brains are made ready
-      -- with it before the round and a spawn that names no table of its own
-      -- starts at once.
+      -- The orders sit here, on the team, because the seats' brains are made
+      -- ready with them before the round, and a spawn that names no table of
+      -- its own starts at once.
       { id = ATT, bots = 10, max_bots = 10, fielded = false,
         brain = "GoalHunter", mode = "default", difficulty = "hard",
-        init = { horde = "1", normal = "1", portfolio = "0/25/75", blitz = "2/4" } },
+        init = ORDERS },
     },
   },
 
   settings = {
     { id = "mode", label = "Mode", type = "choice",
       choices = { "Creative", "Last Stand" }, default = "Last Stand" },
+    { id = "skill", label = "Attackers' skill", type = "choice",
+      choices = { "Easy", "Medium", "Hard" }, default = "Medium" },
     { id = "build_s", label = "Build time (seconds, 0 = until ready)",
       type = "int", min = 0, max = 900, step = 10, default = 240 },
     { id = "first_wave", label = "Attackers in the first wave",
       type = "int", min = 1, max = 10, step = 1, default = 2 },
     { id = "add_bots", label = "More attackers each wave",
       type = "int", min = 0, max = 5, step = 1, default = 1 },
-    { id = "breather_s", label = "Break between waves (seconds)",
-      type = "int", min = 10, max = 180, step = 5, default = 45 },
-    { id = "wave_s", label = "Time before the next wave joins (seconds)",
+    { id = "wave_s", label = "Time between waves (seconds)",
       type = "int", min = 30, max = 600, step = 10, default = 240 },
     { id = "mines", label = "Mines for each player",
       type = "int", min = 0, max = 40, step = 5, default = 20 },
@@ -107,6 +111,8 @@ scenario = {
       { type = "fact", label = "Players", value = "1 to 6, one team" },
       { type = "fact", label = "First wave", when = STAND,
         value = "{setting.first_wave}, then +{setting.add_bots} a wave" },
+      { type = "fact", label = "Attackers", when = STAND,
+        value = "{setting.skill}" },
       { type = "fact", label = "Length", when = CREATIVE, value = "No limit" },
       { type = "fact", label = "Attack", when = CREATIVE,
         value = "Only when you ask" } },
@@ -121,14 +127,15 @@ scenario = {
           text = "Build with what the island has. Then hold it." } } },
     { type = "column", when = STAND,
       { type = "presets" },
+      { type = "setting", setting = "skill" },
       { type = "setting", setting = "build_s" },
       { type = "setting", setting = "first_wave" },
       { type = "setting", setting = "add_bots" },
-      { type = "setting", setting = "breather_s" },
       { type = "setting", setting = "wave_s" },
       { type = "setting", setting = "mines" } },
-    { type = "rule", text = "Stay inside the border on the map. If you "
-      .. "drive out, you are put back. Your builder cannot work outside it." },
+    { type = "rule", text = "Stay inside the border on the map, all "
+      .. "round long. If you drive out, you are put back. Your builder cannot "
+      .. "work outside it. The same goes for bot teammates." },
     { type = "rule", text = "Blow up mines next to water and the holes "
       .. "flood. Start at one of the small pools to dig a moat." },
     { type = "rule", when = STAND, text = "Only your first tank brings trees "
@@ -138,17 +145,17 @@ scenario = {
     { type = "rule", when = STAND, text = "Every second attacker brings a "
       .. "pillbox. Destroy it and the pillbox can be yours." },
     { type = "rule", when = STAND, text = "Type \"ready\" in chat to skip "
-      .. "the wait. Every player must say it." },
-    { type = "rule", when = STAND, text = "Destroy every attacker to beat "
-      .. "the wave and get a break to repair. If its time runs out, they stay "
-      .. "and the next wave joins them." },
+      .. "the build time. Every player must say it." },
+    { type = "rule", when = STAND, text = "The attackers never leave. "
+      .. "A destroyed one comes back in a new tank, and each wave adds more, "
+      .. "up to ten." },
     { type = "rule", when = STAND, text = "The attackers have eight bases of "
       .. "their own outside the border." },
     { type = "rule", when = CREATIVE, text = "Your tank cannot be hurt and "
       .. "never runs out." },
     { type = "rule", when = CREATIVE, text = "Type \"test\" in chat for one "
       .. "attacker. Type \"stop\" to send it away." },
-    { type = "goal", when = STAND, text = "Beat as many waves as you can. "
+    { type = "goal", when = STAND, text = "Outlast as many waves as you can. "
       .. "The fort falls when you lose all eight bases in the middle." },
     { type = "goal", when = CREATIVE,
       text = "There is no winning. Build something good." },
@@ -160,18 +167,18 @@ scenario = {
   callbacks = {
     on_setup = "Finds the island and leaves its eight pillboxes dead.",
     on_start = "Draws the border and starts the build time.",
-    on_tick = "Runs the countdowns and the waves, and keeps players inside the border.",
+    on_tick = "Runs the countdowns and the waves, and keeps the defenders inside the border.",
     on_chat = "Reads \"ready\" in Last Stand, and \"test\" and \"stop\" in Creative.",
     on_player_join = "Puts a player who joins during the round on the defenders.",
     on_player_leave = "Forgets whether the player was ready.",
     on_team_changed = "Puts a defender who leaves the team back on it.",
     on_tank_spawned = "Puts a new tank on land at its start, and gives every second attacker a pillbox.",
     on_base_captured = "Tells the defenders how many bases they still hold.",
-    on_tank_killed = "Counts an attacker as destroyed.",
+    on_tank_killed = "Notes that an attacker was destroyed.",
     on_choose_start = "Defenders start in the middle, attackers outside the border.",
     spawn_loadout = "Last Stand: a first tank has the round's mines and some trees, later tanks have neither.",
-    can_respawn = "Attackers have one life.",
-    can_build = "Keeps players' builders inside the border.",
+    can_respawn = "Creative: a test attacker has one life.",
+    can_build = "Keeps the defenders' builders inside the border.",
     damage_scale = "Creative: defenders take no damage.",
     allow_base_win = "Holding every base does not win.",
     allow_extra_teams = "There are only defenders and attackers.",
@@ -185,8 +192,8 @@ scenario = {
 local creative   = game.setting("mode") == "Creative"
 local BUILD_S    = game.setting("build_s")
 local FIRST_WAVE = game.setting("first_wave")
+local SKILL      = game.setting("skill"):lower()
 local ADD_BOTS   = game.setting("add_bots")
-local BREATHER_S = game.setting("breather_s")
 local WAVE_S     = game.setting("wave_s")
 local MINES      = game.setting("mines")
 
@@ -253,13 +260,13 @@ local DRY = { [T.swamp] = true, [T.crater] = true, [T.road] = true,
 
 -- ---------------------------------------------------------------------
 -- Round state.
-local phase     = "build"             -- build, wave, break, creative, over
+local phase     = "build"             -- build, wave, creative, over
 local phase_end = nil                 -- the tick the phase ends, nil for never
 local wave      = 0                   -- the wave now on, or the last one
 local beaten    = 0                   -- waves beaten
 local best      = 0
 local best_told = false
-local to_spawn  = 0                   -- attackers of this wave still to come
+local wanted    = 0                   -- attackers there should be by now
 local next_spawn_at = 0
 local spawn_turn = 0                  -- which attack start is next
 local landed    = 0                   -- attackers so far, for the pillboxes
@@ -277,11 +284,16 @@ local function team_of(p)
   return s and s.team or nil
 end
 
--- A person rather than a bot. The fence, the builder rule and "ready" are for
--- people only.
+-- A person rather than a bot, for "ready" and the messages.
 local function is_person(p)
   local s = game.lobby_slot(p)
   return s ~= nil and s.connected and not s.bot and s.team == DEF
+end
+
+-- A defending bot, one a player added as a teammate.
+local function is_mate(p)
+  local s = game.lobby_slot(p)
+  return s ~= nil and s.connected and s.bot and s.fielded and s.team == DEF
 end
 
 -- The attackers are always bots. A person who joins a running round can be
@@ -361,15 +373,15 @@ function spawn_loadout(p)
 end
 
 function can_respawn(p)
-  if team_of(p) == ATT then return false end
+  if creative and team_of(p) == ATT then return false end
   return nil
 end
 
 -- A policy may not send a message, so a refusal is noted here and on_tick
 -- tells the player.
 function can_build(p, action, x, y)
-  if is_person(p) and not inside(x, y) then
-    refused[p] = true
+  if team_of(p) == DEF and not inside(x, y) then
+    refused[p] = is_person(p) or nil
     return false
   end
   return nil
@@ -438,9 +450,33 @@ local function land(p, n)
   return false
 end
 
+-- A bot teammate is told where the border is, so that it does not plan to go
+-- out. The brain takes rectangles and a value has room for three, which cover
+-- the disc but for its edge.
+local knows_area = {}
+local function tell_mates()
+  for p = 0, game.max_tanks() - 1 do
+    if not is_mate(p) then
+      knows_area[p] = nil
+    elseif not knows_area[p] then
+      local rects = {}
+      for i, half in ipairs({ { 13, 6 }, { 10, 10 }, { 6, 13 } }) do
+        rects[i] = string.format("%d:%d:%d:%d", CX - half[1], CY - half[2],
+                                 CX + half[1], CY + half[2])
+      end
+      local area = table.concat(rects, "/")
+      if game.bot_init(p, { cfg = "STAY_AREA=" .. area }) then
+        knows_area[p] = true
+        game.log(string.format("Build and Defend: [fence] bot %d keeps to %s",
+                               p, area))
+      end
+    end
+  end
+end
+
 local function keep_inside(tick)
   for p = 0, game.max_tanks() - 1 do
-    if is_person(p) then
+    if is_person(p) or is_mate(p) then
       local tank = game.tank(p)
       if tank ~= nil and not tank.dead and not inside(tank.mx, tank.my) then
         local sq = safe_square(tank.mx, tank.my)
@@ -453,7 +489,7 @@ local function keep_inside(tick)
         else
           game.teleport_to_start(p)
         end
-        if tick >= (fence_told[p] or 0) then
+        if is_person(p) and tick >= (fence_told[p] or 0) then
           fence_told[p] = tick + secs(4)
           game.announce("Stay inside the border", 2, p)
         end
@@ -470,12 +506,34 @@ end
 -- ---------------------------------------------------------------------
 -- The attackers.
 
+-- A destroyed attacker still counts in Last Stand: it is waiting for its new
+-- tank.
 local function attackers_out()
   local n = 0
   for _, s in pairs(seat) do
-    if s.state == "coming" or s.state == "here" then n = n + 1 end
+    if s.state == "coming" or s.state == "here"
+        or s.state == "dead" and not creative then
+      n = n + 1
+    end
   end
   return n
+end
+
+-- The orders a spawn carries. The seats were made ready at Hard. A seat's
+-- brain is used again when the spawn's table is the one it was made with, and
+-- its level is not looked at, so any other level has to be in the table for
+-- the seat to get a brain that plays at it.
+local spawn_orders = nil
+if SKILL ~= "hard" then
+  spawn_orders = { difficulty = SKILL }
+  for k, v in pairs(ORDERS) do spawn_orders[k] = v end
+end
+
+-- Three starts on each time, so a small wave comes from several sides.
+local function next_start()
+  local start = FIRST_ATTACK_START + spawn_turn % ATTACK_STARTS
+  spawn_turn = spawn_turn + 3
+  return start
 end
 
 -- A pillbox in an attacker's tank. When the map is at its limit, a dead one
@@ -503,10 +561,10 @@ end
 local function send_attacker(tick)
   for _, p in ipairs(seats) do
     if seat[p] == nil then
-      -- Three starts on each time, so a small wave comes from several sides.
-      local start = FIRST_ATTACK_START + spawn_turn % ATTACK_STARTS
-      if game.spawn_bot{ slot = p, start = start, loadout = "open" } then
-        spawn_turn = spawn_turn + 3
+      local start = next_start()
+      if game.spawn_bot{ slot = p, start = start, loadout = "open",
+                         mode = "default", difficulty = SKILL,
+                         init = spawn_orders } then
         seat[p] = { state = "coming", at = tick, start = start }
         untidy = true
         return true
@@ -531,11 +589,13 @@ local function watch_seats(tick)
       local on_field = slot ~= nil and slot.bot and slot.fielded
       if s.state == "coming" and tick - s.at > secs(10) then
         seat[p] = nil                 -- it never landed; send another
-        if phase == "wave" then to_spawn = to_spawn + 1 end
       elseif s.state == "here" and not on_field then
         seat[p] = nil                 -- the host took the bot out
-      elseif s.state == "dead" and tick - s.at > secs(1.5) then
-        send_away(p, tick)
+      elseif s.state == "dead" and not on_field then
+        seat[p] = nil
+      elseif s.state == "dead"
+          and tick - s.at > secs(creative and 1.5 or 60) then
+        send_away(p, tick)            -- in Last Stand, only if no tank came
       elseif s.state == "leaving" then
         if not on_field then
           seat[p] = nil
@@ -579,7 +639,7 @@ local function hold_outer_bases()
   end
 end
 
--- Between waves nothing of the attackers' may stay in the fight. A pillbox
+-- After a test attack nothing of the attacker's may stay in the way. A pillbox
 -- they took or brought is left dead for the players to pick up, and one that
 -- lies outside the border comes inside it, because the players cannot go and
 -- fetch it.
@@ -641,43 +701,38 @@ local function start_wave(tick)
   wave = wave + 1
   if wave == 1 then deal_bases() end
   phase, phase_end = "wave", tick + secs(WAVE_S)
-  -- Added to, not set: some of the last wave may still be here or to come.
-  local left = to_spawn + attackers_out()
-  local more = FIRST_WAVE + (wave - 1) * ADD_BOTS
-  to_spawn = to_spawn + more
+  local before = wanted
+  wanted = math.min(FIRST_WAVE + (wave - 1) * ADD_BOTS, #seats)
+  local more = wanted - before
   next_spawn_at = tick
-  spawn_turn = wave * 7
   ready = {}
-  game.announce(string.format("Wave %d: %d attacker%s%s", wave, more,
-                              more == 1 and "" or "s",
-                              left > 0 and " more" or ""), 4)
-  game.sound("big_explosion_far")
-  game.log(string.format("Build and Defend: [wave] %d starts, %d attackers, "
-    .. "%d left from before, %d bases held", wave, more, left, bases_held()))
-end
-
-local function win_wave(tick)
-  beaten = wave
-  phase, phase_end = "break", tick + secs(BREATHER_S)
-  ready = {}
-  game.score({ team = DEF }, beaten, "waves")
-  local text = string.format("Wave %d beaten", wave)
-  if beaten > best then
-    -- Saved now rather than at the end, so it stands if the host leaves.
-    local first = best == 0
-    best = beaten
-    game.save_set(BEST_KEY, best)
-    game.log(string.format("Build and Defend: [best] saved %s = %d, reads %s",
-      BEST_KEY, best, tostring(game.save_get(BEST_KEY))))
-    if not first and not best_told then
-      best_told = true
-      text = text .. ". New best!"
-      game.message(string.format("New best on %s: %d waves.",
-                                 difficulty, best))
-    end
+  local text = string.format("Wave %d: %d attacker%s", wave, wanted,
+                             wanted == 1 and "" or "s")
+  if wave > 1 and more > 0 then
+    text = string.format("Wave %d: %d more attacker%s", wave, more,
+                         more == 1 and "" or "s")
   end
   game.announce(text, 4)
+  game.sound("big_explosion_far")
+  game.log(string.format("Build and Defend: [wave] %d starts, %d more, "
+    .. "%d attackers in all, %d bases held", wave, more, wanted, bases_held()))
+end
+
+local function win_wave()
+  beaten = wave
+  game.score({ team = DEF }, beaten, "waves")
   game.log(string.format("Build and Defend: [wave] %d beaten", wave))
+  if beaten <= best then return end
+  -- Saved now rather than at the end, so it stands if the host leaves.
+  local first = best == 0
+  best = beaten
+  game.save_set(BEST_KEY, best)
+  game.log(string.format("Build and Defend: [best] saved %s = %d, reads %s",
+    BEST_KEY, best, tostring(game.save_get(BEST_KEY))))
+  if not first and not best_told then
+    best_told = true
+    game.message(string.format("New best on %s: %d waves.", difficulty, best))
+  end
 end
 
 local function lose(tick)
@@ -693,18 +748,17 @@ end
 
 local function run_wave(tick)
   if bases_held() == 0 then return lose(tick) end
-  if to_spawn > 0 and tick >= next_spawn_at and send_attacker(tick) then
-    to_spawn = to_spawn - 1
+  if attackers_out() < wanted and tick >= next_spawn_at
+      and send_attacker(tick) then
     next_spawn_at = tick + secs(1)
   end
-  if to_spawn == 0 and attackers_out() == 0 then
-    win_wave(tick)
-  elseif tick >= phase_end then
-    start_wave(tick)                  -- those still here stay
+  if tick >= phase_end then
+    win_wave()
+    start_wave(tick)
   end
 end
 
--- "Ready" skips the build time and the break. With no person in the game
+-- "Ready" skips the build time. With no person in the game
 -- there is nobody to say it, so an open-ended build time ends by itself.
 local function run_wait(tick)
   local said, people = count_ready()
@@ -716,8 +770,7 @@ local function run_wait(tick)
       start_wave(tick)
     else
       -- A server can run with nobody on it. The wait starts again.
-      phase_end = tick + secs(phase == "build" and math.max(BUILD_S, 10)
-                              or BREATHER_S)
+      phase_end = tick + secs(math.max(BUILD_S, 10))
     end
   elseif phase_end == nil and people == 0 then
     phase_end = tick + secs(10)
@@ -733,12 +786,11 @@ local function show_status()
     text = attackers_out() > 0 and "Creative - test attacker on its way in"
       or "Creative - type \"test\" for an attacker"
   elseif phase == "wave" then
-    text = string.format("Wave %d - attackers left: %d - best: %d - "
-                         .. "more in", wave, to_spawn + attackers_out(), best)
-  elseif phase == "build" or phase == "break" then
+    text = string.format("Wave %d - attackers: %d - best: %d - next wave in",
+                         wave, wanted, best)
+  elseif phase == "build" then
     local said, people = count_ready()
-    text = phase == "build" and "Build your fort"
-      or string.format("Wave %d beaten - repair", wave)
+    text = "Build your fort"
     if people > 0 then
       text = text .. string.format(" - ready: %d of %d", said, people)
     end
@@ -837,7 +889,7 @@ function on_chat(p, text)
         end
       end
     end
-  elseif word == "ready" and (phase == "build" or phase == "break") then
+  elseif word == "ready" and phase == "build" then
     ready[p] = true
   end
 end
@@ -848,7 +900,8 @@ function on_tank_spawned(p)
     return
   end
   local s = seat[p]
-  if s ~= nil and s.state == "coming" then
+  if s ~= nil and (s.state == "coming" or s.state == "dead") then
+    if s.state == "dead" then s.start = next_start() end
     s.state = "here"
     land(p, s.start)
     local tank = game.tank(p)
@@ -878,7 +931,7 @@ end
 function on_tank_killed(victim)
   local s = seat[victim]
   if s ~= nil and (s.state == "here" or s.state == "coming") then
-    seat[victim] = { state = "dead", at = game.tick() }
+    s.state, s.at = "dead", game.tick()
     game.log(string.format("Build and Defend: [attacker] seat %d destroyed",
                            victim))
   end
@@ -891,6 +944,7 @@ function on_tick(tick)
   keep_inside(tick)
   -- The rest does not need fifty looks a second.
   if frame % 5 ~= 0 then return end
+  tell_mates()
   watch_seats(tick)
   if phase == "wave" then
     run_wave(tick)
