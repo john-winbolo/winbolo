@@ -14,6 +14,9 @@
 -- and only talk (tests/brains/ally_talker.lua); one of them holds the reserve
 -- pill, so the build is ours.
 --
+-- The build is a front fallback one. The free-time fallback clock would delay
+-- it until after a pill fetch and a refuel, so that clock is pinned off.
+--
 -- THIS ARENA: the knob is off.
 -- PASS: the pill is placed, and the builder left the tank at most 2 tiles from it.
 -- GATE: ticks=9600 bots=0 ai=yesfull gametype=open seed=2
@@ -26,6 +29,7 @@ local P0, FOE, ALLY = 0, 1, 2
 local ALLIES = 8             -- slots 2 to 9, all talkers; the first holds the reserve pill
 -- The attackers' orders of BuildAndDefendEast.scenario.lua.
 local ORDERS = "horde=1;normal=1;portfolio=0/25/75;noblitz;cfg=LONG_SEND=" .. KNOB
+  .. ";cfg=PLACE_FALLBACK_FREE_CLOCK=false"
 local TANK = { x = 134, y = 114, dir = 55, armour = 25, shells = 20, mines = 40, trees = 24 }
 local CARRIED, ALLY_PILL = 11, 15
 -- Script n = the game's pill number + 1 up to 10; 11 is in our tank, 12, 13 and
