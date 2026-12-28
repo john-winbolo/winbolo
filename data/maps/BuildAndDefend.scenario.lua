@@ -23,7 +23,8 @@
 -- seats come free, so waves go on growing past ten. A wave that is not
 -- destroyed in time stays, and the next one joins it with no break. Waves
 -- count as beaten only when the field is clear, so hiding earns nothing.
--- Every second attacker lands with a pillbox in its tank.
+-- Every second attacker lands with a pillbox in its tank. Eight can be out at
+-- once, beside the defenders' own eight, which start dead by their bases.
 --
 -- Nothing here is reset between rounds: the host runs this file afresh for
 -- every round.
@@ -38,11 +39,11 @@ local DEF, ATT = 1, 2                 -- the two teams
 -- difficulty would then change the mode as well.
 local PRESETS = {
   { name = "Easy",   settings = { build_s = 300, first_wave = 1, add_bots = 1,
-      breather_s = 60, wave_s = 240, mines = 30, pills = 8 } },
+      breather_s = 60, wave_s = 240, mines = 30 } },
   { name = "Medium", settings = { build_s = 240, first_wave = 2, add_bots = 1,
-      breather_s = 45, wave_s = 240, mines = 20, pills = 6 } },
+      breather_s = 45, wave_s = 240, mines = 20 } },
   { name = "Hard",   settings = { build_s = 150, first_wave = 3, add_bots = 2,
-      breather_s = 30, wave_s = 240, mines = 10, pills = 4 } },
+      breather_s = 30, wave_s = 240, mines = 10 } },
 }
 
 local STAND    = "setting.mode == \"Last Stand\""
@@ -96,8 +97,6 @@ scenario = {
       type = "int", min = 30, max = 600, step = 10, default = 240 },
     { id = "mines", label = "Mines for each player",
       type = "int", min = 0, max = 40, step = 5, default = 20 },
-    { id = "pills", label = "Pillboxes on the island",
-      type = "int", min = 0, max = 8, step = 1, default = 6 },
   },
 
   presets = PRESETS,
@@ -126,14 +125,15 @@ scenario = {
       { type = "setting", setting = "add_bots" },
       { type = "setting", setting = "breather_s" },
       { type = "setting", setting = "wave_s" },
-      { type = "setting", setting = "mines" },
-      { type = "setting", setting = "pills" } },
+      { type = "setting", setting = "mines" } },
     { type = "rule", text = "Stay inside the border on the map. If you "
       .. "drive out, you are put back. Your builder cannot work outside it." },
     { type = "rule", text = "Blow up mines next to water and the holes "
       .. "flood. Start at one of the small pools to dig a moat." },
     { type = "rule", when = STAND, text = "Only your first tank brings trees "
       .. "and mines. A new one has none." },
+    { type = "rule", text = "Eight dead pillboxes wait in the middle. Pick "
+      .. "them up and place them." },
     { type = "rule", when = STAND, text = "Every second attacker brings a "
       .. "pillbox. Destroy it and the pillbox can be yours." },
     { type = "rule", when = STAND, text = "Type \"ready\" in chat to skip "
@@ -157,7 +157,7 @@ scenario = {
   },
 
   callbacks = {
-    on_setup = "Finds the island, takes away pillboxes the settings do not allow.",
+    on_setup = "Finds the island and leaves its eight pillboxes dead.",
     on_start = "Draws the border and starts the build time.",
     on_tick = "Runs the countdowns and the waves, and keeps players inside the border.",
     on_chat = "Reads \"ready\" in Last Stand, and \"test\" and \"stop\" in Creative.",
@@ -188,7 +188,6 @@ local ADD_BOTS   = game.setting("add_bots")
 local BREATHER_S = game.setting("breather_s")
 local WAVE_S     = game.setting("wave_s")
 local MINES      = game.setting("mines")
-local PILLS      = game.setting("pills")
 
 -- game.tick() counts 100 a second.
 local function secs(s) return math.floor(s * 100) end
@@ -758,8 +757,13 @@ end
 
 function on_setup()
   find_island()
-  if creative then return end
-  for n = game.num_pills(), PILLS + 1, -1 do game.remove_pill(n) end
+  -- The defenders' eight start dead in both modes, for them to place. The
+  -- attackers can then bring eight more, which is all the game can hold.
+  for n = 1, game.num_pills() do
+    game.set_pill_armour(n, 0)
+    game.log(string.format("Build and Defend: [pillbox] %d starts with armour "
+      .. "%d", n, game.pill(n).armour))
+  end
 end
 
 function on_start()
