@@ -24,13 +24,13 @@
  *                the line do.
  *
  *   HudChatShot shot BACK.png OUT.png classic|full DEST
- *               [list] [wait] [none] [refused] TEXT
+ *               [list] [none] [refused] [limit] TEXT
  *       BACK is the classic window at a whole zoom, or the full
  *       screen map with its HUD, as WbvRender draws them. DEST is
  *       All, Allies, Nearby or Selected. With "list" the mouse
- *       clicks the destination first, and with "wait" a message
- *       is waiting to be sent. With "none" nobody is selected,
- *       and "refused" is the moment after Enter was pressed so.
+ *       clicks the destination first. With "none" nobody is
+ *       selected, and "refused" is the moment after Enter was
+ *       pressed so. "limit" is that moment for the spam limit.
  *   HudChatShot check
  *
  * The line is hud_chat_line.cpp, the code the game draws it
@@ -156,7 +156,7 @@ static int check(void) {
     /* A draft opened again is selected, so typing replaces it. */
     io.AddInputCharactersUTF8("hi");
     HudChatLineOut out = frame();
-    CHECK(strcmp(s_text, "hi") == 0 && out.edited);
+    CHECK(strcmp(s_text, "hi") == 0);
 
     out = key(ImGuiKey_Tab, false);
     CHECK(out.step == 1 && s_line.caret);
@@ -176,7 +176,7 @@ static int check(void) {
     CHECK(strcmp(s_text, "hi!") == 0);
 
     /* Enter reports itself once, keeps the text, and the caret comes back
-       while the line stays open (a message waiting to be sent). */
+       while the line stays open (a message that was refused). */
     out = key(ImGuiKey_Enter, false);
     CHECK(out.enter && strcmp(s_text, "hi!") == 0);
     for (int i = 0; i < 6; i++) frame();
@@ -211,6 +211,21 @@ static int check(void) {
     CHECK(s_line.caret);
     s_in.haveSelected = true;
     s_in.refuseShare  = 0.0f;
+
+    /* Enter held down for a second and a half is one Enter, also while the
+       line stays open for the spam limit. */
+    s_in.limitMs = 5000;
+    int enters = 0;
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    for (int i = 0; i < 90; i++) enters += frame().enter ? 1 : 0;
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    for (int i = 0; i < 6; i++) enters += frame().enter ? 1 : 0;
+    CHECK(enters == 1);
+    CHECK(s_line.caret && strcmp(s_text, "hi!") == 0);
+    out = key(ImGuiKey_Enter, false);
+    CHECK(out.enter);
+    s_in.limitMs = 0;
+    for (int i = 0; i < 6; i++) frame();
 
     /* Closed with its list open, the list goes too. */
     click(r.x + 10, r.y + r.h * 0.5f, &press, &release);
@@ -248,7 +263,10 @@ static int shot(int argc, char **argv) {
     bool list = false;
     for (int i = 6; i < argc; i++) {
         if (strcmp(argv[i], "list") == 0) list = true;
-        else if (strcmp(argv[i], "wait") == 0) s_in.waitShare = 0.6f;
+        else if (strcmp(argv[i], "limit") == 0) {
+            s_in.limitMs     = 3600;
+            s_in.refuseShare = 1.0f;
+        }
         else if (strcmp(argv[i], "none") == 0) s_in.haveSelected = false;
         else if (strcmp(argv[i], "refused") == 0) {
             s_in.haveSelected = false;
@@ -274,7 +292,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "check") == 0) return check();
     if (argc >= 6 && strcmp(argv[1], "shot") == 0) return shot(argc, argv);
     fprintf(stderr, "HudChatShot shot BACK.png OUT.png classic|full DEST "
-                    "[list] [wait] [none] [refused] TEXT\n"
+                    "[list] [none] [refused] [limit] TEXT\n"
                     "HudChatShot check\n");
     return 2;
 }

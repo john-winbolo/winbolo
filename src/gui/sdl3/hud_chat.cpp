@@ -45,11 +45,6 @@ HudChatDest hudChatDestInForce(HudChatDest shown, HudChatDest chosen,
     return hudChatDestEffective(chosen, true);
 }
 
-bool hudChatPendingGoes(HudChatDest pending, HudChatDest inForce,
-                        bool haveSelected) {
-    return pending == inForce && hudChatDestOffered(pending, haveSelected);
-}
-
 HudChatDest hudChatDestStep(HudChatDest inForce, int step, bool haveSelected) {
     if (step == 0) return inForce;
     int dest = (int)inForce;
@@ -59,6 +54,25 @@ HudChatDest hudChatDestStep(HudChatDest inForce, int step, bool haveSelected) {
         dest = (dest + move) % HUD_CHAT_DEST_COUNT;
     } while (!hudChatDestOffered((HudChatDest)dest, haveSelected));
     return (HudChatDest)dest;
+}
+
+uint32_t hudChatLimitWait(const HudChatLimit *limit, uint64_t nowMs) {
+    if (limit->count < HUD_CHAT_LIMIT_COUNT) return 0;
+    const uint64_t age = nowMs - limit->sentAt[limit->oldest];
+    return age >= HUD_CHAT_LIMIT_MS ? 0 : (uint32_t)(HUD_CHAT_LIMIT_MS - age);
+}
+
+void hudChatLimitSent(HudChatLimit *limit, uint64_t nowMs) {
+    if (limit->count < HUD_CHAT_LIMIT_COUNT) {
+        limit->sentAt[limit->count++] = nowMs;
+        return;
+    }
+    limit->sentAt[limit->oldest] = nowMs;
+    limit->oldest = (limit->oldest + 1) % HUD_CHAT_LIMIT_COUNT;
+}
+
+void hudChatLimitReset(HudChatLimit *limit) {
+    memset(limit, 0, sizeof(*limit));
 }
 
 HudChatColour hudChatDestColour(HudChatDest dest) {

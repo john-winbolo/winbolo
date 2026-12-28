@@ -52,9 +52,12 @@ typedef struct HudChatLineIn {
        straight back up. */
     bool        controller;
     bool        touch;
-    float       waitShare;     /* 0 to 1: how much of the wait to send is left */
-    float       refuseShare;   /* 1 to 0 after an Enter that did not send: the
-                                  destination, which is why, lights up */
+    /* Above 0 after an Enter the spam limit refused, the milliseconds until
+       one would send: the line's right end shows the count and the time. */
+    unsigned int limitMs;
+    float       refuseShare;   /* 1 to 0 after an Enter that did not send: what
+                                  stopped it lights up, the right end with
+                                  limitMs and else the destination */
 } HudChatLineIn;
 
 /* Kept by the caller from frame to frame. All zero is a line not drawn yet. */
@@ -69,8 +72,8 @@ typedef struct HudChatLineState {
 } HudChatLineState;
 
 typedef struct HudChatLineOut {
-    bool enter;                /* Enter was pressed in the text */
-    bool edited;               /* the text changed */
+    bool enter;                /* Enter was pressed in the text. One press is
+                                  one, however long the key is held */
     int  step;                 /* 1 for Tab, -1 for Shift+Tab, else 0 */
     int  picked;               /* the HudChatDest picked in the list, or -1 */
     bool clickedAway;          /* a click outside every window took the caret */

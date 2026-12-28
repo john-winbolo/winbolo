@@ -1012,25 +1012,21 @@ static HudChatLineState s_hudChatState = {};
  * a whole UTF-8 codepoint that would overflow rather than splitting it,
  * so this is the limit users see in the line too. */
 static char   s_hudChatText[PACKET_MAX_CHAT_MESSAGE + 1] = "";
-/* Enter was pressed during the wait after the last message: the line stays
- * up and sends to s_hudChatPendingDest when the wait ends. */
-static bool        s_hudChatPending     = false;
-static HudChatDest s_hudChatPendingDest = HUD_CHAT_ALL;
 /* Who the text in the line goes to, HUD_CHAT_DEST_COUNT before the line's
  * first frame. It outlives a close along with the text, so text kept in a
  * closed line comes back under the destination it was typed for, whichever
  * way the line is opened. gameFrontChatDest is what the player last chose,
  * which an empty line starts from if somebody is there to get it. */
 static HudChatDest s_hudChatDest = HUD_CHAT_DEST_COUNT;
-/* SDL_GetTicks() value of the last Enter that did not send because nobody is
- * selected; 0 for none. The destination lights up for HUD_CHAT_REFUSE_MS. */
+/* The spam limit's count of the messages sent. Only a new game clears it, so
+ * closing and opening the line does not get round it. */
+static HudChatLimit s_hudChatLimit = {};
+/* SDL_GetTicks() value of the last Enter that did not send, 0 for none, and
+ * whether the spam limit is what stopped it rather than nobody being
+ * selected. What stopped it lights up for HUD_CHAT_REFUSE_MS. */
 static Uint64 s_hudChatRefusedAt = 0;
+static bool   s_hudChatLimitHit  = false;
 #define HUD_CHAT_REFUSE_MS 700
-/* SDL_GetTicks() value the wait after a message ends at; 0 for none. Only a
- * send sets it and only time ends it, so closing and opening the line does
- * not shorten SEND_MSG_WAIT_MS. */
-static Uint64 s_sendMsgCooldownEnd = 0;
-#define SEND_MSG_WAIT_MS 2000
 
 /* Alliance request cooldown */
 static Uint64 s_allianceReqCooldownEnd = 0; /* SDL_GetTicks() value; 0 = not in cooldown */
@@ -7634,8 +7630,8 @@ static bool hudChatHoldsKeys(void) {
    first. */
 static void hudChatClose(void) {
     s_hudChatOpen      = false;
-    s_hudChatPending   = false;
     s_hudChatRefusedAt = 0;
+    s_hudChatLimitHit  = false;
     hudChatLineClosed(&s_hudChatState);
     hudChatSwallowKeys();
     /* ImGui would hand the focus to whatever panel had it before, and that
@@ -7658,7 +7654,7 @@ static void hudChatSend(ClientSim *cs, HudChatDest dest) {
         case HUD_CHAT_SELECTED: clientSimSendMessageAllSelected(cs, s_hudChatText); break;
         default:                clientSimSendMessageAllPlayers(cs, s_hudChatText);  break;
     }
-    s_sendMsgCooldownEnd = SDL_GetTicks() + SEND_MSG_WAIT_MS;
+    hudChatLimitSent(&s_hudChatLimit, SDL_GetTicks());
     s_hudChatText[0] = '\0';
     hudChatClose();
 }
@@ -7666,7 +7662,6 @@ static void hudChatSend(ClientSim *cs, HudChatDest dest) {
 /* The player picked a destination: the one in force from now on, in this
    game and the next. */
 static void hudChatChoose(HudChatDest dest) {
-    s_hudChatPending   = false;
     s_hudChatRefusedAt = 0;
     s_hudChatDest      = dest;
     if (gameFrontChatDest == (int)dest) return;
@@ -7728,18 +7723,6 @@ static void hudChatRender(ClientSim *cs) {
     s_hudChatDest = hudChatDestInForce(s_hudChatDest, (HudChatDest)gameFrontChatDest,
                                        s_hudChatText[0] != '\0', selected);
 
-    /* The wait after the last message is over: the message Enter was pressed
-       for goes out, unless it was for selected players and none is selected
-       any more. That one must not go to everybody, so it stays in the line. */
-    if (s_hudChatPending && now >= s_sendMsgCooldownEnd) {
-        s_hudChatPending = false;
-        if (hudChatPendingGoes(s_hudChatPendingDest, s_hudChatDest, selected)) {
-            hudChatSend(cs, s_hudChatPendingDest);
-            return;
-        }
-        s_hudChatRefusedAt = now;
-    }
-
     /* Escape and the pad's B close the line, with its list open too. Read
        before the text is drawn, as the text would take an Escape as "put back
        what was here". The panels' own Escape (the B button block in
@@ -7762,8 +7745,13 @@ static void hudChatRender(ClientSim *cs) {
     in.names[HUD_CHAT_SELECTED] = langGetText(STR_DLGMSG_SELECTION);
     in.controller   = uiShouldUseControllerMode();
     in.touch        = uiModeIsTablet();
-    if (s_hudChatPending)
-        in.waitShare = (float)(s_sendMsgCooldownEnd - now) / (float)SEND_MSG_WAIT_MS;
+    if (s_hudChatLimitHit) {
+        in.limitMs = hudChatLimitWait(&s_hudChatLimit, now);
+        if (in.limitMs == 0) {
+            s_hudChatLimitHit  = false;
+            s_hudChatRefusedAt = 0;
+        }
+    }
     if (s_hudChatRefusedAt != 0 && now - s_hudChatRefusedAt < HUD_CHAT_REFUSE_MS)
         in.refuseShare = 1.0f - (float)(now - s_hudChatRefusedAt) / (float)HUD_CHAT_REFUSE_MS;
 
@@ -7779,7 +7767,6 @@ static void hudChatRender(ClientSim *cs) {
         s_clearNavFocus = true;
     }
 
-    if (out.edited) s_hudChatPending = false;
     if (out.picked >= 0) hudChatChoose((HudChatDest)out.picked);
     else if (out.step != 0)
         hudChatChoose(hudChatDestStep(s_hudChatDest, out.step, selected));
@@ -7793,9 +7780,12 @@ static void hudChatRender(ClientSim *cs) {
                stays, and the player selects somebody or picks another
                destination. */
             s_hudChatRefusedAt = now;
-        } else if (now < s_sendMsgCooldownEnd) {
-            s_hudChatPending     = true;
-            s_hudChatPendingDest = in.dest;
+            s_hudChatLimitHit  = false;
+        } else if (hudChatLimitWait(&s_hudChatLimit, now) > 0) {
+            /* Nothing sends the text later by itself: the player presses
+               Enter again. */
+            s_hudChatRefusedAt = now;
+            s_hudChatLimitHit  = true;
         } else {
             hudChatSend(cs, in.dest);
         }
@@ -16515,6 +16505,7 @@ void sdl3ImguiNewGame(ClientSim *cs) {
     s_overviewSnapshot = nullptr;
     /* A message begun in the last game is not for this one's players. */
     s_hudChatText[0] = '\0';
+    hudChatLimitReset(&s_hudChatLimit);
     if (s_hudChatOpen) hudChatClose();
     sdl3ImguiTabletNewGame();
     sdl3DrawNewGame(clientSimGetCurrentBuildSelect(cs));

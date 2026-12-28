@@ -22,6 +22,7 @@
  *********************************************************/
 
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "../../src/gui/sdl3/hud_chat.h"
@@ -117,15 +118,47 @@ static int keptText(void) {
     return 0;
 }
 
-/* A message waiting to be sent. */
-static int pending(void) {
-    for (int p = 0; p < HUD_CHAT_DEST_COUNT; p++)
-        for (int f = 0; f < HUD_CHAT_DEST_COUNT; f++)
-            UT_ASSERT(hudChatPendingGoes((HudChatDest)p, (HudChatDest)f, true) == (p == f));
-    UT_ASSERT(hudChatPendingGoes(HUD_CHAT_ALL, HUD_CHAT_ALL, false));
-    UT_ASSERT(!hudChatPendingGoes(HUD_CHAT_SELECTED, HUD_CHAT_SELECTED, false));
-    UT_ASSERT(!hudChatPendingGoes(HUD_CHAT_SELECTED, HUD_CHAT_ALL, false));
+/* The spam limit, on a clock that starts at start. */
+static int limitFrom(uint64_t start) {
+    HudChatLimit limit;
+    hudChatLimitReset(&limit);
+    /* Ten in a row go, 100 ms apart. */
+    for (int i = 0; i < HUD_CHAT_LIMIT_COUNT; i++) {
+        const uint64_t now = start + (uint64_t)i * 100u;
+        UT_ASSERT(hudChatLimitWait(&limit, now) == 0);
+        hudChatLimitSent(&limit, now);
+    }
+    /* The eleventh does not, and trying does not make the wait longer. */
+    UT_ASSERT(hudChatLimitWait(&limit, start + 1000u) == HUD_CHAT_LIMIT_MS - 1000u);
+    for (uint64_t t = 1000u; t < HUD_CHAT_LIMIT_MS; t += 250u)
+        UT_ASSERT(hudChatLimitWait(&limit, start + t) == HUD_CHAT_LIMIT_MS - t);
+    UT_ASSERT(hudChatLimitWait(&limit, start + HUD_CHAT_LIMIT_MS - 1u) == 1u);
+
+    /* It goes once the first is ten seconds old, and only that one: the next
+       waits for the second message. */
+    UT_ASSERT(hudChatLimitWait(&limit, start + HUD_CHAT_LIMIT_MS) == 0);
+    hudChatLimitSent(&limit, start + HUD_CHAT_LIMIT_MS);
+    UT_ASSERT(hudChatLimitWait(&limit, start + HUD_CHAT_LIMIT_MS) == 100u);
+    UT_ASSERT(hudChatLimitWait(&limit, start + HUD_CHAT_LIMIT_MS + 100u) == 0);
+
+    hudChatLimitReset(&limit);
+    UT_ASSERT(hudChatLimitWait(&limit, start + HUD_CHAT_LIMIT_MS) == 0);
     return 0;
+}
+
+static int limit(void) {
+    int rc = limitFrom(0u);
+    rc |= limitFrom(123456u);
+    rc |= limitFrom(UINT64_MAX - 5000u);   /* the clock goes round */
+
+    /* Steady talk at one message a second never meets it. */
+    HudChatLimit l;
+    hudChatLimitReset(&l);
+    for (uint64_t t = 0; t < 120000u; t += 1000u) {
+        UT_ASSERT(hudChatLimitWait(&l, t) == 0);
+        hudChatLimitSent(&l, t);
+    }
+    return rc;
 }
 
 static float luminance(float r, float g, float b) {
@@ -237,7 +270,7 @@ extern "C" int run_hud_chat(void) {
     rc |= cycle();
     rc |= audience();
     rc |= keptText();
-    rc |= pending();
+    rc |= limit();
     rc |= colours();
     rc |= words();
     rc |= classicPlace();

@@ -21,7 +21,8 @@
  * Purpose:       The rules of the chat line on the game
  *                screen's HUD: who a message can go to, which
  *                destination comes next, what colour each one
- *                has, the word it is saved under, and where the
+ *                has, the word it is saved under, how many
+ *                messages may go out in a while, and where the
  *                line goes on the classic screen, on the full
  *                screen map and on a touch layout.
  *
@@ -35,6 +36,7 @@
 #define HUD_CHAT_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -70,16 +72,31 @@ HudChatDest hudChatDestEffective(HudChatDest chosen, bool haveSelected);
 HudChatDest hudChatDestInForce(HudChatDest shown, HudChatDest chosen,
                                bool haveText, bool haveSelected);
 
-/* Whether a message Enter was pressed for during the wait goes out when the
-   wait ends: only to the destination it was sent to, so not once the line
-   shows another, and not to selected players when none is selected. */
-bool hudChatPendingGoes(HudChatDest pending, HudChatDest inForce,
-                        bool haveSelected);
-
 /* The offered destination after (step above 0) or before (step below 0) the
    one in force, going round at the ends. The one in force need not be offered
    itself (text typed for selected players, none selected any more). */
 HudChatDest hudChatDestStep(HudChatDest inForce, int step, bool haveSelected);
+
+/* The spam limit: at most HUD_CHAT_LIMIT_COUNT messages in any
+   HUD_CHAT_LIMIT_MS. It is far above what anybody types, so it only stops a
+   flood. Only messages that went out count. */
+#define HUD_CHAT_LIMIT_COUNT 10
+#define HUD_CHAT_LIMIT_MS    10000
+
+/* When the last messages went out, on the clock the caller passes in. All
+   zero is a limit nothing has counted against. */
+typedef struct HudChatLimit {
+    uint64_t sentAt[HUD_CHAT_LIMIT_COUNT];
+    int      count;    /* how many of them are filled */
+    int      oldest;   /* the oldest one, and the next to be written over */
+} HudChatLimit;
+
+/* Milliseconds until a message may go out, 0 for now. Asking changes
+   nothing, so a refused message does not make the wait longer. */
+uint32_t hudChatLimitWait(const HudChatLimit *limit, uint64_t nowMs);
+/* A message went out at nowMs. */
+void hudChatLimitSent(HudChatLimit *limit, uint64_t nowMs);
+void hudChatLimitReset(HudChatLimit *limit);
 
 /* A destination's colour: green for allies, red for all, yellow for nearby
    and blue for the selected players, each light enough to read on the line's

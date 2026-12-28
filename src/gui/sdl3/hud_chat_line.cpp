@@ -32,10 +32,31 @@ static ImU32 destColour(HudChatDest dest, int alpha) {
     return IM_COL32(c.r, c.g, c.b, alpha);
 }
 
+/* How solid a part of the line that stopped a message is filled: share is
+   HudChatLineIn's refuseShare. The text on it goes black while the fill is
+   the brighter of the two. */
+static int refuseFill(float share) { return 56 + (int)(199.0f * share); }
+static ImU32 textOnFill(HudChatDest dest, int fill) {
+    return fill > 140 ? IM_COL32(0, 0, 0, 255) : destColour(dest, 255);
+}
+
 /* ImGuiInputTextFlags_CallbackCompletion says the field reads Tab itself, so
    neither ImGui nor the focus outline (imgui_nav_outline.cpp) takes the key.
    The read itself is in hudChatLineDraw, which also wants Shift+Tab. */
 static int tabCallback(ImGuiInputTextCallbackData *) { return 0; }
+
+/* A held Enter repeats in an ImGui text field. The line can stay open after
+   one, so only the press itself may count: otherwise a held key would send as
+   soon as the spam limit let it. */
+static bool enterRepeats(void) {
+    const ImGuiKey keys[2] = { ImGuiKey_Enter, ImGuiKey_KeypadEnter };
+    bool held = false;
+    for (ImGuiKey k : keys) {
+        if (ImGui::IsKeyPressed(k, false)) return false;
+        held = held || ImGui::IsKeyDown(k);
+    }
+    return held;
+}
 
 /* The destination and its arrow; a click opens the list. Returns the width
    it took. */
@@ -65,12 +86,12 @@ static float drawDestButton(const HudChatLineIn *in, HudChatLineState *state) {
     if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     if (pressed) ImGui::OpenPopup("##destlist");
     int fill = hovered || state->listOpen ? 56 : 0;
-    if (in->refuseShare > 0.0f) fill = 56 + (int)(199.0f * in->refuseShare);
+    if (in->refuseShare > 0.0f && in->limitMs == 0) fill = refuseFill(in->refuseShare);
     if (fill > 0)
         dl->AddRectFilled(ImVec2(r.x, r.y), ImVec2(r.x + w, r.y + r.h),
                           destColour(in->dest, fill));
 
-    const ImU32 col = fill > 140 ? IM_COL32(0, 0, 0, 255) : destColour(in->dest, 255);
+    const ImU32 col = textOnFill(in->dest, fill);
     const ImVec2 at(r.x + r.pad, r.y + r.pad);
     dl->PushClipRect(at, ImVec2(at.x + textW, r.y + r.h), true);
     dl->AddText(at, col, name);
@@ -86,6 +107,26 @@ static float drawDestButton(const HudChatLineIn *in, HudChatLineState *state) {
     else
         dl->AddTriangleFilled(ImVec2(ax, ay + ah), ImVec2(ax + arrow * 0.5f, ay - ah),
                               ImVec2(ax + arrow, ay + ah), col);
+    return w;
+}
+
+/* "10/10  0:04" at the right end: the messages the spam limit allows are all
+   used, and the time until Enter sends again. Figures only, so it reads the
+   same in every language. Returns the width it took, 0 with no refusal. */
+static float drawLimit(const HudChatLineIn *in) {
+    if (in->limitMs == 0) return 0.0f;
+    const HudChatRect &r = in->rect;
+    const unsigned int secs = (in->limitMs + 999u) / 1000u;
+    char text[32];
+    ImFormatString(text, sizeof(text), "%d/%d  %u:%02u", HUD_CHAT_LIMIT_COUNT,
+                   HUD_CHAT_LIMIT_COUNT, secs / 60u, secs % 60u);
+    const float w    = ImGui::CalcTextSize(text).x + 2.0f * r.pad;
+    const float x    = r.x + r.w - w;
+    const int   fill = refuseFill(in->refuseShare);
+    ImDrawList *dl   = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(x, r.y), ImVec2(r.x + r.w, r.y + r.h),
+                      destColour(in->dest, fill));
+    dl->AddText(ImVec2(x + r.pad, r.y + r.pad), textOnFill(in->dest, fill), text);
     return w;
 }
 
@@ -148,7 +189,8 @@ HudChatLineOut hudChatLineDraw(const HudChatLineIn *in, HudChatLineState *state,
     /* The caret already marks the text, so no focus outline round it. */
     if (lineFocused && !in->controller) g.NavCursorVisible = false;
 
-    const float destW = drawDestButton(in, state);
+    const float destW  = drawDestButton(in, state);
+    const float limitW = drawLimit(in);
     out.picked = drawDestList(in, state);
 
     /* The caret. A modal popup still on its way out (quick chat hands over
@@ -167,7 +209,7 @@ HudChatLineOut hudChatLineDraw(const HudChatLineIn *in, HudChatLineState *state,
 
     const float textX = destW + r.pad;
     ImGui::SetCursorScreenPos(ImVec2(r.x + textX, r.y));
-    ImGui::SetNextItemWidth(r.w - textX - r.pad);
+    ImGui::SetNextItemWidth(r.w - textX - r.pad - limitW);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, r.pad));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
@@ -180,11 +222,11 @@ HudChatLineOut hudChatLineDraw(const HudChatLineIn *in, HudChatLineState *state,
                                  ImGuiInputTextFlags_EnterReturnsTrue |
                                  ImGuiInputTextFlags_CallbackCompletion,
                                  tabCallback);
+    if (out.enter && enterRepeats()) out.enter = false;
     ImGui::PopStyleColor(6);
     ImGui::PopStyleVar(2);
 
     const ImGuiID textId = ImGui::GetItemID();
-    out.edited   = ImGui::IsItemEdited();
     state->caret = ImGui::IsItemActive();
     if (state->caret && state->wantCaret) {
         if (ImGuiInputTextState *st = ImGui::GetInputTextState(textId)) {
@@ -219,14 +261,6 @@ HudChatLineOut hudChatLineDraw(const HudChatLineIn *in, HudChatLineState *state,
         state->wantCaret = true;
     /* A pick from the list goes back to typing for everybody. */
     if (out.picked >= 0) state->wantCaret = true;
-
-    if (in->waitShare > 0.0f) {
-        const float t = r.fontPx * 0.12f < 2.0f ? 2.0f : r.fontPx * 0.12f;
-        const float share = in->waitShare > 1.0f ? 1.0f : in->waitShare;
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            ImVec2(r.x, r.y + r.h - t), ImVec2(r.x + r.w * share, r.y + r.h),
-            destColour(in->dest, 220));
-    }
 
     state->focused = ImGui::IsWindowFocused() || state->caret || state->listOpen;
     ImGui::PopFont();
