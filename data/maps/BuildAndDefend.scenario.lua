@@ -192,7 +192,7 @@ scenario = {
     on_lgm_died = "Brings a defender's lost builder back after a set time.",
     on_lgm_landed = "Notes that the builder is back.",
     on_choose_start = "Defenders start in the middle, attackers outside the border.",
-    spawn_loadout = "Last Stand: a first tank has the round's mines and some trees, later tanks have neither.",
+    spawn_loadout = "Last Stand: a first tank has the round's mines and some trees, later tanks have no mines and two trees.",
     can_respawn = "Creative: a test attacker has one life.",
     can_build = "Keeps the defenders' builders inside the border.",
     damage_scale = "Creative: defenders take no damage.",
@@ -380,7 +380,7 @@ function spawn_loadout(p)
   if creative or is_attacker(p) then return "open" end
   local who = s ~= nil and s.name or ("seat " .. p)
   if had_tank[who] then
-    return { shells = 20, mines = 0, armour = 40, trees = 0 }
+    return { shells = 20, mines = 0, armour = 40, trees = 2 }
   end
   had_tank[who] = true
   return { shells = 40, mines = MINES, armour = 40, trees = 20 }
