@@ -29,6 +29,14 @@
  *  and a package's manifest.json carries the same elements
  *  as objects, an element's children under "children".
  *
+ *  page may instead be a function that returns the elements.
+ *  It is run again with the values now chosen each time one
+ *  changes, on the computer that runs the script, and what
+ *  it returns is an ordinary page with the live flag set. A
+ *  button's click is run then too, and the settings it sets
+ *  are kept on the button as text, so pressing one is a
+ *  change of settings like any other.
+ *
  *  An element says what it is and never where it goes in
  *  pixels, so one page fits the Single Player screen, a wide
  *  lobby and a phone. Every attribute is held as text. The
@@ -38,7 +46,7 @@
  *  The blob is how a page is held in a manifest, kept in the
  *  directory cache and sent to a lobby:
  *
- *    [version 1]
+ *    [version 1][flags 1]
  *    [presets 1] then for each
  *      [nameLen 1][name][values 1] then for each
  *        [idLen 1][id][value 4]
@@ -68,6 +76,14 @@
 #include "scenario_settings.h"
 
 #define SCN_PAGE_VERSION 1
+
+/* The flags byte: the script makes this page with a function, so it is asked
+ * for again when a value it may have read changes. */
+#define SCN_PAGE_F_LIVE 0x01
+
+/* What a package's manifest.json has for "page" in place of the elements when
+ * the script makes them with a function. */
+#define SCN_PAGE_FUNCTION_WORD "function"
 
 /* The most elements a page holds and how deep they nest. */
 #define SCN_PAGE_NODES_MAX 160
@@ -100,6 +116,7 @@ typedef enum {
     SCN_PAGE_LINE    = 13, /* a line across the page                       */
     SCN_PAGE_PANEL   = 14, /* a panel the game draws in code, by name; its
                               children where the game has no such panel    */
+    SCN_PAGE_BUTTON  = 15, /* gives settings the values in set             */
     SCN_PAGE_TYPE_COUNT
 } ScnPageType;
 
@@ -116,6 +133,7 @@ typedef enum {
     SCN_PAGE_A_COLOR   = 8,  /* good, warn, bad, muted or accent          */
     SCN_PAGE_A_NAME    = 9,  /* a panel's name                            */
     SCN_PAGE_A_WEIGHT  = 10, /* its share of a row, 1 to 9                */
+    SCN_PAGE_A_SET     = 11, /* what a button sets: lines of id=value     */
     SCN_PAGE_A_COUNT
 } ScnPageAttr;
 
@@ -138,6 +156,7 @@ typedef struct {
 /* A page unpacked. Too large for a stack that is not known to be deep: a
  * caller allocates one, or keeps one. */
 typedef struct {
+    bool        live;                  /* SCN_PAGE_F_LIVE                  */
     uint8_t     numPresets;
     ScnPreset   presets[SCN_PRESETS_MAX];
     int16_t     first;                 /* first top-level element, or -1   */
@@ -148,11 +167,21 @@ typedef struct {
     char        text[SCN_PAGE_BLOB_MAX];
 } ScnPage;
 
+/* What a page made by a function is made from: the values chosen now, and
+ * the file whose saves may be read, NULL for none. values[i] is rows[i]'s, and
+ * a setting that is not among them is at its default. */
+typedef struct {
+    const ScnSetting *rows;
+    const int32_t    *values;
+    int               num;
+    const char       *saves;
+} ScnPageAsk;
+
 static inline const char *scnPageTypeName(int type) {
     static const char *const names[SCN_PAGE_TYPE_COUNT] = {
         "",     "column", "row",  "box",     "option",  "heading", "text",
         "rule", "fact",   "goal", "presets", "setting", "check",   "line",
-        "panel"
+        "panel", "button"
     };
     return type > 0 && type < SCN_PAGE_TYPE_COUNT ? names[type] : "";
 }
@@ -169,7 +198,7 @@ static inline int scnPageTypeFind(const char *name) {
 static inline const char *scnPageAttrName(int attr) {
     static const char *const names[SCN_PAGE_A_COUNT] = {
         "",        "text", "label", "value", "setting", "when",
-        "enabled", "on",   "color", "name",  "weight"
+        "enabled", "on",   "color", "name",  "weight",  "set"
     };
     return attr > 0 && attr < SCN_PAGE_A_COUNT ? names[attr] : "";
 }
@@ -193,6 +222,7 @@ static inline bool scnPageTypeHolds(int type) {
 /* ── Building ───────────────────────────────────────────────────────── */
 
 static inline void scnPageInit(ScnPage *p) {
+    p->live       = false;
     p->numPresets = 0;
     p->first      = -1;
     p->last       = -1;
@@ -429,12 +459,13 @@ static inline size_t scnPageBlobWrite(const ScnPage *p, uint8_t *blob,
     int        i;
     int        j;
 
-    if (p->numNodes == 0 && p->numPresets == 0) return 0;
+    if (p->numNodes == 0 && p->numPresets == 0 && !p->live) return 0;
     o.at  = blob;
     o.cap = cap;
     o.len = 0;
     o.ok  = true;
     scnPageOutByte(&o, SCN_PAGE_VERSION);
+    scnPageOutByte(&o, p->live ? SCN_PAGE_F_LIVE : 0);
     scnPageOutByte(&o, p->numPresets);
     for (i = 0; i < (int)p->numPresets; i++) {
         const ScnPreset *pr = &p->presets[i];
@@ -543,6 +574,7 @@ static inline bool scnPageBlobRead(const uint8_t *blob, size_t len,
     in.pos = 0;
     in.ok  = true;
     if (scnPageInByte(&in) != SCN_PAGE_VERSION) return false;
+    p->live = (scnPageInByte(&in) & SCN_PAGE_F_LIVE) != 0;
     n = scnPageInByte(&in);
     if (n > SCN_PRESETS_MAX) return false;
     for (i = 0; i < n && in.ok; i++) {
@@ -570,6 +602,12 @@ static inline bool scnPageBlobRead(const uint8_t *blob, size_t len,
         return false;
     }
     return true;
+}
+
+/* Does this blob say its page is made by a function? */
+static inline bool scnPageBlobLive(const uint8_t *blob, size_t len) {
+    return blob != NULL && len >= 2 && blob[0] == SCN_PAGE_VERSION &&
+           (blob[1] & SCN_PAGE_F_LIVE) != 0;
 }
 
 #endif /* SCENARIO_PAGE_H */

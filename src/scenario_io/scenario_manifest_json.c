@@ -1576,16 +1576,50 @@ static void mjDecodePage(const cJSON *root, ScenarioManifest *m,
     }
     if (cJSON_IsArray(page)) {
         mjDecodePageList(page, p, -1, "page", m, rep);
+    } else if (cJSON_IsString(page) &&
+               strcmp(page->valuestring, SCN_PAGE_FUNCTION_WORD) == 0) {
+        p->live = true;
     } else if (page != NULL) {
         mjReport(rep, "page", "scenario: page is not a list of elements");
     }
     m->pageLen = (uint16_t)scnPageBlobWrite(p, m->page, sizeof(m->page));
-    if (m->pageLen == 0 && (p->numNodes > 0 || p->numPresets > 0)) {
+    if (m->pageLen == 0 && (p->numNodes > 0 || p->numPresets > 0 || p->live)) {
         mjReport(rep, "page",
                  "scenario: the page and its presets take more than %d bytes "
                  "together; dropped", (int)sizeof(m->page));
     }
     free(p);
+}
+
+/* Whether two packed pages are one declaration. What a function made is left
+ * out: a manifest does not carry it and a round does not run it. */
+static bool mjPageSame(const uint8_t *a, size_t aLen, const uint8_t *b,
+                       size_t bLen) {
+    ScnPage *p;
+    uint8_t *packed;
+    size_t   len[2] = { 0, 0 };
+    bool     same   = aLen == bLen && memcmp(a, b, aLen) == 0;
+    int      i;
+
+    if (same || !scnPageBlobLive(a, aLen) || !scnPageBlobLive(b, bLen)) {
+        return same;
+    }
+    p      = (ScnPage *)malloc(sizeof(*p));
+    packed = (uint8_t *)malloc(2 * SCN_PAGE_BLOB_MAX);
+    for (i = 0; p != NULL && packed != NULL && i < 2; i++) {
+        if (!scnPageBlobRead(i == 0 ? a : b, i == 0 ? aLen : bLen, p)) {
+            break;
+        }
+        p->numNodes = 0;
+        p->first    = -1;
+        len[i] = scnPageBlobWrite(p, packed + i * SCN_PAGE_BLOB_MAX,
+                                  SCN_PAGE_BLOB_MAX);
+    }
+    same = len[0] > 0 && len[0] == len[1] &&
+           memcmp(packed, packed + SCN_PAGE_BLOB_MAX, len[0]) == 0;
+    free(packed);
+    free(p);
+    return same;
 }
 
 static void mjPutNumber(cJSON *obj, const char *key, double v);
@@ -1663,7 +1697,9 @@ static void mjEncodePage(cJSON *root, const ScenarioManifest *m) {
             cJSON_AddItemToObject(row, "settings", values);
             cJSON_AddItemToArray(arr, row);
         }
-        if (p->numNodes > 0) {
+        if (p->live) {
+            mjPutString(root, "page", SCN_PAGE_FUNCTION_WORD);
+        } else if (p->numNodes > 0) {
             cJSON_AddItemToObject(root, "page", mjPageList(p, p->first));
         }
     }
@@ -2638,8 +2674,8 @@ bool scnManifestAgrees(const ScenarioManifest *fromJson,
         }
     }
     /* And the page, whose presets are values the script is played with. */
-    if (fromJson->pageLen != fromLua->pageLen ||
-        memcmp(fromJson->page, fromLua->page, fromJson->pageLen) != 0) {
+    if (!mjPageSame(fromJson->page, fromJson->pageLen, fromLua->page,
+                    fromLua->pageLen)) {
         return mjDiffer(key, keyLen, err, errLen, "page",
                         "scenario: the manifest and the script's table "
                         "declare the page or its presets differently");

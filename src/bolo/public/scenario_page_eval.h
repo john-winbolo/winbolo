@@ -148,13 +148,18 @@ static inline bool scnPageCondTerm(ScnPageCond *c) {
         c->at++;
     }
     name[n] = '\0';
-    if (!scnPageNameOk(name)) {
+    if (strcmp(name, "true") == 0 || strcmp(name, "false") == 0) {
+        /* A page function that worked the answer out itself. */
+        snprintf(have, sizeof(have), "%s", name);
+        found = true;
+    } else if (!scnPageNameOk(name)) {
         return scnPageCondFail(c, "a condition reads save.<key> or "
                                   "setting.<id>");
+    } else {
+        have[0] = '\0';
+        if (c->get != NULL) found = c->get(c->ud, name, have, sizeof(have));
+        if (!found) have[0] = '\0';
     }
-    have[0] = '\0';
-    if (c->get != NULL) found = c->get(c->ud, name, have, sizeof(have));
-    if (!found) have[0] = '\0';
 
     scnPageCondSpace(c);
     for (op = 0; op < nops; op++) {
@@ -285,6 +290,67 @@ static inline void scnPageFormat(const char *text, ScnPageLookup get,
     out[n] = '\0';
 }
 
+/* ── What a button sets ─────────────────────────────────────────────── */
+
+/* The next id=value line of a button's set, stepped over. False at the end,
+ * and for a line that is not one, which leaves *at on it. */
+static inline bool scnPageSetNext(const char **at, char *id, size_t idLen,
+                                  char *value, size_t valueLen) {
+    const char *eq  = strchr(*at, '=');
+    const char *end = strchr(*at, '\n');
+    size_t      n;
+
+    if (end == NULL) end = *at + strlen(*at);
+    if (**at == '\0' || eq == NULL || eq > end) return false;
+    n = (size_t)(eq - *at);
+    if (n == 0 || n >= idLen || (size_t)(end - eq) > valueLen) return false;
+    memcpy(id, *at, n);
+    id[n] = '\0';
+    n = (size_t)(end - eq - 1);
+    memcpy(value, eq + 1, n);
+    value[n] = '\0';
+    *at = *end == '\n' ? end + 1 : end;
+    return true;
+}
+
+/* A set of values as those lines. False when they do not fit. */
+static inline bool scnPageSetText(const ScnPreset *pr, const ScnSetting *rows,
+                                  int n, char *out, size_t outLen) {
+    size_t len = 0;
+    int    i;
+
+    out[0] = '\0';
+    for (i = 0; i < (int)pr->numValues; i++) {
+        char value[SCN_PAGE_VALUE_LEN];
+        int  put;
+
+        scnSettingToText(scnSettingFind(rows, n, pr->id[i]), pr->value[i],
+                         value, sizeof(value));
+        put = snprintf(out + len, outLen - len, "%s%s=%s", i > 0 ? "\n" : "",
+                       pr->id[i], value);
+        if (put < 0 || (size_t)put >= outLen - len) return false;
+        len += (size_t)put;
+    }
+    return true;
+}
+
+static inline const char *scnPageSetProblem(const char *set,
+                                            const ScnSetting *rows, int n) {
+    char    id[SCN_PAGE_NAME_LEN];
+    char    value[SCN_PAGE_VALUE_LEN];
+    int32_t v;
+
+    while (scnPageSetNext(&set, id, sizeof(id), value, sizeof(value))) {
+        const ScnSetting *s = scnSettingFind(rows, n, id);
+
+        if (s == NULL) return "sets a setting this script does not declare";
+        if (!scnSettingFromText(s, value, &v)) {
+            return "sets a value the setting cannot hold";
+        }
+    }
+    return *set != '\0' ? "has a set that is not id = value" : NULL;
+}
+
 /* ── Checking an element ────────────────────────────────────────────── */
 
 /* NULL when the element is one a page can draw for a script that declares
@@ -336,6 +402,13 @@ static inline const char *scnPageNodeProblem(const ScnPage *p, int node,
     case SCN_PAGE_PANEL:
         if (!scnPageHas(p, node, SCN_PAGE_A_NAME)) return "needs a name";
         break;
+    case SCN_PAGE_BUTTON:
+        if (!scnPageHas(p, node, SCN_PAGE_A_TEXT)) return "needs text";
+        if (!scnPageHas(p, node, SCN_PAGE_A_SET)) {
+            return "needs click or set, what it does";
+        }
+        return scnPageSetProblem(scnPageAttr(p, node, SCN_PAGE_A_SET), rows,
+                                 n);
     case SCN_PAGE_SETTING:
     case SCN_PAGE_OPTION:
         s = scnSettingFind(rows, n,
@@ -365,6 +438,12 @@ static inline const char *scnPresetPut(ScnPreset *pr, const ScnSetting *rows,
     if (s == NULL) return "names no setting this script declares";
     if (!scnSettingFromText(s, text, &v)) {
         return "gives a value the setting cannot hold";
+    }
+    for (at = 0; at < (int)pr->numValues; at++) {
+        if (strcmp(pr->id[at], id) == 0) {
+            pr->value[at] = v;
+            return NULL;
+        }
     }
     if (pr->numValues >= SCN_SETTINGS_MAX) return "sets too many settings";
     /* Kept in the settings' own order, so a Lua table, which has none, and

@@ -969,7 +969,7 @@ scenario = {
 | `author` | string | Who wrote the file, as the lobby and the server log show it: up to 47 bytes of UTF-8. See [`author` and `updated`](#author-and-updated). |
 | `updated` | string | When the file's content last changed, in UTC to the minute: `"YYYY-MM-DDTHH:MMZ"`. See [`author` and `updated`](#author-and-updated). |
 | `settings` | table | Choices the host makes in the lobby details dialog, one dropdown each, read by the script with `game.setting(id)`. See [`scenario.settings`](#scenariosettings). Optional; a script with none shows no Settings section. |
-| `page` | table | What the Single Player screen and the lobby show for the script, as nested elements. See [`scenario.page`](#scenariopage). Optional. |
+| `page` | table or function | What the Single Player screen and the lobby show for the script, as nested elements. See [`scenario.page`](#scenariopage). Optional. |
 | `presets` | table | Named sets of the settings' values, such as Easy, Medium and Hard, one button each. See [`scenario.presets`](#scenariopresets). Optional. |
 
 ### `author` and `updated`
@@ -1279,6 +1279,7 @@ the colours and the wrapping.
 | `presets` | The preset buttons and Custom. | |
 | `setting` | One setting's control. | `setting`, `label` in place of the setting's own |
 | `check` | A green check, or an empty box. | `on`, `text` |
+| `button` | A button that gives settings a value when pressed. | `text`, and `set` or `click` |
 | `line` | A line across the page. | |
 | `panel` | A part the game draws in its own code, by name. A game with no panel of that name draws the children. | `name`, children |
 
@@ -1332,10 +1333,61 @@ scenario = {
 }
 ```
 
+**Buttons.** `set` is a table of setting ids and values, and pressing the
+button gives each setting its value. In a lobby only someone who may change
+the settings can press it.
+
+```lua
+{ type = "button", text = "Quick game", set = { rounds = 1, round_minutes = 3 } },
+```
+
+**A page made by a function.** `page` may be a function that returns the list.
+It runs again each time a setting changes and after a round, so the page can
+be worked out in Lua:
+
+```lua
+page = function(ui)
+  local boss = ui.setting("boss")
+  local best = ui.save("best_" .. boss:lower())
+  local list = {
+    { type = "heading", text = "Fighting " .. boss },
+    { type = "setting", setting = "boss" },
+  }
+  if best then
+    list[#list + 1] = { type = "text", text = "Beaten in " .. best .. " s" }
+  end
+  list[#list + 1] = {
+    type = "button", text = "Start from Joshua",
+    click = function() ui.set("boss", "Joshua") end,
+  }
+  return list
+end,
+```
+
+| Call | What it does |
+|---|---|
+| `ui.setting(id)` | What is chosen for one of the script's settings. |
+| `ui.save(key[, default])` | What the script [saved](#saved-values) under `key`, or `default`. |
+| `ui.set(id, value)` | Gives a setting a value. Only inside a button's `click`. |
+
+`click` runs while the page is made, not when the button is pressed. What it
+sets is kept with the button, and pressing the button makes those changes, so
+a click can only change settings.
+
+The script is loaded afresh each time the page is made, away from any round:
+nothing the function stores is there the next time, and `game` answers as it
+does while the file is only being read. A function that fails or runs too long
+is reported in the log and by `-validate`. The Single Player screen then keeps
+the last page that worked.
+
+In a lobby the server runs the function and sends everyone the finished page,
+made with the host's settings and the saves on the server's computer.
+
 A page holds up to 160 elements, 8 deep, 767 bytes in one field and 8 KB in
 all. An element that breaks a rule is reported and dropped; `-validate` prints
 the same reports. A package's `manifest.json` carries the same page under
-`"page"`, with an element's children under `"children"`.
+`"page"`, with an element's children under `"children"`. For a page made by a
+function it carries `"page": "function"`, and the function stays in the script.
 
 ### `scenario.tags`
 
@@ -2868,7 +2920,7 @@ default, so a script must play correctly on its defaults alone.
 | Call | What it does |
 |---|---|
 | `game.save_get(key[, default])` | What this script saved under `key`, in this round or in an earlier game, or `default` (nil when left out) when there is nothing. |
-| `game.save_set(key, value)` | Saves a number, `true`, `false` or text of up to 127 bytes. `nil` removes the key. |
+| `game.save_set(key[, value])` | Saves a number, `true`, `false` or text of up to 127 bytes. `nil`, or no value, removes the key. |
 
 ```lua
 local key = "best_" .. boss:lower()
@@ -2883,7 +2935,8 @@ new one.
 Saves are kept on the computer that runs the script: the player's own in Single
 Player and in a game they host. A dedicated server keeps them only until it
 stops. Someone who joins another player's game sees every `{save.<key>}` on
-the page as never saved. A player can edit the file, so nothing here is proof
+the page as never saved. A page made by a function is made where the saves
+are, so what it writes from `ui.save` is seen by everyone. A player can edit the file, so nothing here is proof
 of a win.
 
 ## Rules

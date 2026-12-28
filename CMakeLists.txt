@@ -7374,6 +7374,7 @@ set(_unit_test_names
     scenario_page_presets
     scenario_page_shipped
     scenario_page_dropped
+    scenario_page_function
     scenario_store_files
     scenario_store_lua
     script_list_client_apply
@@ -10146,6 +10147,7 @@ set(_unit_test_names
     scenario_callbacks_json
     scenario_details_blob
     scenario_details_fetch_dir_mod
+    scenario_page_follows_settings
     scenario_details_fetch_survival
     scenario_details_fetch_soccer
     scenario_details_fetch_tutorial

@@ -1318,6 +1318,8 @@ struct ServerSim {
     /* And its page (scenario_page.h), on the same terms again. */
     uint8_t      scenarioMapScriptPage[SCN_PAGE_BLOB_MAX];
     uint16_t     scenarioMapScriptPageLen;
+    /* The file it came from, read again for a page a function makes. */
+    char        *scenarioMapScriptPath;
 
     /* The scripts the operator named on the dedicated server's command line
        (-mod, -mod-required, -mod-locked), in the order they were named, each

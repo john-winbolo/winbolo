@@ -762,6 +762,8 @@ void serverSimDestroy(ServerSim *sim) {
         sim->previousMapData = NULL;
         sim->previousMapDataLen = 0;
     }
+    free(sim->scenarioMapScriptPath);
+    sim->scenarioMapScriptPath = NULL;
 
     /* Retire the sim before the free.  Clearing our own thread's slot is
      * only half of it — every other thread's slot still names this sim, and

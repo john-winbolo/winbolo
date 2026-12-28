@@ -1240,9 +1240,12 @@ static ClientScnDetailsState lobbyScenarioDetailsOfFile(ClientSim *cs,
         return CLIENT_SCN_DETAILS_NONE;
     }
     state = clientSimGetLobbyScenarioDetails(cs, file, bytes, len);
-    if (state != CLIENT_SCN_DETAILS_UNKNOWN) return state;
+    sim   = gameFrontGetServerSim();
+    if (state != CLIENT_SCN_DETAILS_UNKNOWN &&
+        (sim == NULL || !clientSimLobbyScenarioPageStale(cs, file))) {
+        return state;
+    }
 
-    sim = gameFrontGetServerSim();
     if (sim != NULL) {
         uint8_t blob[SCN_DETAILS_MAX];
         int     got;

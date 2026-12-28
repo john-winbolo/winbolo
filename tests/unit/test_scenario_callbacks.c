@@ -26,6 +26,9 @@
  * run_scenario_callbacks_json           — a package's manifest.json block is
  *                                         listed the same way
  * run_scenario_details_blob             — the blob's writer, reader and checks
+ * run_scenario_page_follows_settings    — a page a function makes, asked for
+ *     again by a joined client when the host changes a setting, with the last
+ *     page read until the new one is in.
  * run_scenario_details_fetch_dir_mod    — a mod in the scenarios directory,
  *                                         asked for over the real loopback
  *                                         transport under loss, arrives with
@@ -78,6 +81,7 @@
 
 #include "global.h"
 #include "client_sim.h"
+#include "scenario_page.h"
 #include "client_sim_internal.h"        /* the details slots and their tries */
 #include "client_connect_state.h"
 #include "client_net.h"                 /* clientSimGetConnectState */
@@ -591,6 +595,114 @@ static int scDirect(LoopbackHarness *h, const char *file, uint8_t *out,
     got = serverSimScenarioDetails(h->sim, file, out, cap);
     threadsReleaseMutex();
     return got;
+}
+
+/* The page a client holds for PageProbe.lua starts with this heading. */
+static bool scPredHeading(LoopbackHarness *h, void *user) {
+    static ScnPage page;
+    const uint8_t *blob;
+    size_t         len;
+
+    return clientSimGetLobbyScenarioPage(h->cs, "PageProbe.lua", &blob, &len,
+                                         NULL) &&
+           scnPageBlobRead(blob, len, &page) && page.numNodes > 0 &&
+           strcmp(scnPageAttr(&page, 0, SCN_PAGE_A_TEXT),
+                  (const char *)user) == 0;
+}
+
+static bool scPutBeside(const char *mapPath, const char *text);
+
+/* The map's own script is not in the scenarios directory: its page is made
+ * from the file the commit read, with what this lobby has chosen. */
+static int scMapPageFollows(void) {
+    static ScnPage     page;
+    static uint8_t     blob[SCN_PAGE_BLOB_MAX];
+    BYTE               emap[6000] = E_MAP;
+    ServerSim         *sim;
+    ScenarioHost      *slot = NULL;
+    const ScnDirEntry *row;
+    char               mapPath[512];
+    char               file[SCN_DIR_FILE_LEN];
+    int                got;
+
+    UT_ASSERT(utScratchPath(mapPath, sizeof(mapPath), "wbtest_scn_page.map"));
+    UT_ASSERT(scPutBeside(mapPath,
+        "scenario = { name = \"Page\", api = 1,\n"
+        "  settings = { { id = \"level\", label = \"Level\", min = 1,\n"
+        "                 max = 5, default = 2 } },\n"
+        "  page = function(ui)\n"
+        "    return { { type = \"heading\",\n"
+        "               text = \"Map \" .. ui.setting(\"level\") } }\n"
+        "  end }\n"));
+    sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island", gameOpen,
+                                    false, 0, -1);
+    UT_ASSERT(sim != NULL);
+    serverSimSetLobbyEnabled(sim, true);
+    serverSimAddPlayer(sim, 0, "Host", false);
+    serverSimSetState(sim, serverStateLobby);
+    serverSimSetScenarioDir(sim, scDir);
+    scenarioHostRegisterScenarioLister(sim);
+    scenarioHostFollowMap(sim, &slot);
+    SDL_strlcpy(sim->mapFilePath, mapPath, sizeof(sim->mapFilePath));
+    serverSimScenarioOnMapChanged(sim, mapPath);
+    UT_ASSERT_MSG(slot != NULL, "the map's own script was not attached");
+    row = serverSimGetMapScript(sim);
+    UT_ASSERT(row != NULL && row->file[0] != '\0');
+    SDL_strlcpy(file, row->file, sizeof(file));
+
+    UT_ASSERT(serverSimSetScriptSetting(sim, file, "level", 5, NULL));
+    got = serverSimScenarioPage(sim, file, blob, sizeof(blob));
+    UT_ASSERT_MSG(got > 0 && scnPageBlobRead(blob, (size_t)got, &page) &&
+                      page.numNodes == 1,
+                  "the map's page came as %d bytes", got);
+    UT_ASSERT_MSG(strcmp(scnPageAttr(&page, 0, SCN_PAGE_A_TEXT), "Map 5") == 0,
+                  "the map's page reads '%s'",
+                  scnPageAttr(&page, 0, SCN_PAGE_A_TEXT));
+    scenarioHostDetach(slot);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_scenario_page_follows_settings(void) {
+    LoopbackHarness h;
+    ScenarioHost   *slot;
+    ClientScnDetailsState now;
+    bool            set;
+    int             at;
+
+    UT_ASSERT(scMakeDir("page_live"));
+    if (scMapPageFollows() != 0) return 1;
+    UT_ASSERT(scWriteText("PageProbe.lua",
+        "scenario = { name = \"Page\", api = 1, bound = false,\n"
+        "  settings = { { id = \"level\", label = \"Level\", min = 1,\n"
+        "                 max = 5, default = 2 } },\n"
+        "  page = function(ui)\n"
+        "    return { { type = \"heading\",\n"
+        "               text = \"Level \" .. ui.setting(\"level\") } }\n"
+        "  end }\n"));
+    UT_ASSERT_MSG(scNetStart(&h, &slot, "loss=5,burst=2", 0xD37A15u),
+                  "the harness did not come up");
+    at = scFetch(&h, "PageProbe.lua", SC_FETCH_MAX);
+    UT_ASSERT_MSG(at >= 0, "no answer within %d pumps", SC_FETCH_MAX);
+    UT_ASSERT(scPredHeading(&h, "Level 2"));
+
+    threadsWaitForMutex();
+    set = serverSimSetScriptSetting(h.sim, "PageProbe.lua", "level", 4, NULL);
+    threadsReleaseMutex();
+    UT_ASSERT(set);
+    at = loopbackHarnessPumpUntil(&h, SC_FETCH_MAX, scPredHeading, "Level 4");
+    UT_ASSERT_MSG(at >= 0, "the page did not follow the setting");
+
+    /* Out of date and still read. */
+    clientSimLobbyScenarioPagesStale(h.cs, NULL);
+    UT_ASSERT(clientSimLobbyScenarioPageStale(h.cs, "PageProbe.lua"));
+    now = clientSimGetLobbyScenarioDetails(h.cs, "PageProbe.lua", NULL, NULL);
+    UT_ASSERT(now == CLIENT_SCN_DETAILS_FOUND);
+    UT_ASSERT(scPredHeading(&h, "Level 4"));
+
+    scNetStop(&h, &slot);
+    scRemoveTree(scDir);
+    return 0;
 }
 
 int run_scenario_details_fetch_dir_mod(void) {

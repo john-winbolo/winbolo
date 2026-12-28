@@ -833,6 +833,10 @@ int scenarioLuaReadSettings(lua_State *L, int tbl, ScnSetting *out, int max,
  *  element or a preset naming a setting is checked against.
  *  Whatever cannot be used is reported and dropped and the
  *  rest is kept. Raw reads throughout.
+ *
+ *  A page that is a function is marked live. It is called
+ *  only in a state scenarioLuaAskSet was given something to
+ *  make it from; in any other the elements are left out.
  *********************************************************/
 size_t scenarioLuaReadPage(lua_State *L, int tbl, const ScnSetting *rows,
                            int numRows, uint8_t *blob, size_t cap,
@@ -847,6 +851,26 @@ size_t scenarioLuaReadPage(lua_State *L, int tbl, const ScnSetting *rows,
  *********************************************************/
 void scenarioLuaSetPage(lua_State *L, int tbl, const uint8_t *blob,
                         size_t len, const ScnSetting *rows, int numRows);
+
+/*********************************************************
+ *NAME:          scenarioLuaAskSet
+ *PURPOSE:
+ *  What a page function in this state is run with: the
+ *  values chosen now and the file its saves are named after.
+ *  ask is kept and not copied, so it lasts as long as the
+ *  state does. scenarioLuaAskGet gives it back, NULL for a
+ *  state that has none.
+ *********************************************************/
+void scenarioLuaAskSet(lua_State *L, const ScnPageAsk *ask);
+const ScnPageAsk *scenarioLuaAskGet(lua_State *L);
+
+/* The value ask has for a setting this script declares, its default when ask
+ * is NULL or has none it can hold. */
+int32_t scenarioLuaAskValue(const ScnPageAsk *ask, const ScnSetting *s);
+
+/* Pushes what ask's file has saved under key. False, with nothing pushed,
+ * when it has nothing or ask may not read saves. */
+bool scenarioLuaAskSave(lua_State *L, const ScnPageAsk *ask, const char *key);
 
 /*********************************************************
  *NAME:          scenarioLuaPushSetting

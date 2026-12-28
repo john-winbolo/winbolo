@@ -137,6 +137,15 @@ bool scenarioValidateSource(const ServerSim *sim, const char *text, size_t len,
                             const char *name, const ScenarioManifest *push,
                             ScnValidateResult *out);
 
+/* The same with what a page function is made from (ScnPageAsk), which is how
+ * a page is read again after a setting changed. NULL is every setting at its
+ * default and nothing saved, as scenarioValidateSource has it. */
+bool scenarioValidateSourceWith(const ServerSim *sim, const char *text,
+                                size_t len, const char *name,
+                                const ScenarioManifest *push,
+                                const ScnPageAsk *ask,
+                                ScnValidateResult *out);
+
 /* ── The parse, which the host and the validator share ──────────────── */
 
 /*********************************************************

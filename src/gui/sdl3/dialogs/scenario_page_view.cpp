@@ -306,6 +306,11 @@ static void scnPageFact(const ScnPageDraw *d, int node, float w) {
     ImGui::Dummy(size);
 }
 
+static float scnPageButtonWidth(const char *text) {
+    return ceilf(ImGui::CalcTextSize(text, NULL, true).x) +
+           ImGui::GetStyle().FramePadding.x * 4.0f;
+}
+
 /* The presets and Custom, as buttons that wrap. Pressing a preset gives every
  * setting the presets cover its value; pressing Custom changes nothing and
  * opens their own controls. */
@@ -418,6 +423,35 @@ static void scnPageSetting(ScnPageDraw *d, int row, const char *label,
         scenarioPageViewChange(v, st->id, to);
         if (scnPresetsCover(d->p, st->id)) d->keepCustom = true;
     }
+}
+
+/* A button: pressing it gives each setting it names its value, which the
+ * script worked out when the page was made. */
+static void scnPageButton(ScnPageDraw *d, int node, float w) {
+    ScnPageView *v   = d->v;
+    const char  *set = scnPageAttr(d->p, node, SCN_PAGE_A_SET);
+    char         text[SCN_PAGE_TEXT_MAX + 1];
+    char         id[SCN_PAGE_NAME_LEN];
+    char         value[SCN_PAGE_VALUE_LEN];
+
+    scnPageText(d, node, SCN_PAGE_A_TEXT, text, sizeof(text));
+    ImGui::BeginDisabled(!v->canEdit);
+    ImGui::PushID("button");
+    if (ImGui::Button(text, ImVec2(SDL_min(scnPageButtonWidth(text), w),
+                                   0.0f))) {
+        while (scnPageSetNext(&set, id, sizeof(id), value, sizeof(value))) {
+            int     row = scnPageRowOf(v, id);
+            int32_t to;
+
+            if (row < 0 || !scnSettingFromText(&v->rows[row], value, &to)) {
+                continue;
+            }
+            scenarioPageViewChange(v, id, to);
+            if (scnPresetsCover(d->p, id)) d->keepCustom = false;
+        }
+    }
+    ImGui::PopID();
+    ImGui::EndDisabled();
 }
 
 static void scnPageCheck(const ScnPageDraw *d, int node) {
@@ -590,6 +624,9 @@ static void scnPageNodeDraw(ScnPageDraw *d, int node, float w) {
         if (row >= 0) scnPageSetting(d, row, text, w);
         break;
     }
+    case SCN_PAGE_BUTTON:
+        scnPageButton(d, node, w);
+        break;
     case SCN_PAGE_CHECK:
         scnPageCheck(d, node);
         break;
@@ -634,6 +671,9 @@ static float scnPageNatural(const ScnPageDraw *d, int node) {
     case SCN_PAGE_HEADING:
         scnPageText(d, node, SCN_PAGE_A_TEXT, text, sizeof(text));
         return ceilf(ImGui::CalcTextSize(text).x * 1.15f) + 2.0f;
+    case SCN_PAGE_BUTTON:
+        scnPageText(d, node, SCN_PAGE_A_TEXT, text, sizeof(text));
+        return scnPageButtonWidth(text);
     case SCN_PAGE_CHECK: {
         float w = ImGui::GetTextLineHeight();
 
@@ -692,7 +732,8 @@ static void scnPageRow(ScnPageDraw *d, const int *nodes, int n, float w) {
             used += need;
             spare -= between + natural;
             if (natural <= 0.0f) weights += scnPageWeight(d, nodes[end]);
-            if (type == SCN_PAGE_SETTING || type == SCN_PAGE_PRESETS) {
+            if (type == SCN_PAGE_SETTING || type == SCN_PAGE_PRESETS ||
+                type == SCN_PAGE_BUTTON) {
                 d->alignFrame = true;
             }
         }

@@ -18,6 +18,8 @@
  *       round it plays with nothing chosen.
  *   scenario_page_dropped  — a page with a bad element: the bad one is
  *       dropped and the rest is kept.
+ *   scenario_page_function — a page a function makes, from the values and the
+ *       saves it is asked for with, and one whose function fails.
  *   scenario_store_files   — values written, forgotten and read back from
  *       their file, and a file that does not read not written over.
  *   scenario_store_lua     — game.save_set in one round is read by
@@ -264,7 +266,7 @@ static bool pgRead(const char *map, const char *file, const char *dir,
     static uint8_t blob[SCN_PAGE_BLOB_MAX];
     size_t         len = 0;
 
-    return scenarioHostReadPage(map, file, dir, leaf, 128, rows, n, blob,
+    return scenarioHostReadPage(map, file, dir, NULL, leaf, 128, rows, n, blob,
                                 &len) &&
            len > 0 && scnPageBlobRead(blob, len, p);
 }
@@ -335,6 +337,93 @@ int run_scenario_page_dropped(void) {
     UT_ASSERT(pgRead(NULL, "bad.lua", pgDir, leaf, rows, &n, &p));
     UT_ASSERT_MSG(p.numNodes == 2, "%d elements kept, wanted 2", p.numNodes);
     UT_ASSERT(p.nodes[1].type == SCN_PAGE_TEXT);
+    pgRemoveDir();
+    return 0;
+}
+
+/* The page dir/file makes with level at the value given. */
+static bool pgAsk(const char *file, int32_t level, ScnPage *p) {
+    static uint8_t blob[SCN_PAGE_BLOB_MAX];
+    ScnSetting     rows[SCN_SETTINGS_MAX];
+    ScnSetting     chosen = pgInt("level", 1, 5, 2);
+    ScnPageAsk     ask    = { &chosen, &level, 1, NULL };
+    char           leaf[128];
+    size_t         len = 0;
+    int            n   = 0;
+
+    return scenarioHostReadPage(NULL, file, pgDir, &ask, leaf, sizeof(leaf),
+                                rows, &n, blob, &len) &&
+           scnPageBlobRead(blob, len, p);
+}
+
+int run_scenario_page_function(void) {
+    static ScnPage p;
+    ScnSaveValue   v;
+    const char    *set;
+
+    UT_ASSERT(pgMakeDir("function"));
+    scenarioStoreSetBackend(NULL);
+    UT_ASSERT(pgWrite("live.lua",
+        "scenario = { name = \"Live\", api = 1, bound = false,\n"
+        "  settings = { { id = \"level\", label = \"Level\", min = 1,\n"
+        "                 max = 5, default = 2 } },\n"
+        "  page = function(ui)\n"
+        "    local level = ui.setting(\"level\")\n"
+        "    local list = {\n"
+        "      { type = \"heading\", text = \"Level \" .. level },\n"
+        "      { type = \"button\", text = \"Up\", click = function()\n"
+        "          ui.set(\"level\", math.min(level + 1, 5))\n"
+        "        end },\n"
+        "      { type = \"text\", text = \"Won \" .. ui.save(\"won\", 0) },\n"
+        "    }\n"
+        "    if level == 5 then\n"
+        "      list[#list + 1] = { type = \"text\", text = \"Top\" }\n"
+        "    end\n"
+        "    return list\n"
+        "  end,\n"
+        "}\n"));
+    UT_ASSERT(pgAsk("live.lua", 2, &p));
+    UT_ASSERT(p.live);
+    UT_ASSERT_MSG(p.numNodes == 3, "%d elements, wanted 3", p.numNodes);
+    UT_ASSERT(strcmp(scnPageAttr(&p, 0, SCN_PAGE_A_TEXT), "Level 2") == 0);
+    UT_ASSERT(p.nodes[1].type == SCN_PAGE_BUTTON);
+    set = scnPageAttr(&p, 1, SCN_PAGE_A_SET);
+    UT_ASSERT_MSG(strcmp(set, "level=3") == 0, "the button sets '%s'", set);
+    UT_ASSERT(strcmp(scnPageAttr(&p, 2, SCN_PAGE_A_TEXT), "Won 0") == 0);
+
+    UT_ASSERT(pgAsk("live.lua", 5, &p));
+    UT_ASSERT_MSG(p.numNodes == 4, "%d elements at level 5", p.numNodes);
+    UT_ASSERT(strcmp(scnPageAttr(&p, 1, SCN_PAGE_A_SET), "level=5") == 0);
+
+    /* The same values once something is saved: not the page kept before. */
+    memset(&v, 0, sizeof(v));
+    v.kind   = SCN_SAVE_NUMBER;
+    v.number = 7;
+    UT_ASSERT(scenarioStoreSet("live.lua", "won", &v) == NULL);
+    UT_ASSERT(pgAsk("live.lua", 5, &p));
+    UT_ASSERT_MSG(strcmp(scnPageAttr(&p, 2, SCN_PAGE_A_TEXT), "Won 7") == 0,
+                  "the save reads '%s'", scnPageAttr(&p, 2, SCN_PAGE_A_TEXT));
+
+    /* A function that fails leaves a page with nothing on it. ui.set outside
+       a click is one way to. */
+    UT_ASSERT(pgWrite("fails.lua",
+        "scenario = { name = \"Fails\", api = 1, bound = false,\n"
+        "  settings = { { id = \"level\", label = \"Level\", min = 1,\n"
+        "                 max = 5, default = 2 } },\n"
+        "  page = function(ui)\n"
+        "    ui.set(\"level\", 3)\n"
+        "    return { { type = \"text\", text = \"Never\" } }\n"
+        "  end,\n"
+        "}\n"));
+    UT_ASSERT(pgAsk("fails.lua", 2, &p));
+    UT_ASSERT(p.live && p.numNodes == 0);
+
+    /* One that never ends is stopped. */
+    UT_ASSERT(pgWrite("spins.lua",
+        "scenario = { name = \"Spins\", api = 1, bound = false,\n"
+        "  page = function(ui) while true do end end }\n"));
+    UT_ASSERT(pgAsk("spins.lua", 2, &p));
+    UT_ASSERT(p.live && p.numNodes == 0);
     pgRemoveDir();
     return 0;
 }

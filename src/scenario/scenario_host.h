@@ -27,6 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "scenario_page.h"     /* ScnPageAsk */
 #include "scenario_settings.h"
 #include "server_sim.h" /* ServerSim, and MAX_TANKS / MAX_PILLS / MAX_BASES /
                          * MAX_STARTS through global.h and types.h */
@@ -595,6 +596,10 @@ bool scenarioHostLocalScriptPath(const char *file, char *out, size_t outLen);
  *  leafLen    - The size of leaf
  *  rows       - Its settings, SCN_SETTINGS_MAX of them
  *  numRows    - How many rows were written
+ *  chosen     - What a page made by a function is made from,
+ *               or NULL for every setting at its default. The
+ *               saves are always this computer's own, so its
+ *               saves is not read
  *  page       - Its page, packed, SCN_PAGE_BLOB_MAX bytes
  *  pageLen    - The bytes written, 0 for no page
  *
@@ -603,9 +608,9 @@ bool scenarioHostLocalScriptPath(const char *file, char *out, size_t outLen);
  *  not read.
  *********************************************************/
 bool scenarioHostReadPage(const char *mapPath, const char *file,
-                          const char *configured, char *leaf, size_t leafLen,
-                          ScnSetting *rows, int *numRows, uint8_t *page,
-                          size_t *pageLen);
+                          const char *configured, const ScnPageAsk *chosen,
+                          char *leaf, size_t leafLen, ScnSetting *rows,
+                          int *numRows, uint8_t *page, size_t *pageLen);
 
 /*********************************************************
  *NAME:          scenarioHostWorkshopDir

@@ -3893,6 +3893,13 @@ static int clientSimScnDetailsFind(const ClientSim *cs, const char *file) {
   return -1;
 }
 
+/* Whether slot i has an answer to read: one that is in, or the last one while
+ * a new one is asked for. */
+static bool clientSimScnDetailsHeld(const ClientSim *cs, int i) {
+  return cs->lobbyScnDetails[i].state == LOBBY_SCN_DETAILS_FOUND ||
+         cs->lobbyScnDetails[i].held;
+}
+
 /* A slot for a file not held yet: an empty one, else one whose answer is in
  * (FOUND or NONE), which the dialog asks for again if it still needs it.
  * A slot with a request out is never taken, so an answer always has the
@@ -3949,6 +3956,13 @@ void clientSimLobbyScenarioDetailsPut(ClientSim *cs, const char *file,
   }
   cs->lobbyScnDetails[i].state =
       found ? LOBBY_SCN_DETAILS_FOUND : LOBBY_SCN_DETAILS_NONE;
+  cs->lobbyScnDetails[i].held = false;
+  if (found && cs->lobbyScnDetails[i].again) {
+    cs->lobbyScnDetails[i].state = LOBBY_SCN_DETAILS_WANTED;
+    cs->lobbyScnDetails[i].tries = 0;
+    cs->lobbyScnDetails[i].held  = true;
+  }
+  cs->lobbyScnDetails[i].again = false;
   cs->lobbyScnDetails[i].len = found ? (uint16_t)len : 0;
   if (found && len > 0) memcpy(cs->lobbyScnDetails[i].bytes, bytes, len);
   /* The settings block and the identity are put after this, and read as
@@ -3967,7 +3981,7 @@ void clientSimLobbyScenarioPagePut(ClientSim *cs, const char *file,
   int i;
   if (cs == NULL || !clientSimScnDetailsNameOk(file)) return;
   i = clientSimScnDetailsFind(cs, file);
-  if (i < 0 || cs->lobbyScnDetails[i].state != LOBBY_SCN_DETAILS_FOUND) {
+  if (i < 0 || !clientSimScnDetailsHeld(cs, i)) {
     return;
   }
   if (len > SCN_PAGE_BLOB_MAX || bytes == NULL) len = 0;
@@ -3982,13 +3996,49 @@ bool clientSimGetLobbyScenarioPage(const ClientSim *cs, const char *file,
   int i;
   if (cs == NULL || file == NULL || file[0] == '\0') return false;
   i = clientSimScnDetailsFind(cs, file);
-  if (i < 0 || cs->lobbyScnDetails[i].state != LOBBY_SCN_DETAILS_FOUND) {
+  if (i < 0 || !clientSimScnDetailsHeld(cs, i)) {
     return false;
   }
   if (bytes != NULL) *bytes = cs->lobbyScnDetails[i].page;
   if (len != NULL) *len = cs->lobbyScnDetails[i].pageLen;
   if (rev != NULL) *rev = cs->lobbyScnDetails[i].pageRev;
   return true;
+}
+
+void clientSimLobbyScenarioPagesStale(ClientSim *cs, const char *file) {
+  int i;
+  if (cs == NULL) return;
+  for (i = 0; i < LOBBY_SCN_DETAILS_SLOTS; i++) {
+    if (!clientSimScnDetailsHeld(cs, i)) {
+      /* The first request is out; the server may have read the values
+         before the one that just came. */
+      if (cs->lobbyScnDetails[i].state == LOBBY_SCN_DETAILS_ASKED &&
+          (file == NULL || strcmp(cs->lobbyScnDetails[i].file, file) == 0)) {
+        cs->lobbyScnDetails[i].again = true;
+      }
+      continue;
+    }
+    if ((file != NULL && strcmp(cs->lobbyScnDetails[i].file, file) != 0) ||
+        !scnPageBlobLive(cs->lobbyScnDetails[i].page,
+                         cs->lobbyScnDetails[i].pageLen)) {
+      continue;
+    }
+    if (cs->lobbyScnDetails[i].state == LOBBY_SCN_DETAILS_FOUND) {
+      cs->lobbyScnDetails[i].state = LOBBY_SCN_DETAILS_WANTED;
+      cs->lobbyScnDetails[i].tries = 0;
+      cs->lobbyScnDetails[i].held  = true;
+    } else if (cs->lobbyScnDetails[i].state == LOBBY_SCN_DETAILS_ASKED) {
+      cs->lobbyScnDetails[i].again = true;
+    }
+  }
+}
+
+bool clientSimLobbyScenarioPageStale(const ClientSim *cs, const char *file) {
+  int i;
+  if (cs == NULL || file == NULL || file[0] == '\0') return false;
+  i = clientSimScnDetailsFind(cs, file);
+  return i >= 0 && cs->lobbyScnDetails[i].held &&
+         cs->lobbyScnDetails[i].state == LOBBY_SCN_DETAILS_WANTED;
 }
 
 void clientSimLobbyScenarioDetailsForget(ClientSim *cs) {
@@ -4004,7 +4054,7 @@ void clientSimLobbyScenarioSettingsPut(ClientSim *cs, const char *file,
   int i;
   if (cs == NULL || !clientSimScnDetailsNameOk(file)) return;
   i = clientSimScnDetailsFind(cs, file);
-  if (i < 0 || cs->lobbyScnDetails[i].state != LOBBY_SCN_DETAILS_FOUND) {
+  if (i < 0 || !clientSimScnDetailsHeld(cs, i)) {
     return;
   }
   /* A block that does not read is kept as no settings, so the dialog draws
@@ -4025,7 +4075,7 @@ bool clientSimGetLobbyScenarioSettings(const ClientSim *cs, const char *file,
   if (len != NULL) *len = 0;
   if (cs == NULL || file == NULL || file[0] == '\0') return false;
   i = clientSimScnDetailsFind(cs, file);
-  if (i < 0 || cs->lobbyScnDetails[i].state != LOBBY_SCN_DETAILS_FOUND ||
+  if (i < 0 || !clientSimScnDetailsHeld(cs, i) ||
       !cs->lobbyScnDetails[i].settingsKnown) {
     return false;
   }
@@ -4042,7 +4092,7 @@ void clientSimLobbyScenarioIdentityPut(ClientSim *cs, const char *file,
   int i;
   if (cs == NULL || !clientSimScnDetailsNameOk(file)) return;
   i = clientSimScnDetailsFind(cs, file);
-  if (i < 0 || cs->lobbyScnDetails[i].state != LOBBY_SCN_DETAILS_FOUND) {
+  if (i < 0 || !clientSimScnDetailsHeld(cs, i)) {
     return;
   }
   /* Cleaned and checked here as well as on the wire, so a caller in this
@@ -4066,7 +4116,7 @@ bool clientSimGetLobbyScenarioIdentity(const ClientSim *cs, const char *file,
   if (updated != NULL) *updated = "";
   if (cs == NULL || file == NULL || file[0] == '\0') return false;
   i = clientSimScnDetailsFind(cs, file);
-  if (i < 0 || cs->lobbyScnDetails[i].state != LOBBY_SCN_DETAILS_FOUND ||
+  if (i < 0 || !clientSimScnDetailsHeld(cs, i) ||
       !cs->lobbyScnDetails[i].identityKnown) {
     return false;
   }
@@ -4118,7 +4168,8 @@ ClientScnDetailsState clientSimGetLobbyScenarioDetails(const ClientSim *cs,
   }
   i = clientSimScnDetailsFind(cs, file);
   if (i < 0) return CLIENT_SCN_DETAILS_UNKNOWN;
-  switch (cs->lobbyScnDetails[i].state) {
+  switch (clientSimScnDetailsHeld(cs, i) ? LOBBY_SCN_DETAILS_FOUND
+                                         : cs->lobbyScnDetails[i].state) {
     case LOBBY_SCN_DETAILS_FOUND:
       if (len != NULL) *len = cs->lobbyScnDetails[i].len;
       if (bytes != NULL && cs->lobbyScnDetails[i].len > 0) {

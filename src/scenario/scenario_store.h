@@ -31,6 +31,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -122,6 +123,10 @@ const char *scenarioStoreSet(const char *file, const char *key,
  *********************************************************/
 bool scenarioStoreText(const char *file, const char *key, char *out,
                        size_t outLen);
+
+/* A number that moves whenever any save changes or is forgotten, so what was
+ * made from one is known to be out of date. */
+uint32_t scenarioStoreRev(void);
 
 /*********************************************************
  *NAME:          scenarioStoreFlush

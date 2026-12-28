@@ -1876,6 +1876,14 @@ bool clientSimGetLobbyScenarioPage(const ClientSim *cs, const char *file,
                                    const uint8_t **bytes, size_t *len,
                                    uint32_t *rev);
 
+/* A page made by a function is out of date once a setting it may have read
+ * changes or a round ends. PagesStale has file's asked for again, or every
+ * file's when file is NULL; the answer in hand is read until the new one
+ * comes. PageStale is true for a file waiting to be asked for, which a caller
+ * reading a server in this process answers with Put. */
+void clientSimLobbyScenarioPagesStale(ClientSim *cs, const char *file);
+bool clientSimLobbyScenarioPageStale(const ClientSim *cs, const char *file);
+
 /* Who wrote one file and when it last changed (scenario_identity.h), beside
  * its details. Put stores the pair on the slot the details were put on, so
  * it goes after clientSimLobbyScenarioDetailsPut with found true; the author

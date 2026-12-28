@@ -1898,7 +1898,12 @@ static void udpClientScnDetailsTick(TransportUdpClientCtx *c) {
                 "no details for %s after %u requests",
                 cs->lobbyScnDetails[i].file,
                 (unsigned)cs->lobbyScnDetails[i].tries);
-            cs->lobbyScnDetails[i].state = LOBBY_SCN_DETAILS_NONE;
+            /* Asked again for a newer page: the last one stays. */
+            cs->lobbyScnDetails[i].state = cs->lobbyScnDetails[i].held
+                                               ? LOBBY_SCN_DETAILS_FOUND
+                                               : LOBBY_SCN_DETAILS_NONE;
+            cs->lobbyScnDetails[i].held  = false;
+            cs->lobbyScnDetails[i].again = false;
         }
         return;
     }

@@ -522,8 +522,10 @@ static_assert(SP_SETTINGS_MAX == SCN_SETTINGS_MAX, "SP_SETTINGS_MAX");
 static_assert(SP_SETTING_ID_LEN == SCN_SETTING_ID_LEN, "SP_SETTING_ID_LEN");
 
 /* The page of a mode's script and the values chosen on it, read the first
- * time the mode is picked and kept until the screen closes. */
+ * time the mode is picked and kept until the screen closes. A page made by a
+ * function is read again, from the same map or mod, when a value changes. */
 struct SpModePage {
+    char       map[FILENAME_MAX];   /* "" for a mod, which file names */
     char       file[SP_SCRIPT_LEN];
     ScnPage    page;
     ScnSetting rows[SCN_SETTINGS_MAX];
@@ -591,6 +593,28 @@ static void spDrawModeList(SpPickerState *st, float s) {
     }
 }
 
+/* Has a function's page made again with the values chosen now. One that comes
+ * back with nothing to draw is a script's mistake, already in the log, and the
+ * page on the screen stays. */
+static void spPageAgain(SpModePage *mp) {
+    SpModePage *made = (SpModePage *)SDL_calloc(1, sizeof(*made));
+    uint8_t    *blob = (uint8_t *)malloc(SCN_PAGE_BLOB_MAX);
+    ScnPageAsk  ask  = { mp->rows, mp->values, mp->numRows, nullptr };
+    size_t      len  = 0;
+
+    if (made != nullptr && blob != nullptr &&
+        scenarioHostReadPage(mp->map[0] != '\0' ? mp->map : nullptr, mp->file,
+                             gameFrontHostingScenarioDir, &ask, made->file,
+                             sizeof(made->file), made->rows, &made->numRows,
+                             blob, &len) &&
+        scnPageBlobRead(blob, len, &made->page) &&
+        scenarioPageViewHas(&made->page)) {
+        mp->page = made->page;
+    }
+    free(blob);
+    SDL_free(made);
+}
+
 /* Reads one script's page into mp. False, with mp->has false, for a script
  * that is not there or describes none. */
 static bool spPageRead(SpModePage *mp, const char *mapPath, const char *file) {
@@ -598,9 +622,10 @@ static bool spPageRead(SpModePage *mp, const char *mapPath, const char *file) {
     size_t   len  = 0;
 
     if (blob == nullptr) return false;
+    SDL_strlcpy(mp->map, mapPath != nullptr ? mapPath : "", sizeof(mp->map));
     mp->has = scenarioHostReadPage(mapPath, file, gameFrontHostingScenarioDir,
-                                   mp->file, sizeof(mp->file), mp->rows,
-                                   &mp->numRows, blob, &len) &&
+                                   nullptr, mp->file, sizeof(mp->file),
+                                   mp->rows, &mp->numRows, blob, &len) &&
               len > 0 && scnPageBlobRead(blob, len, &mp->page) &&
               scenarioPageViewHas(&mp->page);
     free(blob);
@@ -650,6 +675,7 @@ static void spDrawPage(SpModePage *mp, float s) {
             }
         }
     }
+    if (v.numChanges > 0 && mp->page.live) spPageAgain(mp);
 }
 
 static void spDrawDetails(const SpMode *m, SpModePage *mp, float s) {

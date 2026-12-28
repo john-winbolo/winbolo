@@ -832,9 +832,15 @@ void serverSimSetMapScriptSettings(ServerSim *sim, const uint8_t *settings,
  *  serverSimSetMapScript just recorded, on the same terms.
  *  Ignored when no row is recorded, and for a blob longer
  *  than SCN_PAGE_BLOB_MAX.
+ *
+ *  path is the file the script was read from. A page made by
+ *  a function is asked for from the page reader, which gets
+ *  the path from serverSimMapScriptPath: NULL for a file
+ *  that is not the map's own script.
  *********************************************************/
 void serverSimSetMapScriptPage(ServerSim *sim, const uint8_t *page,
-                               size_t len);
+                               size_t len, const char *path);
+const char *serverSimMapScriptPath(const ServerSim *sim, const char *file);
 
 /*********************************************************
  *NAME:          serverSimGetLobbyScriptCount /

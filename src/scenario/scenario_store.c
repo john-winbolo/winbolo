@@ -54,6 +54,7 @@ static ScnStoreBackend s_backend;
 static uint64_t        s_uses;
 static uint64_t        s_lastFlush;
 static bool            s_dirty;
+static SDL_AtomicInt   s_rev;
 static char            s_dir[1024];
 
 static bool scnStoreLock(void) {
@@ -336,6 +337,7 @@ const char *scenarioStoreSet(const char *file, const char *key,
                 memmove(&s->value[at], &s->value[at + 1],
                         sizeof(s->value[0]) * (size_t)(s->count - at));
                 s->dirty = s_dirty = true;
+                SDL_AddAtomicInt(&s_rev, 1);
             }
         } else if (at < 0 && s->count >= SCN_SAVE_KEYS_MAX) {
             why = "a save holds at most 64 keys";
@@ -348,10 +350,15 @@ const char *scenarioStoreSet(const char *file, const char *key,
             }
             s->value[at] = *v;
             s->dirty = s_dirty = true;
+            SDL_AddAtomicInt(&s_rev, 1);
         }
     }
     SDL_UnlockMutex(s_lock);
     return why;
+}
+
+uint32_t scenarioStoreRev(void) {
+    return (uint32_t)SDL_GetAtomicInt(&s_rev);
 }
 
 bool scenarioStoreText(const char *file, const char *key, char *out,
@@ -385,6 +392,7 @@ void scenarioStoreSetBackend(const ScnStoreBackend *b) {
     memset(&s_backend, 0, sizeof(s_backend));
     if (b != NULL) s_backend = *b;
     s_dirty = false;
+    SDL_AddAtomicInt(&s_rev, 1);
     SDL_UnlockMutex(s_lock);
 }
 

@@ -8348,9 +8348,68 @@ static int scnDirSettingsCb(void *ctx, const char *dir, const char *file,
 }
 
 /* And its page, in the shape serverSimSetScenarioPageReader takes. */
+static bool scnPageAskFile(const char *path, const ScnPageAsk *ask,
+                           uint8_t *out, size_t cap, size_t *len);
+
+/* A page a function makes, with what this lobby has chosen. The saves are
+ * the server's, so everyone in the lobby is sent the same page. */
+static bool scnPageAskSim(ServerSim *sim, const char *path, const char *file,
+                          uint8_t *out, size_t cap, size_t *len) {
+    uint8_t     decl[SCN_SETTINGS_BLOB_MAX];
+    ScnSetting  rows[SCN_SETTINGS_MAX];
+    int32_t     values[SCN_SETTINGS_MAX];
+    ScnPageAsk  ask;
+    int         got = serverSimScenarioSettingsDecl(sim, file, decl,
+                                                    sizeof(decl));
+    int         i;
+
+    ask.rows   = rows;
+    ask.values = values;
+    ask.num    = got > 0 ? scnSettingsBlobRead(decl, (size_t)got, rows,
+                                               SCN_SETTINGS_MAX) : 0;
+    ask.saves  = file;
+    if (ask.num < 0) ask.num = 0;
+    if (ask.num > SCN_SETTINGS_MAX) ask.num = SCN_SETTINGS_MAX;
+    for (i = 0; i < ask.num; i++) {
+        int32_t v    = 0;
+        bool    held = serverSimGetScriptSetting(sim, file, rows[i].id, &v);
+
+        values[i] = scnSettingResolve(&rows[i], held, v);
+    }
+    return scnPageAskFile(path, &ask, out, cap, len);
+}
+
 static int scnDirPageCb(void *ctx, const char *dir, const char *file,
                         uint8_t *out, size_t cap) {
-    return scnDirRecordRead(ctx, dir, file, SCN_DIR_PART_PAGE, out, cap);
+    ServerSim  *sim = (ServerSim *)ctx;
+    const char *own = serverSimMapScriptPath(sim, file);
+    char        dirs[SCN_MOD_DIRS_MAX][SCN_SCRIPT_PATH_MAX];
+    size_t      len = 0;
+    int         got;
+    int         count;
+    int         d;
+
+    if (own != NULL) {
+        return scnPageAskSim(sim, own, file, out, cap, &len) ? (int)len : -1;
+    }
+    got = scnDirRecordRead(ctx, dir, file, SCN_DIR_PART_PAGE, out, cap);
+    if (got <= 0 || !scnPageBlobLive(out, (size_t)got)) return got;
+    /* The read above matched file against a listing, so it is a bare name. */
+    count = scnModDirs(dirs, dir, scnModDirUploads(ctx));
+    for (d = 0; d < count; d++) {
+        char         path[SCN_SCRIPT_PATH_MAX];
+        SDL_PathInfo info;
+
+        if ((size_t)snprintf(path, sizeof(path), "%s/%s", dirs[d], file) >=
+                sizeof(path) ||
+            !SDL_GetPathInfo(path, &info) ||
+            info.type != SDL_PATHTYPE_FILE) {
+            continue;
+        }
+        if (scnPageAskSim(sim, path, file, out, cap, &len)) got = (int)len;
+        break;
+    }
+    return got;
 }
 
 /* One file's raw bytes, in the shape serverSimSetScriptFileReader takes: the
@@ -8861,9 +8920,9 @@ static bool scnPlainFile(const char *path) {
 }
 
 bool scenarioHostReadPage(const char *mapPath, const char *file,
-                          const char *configured, char *leaf, size_t leafLen,
-                          ScnSetting *rows, int *numRows, uint8_t *page,
-                          size_t *pageLen) {
+                          const char *configured, const ScnPageAsk *chosen,
+                          char *leaf, size_t leafLen, ScnSetting *rows,
+                          int *numRows, uint8_t *page, size_t *pageLen) {
     char              path[SCN_SCRIPT_PATH_MAX];
     ScenarioManifest *m;
     const char       *at;
@@ -8904,6 +8963,16 @@ bool scenarioHostReadPage(const char *mapPath, const char *file,
         *numRows = (int)m->numSettings;
         memcpy(page, m->page, m->pageLen);
         *pageLen = m->pageLen;
+        if (ok && scnPageBlobLive(page, *pageLen)) {
+            ScnPageAsk ask = { NULL, NULL, 0, NULL };
+            size_t     len = 0;
+
+            if (chosen != NULL) ask = *chosen;
+            ask.saves = leaf;
+            if (scnPageAskFile(path, &ask, page, SCN_PAGE_BLOB_MAX, &len)) {
+                *pageLen = len;
+            }
+        }
     }
     free(m);
     return ok;
@@ -9570,6 +9639,116 @@ static bool scnModScript(const char *path, ScnScriptSource *out,
     ok = scnScriptFromPackage(p, path, out, err, errLen);
     scnPackageClose(p);
     free(file);
+    return ok;
+}
+
+/* ── A page a function makes ──────────────────────────────────────── */
+
+/* The last few pages made, so a lobby's players asking for one page run its
+ * function once. A page is good for the file, the values and the saves it was
+ * made from. */
+#define SCN_PAGE_ASK_KEPT 4
+
+typedef struct {
+    char     path[SCN_SCRIPT_PATH_MAX];
+    SDL_Time modified;
+    Uint64   size;
+    uint32_t savesRev;
+    bool     saves;
+    int      num;
+    int32_t  values[SCN_SETTINGS_MAX];
+    size_t   len;               /* 0 for a row not used yet */
+    uint8_t  page[SCN_PAGE_BLOB_MAX];
+} ScnPageMade;
+
+static ScnPageMade scnPageMade[SCN_PAGE_ASK_KEPT];  /* scnDirCacheLock's */
+static int         scnPageMadeNext;
+
+/* The page of the script or map at path as its function makes it from ask,
+ * which names a value for each setting the file declares or for none. False,
+ * with nothing written, when the file does not read or its page does not fit
+ * out. */
+static bool scnPageAskFile(const char *path, const ScnPageAsk *ask,
+                           uint8_t *out, size_t cap, size_t *len) {
+    const bool         keeps = scnDirCacheLock.m != NULL &&
+                               ask->num <= SCN_SETTINGS_MAX;
+    const uint32_t     rev   = scenarioStoreRev();
+    const size_t       vLen  = (size_t)ask->num * sizeof(ask->values[0]);
+    SDL_PathInfo       info;
+    ScnScriptSource    src;
+    ScnValidateResult *res;
+    char               err[256] = "";
+    bool               ok = false;
+    int                i;
+
+    if (!SDL_GetPathInfo(path, &info)) return false;
+    if (keeps) {
+        scnLockEnter(&scnDirCacheLock);
+        for (i = 0; i < SCN_PAGE_ASK_KEPT && !ok; i++) {
+            const ScnPageMade *m = &scnPageMade[i];
+
+            if (m->len == 0 || m->len > cap || m->savesRev != rev ||
+                m->saves != (ask->saves != NULL) || m->num != ask->num ||
+                m->modified != info.modify_time || m->size != info.size ||
+                (vLen > 0 && memcmp(m->values, ask->values, vLen) != 0) ||
+                strcmp(m->path, path) != 0) {
+                continue;
+            }
+            memcpy(out, m->page, m->len);
+            *len = m->len;
+            ok   = true;
+        }
+        scnLockLeave(&scnDirCacheLock);
+        if (ok) return true;
+    }
+
+    memset(&src, 0, sizeof(src));
+    if (scnHasExt(path, SCN_SCENARIO_SCRIPT_EXT) ||
+        scnHasExt(path, SCN_SCENARIO_PACKAGE_EXT)) {
+        ok = scnModScript(path, &src, err, sizeof(err));
+    } else {
+        ok = scnPackagedScript(path, &src, err, sizeof(err));
+    }
+    if (!ok) {
+        scnSourceDrop(&src);
+        return false;
+    }
+    ok  = false;
+    res = (ScnValidateResult *)calloc(1, sizeof(*res));
+    if (res != NULL) {
+        (void)scenarioValidateSourceWith(NULL, src.src, src.srcLen,
+                                         src.script, src.manifest, ask, res);
+        for (i = 0; i < res->count; i++) {
+            if (strncmp(res->issues[i].key, "page", 4) == 0) {
+                WB_LOG_WARN(WB_LOG_CAT_LUA, "%s", res->issues[i].message);
+            }
+        }
+        ok = res->haveManifest && res->manifest.pageLen > 0 &&
+             res->manifest.pageLen <= cap;
+    }
+    if (ok) {
+        *len = res->manifest.pageLen;
+        memcpy(out, res->manifest.page, *len);
+    }
+    if (ok && keeps && strlen(path) < sizeof(scnPageMade[0].path)) {
+        ScnPageMade *m;
+
+        scnLockEnter(&scnDirCacheLock);
+        m = &scnPageMade[scnPageMadeNext];
+        scnPageMadeNext = (scnPageMadeNext + 1) % SCN_PAGE_ASK_KEPT;
+        SDL_strlcpy(m->path, path, sizeof(m->path));
+        m->modified = info.modify_time;
+        m->size     = info.size;
+        m->savesRev = rev;
+        m->saves    = ask->saves != NULL;
+        m->num      = ask->num;
+        if (vLen > 0) memcpy(m->values, ask->values, vLen);
+        m->len = *len;
+        memcpy(m->page, out, *len);
+        scnLockLeave(&scnDirCacheLock);
+    }
+    free(res);
+    scnSourceDrop(&src);
     return ok;
 }
 
@@ -10390,7 +10569,8 @@ bool scenarioHostReload(ScenarioHost *h, char *err, size_t errLen) {
                 serverSimSetMapScriptSettings(h->sim, settings, sLen);
             }
             serverSimSetMapScriptPage(h->sim, reloaded[i].manifest->page,
-                                      reloaded[i].manifest->pageLen);
+                                      reloaded[i].manifest->pageLen,
+                                      h->entry[i].script);
             break;
         }
     }
@@ -10467,7 +10647,8 @@ static void scnPublishMapScript(ServerSim *sim, const ScenarioHost *h,
         serverSimSetMapScriptSettings(sim, settings, len);
     }
     serverSimSetMapScriptPage(sim, h->entry[which].manifest->page,
-                              h->entry[which].manifest->pageLen);
+                              h->entry[which].manifest->pageLen,
+                              h->entry[which].script);
 }
 
 /* One console line per script the round loads, in load order: its name, who
