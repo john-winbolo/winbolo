@@ -7,15 +7,16 @@
 --   Creative    No attack, no time limit and free supplies. A player can
 --               call in one attacker at a time to test the fort.
 --   Last Stand  Only what the island has, then waves of bot tanks that
---               grow until the attackers take all four of the fort's bases.
+--               grow until the attackers take all eight of the fort's bases.
 --
 -- THE MAP is one island, all road, with patches of trees that mirror each
 -- other. The defenders' part is the disc of radius 14.5 round its middle. A
 -- line on the map shows its edge, and a player who drives over it is put
 -- back. The attackers start on the land outside it. The only water is four
 -- squares inside the border: a crater beside water floods, so a line of mines
--- set off from one of them becomes a moat. The fort's four bases stand in the
--- middle, and the attackers have four of their own outside the border.
+-- set off from one of them becomes a moat. The fort's eight bases stand in one
+-- group in the middle, and the attackers have eight of their own, spread out
+-- round the land outside the border.
 --
 -- THE ATTACKERS are ten held seats on team 2, fielded with spawn_bot and
 -- handed back with remove_bot, the way Survival does it. Each attacker has
@@ -141,14 +142,14 @@ scenario = {
     { type = "rule", when = STAND, text = "Destroy every attacker to beat "
       .. "the wave and get a break to repair. If its time runs out, they stay "
       .. "and the next wave joins them." },
-    { type = "rule", when = STAND, text = "The attackers have four bases of "
+    { type = "rule", when = STAND, text = "The attackers have eight bases of "
       .. "their own outside the border." },
     { type = "rule", when = CREATIVE, text = "Your tank cannot be hurt and "
       .. "never runs out." },
     { type = "rule", when = CREATIVE, text = "Type \"test\" in chat for one "
       .. "attacker. Type \"stop\" to send it away." },
     { type = "goal", when = STAND, text = "Beat as many waves as you can. "
-      .. "The fort falls when you lose all four bases in the middle." },
+      .. "The fort falls when you lose all eight bases in the middle." },
     { type = "goal", when = CREATIVE,
       text = "There is no winning. Build something good." },
     { type = "row", when = STAND,
