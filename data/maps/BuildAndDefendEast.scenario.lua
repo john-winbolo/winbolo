@@ -880,21 +880,19 @@ end
 -- ---------------------------------------------------------------------
 -- What the players see. Last Stand has the panel: the wave, the time to the
 -- next one, the attackers, the bases held, the best and how long the game has
--- run, in hours and minutes. Creative has only that last clock, and a status
--- line. Each is sent when it changes; the client counts the time to the next
--- wave down by itself.
+-- run, in minutes and seconds. Creative has only that last clock, and a status
+-- line. Each is sent when it changes; the client runs both clocks by itself.
 local started = 0                     -- the tick the round began at
 local function draw_panel()
   local list = {}
-  local minutes = math.floor((game.tick() - started) / secs(60))
-  local clock = string.format("%d:%02d", math.floor(minutes / 60), minutes % 60)
   local function put(y, colour, size, text)
     list[#list + 1] = { "text", 64, y, colour, size, "centre", text }
   end
   if creative then
     put(30, "white", "large", "CREATIVE")
     put(60, "grey", "small", "GAME TIME")
-    put(72, "yellow", "large", clock)
+    list[#list + 1] = { "timer", 64, 72, "yellow", "large", "centre", "up",
+                        started }
     return list
   end
   if phase == "wave" then
@@ -923,7 +921,8 @@ local function draw_panel()
     end
   end
   if best > 0 then put(99, "grey", "small", "BEST WAVE " .. best) end
-  put(112, "white", "small", "GAME TIME " .. clock)
+  list[#list + 1] = { "text", 72, 112, "white", "small", "right", "GAME TIME" }
+  list[#list + 1] = { "timer", 76, 112, "white", "small", "left", "up", started }
   return list
 end
 
