@@ -90,7 +90,7 @@ STR_DLGKEYSETUP_SCROLLRIGHT=Rechts
 STR_DLGMSG_BUTTON=Versturen
 STR_DLGMSG_ALLPLAYERS=Iedereen
 STR_DLGMSG_ALLALLIES=Bondgenoten
-STR_DLGMSG_NEARBY=Alle nabijgelegen
+STR_DLGMSG_NEARBY=In de buurt
 STR_DLGMSG_SELECTION=Geselecteerden
 
 # Network info dialog

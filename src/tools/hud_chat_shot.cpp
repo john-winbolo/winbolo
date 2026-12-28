@@ -129,7 +129,7 @@ static bool start(int w, int h) {
     io.AddFocusEvent(true);
     s_in.names[HUD_CHAT_ALL]      = "All";
     s_in.names[HUD_CHAT_ALLIES]   = "Allies";
-    s_in.names[HUD_CHAT_NEARBY]   = "All Nearby";
+    s_in.names[HUD_CHAT_NEARBY]   = "Nearby";
     s_in.names[HUD_CHAT_SELECTED] = "Selected";
     s_in.haveSelected = true;
     s_line.wantCaret  = true;

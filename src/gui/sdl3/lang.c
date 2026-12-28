@@ -105,7 +105,7 @@ static const LangEntry langTable[] = {
     {258,  "Send"},
     {259,  "All"},
     {260,  "Allies"},
-    {261,  "All Nearby"},
+    {261,  "Nearby"},
     {262,  "Selected"},
     {265,  "Network Info"},
     {268,  "Server ping: {number} ms"},
