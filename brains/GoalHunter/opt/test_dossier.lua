@@ -1,0 +1,143 @@
+-- =========================================================================
+-- test_dossier.lua -- standalone unit tests for C.DOSSIER_SNIPER
+-- (dossier.lua, and builder_keepout's use of it). Run from this directory:
+--   <luajit> test_dossier.lua
+-- =========================================================================
+package.path = "./?.lua;" .. package.path
+package.loaded["print2"] = function() end
+_G.print2 = function() end
+_G.OBJECT_TANK, _G.OBJECT_SHOT, _G.OBJECT_HOSTILE = 0, 1, 1
+
+local C   = require("constants")
+local BKO = require("builder_keepout")
+local D   = require("dossier")
+local pass, fail = 0, 0
+local function check(name, cond, got)
+  if cond then pass = pass + 1; print("  ok   " .. name)
+  else fail = fail + 1; print("  FAIL " .. name .. "   (got " .. tostring(got) .. ")") end
+end
+local function near(a, b) return math.abs(a - b) < 1e-9 end
+
+-- 0. the knob: off everywhere, listed for the panel
+check("off by default", C.DOSSIER_SNIPER == false)
+check("off in keel and mast", C.PRESETS.keel.DOSSIER_SNIPER == false and C.PRESETS.mast.DOSSIER_SNIPER == false)
+local listed = false
+for _, n in ipairs(require("pool_render").C_NAMES) do if n == "DOSSIER_SNIPER" then listed = true end end
+check("C_NAMES lists the knob", listed)
+
+-- 1. the approved table
+for _, r in ipairs{ {1,.80,0,4}, {3,.65,20,5}, {5,.50,40,6}, {7,.35,50,7}, {9,.20,60,8}, {2,.725,10,4.5}, {8,.275,55,7.5} } do
+  local l, m, k = D.offsets(r[1])
+  check("table step " .. r[1], near(.5 + l, r[2]) and near(40 + m, r[3]) and near(6 + k, r[4]),
+        string.format("%g %g %g", .5 + l, 40 + m, 6 + k))
+end
+
+-- The rig: our tank at (100,100) tiles, one enemy p1.
+local T = 256
+local race = BKO._race
+race.shot_clear = function() return true end
+local st, inf, now
+local function reset(seed)
+  C.TEST_DOSSIER_SEED = seed or ""
+  st = { perc = { enemy_tanks = {} }, world = {} }
+  inf = { tankx = 100*T, tanky = 100*T, armour = 40, man_status = 0, objects = {}, player_names = {} }
+  now = 1000
+end
+local function foe(x, y, dir)
+  st.perc.enemy_tanks[1] = { id = 1, wx = x*T, wy = y*T, mx = math.floor(x), my = math.floor(y),
+                             obj = { direction = dir or 0 } }
+end
+local function tick(n, f)
+  for _ = 1, n or 1 do
+    now = now + 1; st.tick = now
+    if f then f() end
+    D.update(st, inf, now)
+  end
+end
+local function step() return D.step(st, 1) end
+-- a shell of class cls from (x,y) flying on ang; returns its mover
+local function shell(x, y, ang, life, cls)
+  local s = { type = 1, info = cls or 1, owner = 9, angle = ang, x = x*T, y = y*T, life = life }
+  inf.objects[#inf.objects + 1] = s
+  local a = ang * math.pi / 128
+  return function()
+    s.x, s.y = s.x + 32*math.sin(a), s.y - 32*math.cos(a); s.life = s.life - 1
+  end
+end
+C.DOSSIER_SNIPER = true
+
+-- 2. he shoots our builder: +2; a pillbox does: nothing; an unseen tank: nothing
+local function kill(cls, seen)
+  reset()
+  if seen then foe(105, 95, 192) end
+  inf.man_status, inf.man_x, inf.man_y = 2, 101*T, 95*T
+  tick(1)
+  local mv = shell(104.5, 95, 192, 28, cls)
+  tick(1); tick(25, mv)
+  inf.objects = {}; inf.man_status = 1; tick(5)
+end
+kill(1, true);  check("shot our builder: 5 -> 7", step() == 7, step())
+kill(2, true);  check("a pillbox shot him: no change", step() == 5, step())
+kill(1, false); check("shooter not in view: no change", step() == 5, step())
+
+-- 3. our builder comes home with a clear shot in time: -1, once per walk
+local function walk(n, x)
+  inf.man_status, inf.man_x, inf.man_y = 2, 100*T, 97*T
+  foe(x or 104, 97, 192); tick(n); inf.man_status = 0; tick(3)
+end
+reset(); walk(150);      check("survived walk: 5 -> 4", step() == 4, step())
+reset(); walk(10);       check("too short a chance: no change", step() == 5, step())
+reset(); walk(150, 110); check("out of gun range: no change", step() == 5, step())
+reset(); race.shot_clear = function() return false end
+walk(150); race.shot_clear = function() return true end
+check("no clear shot: no change", step() == 5, step())
+
+-- 4. a hard hit: 6 tiles, our tank moving across: +1; standing still: nothing
+local function hit(vy)
+  reset(); foe(106, 100, 192); tick(1)
+  local mv = shell(105.5, 100 + 44*vy/T, 192, 60)
+  tick(1); tick(43, function() mv(); inf.tanky = inf.tanky + vy end)
+  inf.objects = {}; inf.armour = 35; tick(5)
+end
+hit(8); check("hard hit: 5 -> 6", step() == 6, step())
+hit(0); check("hit on a still tank: no change", step() == 5, step())
+
+-- 5. an easy shot missed: 3 tiles, we stand still, one tile wide: -0.5
+local function miss(yo, move)
+  reset(); foe(103, 100 + yo, 192); tick(1)
+  local mv = shell(102.5, 100 + yo, 192, 60)
+  tick(1); tick(55, function() mv(); inf.tanky = inf.tanky + (move or 0) end)
+  inf.objects = {}; tick(5)
+end
+miss(1);    check("easy miss: 5 -> 4.5", step() == 4.5, step())
+miss(1, 8); check("we moved: no change", step() == 5, step())
+miss(2.5);  check("aimed elsewhere: no change", step() == 5, step())
+
+-- 6. drift back to 5, and trust
+reset("1:3"); foe(130, 130); tick(1); check("seed", step() == 3, step())
+tick(5998); check("no drift before 2 minutes", step() == 3, step())
+tick(3); check("one step after 2 minutes", step() == 4, step())
+tick(6000); tick(6100); check("stops at 5", step() == 5, step())
+reset("1:3:12"); foe(130, 130); tick(1); tick(13000)
+check("trusted: no drift", step() == 3, step())
+D.move(st, inf, 1, 2, "test", now); check("trusted: a kill moves 0.5", near(step(), 3.5), step())
+reset("1:3:6"); foe(130, 130); tick(1); tick(6001)
+check("half trusted: drifts half a step", near(step(), 3.5), step())
+D.move(st, inf, 1, 2, "test", now); check("half trusted: a kill moves 1.25", near(step(), 4.75), step())
+reset(); for _ = 1, 20 do D.move(st, inf, 1, 2, "test", 1) end
+check("never past 9", step() == 9, step())
+
+-- 7. a new player in the slot starts at 5
+reset("1:9:12"); inf.player_names = { "us", "Ann" }; foe(130, 130); tick(1)
+check("Ann at 9", step() == 9, step())
+inf.player_names = { "us", "Bob" }; tick(1); check("Bob starts at 5", step() == 5, step())
+
+-- 8. keep-out per enemy; knob off = the plain radius
+reset("1:1"); foe(130, 130); tick(1)
+check("keep-out at step 1", BKO.radius(inf, 1, st) == 4, BKO.radius(inf, 1, st))
+check("another enemy keeps 6", BKO.radius(inf, 2, st) == 6)
+C.DOSSIER_SNIPER = false
+check("knob off: 6", BKO.radius(inf, 1, st) == 6)
+
+print(string.format("test_dossier: %d passed, %d failed", pass, fail))
+os.exit(fail == 0 and 0 or 1)
