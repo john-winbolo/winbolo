@@ -2617,6 +2617,60 @@ M.TRIP_RACE_OWNER_AGREE = true
 -- false.
 M.BUILDER_TRIP_RACE_MEMORY = true         -- Andrew 2026-12-13
 M.BUILDER_TRIP_RACE_MEMORY_TICKS = 100    -- Andrew 2026-12-13: 2 s (brain 3,000 = 1 min)
+-- DOSSIER_SNIPER (Andrew, 2026-12-28): "keep track of how good enemies are at
+-- sniping builders and allow closer sends". Each enemy has a step 1 (poor) to
+-- 9 (very good), start 5 = the rules above unchanged. His step sets, for him
+-- only, the race's danger limit (0.80 .. 0.20), the land margin (0 .. 60) and
+-- the keep-out radius (4 .. 8). Module dossier.lua: the table, what counts as
+-- evidence, and the no-cheating rule (the shooter is a tank we see).
+--   DOSSIER_KILL_BUILDER   steps up when he shoots our builder
+--   DOSSIER_HARD_HIT       steps up when he hits our moving tank from
+--                          DOSSIER_HARD_TILES or farther
+--   DOSSIER_WALK_SURVIVED  steps down when our builder comes home from a walk
+--                          on which he had a clear shot in time
+--   DOSSIER_EASY_MISS      steps down when he misses our still tank from
+--                          DOSSIER_EASY_TILES or nearer
+--   DOSSIER_DECAY_TICKS    no evidence for this long: one step toward 5
+--   DOSSIER_SHORT_SEND_TILES  a send this near the tank is never made stricter
+--                          by a step above 5: he is out too briefly for even
+--                          a good sniper (Andrew, 2026-12-28)
+-- Log: DOSSIER; step= on BUILDER_TRIP_RACE. false = one rule for every enemy.
+-- PRESETS.mast and PRESETS.keel = false.
+M.DOSSIER_SNIPER        = true
+M.DOSSIER_KILL_BUILDER  = 2       -- Andrew 2026-12-28
+M.DOSSIER_HARD_HIT      = 1       -- Andrew 2026-12-28
+M.DOSSIER_WALK_SURVIVED = 1       -- Andrew 2026-12-28
+M.DOSSIER_EASY_MISS     = 0.5     -- Andrew 2026-12-28
+M.DOSSIER_DECAY_TICKS   = 6000    -- Andrew 2026-12-28: 2 min (brain 3,000 = 1 min)
+M.DOSSIER_HARD_TILES    = 5
+-- Trust (Andrew, 2026-12-28): "after a certain number of statistically correct
+-- data let's resist changing the values". With TRUST_EVIDENCE pieces of
+-- evidence on an enemy his step no longer drifts back to 5, and a new piece
+-- moves it only TRUST_MOVE of its size; both fade in from the first piece.
+M.DOSSIER_TRUST_EVIDENCE = 12
+M.DOSSIER_TRUST_MOVE     = 0.25
+M.DOSSIER_EASY_TILES    = 4
+M.DOSSIER_SHORT_SEND_TILES = 2.5  -- tank to the square's centre; about 2 tiles
+-- TEST_DOSSIER_SEED (test only): "pn:step[:count][+...]" = start steps.
+M.TEST_DOSSIER_SEED     = ""
+-- LONG_SEND (Andrew, 2026-12-28): "the more bots there are the more they long
+-- send the lgm, as if they don't trust the enemy will be able to kill the
+-- lgm". Level 0 at FREE_ALLIES allied bots with a live builder, 1 at
+-- FULL_ALLIES, times the team's pill share (0 at PILL_FREE, 1 at PILL_FULL:
+-- "with more pills, we can afford to be more reckless"). At level 1 the trip race's danger limit goes up by DANGER, its
+-- land margin is 0, the keep-out radius shrinks by KEEPOUT tiles, a pill
+-- placement is sent from PLACE_DIST tiles on safe ground and from COVER_DIST
+-- on a square a hostile pill covers. Module long_send.lua. Log: LONG_SEND;
+-- DISPATCH reason=long_send. PRESETS.mast and PRESETS.keel = false.
+M.LONG_SEND             = true    -- HELM (Andrew 2026-12-28)
+M.LONG_SEND_FREE_ALLIES = 2
+M.LONG_SEND_FULL_ALLIES = 8
+M.LONG_SEND_PILL_FREE   = 0.40    -- pill share (ours / ours + enemy's): full caution
+M.LONG_SEND_PILL_FULL   = 0.80    -- pill share: the ally count alone sets it
+M.LONG_SEND_DANGER      = 0.50
+M.LONG_SEND_KEEPOUT     = 3       -- tiles
+M.LONG_SEND_PLACE_DIST  = 8       -- tiles, U.leash_dist
+M.LONG_SEND_COVER_DIST  = 10      -- tiles, U.leash_dist
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of
 -- THIS take cut the aim block's anger cool-down wait (attack.lua
 -- M.aim_cool_hold / M.aim_cool_points). points = AIM_COOL_WALL_POINTS per
@@ -14383,6 +14437,10 @@ M.PRESETS = {
     TRIP_RACE_OWNER_AGREE = false,
     -- 2026-12-13 (Andrew): the race saw only enemy tanks in view now.
     BUILDER_TRIP_RACE_MEMORY = false,
+    -- 2026-12-28 (Andrew): one trip rule for every enemy, no sniper dossier.
+    DOSSIER_SNIPER = false,
+    -- 2026-12-28 (Andrew): the send rules did not depend on the team's size.
+    LONG_SEND = false,
     -- 2026-12-13 (Andrew): FAST_APPROACH held KEY_FASTER while it turned (wide loop).
     FAST_APPROACH_TURN_FIRST = false,
     -- 2026-12-05: a dead-pill rebuild row keeps the base tree reserve (old rule).
@@ -15548,6 +15606,8 @@ M.PRESETS.mast = {
   TRIP_RACE_REACH_TIME_ORDER        = false,  -- 2.2.1 had no enemy race for a builder trip
   TRIP_RACE_OWNER_AGREE             = false,  -- 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_MEMORY          = false,  -- 2026-12-13 Andrew: 2.2.1 had no enemy race for a builder trip
+  DOSSIER_SNIPER                    = false,  -- 2026-12-28 Andrew: 2.2.1 kept no record of an enemy's aim
+  LONG_SEND                         = false,  -- 2026-12-28 Andrew: 2.2.1's send rules did not depend on the team's size
   FAST_APPROACH_TURN_FIRST          = false,  -- 2026-12-13 Andrew: 2.2.1 held KEY_FASTER while the fast approach turned
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild
   BUILDER_PILL_REPAIR_NO_TREE_RESERVE = false,  -- 2.2.1: the tree reserve could refuse a pill repair

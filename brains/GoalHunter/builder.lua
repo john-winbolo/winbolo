@@ -2354,7 +2354,8 @@ function M.set_mode(state, world, info, goal)
     -- triggers keep the long send.
     local trig_send = trigger ~= nil and ldist <= C.PLACE_DISPATCH_MAX_DIST
     if trig_send and trigger == "coverage" and C.PLACE_COVERAGE_DRIVE_CLOSER
-       and ldist > (C.PLACE_COVERAGE_SEND_DIST or 5)
+       and ldist > (C.LONG_SEND and require("long_send").cover_dist(state)
+                    or C.PLACE_COVERAGE_SEND_DIST or 5)
        and (threat.coverage_at(tmx, tmy) or 0) <= 0 then
       trig_send = false
     end
@@ -2376,10 +2377,18 @@ function M.set_mode(state, world, info, goal)
     else
       b._few_hold_key = nil
     end
+    -- C.LONG_SEND (long_send.lua): with many allied bots a placement on safe
+    -- ground goes from a distance too. Only when the builder can walk there;
+    -- else the tank drives on, as before.
+    local long_send = C.LONG_SEND and trigger == nil and pdist > 1
+                      and not goal._focus_spike
+                      and ldist <= require("long_send").place_dist(state)
+                      and M._lgm_can_reach(info, goal.mx, goal.my)
     local close_enough = (goal._place_forced and U.rdist(tmx, tmy, goal.mx, goal.my) <= C.PLACE_EMERGENCY_MAX_DIST)
                          or trig_send
                          or pdist <= 1
                          or deep_send
+                         or long_send
     local _pp_ok = close_enough and (info.carried_pills or 0) > 0
        and info.man_status == C.LGM_INTANK and not info.inboat
     print2(string.format("PLACE_PILL_SETMODE t=%d goal=(%d,%d) tank=(%d,%d) pdist=%d ldist=%.1f emerg=%s carried=%d man=%d inboat=%s%s -> %s", state.tick or 0, goal.mx, goal.my, tmx, tmy, pdist, ldist, tostring(goal._place_forced or false), info.carried_pills or 0, info.man_status or -1, tostring(info.inboat), (goal._focus_spike and " focus_spike=true" or "") .. (few_hold and string.format(" few_choices_hold=%d", goal._place_n_cands or -1) or ""), _pp_ok and "place_pill" or "no-dispatch"))
@@ -2393,7 +2402,7 @@ function M.set_mode(state, world, info, goal)
       -- mode holds (2273 lines for 9 dispatches in 20260831_000722). The
       -- key clears at the bottom of set_mode whenever the mode leaves
       -- place_pill, so a re-dispatch after a return logs again.
-      local why = trigger or (deep_send and "focus_spike") or "close"
+      local why = trigger or (deep_send and "focus_spike") or (long_send and "long_send") or "close"
       local dkey = string.format("%d:%d:%s", goal.mx, goal.my, why)
       if b._dispatch_key ~= dkey then
         b._dispatch_key = dkey
