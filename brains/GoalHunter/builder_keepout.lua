@@ -78,14 +78,31 @@ local function dossier()
   return _dossier
 end
 
+-- C.DOSSIER_SHORT_SEND_TILES (Andrew, 2026-12-28): a send this near the tank
+-- is out so briefly that even a good sniper has trouble hitting him, so a step
+-- above 5 does not make it stricter (a step below 5 still loosens it). While
+-- he is out, his trip keeps the answer from the send (M.trip_start): the live
+-- recheck passes its destination, or -1 on the walk back.
+local function short_send(state, info, mx, my)
+  if not (C.DOSSIER_SNIPER and mx and info and info.tankx and info.tanky) then return false end
+  local tr = state and state._trip_out
+  if mx < 0 then return tr and tr.short or false end
+  if tr and tr.out_seen and tr.mx == mx and tr.my == my then return tr.short or false end
+  local r = C.DOSSIER_SHORT_SEND_TILES or 0
+  local dx, dy = mx + 0.5 - info.tankx / 256, my + 0.5 - info.tanky / 256
+  return dx * dx + dy * dy <= r * r
+end
+M._short_send = short_send
+
 -- C.DOSSIER_SNIPER: the race's danger limit and land margin for enemy pn,
 -- and its step (nil = step 5, the plain knobs). land = the margin counts.
-local function race_terms(state, pn, land)
+-- short = a short send (short_send): a step above 5 counts as 5.
+local function race_terms(state, pn, land, short)
   local lim = C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5
   local margin = land and (C.TRIP_RACE_LAND_MARGIN or 0) or 0
   if not (C.DOSSIER_SNIPER and state) then return lim, margin, nil end
   local step, dl, dm = dossier().adj(state, pn)
-  if not step then return lim, margin, nil end
+  if not step or (short and dl < 0) then return lim, margin, nil end
   return lim + dl, land and math.max(0, margin + dm) or 0, step
 end
 
@@ -106,10 +123,12 @@ function M.radius(info, pn, state)
     if step then off = dr end
   end
   local bots = info and info.player_bots or 0
+  local r, kind = C.BUILDER_ENEMY_HUMAN_KEEPOUT_TILES or 6, "human"
   if pn and pn >= 0 and bit.band(bots, bit.lshift(1, pn)) ~= 0 then
-    return (C.BUILDER_ENEMY_BOT_KEEPOUT_TILES or 6) + off, "bot"
+    r, kind = C.BUILDER_ENEMY_BOT_KEEPOUT_TILES or 6, "bot"
   end
-  return (C.BUILDER_ENEMY_HUMAN_KEEPOUT_TILES or 6) + off, "human"
+  -- Third value: the radius for a short send (no larger than the plain one).
+  return r + off, kind, r + math.min(off, 0)
 end
 
 -- The visible enemy tanks this tick: a flat list { mx, my, pn, r, kind }.
@@ -125,8 +144,8 @@ function M.enemies(state, info)
   if et then
     for _, e in ipairs(et) do
       if e.mx and e.my then
-        local r, kind = M.radius(info, e.id, state)
-        list[#list + 1] = { mx = e.mx, my = e.my, pn = e.id, r = r, kind = kind,
+        local r, kind, rs = M.radius(info, e.id, state)
+        list[#list + 1] = { mx = e.mx, my = e.my, pn = e.id, r = r, rs = rs, kind = kind,
                             wx = e.wx and e.wx / 256 or e.mx + 0.5,
                             wy = e.wy and e.wy / 256 or e.my + 0.5,
                             dir = e.obj and e.obj.direction }
@@ -136,9 +155,9 @@ function M.enemies(state, info)
     local OT, OH = _G.OBJECT_TANK, _G.OBJECT_HOSTILE or 0
     for _, ob in ipairs(info and info.objects or {}) do
       if ob.type == OT and ob.x and ob.y and bit.band(ob.info or 0, OH) ~= 0 then
-        local r, kind = M.radius(info, ob.idnum, state)
+        local r, kind, rs = M.radius(info, ob.idnum, state)
         list[#list + 1] = { mx = bit.rshift(ob.x, 8), my = bit.rshift(ob.y, 8),
-                            pn = ob.idnum, r = r, kind = kind,
+                            pn = ob.idnum, r = r, rs = rs, kind = kind,
                             wx = ob.x / 256, wy = ob.y / 256, dir = ob.direction }
       end
     end
@@ -235,13 +254,15 @@ M._race_list = race_list
 
 -- The nearest enemy (by Euclidean distance) inside its radius of (x, y), or
 -- nil. Returns the enemy entry and the distance (squares, not squared).
-local function hit_at(list, x, y)
+-- short = use the short-send radius (e.rs).
+local function hit_at(list, x, y, short)
   local best, bd2
   for i = 1, #list do
     local e = list[i]
     local dx, dy = x - e.mx, y - e.my
     local d2 = dx * dx + dy * dy
-    if d2 <= e.r * e.r and (not bd2 or d2 < bd2) then best, bd2 = e, d2 end
+    local r = short and e.rs or e.r
+    if d2 <= r * r and (not bd2 or d2 < bd2) then best, bd2 = e, d2 end
   end
   return best, bd2 and math.sqrt(bd2)
 end
@@ -252,7 +273,8 @@ end
 function M.check(state, info, mx, my, fx, fy)
   local list = M.enemies(state, info)
   if not list or not mx or not my then return nil end
-  local e, d = hit_at(list, mx, my)
+  local short = short_send(state, info, mx, my)
+  local e, d = hit_at(list, mx, my, short)
   if e then return { e = e, dist = d, on = "target" } end
   if fx and fy then
     local dx, dy = mx - fx, my - fy
@@ -260,7 +282,7 @@ function M.check(state, info, mx, my, fx, fy)
     for i = 0, n - 1 do
       local x = fx + math.floor(dx * i / n + 0.5)
       local y = fy + math.floor(dy * i / n + 0.5)
-      e, d = hit_at(list, x, y)
+      e, d = hit_at(list, x, y, short)
       if e then return { e = e, dist = d, on = "path" } end
     end
   end
@@ -1214,6 +1236,7 @@ function race.eval_reach(state, world, info, list, mx, my, tiles)
   local land = C.TRIP_RACE_LAND_TIME and true or false
   -- The margin and the danger limit are per enemy (race_terms: his
   -- dossier step; the plain knobs with C.DOSSIER_SNIPER off).
+  local short = short_send(state, info, mx, my)
   local kbase = (my * 256 + mx) * 65536
                 + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
   local can_flood = type(cpf_reach_flood) == "function"
@@ -1232,7 +1255,7 @@ function race.eval_reach(state, world, info, list, mx, my, tiles)
       ce = { tick = now, px = qx, py = qy, pushd = qd, pn = qn }
       cache[key] = ce
     end
-    local lim, margin, step = race_terms(state, e.pn, land)
+    local lim, margin, step = race_terms(state, e.pn, land, short)
     local Tf = T + margin
     local far = race.far(ce.px, ce.py, samples, gun, vmax, margin)
     local fresh = not far and can_flood and (ce.reach == nil or (ce.t_flood or -1) < Tf)
@@ -1410,7 +1433,7 @@ function race.eval(state, world, info, list, mx, my, tiles)
     if BRAIN_DEBUG_MODE then
       if fresh then race.log_path(world, now, e, ce, px, py, mx, my, T, tiles, gun2, nd, nt) end
     end
-    local lim, _, step = race_terms(state, e.pn, false)
+    local lim, _, step = race_terms(state, e.pn, false, short_send(state, info, mx, my))
     if worse(danger, lim, best) then
       best = { danger = danger, nd = nd, nt = nt, e = e, push = pushd, shells = pn,
                lim = lim, step = step }
@@ -1893,7 +1916,8 @@ function M.trip_start(state, info, mx, my, now)
     exempt = true
   end
   if not (r and r.proj and (exempt or not r.refuse)) then return end
-  local tr = { tick = now, mx = mx, my = my, np = 0, chain = chain_sig(state) }
+  local tr = { tick = now, mx = mx, my = my, np = 0, chain = chain_sig(state),
+               short = short_send(state, info, mx, my) }
   if r.proj.plan == "meet" then tr.meet = r.proj.reason end
   if exempt and r.proj.plan == "refuse" then tr.meet = r.proj.reason .. "+exempt" end
   state._trip_out = tr
@@ -2073,7 +2097,9 @@ end
 local Ctx = {}
 Ctx.__index = Ctx
 function Ctx.rej(ctx, cx, cy)
-  local e, d = hit_at(ctx.list, cx, cy)
+  -- The tank drives up to the square before it sends him: the short-send
+  -- radius. The send itself is tested again from where the tank then stands.
+  local e, d = hit_at(ctx.list, cx, cy, true)
   if e then
     ctx.n = ctx.n + 1
     if not ctx.first then ctx.first = { x = cx, y = cy, hit = { e = e, dist = d, on = "target" } } end

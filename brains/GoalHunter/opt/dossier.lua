@@ -15,6 +15,9 @@
 -- own values, the others are offsets from them.) Any one enemy can still
 -- refuse a send. The dossier never turns the builder's protection off.
 --
+-- A send within C.DOSSIER_SHORT_SEND_TILES of the tank never gets stricter: a
+-- step above 5 counts as 5 there (builder_keepout.lua short_send).
+--
 -- What moves a step (M.update, once per think, after perception):
 --   +2    he shot our builder
 --   +1    he landed a hard shot on our tank: fired from HARD_TILES or

@@ -3431,6 +3431,7 @@ M.C_NAMES = {
   "DOSSIER_DECAY_TICKS",               -- 2026-12-28 Andrew
   "DOSSIER_EASY_MISS",                 -- 2026-12-28 Andrew
   "DOSSIER_EASY_TILES",                -- 2026-12-28 Andrew
+  "DOSSIER_SHORT_SEND_TILES",          -- 2026-12-28 Andrew
   "DOSSIER_HARD_HIT",                  -- 2026-12-28 Andrew
   "DOSSIER_HARD_TILES",                -- 2026-12-28 Andrew
   "DOSSIER_KILL_BUILDER",              -- 2026-12-28 Andrew

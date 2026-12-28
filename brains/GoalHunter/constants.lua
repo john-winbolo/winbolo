@@ -2631,6 +2631,9 @@ M.BUILDER_TRIP_RACE_MEMORY_TICKS = 100    -- Andrew 2026-12-13: 2 s (brain 3,000
 --   DOSSIER_EASY_MISS      steps down when he misses our still tank from
 --                          DOSSIER_EASY_TILES or nearer
 --   DOSSIER_DECAY_TICKS    no evidence for this long: one step toward 5
+--   DOSSIER_SHORT_SEND_TILES  a send this near the tank is never made stricter
+--                          by a step above 5: he is out too briefly for even
+--                          a good sniper (Andrew, 2026-12-28)
 -- Log: DOSSIER; step= on BUILDER_TRIP_RACE. false = one rule for every enemy.
 -- PRESETS.mast and PRESETS.keel = false.
 M.DOSSIER_SNIPER        = true
@@ -2647,6 +2650,7 @@ M.DOSSIER_HARD_TILES    = 5
 M.DOSSIER_TRUST_EVIDENCE = 12
 M.DOSSIER_TRUST_MOVE     = 0.25
 M.DOSSIER_EASY_TILES    = 4
+M.DOSSIER_SHORT_SEND_TILES = 2.5  -- tank to the square's centre; about 2 tiles
 -- TEST_DOSSIER_SEED (test only): "pn:step[:count][+...]" = start steps.
 M.TEST_DOSSIER_SEED     = ""
 -- PT2_AIM_COOL_BY_BLOCKERS (Andrew, 2026-12-05, HELM): standing blockers of

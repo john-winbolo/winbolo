@@ -137,6 +137,26 @@ inf.player_names = { "us", "Bob" }; tick(1); check("Bob starts at 5", step() == 
 reset("1:1"); foe(130, 130); tick(1)
 check("keep-out at step 1", BKO.radius(inf, 1, st) == 4, BKO.radius(inf, 1, st))
 check("another enemy keeps 6", BKO.radius(inf, 2, st) == 6)
+
+-- 9. a short send: a good sniper changes nothing, a poor one still loosens
+local function race_at(seed, mx)
+  reset(seed); foe(104, 100, 192); tick(1)
+  return race.eval(st, st.world, inf, BKO.enemies(st, inf), mx, 100)
+end
+_G.get_terrain = _G.get_terrain or function() return C.GRASS or 7 end
+local near5, near9, near1 = race_at("", 98), race_at("1:9", 98), race_at("1:1", 98)
+check("2 tiles, step 9: same limit", near9.lim == near5.lim, near9.lim)
+check("2 tiles, step 9: same margin", near9.margin == near5.margin, near9.margin)
+check("2 tiles, step 9: same verdict", near9.refuse == near5.refuse and near9.danger == near5.danger)
+check("2 tiles, step 1: limit 0.80", near(near1.lim, .8), near1.lim)
+check("5 tiles, step 9: limit 0.20", near(race_at("1:9", 95).lim, .2))
+reset("1:9"); inf.tankx, inf.tanky = 100.5*T, 100.5*T; foe(107.5, 100.5); tick(1)
+check("keep-out 8 on a 4-tile send", BKO.check(st, inf, 100, 104, 100, 100) ~= nil)
+check("keep-out 6 on a 2-tile send", BKO.check(st, inf, 100, 102, 100, 100) == nil)
+check("placement scan uses 6", not BKO.cand_ctx(st, inf):rej(100, 104))
+st._trip_out = { mx = 98, my = 100, short = true, out_seen = true }
+inf.tankx = 110*T
+check("sent short, tank drove off: still short", BKO._short_send(st, inf, 98, 100) and BKO._short_send(st, inf, -1, -1))
 C.DOSSIER_SNIPER = false
 check("knob off: 6", BKO.radius(inf, 1, st) == 6)
 
