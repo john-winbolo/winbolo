@@ -778,30 +778,59 @@ local function run_wait(tick)
 end
 
 -- ---------------------------------------------------------------------
--- The status line. It is sent when it changes; the client counts the time
--- down by itself.
-local function show_status()
-  local text, till = "", phase_end
-  if phase == "creative" then
-    text = attackers_out() > 0 and "Creative - test attacker on its way in"
-      or "Creative - type \"test\" for an attacker"
-  elseif phase == "wave" then
-    text = string.format("Wave %d - attackers: %d - best: %d - next wave in",
-                         wave, wanted, best)
-  elseif phase == "build" then
-    local said, people = count_ready()
-    text = "Build your fort"
-    if people > 0 then
-      text = text .. string.format(" - ready: %d of %d", said, people)
-    end
-    if till ~= nil then text = text .. " - next wave in" end
+-- What the players see. Last Stand has the panel: the wave, the time to the
+-- next one, the attackers, the bases held and the best. Creative has no clock
+-- and only a status line. Each is sent when it changes; the client counts the
+-- time down by itself.
+local function draw_panel()
+  local list = {}
+  local function put(y, colour, size, text)
+    list[#list + 1] = { "text", 64, y, colour, size, "centre", text }
   end
-  local key = text .. "|" .. tostring(till)
+  if phase == "wave" then
+    put(5, "white", "large", "WAVE " .. wave)
+    put(33, "grey", "small", "NEXT WAVE IN")
+  else
+    put(5, "white", "large", "BUILD!")
+    put(33, "grey", "small", phase_end and "FIRST WAVE IN"
+                             or "TAKE YOUR TIME")
+  end
+  if phase_end ~= nil then
+    list[#list + 1] = { "timer", 64, 45, "yellow", "large", "centre", "down",
+                        phase_end }
+  end
+  if phase == "wave" then
+    put(74, "red", "normal", "ATTACKERS " .. wanted)
+    put(90, "green", "normal", string.format("BASES %d OF %d", bases_held(),
+                                             #fort_bases))
+  else
+    local said, people = count_ready()
+    if people > 0 then
+      put(74, "green", "normal", string.format("READY %d OF %d", said, people))
+      put(90, "grey", "small", "TYPE \"READY\" TO START")
+    end
+  end
+  if best > 0 then put(110, "grey", "small", "BEST WAVE " .. best) end
+  return list
+end
+
+local function show_status()
+  if creative then
+    local text = attackers_out() > 0 and "Creative - test attacker on its way in"
+      or "Creative - type \"test\" for an attacker"
+    if text ~= last_status then
+      last_status = text
+      game.status(text)
+    end
+    return
+  end
+  local list, key = draw_panel(), {}
+  for i, item in ipairs(list) do key[i] = tostring(item[#item]) end
+  key = table.concat(key, " | ")
   if key ~= last_status then
     last_status = key
-    game.status(text, till)
-    game.log("Build and Defend: [status] " .. text .. (till and string.format(
-      " %ds", math.floor((till - game.tick()) / 100)) or ""))
+    game.panel(0, list)
+    game.log("Build and Defend: [panel] " .. key)
   end
 end
 
