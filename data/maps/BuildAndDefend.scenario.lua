@@ -19,8 +19,9 @@
 -- round the land outside the border.
 --
 -- THE ATTACKERS are ten held seats on team 2, fielded with spawn_bot the way
--- Survival does it. They come to stay: a destroyed attacker gets a new tank,
--- and each wave adds more until all ten are in. A wave is beaten when its time
+-- Survival does it, and then every seat no defender has: four defenders face
+-- up to twelve. They come to stay: a destroyed attacker gets a new tank, and
+-- each wave adds more until all sixteen tanks are in the game. A wave is beaten when its time
 -- runs out with a fort base still held, and the next one starts at once. The
 -- numbers are the same on every difficulty; the "skill" setting says how well
 -- the attackers play. Every second attacker lands with a pillbox in its tank.
@@ -40,11 +41,11 @@ local DEF, ATT = 1, 2                 -- the two teams
 -- difficulty would then change the mode as well.
 local PRESETS = {
   { name = "Easy",   settings = { skill = "Easy", build_s = 300,
-      first_wave = 2, add_bots = 1, wave_s = 240, mines = 30 } },
-  { name = "Medium", settings = { skill = "Medium", build_s = 240,
-      first_wave = 2, add_bots = 1, wave_s = 240, mines = 20 } },
-  { name = "Hard",   settings = { skill = "Hard", build_s = 150,
-      first_wave = 2, add_bots = 1, wave_s = 240, mines = 10 } },
+      first_wave = 2, add_bots = 1, wave_s = 60, mines = 30 } },
+  { name = "Medium", settings = { skill = "Medium", build_s = 300,
+      first_wave = 2, add_bots = 1, wave_s = 60, mines = 20 } },
+  { name = "Hard",   settings = { skill = "Hard", build_s = 300,
+      first_wave = 2, add_bots = 1, wave_s = 60, mines = 10 } },
 }
 
 -- What a held seat's brain is made ready with. "horde" makes the brain go for
@@ -93,13 +94,13 @@ scenario = {
     { id = "skill", label = "Attackers' skill", type = "choice",
       choices = { "Easy", "Medium", "Hard" }, default = "Medium" },
     { id = "build_s", label = "Build time (seconds, 0 = until ready)",
-      type = "int", min = 0, max = 900, step = 10, default = 240 },
+      type = "int", min = 0, max = 900, step = 10, default = 300 },
     { id = "first_wave", label = "Attackers in the first wave",
-      type = "int", min = 1, max = 10, step = 1, default = 2 },
+      type = "int", min = 1, max = 15, step = 1, default = 2 },
     { id = "add_bots", label = "More attackers each wave",
       type = "int", min = 0, max = 5, step = 1, default = 1 },
     { id = "wave_s", label = "Time between waves (seconds)",
-      type = "int", min = 30, max = 600, step = 10, default = 240 },
+      type = "int", min = 30, max = 600, step = 10, default = 60 },
     { id = "mines", label = "Mines for each player",
       type = "int", min = 0, max = 40, step = 5, default = 20 },
   },
@@ -144,11 +145,12 @@ scenario = {
       .. "them up and place them." },
     { type = "rule", when = STAND, text = "Every second attacker brings a "
       .. "pillbox. Destroy it and the pillbox can be yours." },
-    { type = "rule", when = STAND, text = "Type \"ready\" in chat to skip "
-      .. "the build time. Every player must say it." },
+    { type = "rule", when = STAND, text = "Any player can type \"ready\" "
+      .. "in chat to skip the build time. You are asked if you are sure, and "
+      .. "a second \"ready\" starts the attack." },
     { type = "rule", when = STAND, text = "The attackers never leave. "
       .. "A destroyed one comes back in a new tank, and each wave adds more, "
-      .. "up to ten." },
+      .. "until all 16 tanks are in the game." },
     { type = "rule", when = STAND, text = "The attackers have eight bases of "
       .. "their own outside the border." },
     { type = "rule", when = CREATIVE, text = "Your tank cannot be hurt and "
@@ -170,7 +172,7 @@ scenario = {
     on_tick = "Runs the countdowns and the waves, and keeps the defenders inside the border.",
     on_chat = "Reads \"ready\" in Last Stand, and \"test\" and \"stop\" in Creative.",
     on_player_join = "Puts a player who joins during the round on the defenders.",
-    on_player_leave = "Forgets whether the player was ready.",
+    on_player_leave = "Forgets that the player was a defender.",
     on_team_changed = "Puts a defender who leaves the team back on it.",
     on_tank_spawned = "Puts a new tank on land at its start, and gives every second attacker a pillbox.",
     on_base_captured = "Tells the defenders how many bases they still hold.",
@@ -270,9 +272,9 @@ local wanted    = 0                   -- attackers there should be by now
 local next_spawn_at = 0
 local spawn_turn = 0                  -- which attack start is next
 local landed    = 0                   -- attackers so far, for the pillboxes
-local seats     = {}                  -- the attackers' held seats
+local extra     = {}                  -- seat -> true: ours, but not a held one
 local seat      = {}                  -- seat -> { state, at }; nil = free
-local ready     = {}                  -- seat -> true
+local ready     = 0                   -- times "ready" was said, up to two
 local defender_seat = {}
 local had_tank  = {}                  -- player name -> true
 local fence_told, build_told, refused = {}, {}, {}
@@ -329,15 +331,12 @@ local function anybody_home()
   return false
 end
 
-local function count_ready()
-  local said, people = 0, 0
+local function people()
+  local n = 0
   for p = 0, game.max_tanks() - 1 do
-    if is_person(p) then
-      people = people + 1
-      if ready[p] then said = said + 1 end
-    end
+    if is_person(p) then n = n + 1 end
   end
-  return said, people
+  return n
 end
 
 -- ---------------------------------------------------------------------
@@ -558,20 +557,47 @@ local function bring_pillbox(p, tank)
     p, landed, given and ("brings pillbox " .. n) or "none to bring"))
 end
 
-local function send_attacker(tick)
-  for _, p in ipairs(seats) do
+-- The seat the next attacker takes: a held one while there is one, then one
+-- nobody is in. The second answer is true for the latter.
+local function open_seat()
+  local empty = nil
+  for p = 0, game.max_tanks() - 1 do
     if seat[p] == nil then
-      local start = next_start()
-      if game.spawn_bot{ slot = p, start = start, loadout = "open",
-                         mode = "default", difficulty = SKILL,
-                         init = spawn_orders } then
-        seat[p] = { state = "coming", at = tick, start = start }
-        untidy = true
-        return true
+      local s = game.lobby_slot(p)
+      if s == nil or not s.connected then
+        empty = empty or p
+      elseif s.team == ATT and s.bot and not s.fielded then
+        return p, false
       end
     end
   end
-  return false
+  return empty, true
+end
+
+-- How many attackers there can be: every seat without a defender.
+local function room()
+  local n = game.max_tanks()
+  for p = 0, game.max_tanks() - 1 do
+    local s = game.lobby_slot(p)
+    if s ~= nil and s.team ~= ATT then n = n - 1 end
+  end
+  return n
+end
+
+local function send_attacker(tick)
+  local p, free = open_seat()
+  if p == nil then return false end
+  local start = next_start()
+  local ask = { slot = p, start = start, loadout = "open", mode = "default",
+                difficulty = SKILL, init = spawn_orders }
+  if free then
+    ask.team, ask.brain, ask.init = ATT, "GoalHunter", spawn_orders or ORDERS
+  end
+  if not game.spawn_bot(ask) then return false end
+  extra[p] = free or nil
+  seat[p] = { state = "coming", at = tick, start = start }
+  untidy = true
+  return true
 end
 
 local function send_away(p, tick)
@@ -582,7 +608,7 @@ end
 -- Follow each seat from its spawn to the moment it is free again. A roster
 -- call is queued, so a seat is believed only once the roster shows it.
 local function watch_seats(tick)
-  for _, p in ipairs(seats) do
+  for p = 0, game.max_tanks() - 1 do
     local s = seat[p]
     if s ~= nil then
       local slot = game.lobby_slot(p)
@@ -702,10 +728,9 @@ local function start_wave(tick)
   if wave == 1 then deal_bases() end
   phase, phase_end = "wave", tick + secs(WAVE_S)
   local before = wanted
-  wanted = math.min(FIRST_WAVE + (wave - 1) * ADD_BOTS, #seats)
+  wanted = math.min(FIRST_WAVE + (wave - 1) * ADD_BOTS, room())
   local more = wanted - before
   next_spawn_at = tick
-  ready = {}
   local text = string.format("Wave %d: %d attacker%s", wave, wanted,
                              wanted == 1 and "" or "s")
   if wave > 1 and more > 0 then
@@ -743,6 +768,8 @@ local function lose(tick)
     text = text .. " New best!"
   end
   game.log("Build and Defend: [end] " .. text)
+  -- A bot in a seat the lobby did not hold would play on in the next round.
+  for p in pairs(extra) do game.remove_bot(p) end
   game.end_round(text, ATT)
 end
 
@@ -758,12 +785,10 @@ local function run_wave(tick)
   end
 end
 
--- "Ready" skips the build time. With no person in the game
+-- "Ready", said twice, skips the build time. With no person in the game
 -- there is nobody to say it, so an open-ended build time ends by itself.
 local function run_wait(tick)
-  local said, people = count_ready()
-  if people > 0 and said == people then
-    game.log(string.format("Build and Defend: [ready] all %d ready", people))
+  if ready >= 2 then
     start_wave(tick)
   elseif phase_end ~= nil and tick >= phase_end then
     if anybody_home() then
@@ -772,7 +797,7 @@ local function run_wait(tick)
       -- A server can run with nobody on it. The wait starts again.
       phase_end = tick + secs(math.max(BUILD_S, 10))
     end
-  elseif phase_end == nil and people == 0 then
+  elseif phase_end == nil and people() == 0 then
     phase_end = tick + secs(10)
   end
 end
@@ -804,9 +829,11 @@ local function draw_panel()
     put(90, "green", "normal", string.format("BASES %d OF %d", bases_held(),
                                              #fort_bases))
   else
-    local said, people = count_ready()
-    if people > 0 then
-      put(74, "green", "normal", string.format("READY %d OF %d", said, people))
+    if ready == 1 then
+      put(74, "red", "normal", "ARE YOU SURE?")
+      put(90, "grey", "small", "TYPE \"READY\" AGAIN")
+    elseif people() > 0 then
+      put(74, "green", "normal", "ALL DONE?")
       put(90, "grey", "small", "TYPE \"READY\" TO START")
     end
   end
@@ -849,12 +876,18 @@ function on_setup()
 end
 
 function on_start()
+  local held = 0
   -- The line keep_inside stops players at. Only drawn.
   game.marker_circle(0, CX, CY, HOME_R, "yellow", { team = DEF })
   for p = 0, game.max_tanks() - 1 do
     local s = game.lobby_slot(p)
-    if s ~= nil and s.team == ATT and s.bot and not s.fielded then
-      seats[#seats + 1] = p
+    if s ~= nil and s.team == ATT and s.bot then
+      -- One on the field already is left from a round the host stopped.
+      if s.fielded then
+        game.remove_bot(p)
+      else
+        held = held + 1
+      end
     elseif s ~= nil and s.connected and s.team == DEF then
       defender_seat[p] = true
     end
@@ -877,9 +910,9 @@ function on_start()
     game.announce("Build your fort. They are coming.", 4)
     game.message("Type \"ready\" when your fort is done.")
   end
-  game.log(string.format("Build and Defend: [start] %s, %s, %d attacker seats, "
+  game.log(string.format("Build and Defend: [start] %s, %s, %d held seats, "
     .. "build %ds, best read back %d", creative and "Creative" or "Last Stand",
-    difficulty, #seats, BUILD_S, best))
+    difficulty, held, BUILD_S, best))
 end
 
 function on_player_join(p, scripted)
@@ -892,7 +925,7 @@ function on_player_join(p, scripted)
 end
 
 function on_player_leave(p)
-  defender_seat[p], ready[p] = nil, nil
+  defender_seat[p] = nil
 end
 
 function on_team_changed(p, team, scripted)
@@ -919,7 +952,14 @@ function on_chat(p, text)
       end
     end
   elseif word == "ready" and phase == "build" then
-    ready[p] = true
+    -- Any player may say it, and any player may say it the second time.
+    ready = ready + 1
+    game.log(string.format("Build and Defend: [ready] %d, seat %d", ready, p))
+    if ready == 1 then
+      game.announce("ARE YOU SURE?", 4)
+      game.message("ARE YOU SURE? Say ready one more time and the attack "
+        .. "will commence.")
+    end
   end
 end
 
