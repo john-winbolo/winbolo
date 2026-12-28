@@ -2633,7 +2633,7 @@ M.BUILDER_TRIP_RACE_MEMORY_TICKS = 100    -- Andrew 2026-12-13: 2 s (brain 3,000
 --   DOSSIER_DECAY_TICKS    no evidence for this long: one step toward 5
 -- Log: DOSSIER; step= on BUILDER_TRIP_RACE. false = one rule for every enemy.
 -- PRESETS.mast and PRESETS.keel = false.
-M.DOSSIER_SNIPER        = false
+M.DOSSIER_SNIPER        = true
 M.DOSSIER_KILL_BUILDER  = 2       -- Andrew 2026-12-28
 M.DOSSIER_HARD_HIT      = 1       -- Andrew 2026-12-28
 M.DOSSIER_WALK_SURVIVED = 1       -- Andrew 2026-12-28

@@ -19,7 +19,8 @@ end
 local function near(a, b) return math.abs(a - b) < 1e-9 end
 
 -- 0. the knob: off everywhere, listed for the panel
-check("off by default", C.DOSSIER_SNIPER == false)
+check("on by default (HELM)", C.DOSSIER_SNIPER == true)
+C.DOSSIER_SNIPER = false   -- the first checks are the knob-off ones
 check("off in keel and mast", C.PRESETS.keel.DOSSIER_SNIPER == false and C.PRESETS.mast.DOSSIER_SNIPER == false)
 local listed = false
 for _, n in ipairs(require("pool_render").C_NAMES) do if n == "DOSSIER_SNIPER" then listed = true end end

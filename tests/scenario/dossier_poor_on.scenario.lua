@@ -1,7 +1,7 @@
 -- dossier_poor_on -- a poor shot: the builder is sent.
 --
 -- THE FEATURE. C.DOSSIER_SNIPER (brains/GoalHunter/dossier.lua, Andrew,
--- 2026-12-28; off by default): each enemy has a step 1 (poor shot at our
+-- 2026-12-28; on in HELM): each enemy has a step 1 (poor shot at our
 -- builder) to 9 (very good), start 5 = one rule for all. The step sets, for
 -- that enemy only, the builder trip race's danger limit (0.80 .. 0.20), its
 -- land margin (0 .. 60) and the keep-out radius (4 .. 8 tiles).
