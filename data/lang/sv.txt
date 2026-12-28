@@ -92,8 +92,6 @@ STR_DLGMSG_ALLPLAYERS=Alla spelare
 STR_DLGMSG_ALLALLIES=Alla allierade
 STR_DLGMSG_NEARBY=Alla i närheten
 STR_DLGMSG_SELECTION=Valda spelare
-STR_DLGMSG_SENDPLAYER=Skickar meddelande till {number} spelare
-STR_DLGMSG_SENDPLAYERS=Skickar meddelande till {number} spelare
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Nätverksinfo
@@ -227,7 +225,6 @@ NET_STATUS_FAILED=Misslyckades
 NETERR_LOSTCONNECTION=Du har förlorat anslutningen till servern.\nÖvergår till enspelarsläge
 
 # Misc dialog strings
-STR_DLGMSG_TITLE=Skicka meddelande
 STRERR_HELPFILE=Det gick inte att öppna hjälpfilen.
 STR_DLGSKIN_BLURB=Skinbilder och ljud som saknas ersätts av de inbyggda.
 

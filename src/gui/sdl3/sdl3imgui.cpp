@@ -85,6 +85,7 @@ extern "C" {
 #include "players_panel.h"  /* the players panel, drawn there */
 #include "input_gate.h"
 #include "sdl3draw.h"
+#include "hud_chat_line.h"   /* the HUD's chat line, drawn there */
 #include "overview_view.h"
 #if defined(WINBOLO_SCENE3D)
 #include "scene3d_view.h"
@@ -350,7 +351,6 @@ static int               s_brainSettingsCount   = 0;
 static bool s_showSysInfo  = false;
 static bool s_showNetInfo  = false;
 static bool s_showGameInfo = false;
-static bool s_showSendMsg  = false;
 static bool s_showPlayersPanel = false;
 /* Defined next to sdl3ImguiShowPlayersPanel, which it belongs with;
  * declared here because the Players menu asks it thousands of lines
@@ -381,7 +381,7 @@ static sdl3ImguiExtraRenderFn s_extraRenderFn = nullptr;
 
 /* Set true when a mouse click lands outside all ImGui windows (game area).
    Cleared each frame after use to reset ImGui nav focus so that menu open/close
-   does not restore focus to the Send Message window. */
+   does not restore focus to an ImGui window. */
 static bool s_clearNavFocus = false;
 
 /* Set when a panel/chat opens; the render loop retracts any open menu-bar
@@ -1002,22 +1002,24 @@ static int             s_keySetupGamepadWaitingAction = (int)GP_ACT_COUNT;
 static GamepadSlot     s_keySetupGamepadWaitingSlot   = GP_SLOT_PRIMARY;
 static bool            s_keySetupTrigArmed[2]         = { true, true };
 
-/* Send Message panel state */
-enum SendMsgRecipient { kSendAll = 0, kSendAllies, kSendNearby, kSendSelected };
-static int    s_sendMsgRecipient  = kSendAll;
+/* The HUD's chat line (hudChatRender), the one place a message is typed. */
+static bool             s_hudChatOpen  = false;
+static HudChatLineState s_hudChatState = {};
 /* Sized to match the wire payload cap (PACKET_MAX_CHAT_MESSAGE bytes) used by
  * the CMD_CHAT body inside a PACKET_COMMAND_TICK frame (submitted via
  * clientSimSubmitCommand, applied by the CMD_CHAT dispatcher arm), + 1
  * for NUL. ImGui's InputText caps insertions at sizeof(buf) and rejects
  * a whole UTF-8 codepoint that would overflow rather than splitting it,
- * so this is the limit users see in the dialog too. */
-static char   s_sendMsgBuf[PACKET_MAX_CHAT_MESSAGE + 1] = "";
-static Uint64 s_sendMsgCooldownEnd = 0;   /* SDL_GetTicks() value; 0 = not in cooldown */
-static bool   s_sendMsgFocusInput = false; /* Set true to focus the text input next frame */
-static int    s_sendMsgFocusFrames = 0;
-static bool   s_sendMsgHideNav = false;
-static bool   s_showCtrlSendMsg    = false; /* controller-mode simplified send dialog open */
-static bool   s_pendingCtrlSendMsg = false; /* deferred OpenPopup (must run during render) */
+ * so this is the limit users see in the line too. */
+static char   s_hudChatText[PACKET_MAX_CHAT_MESSAGE + 1] = "";
+/* Enter was pressed during the wait after the last message: the line stays
+ * up and sends to s_hudChatPendingDest when the wait ends. */
+static bool        s_hudChatPending     = false;
+static HudChatDest s_hudChatPendingDest = HUD_CHAT_ALL;
+/* SDL_GetTicks() value the wait after a message ends at; 0 for none. Only a
+ * send sets it and only time ends it, so closing and opening the line does
+ * not shorten SEND_MSG_WAIT_MS. */
+static Uint64 s_sendMsgCooldownEnd = 0;
 #define SEND_MSG_WAIT_MS 2000
 
 /* Alliance request cooldown */
@@ -1082,7 +1084,6 @@ struct PopOutWindow {
 static PopOutWindow s_popSysInfo     = {};
 static PopOutWindow s_popNetInfo     = {};
 static PopOutWindow s_popGameInfo    = {};
-static PopOutWindow s_popSendMsg     = {};
 static PopOutWindow s_popPlayers     = {};
 static PopOutWindow s_popMapOverview = {};
 /* The Scenario Text window (renderScenarioText) takes the owner number one
@@ -1104,7 +1105,7 @@ static PopOutWindow s_popScnPanel[SCN_POP_OWNERS] = {};
  * adding it here and nowhere else. The per-frame pump stays unrolled
  * because each pop-out draws different content. */
 static PopOutWindow *const s_popOuts[] = {
-    &s_popSysInfo, &s_popNetInfo, &s_popGameInfo, &s_popSendMsg,
+    &s_popSysInfo, &s_popNetInfo, &s_popGameInfo,
     &s_popPlayers, &s_popMapOverview,
     &s_popScnPanel[0], &s_popScnPanel[1], &s_popScnPanel[2],
     &s_popScnPanel[3], &s_popScnPanel[4], &s_popScnPanel[5],
@@ -1878,22 +1879,21 @@ static void overviewInWindowSwapForms(bool on) {
 #endif
     if (on) mapOverviewHide();
     else if (hasPopOut && gameFrontShowMapOverview && s_overviewWasRunning) mapOverviewOpen();
-    /* The other five — Send Message, Players, and the three Session Info
-     * panels — each have TWO forms, and which one is real depends on the mode
+    /* The other four — Players and the three Session Info panels — each have
+     * TWO forms, and which one is real depends on the mode
      * this call just changed. In classic mode each is a pop-out, a separate OS
      * window; while the overview owns the window each is drawn in-window
      * instead, because a pop-out would land behind a map that is now full
      * screen. Nothing was closing the form the player is leaving behind, and
      * the two forms do not coexist — each panel refuses to draw in-window
-     * while its own pop-out is open (renderSendMsgPanel and its four
+     * while its own pop-out is open (renderSysInfoPanel and its three
      * siblings).
      *
      * So a pop-out opened in classic mode and still open at the switch left
      * the panel unable to draw AND the pop-out unreachable behind the full
-     * screen window: Send Message could not be brought back by the shortcut or
-     * by Players > Send Message, and neither could the other four. The
-     * mirror leaves an in-window panel drawn over the classic view that the
-     * menu reports as closed, since there it reads the pop-out's flag.
+     * screen window: none of the four could be brought back by its shortcut
+     * or its menu item. The mirror leaves an in-window panel drawn over the
+     * classic view that the menu reports as closed, since there it reads the pop-out's flag.
      *
      * Closing the outgoing form settles both. The panel belongs to the mode it
      * was opened in and does not follow the player across; asking for it again
@@ -1903,13 +1903,11 @@ static void overviewInWindowSwapForms(bool on) {
         if (s_popSysInfo.open)  popOutHide(&s_popSysInfo);
         if (s_popNetInfo.open)  popOutHide(&s_popNetInfo);
         if (s_popGameInfo.open) popOutHide(&s_popGameInfo);
-        if (s_popSendMsg.open)  popOutHide(&s_popSendMsg);
         if (s_popPlayers.open)  popOutHide(&s_popPlayers);
     } else {
         s_showSysInfo      = false;
         s_showNetInfo      = false;
         s_showGameInfo     = false;
-        s_showSendMsg      = false;
         s_showPlayersPanel = false;
     }
 }
@@ -1952,7 +1950,7 @@ static void overviewInWindowChoose(bool on) {
     if (flagIsChoice) gameFrontSaveCurrentPrefs();
 }
 
-/* True while the info panels and Send Message are drawn in the main window
+/* True while the info panels and the Players panel are drawn in the main window
  * *as stand-ins for their pop-outs*: the overview owns the game window, so a
  * separate OS window would land behind the map the player is looking at and
  * each panel opens in-window for the duration.
@@ -7583,275 +7581,189 @@ static void renderBrainSettingsWindow(void) {
     ImGui::End();
 }
 
-/* Bring the desktop Send Message pop-out to the front and put the caret in
- * its input box, with any draft text already there selected so typing
- * replaces it.
- *
- * Deliberately not a toggle. Players open the pop-out, click back into the
- * game window to keep playing, then press Ctrl+M again expecting the message
- * box — but the key press lands on the main window, so a toggle hides the
- * pop-out instead of raising it. Every desktop entry point (Ctrl+M, the
- * Players menu item, windowShowSendMessages(wsrOpen), the mac menu bar)
- * reaches this — directly, or via sdl3ImguiShowSendMsg where the caller must
- * also honour controller mode — so the window comes forward however it was
- * asked for.
- * Closing is the pop-out's own close box or Escape.
- *
- * Deliberately does not touch s_sendMsgCooldownEnd. Opening is not a reason
- * to hand back an early Send button: clearing it here would let a player
- * send, close the pop-out and re-press Ctrl+M to skip the remainder of
- * SEND_MSG_WAIT_MS. The cooldown is short and expires on its own. */
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
-static void sendMsgPopOutShow(void) {
-    /* popOutCreate re-shows and raises a window it created earlier, so this
-     * one call covers both the first open and a raise from behind the game. */
-    if (!popOutCreate(&s_popSendMsg, langGetText(STR_MENU_SEND_MESSAGE), 400, 200, 0))
-        return;
-    s_sendMsgFocusInput = true;
-    s_closeMenuPopups   = true;
-}
-#endif
-
 /* -------------------------------------------------------
- * Send Message panel
- * Mirrors dialogMessages.c: radio buttons for recipient,
- * text input, a "Sending to N players" counter, and a
- * Send button with a 2-second cooldown after each send.
+ * The HUD's chat line
+ *
+ * Where a message is typed, on every platform and in both the classic view
+ * and the full screen map: one line over the bottom of the map, with who the
+ * message goes to in front of the text. The rules and the places are in
+ * hud_chat.cpp and the drawing is in hud_chat_line.cpp; this is what the
+ * player's keys do.
+ *
+ * It is drawn in the game window's own ImGui context, so a pad and the
+ * on-screen keyboards work in it, and it needs no form of its own for a
+ * controller.
  * ------------------------------------------------------- */
 
-/* True while the in-window Send Message panel is ImGui's focused window. Game
-   keys stay with the panel for as long as it holds focus, not only while its
-   box holds the caret: the box lets go of the caret for a frame on every
-   Enter, and the game reads its keys by polling the keyboard, so keys still
-   held then reached the game (Enter bound to gunsight-shorter shortened the
-   gunsight with each message). A click on the map drops the focus and hands
-   the keys back. */
-static bool s_sendMsgPanelFocused = false;
-
-/* The controller message box closes on the Enter that sends, so that Enter is
-   still down when the game next reads the keyboard. The game reads it as up
-   until the player lets go. */
-static void sendMsgSwallowEnter(void) {
+/* A key that closes the line is still down when the game next reads the
+   keyboard, and the game would take it as its own: Enter bound to
+   gunsight-shorter shortened the gunsight with each message. The game reads
+   these keys as up until the player lets go. */
+static void hudChatSwallowKeys(void) {
+    static const SDL_Scancode kKeys[] = {
+        SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER,
+        SDL_SCANCODE_ESCAPE, SDL_SCANCODE_TAB
+    };
     const bool *held = SDL_GetKeyboardState(NULL);
     if (!held) return;
-    if (held[SDL_SCANCODE_RETURN])   inputSwallowKeyUntilRelease((int)SDL_SCANCODE_RETURN);
-    if (held[SDL_SCANCODE_KP_ENTER]) inputSwallowKeyUntilRelease((int)SDL_SCANCODE_KP_ENTER);
+    for (SDL_Scancode key : kKeys)
+        if (held[key]) inputSwallowKeyUntilRelease((int)key);
 }
 
-static void renderSendMsgContent(ClientSim *cs) {
-    /* Recipient radio buttons */
-    ImGui::RadioButton(langGetText(STR_DLGMSG_ALLPLAYERS),  &s_sendMsgRecipient, kSendAll);
-    ImGui::SameLine();
-    ImGui::RadioButton(langGetText(STR_DLGMSG_ALLALLIES),   &s_sendMsgRecipient, kSendAllies);
-    ImGui::SameLine();
-    ImGui::RadioButton(langGetText(STR_DLGMSG_NEARBY),      &s_sendMsgRecipient, kSendNearby);
-    ImGui::SameLine();
-    ImGui::RadioButton(langGetText(STR_DLGMSG_SELECTION),   &s_sendMsgRecipient, kSendSelected);
+/* Takes the line off the screen. The text stays for the next time it is
+   opened; a send clears it first. */
+static void hudChatClose(void) {
+    s_hudChatOpen    = false;
+    s_hudChatPending = false;
+    hudChatLineClosed(&s_hudChatState);
+    hudChatSwallowKeys();
+    /* ImGui would hand the focus to whatever panel had it before, and that
+       panel would keep the keys. */
+    if (!uiShouldUseControllerMode()) s_clearNavFocus = true;
+#if BOLO_MOBILE
+    dialogDismissKeyboard(s_window);
+#endif
+}
 
-    /* "Sending to N player(s)" label */
-    int numSend = 0;
-    switch (s_sendMsgRecipient) {
-        case kSendAll:      numSend = (int)clientSimGetNumPlayers(cs);     break;
-        case kSendAllies:   numSend = clientSimGetNumAllies(cs);              break;
-        case kSendNearby:   numSend = clientSimGetNumNearbyTanks(cs);         break;
-        case kSendSelected: numSend = clientSimGetNumCheckedPlayers(cs);      break;
+static bool hudChatHaveSelected(ClientSim *cs) {
+    return clientSimGetNumCheckedPlayers(cs) > 0;
+}
+
+/* Sends the text and closes the line. */
+static void hudChatSend(ClientSim *cs, HudChatDest dest) {
+    switch (dest) {
+        case HUD_CHAT_ALLIES:   clientSimSendMessageAllAllies(cs, s_hudChatText);   break;
+        case HUD_CHAT_NEARBY:   clientSimSendMessageAllNearby(cs, s_hudChatText);   break;
+        case HUD_CHAT_SELECTED: clientSimSendMessageAllSelected(cs, s_hudChatText); break;
+        default:                clientSimSendMessageAllPlayers(cs, s_hudChatText);  break;
     }
-    {
-        MessageArgs args = {};
-        args.number = numSend;
-        ImGui::TextDisabled("%s", langGetTextFmt(
-            numSend == 1 ? STR_DLGMSG_SENDPLAYER : STR_DLGMSG_SENDPLAYERS, &args));
+    s_sendMsgCooldownEnd = SDL_GetTicks() + SEND_MSG_WAIT_MS;
+    s_hudChatText[0] = '\0';
+    hudChatClose();
+}
+
+/* The player picked a destination: the one in force from now on, in this
+   game and the next. */
+static void hudChatChoose(HudChatDest dest) {
+    s_hudChatPending = false;
+    if (gameFrontChatDest == (int)dest) return;
+    gameFrontChatDest = (int)dest;
+    gameFrontSaveWindowSettings();
+}
+
+/* Where the line goes this frame. A phone's or a pad's on-screen keyboard
+   covers the bottom of the window, so there the line is at the top. */
+static HudChatRect hudChatPlace(void) {
+    HudChatRect rect;
+    const ImGuiIO &io = ImGui::GetIO();
+    if (uiModeIsTablet()) {
+        hudChatRectTouch(io.DisplaySize.x, ImGui::GetFontSize(), &rect);
+        return rect;
+    }
+#if BOLO_MOBILE
+    const bool atTop = true;
+#else
+    const bool atTop = uiShouldUseControllerMode();
+#endif
+    float x, y, w, h;
+    if (sdl3DrawIsOverviewInWindow()) {
+        if (!sdl3DrawGetOverviewInWindowRect(&x, &y, &w, &h)) {
+            x = y = 0.0f;
+            w = io.DisplaySize.x;
+            h = io.DisplaySize.y;
+        }
+        OverviewHudLayout hud;
+        if (sdl3DrawGetOverviewHudLayout(&hud))
+            hudChatRectFullScreen(x, y, w, h, hud.newswireX, hud.newswireY,
+                                  hud.newswireW, hud.scale, atTop, &rect);
+        else
+            hudChatRectFullScreen(x, y, w, h, 0.0f, 0.0f, 0.0f, s_uiScale * 1.5f,
+                                  atTop, &rect);
+        return rect;
+    }
+    float x1, y1;
+    if (sdl3DrawGetMainViewGameRect(&x, &y, &w, &h, nullptr, nullptr) &&
+        sdl3DrawGameToRenderCoords(x + w, y + h, &x1, &y1) &&
+        sdl3DrawGameToRenderCoords(x, y, &x, &y)) {
+        w = x1 - x;
+        h = y1 - y;
+        hudChatRectClassic(x, y, w, h,
+                           w / (float)(MAIN_SCREEN_SIZE_X * TILE_SIZE_X), atTop, &rect);
+        return rect;
+    }
+    hudChatRectFullScreen(0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y,
+                          0.0f, 0.0f, 0.0f, s_uiScale * 1.5f, atTop, &rect);
+    return rect;
+}
+
+static void hudChatRender(ClientSim *cs) {
+    if (!s_hudChatOpen || !cs) return;
+
+    const Uint64 now       = SDL_GetTicks();
+    const bool   selected  = hudChatHaveSelected(cs);
+
+    /* The wait after the last message is over: the message Enter was pressed
+       for goes out, unless it was for selected players and none is selected
+       any more. That one must not go to everybody, so it stays in the line. */
+    if (s_hudChatPending && now >= s_sendMsgCooldownEnd) {
+        s_hudChatPending = false;
+        if (hudChatDestOffered(s_hudChatPendingDest, selected)) {
+            hudChatSend(cs, s_hudChatPendingDest);
+            return;
+        }
     }
 
-    /* Text input — capped by the buffer size to 128 bytes of content
-     * (matches the chat wire payload). For CJK that's ~42 visible chars
-     * (3 bytes each); for ASCII it's 128. */
-    /* Auto-focus on window appear or when Ctrl+M re-pressed */
-    bool wantSelectAll = false;
-    if (s_sendMsgFocusInput) {
-        s_sendMsgFocusFrames = 2;
-        s_sendMsgFocusInput = false;
+    /* Escape and the pad's B close the line, with its list open too. Read
+       before the text is drawn, as the text would take an Escape as "put back
+       what was here". The panels' own Escape (the B button block in
+       sdl3ImguiPumpAndRender) leaves the key alone while a text has the
+       caret. B rubs out a letter while our on-screen keyboard is up. */
+    if (s_hudChatState.focused &&
+        (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+         (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !keyboardIsOpen()))) {
+        hudChatClose();
+        return;
     }
-    if (ImGui::IsWindowAppearing() || s_sendMsgFocusFrames > 0) {
-        ImGui::SetWindowFocus();
-        ImGui::SetKeyboardFocusHere(0);
-        wantSelectAll = true;
-        if (s_sendMsgFocusFrames > 0) s_sendMsgFocusFrames--;
-    }
-    ImGui::SetNextItemWidth(-1.0f);
-    if (s_sendMsgHideNav)
-        ImGui::GetCurrentWindow()->DC.NavHideHighlightOneFrame = true;
-    bool pressedEnter = ImGui::InputText("##msg", s_sendMsgBuf, sizeof(s_sendMsgBuf),
-                                         ImGuiInputTextFlags_EnterReturnsTrue);
-    if (s_sendMsgHideNav) {
-        ImGui::GetCurrentContext()->NavCursorVisible = false;
-        if (ImGui::IsItemActive()) s_sendMsgHideNav = false;
-    }
-    if (wantSelectAll) {
-        if (ImGuiInputTextState *state = ImGui::GetInputTextState(ImGui::GetItemID()))
-            state->SelectAll();
-    }
-    /* A click on the map takes the caret out of the box but leaves this
-       window focused: ImGui drops focus on a click over no window only when
-       no item is active, and the box was active when the click came. Space
-       is ImGui's keyboard activate key, so the next Space put the caret
-       back in the box and the player found themselves typing. Drop the
-       focus as ImGui would have. */
-    if (ImGui::IsItemDeactivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-        GImGui->HoveredWindow == nullptr) {
+
+    HudChatLineIn in = {};
+    in.rect         = hudChatPlace();
+    in.haveSelected = selected;
+    in.dest         = hudChatDestEffective((HudChatDest)gameFrontChatDest, selected);
+    in.names[HUD_CHAT_ALL]      = langGetText(STR_DLGMSG_ALLPLAYERS);
+    in.names[HUD_CHAT_ALLIES]   = langGetText(STR_DLGMSG_ALLALLIES);
+    in.names[HUD_CHAT_NEARBY]   = langGetText(STR_DLGMSG_NEARBY);
+    in.names[HUD_CHAT_SELECTED] = langGetText(STR_DLGMSG_SELECTION);
+    in.controller   = uiShouldUseControllerMode();
+    in.touch        = uiModeIsTablet();
+    if (s_hudChatPending)
+        in.waitShare = (float)(s_sendMsgCooldownEnd - now) / (float)SEND_MSG_WAIT_MS;
+
+    const HudChatLineOut out =
+        hudChatLineDraw(&in, &s_hudChatState, s_hudChatText, sizeof(s_hudChatText));
+
+    /* A click on the map takes the caret but leaves the line focused: ImGui
+       drops focus on a click over no window only when no item is active, and
+       the text was active when the click came. Drop it as ImGui would have,
+       so the keys go back to the game. */
+    if (out.clickedAway) {
+        hudChatSwallowKeys();
         s_clearNavFocus = true;
     }
 
-    /* Send button with cooldown */
-    bool inCooldown = (s_sendMsgCooldownEnd != 0 &&
-                       SDL_GetTicks() < s_sendMsgCooldownEnd);
-    if (inCooldown) ImGui::BeginDisabled();
-    bool doSend = ImGui::Button(langGetText(STR_DLGMSG_BUTTON)) || (!inCooldown && pressedEnter);
-    imguiHandOnHover();
-    if (inCooldown) ImGui::EndDisabled();
+    if (out.edited) s_hudChatPending = false;
+    if (out.picked >= 0) hudChatChoose((HudChatDest)out.picked);
+    else if (out.step != 0)
+        hudChatChoose(hudChatDestStep((HudChatDest)gameFrontChatDest, out.step, selected));
 
-    if (doSend && s_sendMsgBuf[0] != '\0') {
-        switch (s_sendMsgRecipient) {
-            case kSendAll:      clientSimSendMessageAllPlayers(cs, s_sendMsgBuf);  break;
-            case kSendAllies:   clientSimSendMessageAllAllies(cs, s_sendMsgBuf);   break;
-            case kSendNearby:   clientSimSendMessageAllNearby(cs, s_sendMsgBuf);   break;
-            case kSendSelected: clientSimSendMessageAllSelected(cs, s_sendMsgBuf); break;
-        }
-        s_sendMsgCooldownEnd = SDL_GetTicks() + SEND_MSG_WAIT_MS;
-#if BOLO_MOBILE
-        /* On mobile's touch layout, close the dialog after sending via Enter.
-           The iPad's desktop layout keeps it open, as the desktop does. */
-        if (uiModeIsTablet()) {
-            if (pressedEnter) {
-                s_showSendMsg = false;
-                dialogDismissKeyboard(s_window);
-            }
+    if (out.enter) {
+        if (s_hudChatText[0] == '\0') {
+            hudChatClose();
+        } else if (now < s_sendMsgCooldownEnd) {
+            s_hudChatPending     = true;
+            s_hudChatPendingDest = in.dest;
         } else {
-            s_sendMsgFocusInput = true;
-            s_sendMsgHideNav = true;
+            hudChatSend(cs, in.dest);
         }
-#else
-        s_sendMsgFocusInput = true;
-        s_sendMsgHideNav = true;
-#endif
-    } else if (pressedEnter) {
-        /* Enter that sends nothing, in the cooldown or with the box empty,
-           still takes the caret out of the box. Put it back where a send
-           would, so the player can carry on typing. */
-#if BOLO_MOBILE
-        if (!uiModeIsTablet())
-#endif
-        {
-            s_sendMsgFocusInput = true;
-            s_sendMsgHideNav = true;
-        }
-    }
-}
-
-static void renderSendMsgPanel(ClientSim *cs) {
-    if (!s_showSendMsg || s_popSendMsg.open) return;
-
-    if (uiModeIsTablet()) {
-        ImGuiIO &io = ImGui::GetIO();
-        float w = io.DisplaySize.x * 0.8f;
-        ImGui::SetNextWindowSize(ImVec2(w, 0), ImGuiCond_Always);
-#if BOLO_MOBILE
-        /* Position near the top so the soft keyboard doesn't cover it */
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 8.0f),
-                                ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-#else
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-#endif
-    } else {
-        ImGui::SetNextWindowSize(ImVec2(350 * s_uiScale, 0), ImGuiCond_FirstUseEver);
-    }
-    bool *pOpen = uiModeIsTablet() ? nullptr : &s_showSendMsg;
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize;
-    if (uiModeIsTablet()) flags |= ImGuiWindowFlags_NoCollapse;
-    char title[128];
-    snprintf(title, sizeof(title), "%s###sendmsg", langGetText(STR_DLGMSG_TITLE));
-    bool expanded = ImGui::Begin(title, pOpen, flags);
-    s_sendMsgPanelFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-    if (!expanded) {
-        ImGui::End();
-        return;
-    }
-    renderSendMsgContent(cs);
-    ImGui::End();
-}
-
-/* Controller-mode message entry: a simplified modal that sends to all
- * players (no recipient picker) with just a text field + Send and a
- * B/Escape cancel.  Replaces the pop-out / in-window dialog when
- * uiShouldUseControllerMode() — see sdl3ImguiShowSendMsg.  Lives in the
- * main ImGui context so it picks up gamepad nav and the Steam OSK. */
-static void renderCtrlSendMsg(ClientSim *cs) {
-    char title[128];
-    snprintf(title, sizeof(title), "%s###ctrlsendmsg", langGetText(STR_DLGMSG_TITLE));
-
-    if (s_pendingCtrlSendMsg) {
-        ImGui::OpenPopup(title);
-        s_pendingCtrlSendMsg = false;
-        s_showCtrlSendMsg    = true;
-        s_sendMsgFocusInput  = true;
-    }
-    if (!s_showCtrlSendMsg) return;
-
-    ImGuiViewport *vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f,
-                                   vp->Pos.y + vp->Size.y * 0.5f),
-                            ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                             ImGuiWindowFlags_NoCollapse |
-                             ImGuiWindowFlags_AlwaysAutoResize;
-
-    if (ImGui::BeginPopupModal(title, &s_showCtrlSendMsg, flags)) {
-        /* ImGui's NavCancel does not auto-close modals, so detect B/Escape
-           and close manually — checked before InputText() so the press
-           closes rather than just reverting the edit.  On the Steam Input
-           path B arrives as Escape. */
-        if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
-            ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            ImGui::CloseCurrentPopup();
-            s_showCtrlSendMsg = false;
-            ImGui::EndPopup();
-            return;
-        }
-
-        bool wantSelectAll = false;
-        if (s_sendMsgFocusInput) { s_sendMsgFocusInput = false; wantSelectAll = true; }
-        if (ImGui::IsWindowAppearing() || wantSelectAll) {
-            ImGui::SetKeyboardFocusHere();
-            wantSelectAll = true;
-        }
-        ImGui::SetNextItemWidth(dialogFontW(340.0f));
-        bool pressedEnter = ImGui::InputText("##ctrlmsg", s_sendMsgBuf, sizeof(s_sendMsgBuf),
-                                             ImGuiInputTextFlags_EnterReturnsTrue);
-        if (pressedEnter) sendMsgSwallowEnter();
-        if (wantSelectAll) {
-            if (ImGuiInputTextState *st = ImGui::GetInputTextState(ImGui::GetItemID()))
-                st->SelectAll();
-        }
-
-        bool inCooldown = (s_sendMsgCooldownEnd != 0 &&
-                           SDL_GetTicks() < s_sendMsgCooldownEnd);
-        if (inCooldown) ImGui::BeginDisabled();
-        bool doSend = ImGui::Button(langGetText(STR_DLGMSG_BUTTON)) ||
-                      (!inCooldown && pressedEnter);
-        if (inCooldown) ImGui::EndDisabled();
-
-        if (doSend && s_sendMsgBuf[0] != '\0') {
-            clientSimSendMessageAllPlayers(cs, s_sendMsgBuf);
-            s_sendMsgBuf[0] = '\0';
-            ImGui::CloseCurrentPopup();
-            s_showCtrlSendMsg = false;
-        }
-
-        ImGui::EndPopup();
-    } else {
-        s_showCtrlSendMsg = false;
     }
 }
 
@@ -8131,8 +8043,8 @@ static void renderOverviewInWindow(ClientSim *cs) {
            focus away from any panel, as a click over no window does. ImGui
            does not do it here: it leaves the focus alone whenever an item is
            under the pointer, and the pan item covers the whole map. Without
-           this a focused Send Message panel kept the keys after the player
-           clicked back onto the map. */
+           this a focused panel, or the chat line, kept the keys after the
+           player clicked back onto the map. */
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             s_clearNavFocus = true;
         }
@@ -12843,29 +12755,12 @@ static void renderMenuBar(ClientSim *cs) {
                                             ImVec2(FLT_MAX, vp->WorkSize.y));
     }
     if (ImGui::BeginMenu(langGetText(STR_MENU_PLAYERS))) {
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
-        if (!uiModeIsTablet()) {
-            /* Checked when the pop-out is open; picking it raises and focuses
-               that window rather than closing it, matching Ctrl+M. While the
-               overview owns the game window it toggles the in-window panel
-               instead, for the same reason the File menu's dialogs do. */
-            bool overviewInWindow = sdl3DrawIsOverviewInWindow();
-            if (ImGui::MenuItem(langGetText(STR_MENU_SEND_MESSAGE), KMOD_PRIMARY_LABEL "M",
-                                overviewInWindow ? s_showSendMsg : s_popSendMsg.open)) {
-                if (overviewInWindow) {
-                    s_showSendMsg = !s_showSendMsg;
-                    if (s_showSendMsg) { s_sendMsgFocusInput = true; s_closeMenuPopups = true; }
-                } else sendMsgPopOutShow();
-            }
-        } else {
-#endif
-            if (ImGui::MenuItem(langGetText(STR_MENU_SEND_MESSAGE), KMOD_PRIMARY_LABEL "M")) {
-                s_showSendMsg = !s_showSendMsg;
-                if (s_showSendMsg) { s_sendMsgFocusInput = true; s_closeMenuPopups = true; }
-            }
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
+        /* Checked while the HUD's chat line is open. Picking it then puts the
+           caret back in the line, as Ctrl+M does; Escape is what closes it. */
+        if (ImGui::MenuItem(langGetText(STR_MENU_SEND_MESSAGE), KMOD_PRIMARY_LABEL "M",
+                            s_hudChatOpen)) {
+            sdl3ImguiSendMsgShortcut();
         }
-#endif
         /* A checked item that turns the panel off again. It used to show and
            raise only, so the tick appeared but clicking it once it was ticked
            did nothing — a checkbox that will not come unchecked.
@@ -13514,7 +13409,7 @@ static void applyMainContextUiScale(void) {
     } else if (uiScale > 1.0f) {
         /* Match the bumped font size with proportionally bumped layout
            metrics (FramePadding, ItemSpacing, ScrollbarSize, etc.) so
-           in-game dialogs (Settings / Players / Send Message / pause
+           in-game dialogs (Settings / Players / pause
            overlay) don't clip text or overlap.  Covers Steam Deck (1.5x)
            and high-DPI / overridden desktop.  No touch padding — both use
            desktop hover/click feel. */
@@ -14198,28 +14093,7 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
             bool shortcutTook = true;
             switch (ev.key.scancode) {
             case SDL_SCANCODE_M:
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
-                if (!uiModeIsTablet()) {
-                    /* Via sdl3ImguiSendMsgShortcut rather than straight to
-                       sendMsgPopOutShow: it picks the pop-out, the in-window
-                       panel or the controller modal. The pop-out is a
-                       separate OS window that receives no controller input,
-                       so on a Deck — where the virtual pad reports as
-                       keyboard and can reach this shortcut — opening it
-                       directly would leave a pad user with a window they
-                       cannot close. */
-                    sdl3ImguiSendMsgShortcut();
-                } else {
-#endif
-                    /* Never a toggle — an already-open panel is raised to the
-                       front of the ImGui stack and refocused (SetWindowFocus
-                       in renderSendMsgContent) instead of being hidden. */
-                    s_showSendMsg       = true;
-                    s_sendMsgFocusInput = true;
-                    s_closeMenuPopups   = true;
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
-                }
-#endif
+                sdl3ImguiSendMsgShortcut();
                 break;
             case SDL_SCANCODE_K:
                 sdl3ImguiShowKeySetup();
@@ -14727,9 +14601,8 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
     /* Held-key / latched edge state is dropped when the windows the player
      * drives from gain or lose focus as a set, and kept when focus merely
      * moves between them.  The game polls SDL_GetKeyboardState, so a movement
-     * key released while another application had focus (or while typing in
-     * the Send Message pop-out, which steals focus without SDL clearing the
-     * keyboard) would otherwise read as still held and spin the tank once
+     * key released while another application had focus (or while a
+     * pop-out had it, which steals focus without SDL clearing the keyboard) would otherwise read as still held and spin the tank once
      * focus came back; clearing on the way back in as well means a key still
      * physically down from before never drives the tank until re-pressed.
      * Judged here, after the queue has drained, so a hand-off's LOST and
@@ -14826,7 +14699,7 @@ bool sdl3ImguiMouseOverWindow(void) {
 bool sdl3ImguiIsDialogOpen(void) {
     ImGuiContext *g = ImGui::GetCurrentContext();
     return s_showSysInfo || s_showNetInfo || s_showGameInfo ||
-           s_showSendMsg || s_showPlayersPanel || s_showSettings ||
+           s_hudChatOpen || s_showPlayersPanel || s_showSettings ||
            s_brainSettingsOpen || s_allianceVisible ||
            (g && g->OpenPopupStack.Size > 0);
 }
@@ -14846,7 +14719,7 @@ static bool any_popup_modal_open(void) {
     return deckPauseIsOpen() ||
            tutorialOverlayIsOpen() ||
            quickChatIsOpen() ||
-           s_showSendMsg ||
+           s_hudChatOpen ||
            s_showPlayersPanel ||
            s_showSettings;
 }
@@ -15332,7 +15205,6 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 
     ImGui::NewFrame();
     s_closeAllPopups = false;
-    s_sendMsgPanelFocused = false;   /* set again if the panel is drawn */
 
     /* Clear nav focus when user clicked in the game area last frame,
        so menu close does not restore focus to an ImGui window. */
@@ -15359,11 +15231,11 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 
        A panel that shares the keyboard counts as no panel here: it is still
        mouse-driven, since the drop waits for ActiveId, but left focused it
-       would keep the same latch and eat those same keys. Send Message is not
-       among them, because this would pull the focus its text box is asking
+       would keep the same latch and eat those same keys. The chat line is
+       not among them, because this would pull the focus its text is asking
        for on the frames before WantTextInput comes up. */
     bool onlySharingPanels = panelsShareKeyboard() &&
-        !s_showSendMsg && !s_showSettings && !s_brainSettingsOpen &&
+        !s_hudChatOpen && !s_showSettings && !s_brainSettingsOpen &&
         !s_allianceVisible && GImGui->OpenPopupStack.Size == 0;
     if (cs && !clientSimIsInLobby(cs) &&
         (!sdl3ImguiIsDialogOpen() || onlySharingPanels) &&
@@ -15532,7 +15404,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     /* Quick-chat open trigger: D-pad UP, in-game only.  Gamepad-universal
        (not Deck-gated) — desktop gamepad players also benefit.  Skipped
        in lobby because the lobby has its own chat UI, and skipped while
-       any in-game panel / overlay is open (settings, players, send-msg,
+       any in-game panel / overlay is open (settings, players, chat line,
        pause, popups) so D-pad nav inside those windows isn't also
        interpreted as a quick-chat open. */
     if (inputGamepadIsQuickChatEdge() && cs && !clientSimIsInLobby(cs) &&
@@ -15543,7 +15415,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     /* B button — close the topmost open in-game panel.  Modal popups
        (pause, quick-chat) close themselves via the p_open passed to
        BeginPopupModal; ImGui's NavCancel only closes non-modal popups.
-       Regular ImGui windows (Settings, Players, Send Message, etc.)
+       Regular ImGui windows (Settings, Players, the chat line, etc.)
        aren't auto-closed by anything, so handle them here.  Skipped
        while a popup is on the stack or a text input is active — those
        want B for popup-close / clear-text first.
@@ -15569,7 +15441,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
             else if (s_showNetInfo)        { s_showNetInfo = false;      cancelClosedPanel = true; }
             else if (s_showGameInfo)       { s_showGameInfo = false;     cancelClosedPanel = true; }
             else if (s_showSettings)       { s_showSettings = false;     cancelClosedPanel = true; }
-            else if (s_showSendMsg)        { s_showSendMsg = false;      cancelClosedPanel = true; }
+            else if (s_hudChatOpen)        { hudChatClose();             cancelClosedPanel = true; }
             else if (s_showPlayersPanel)   {
                 /* An open row closes first, so B steps back out of the
                    row's buttons to the list before it closes the panel. */
@@ -15689,7 +15561,6 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
         }
         renderTutorialOverlay(cs);
         quickChatRender(cs);
-        renderCtrlSendMsg(cs);
 
         /* Controller-disconnected dialog.  Returns true the frame the
            "keyboard and mouse" button is pressed — it has already switched
@@ -15738,10 +15609,10 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 #ifdef __EMSCRIPTEN__
     renderMapOverviewPanel(cs);
 #endif
-    renderSendMsgPanel(cs);
     renderPlayersPanel(cs);
     renderScenarioPanels(cs);
     renderScenarioText(cs, false);
+    hudChatRender(cs);
 
     /* Modal dialogs */
     aboutPopupRender();
@@ -15844,7 +15715,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     if (uiModeIsTablet() && ImGui::IsMouseClicked(0)) {
         ImGuiContext *g = ImGui::GetCurrentContext();
         bool anyDialogOpen = s_showSysInfo || s_showNetInfo || s_showGameInfo ||
-                             s_showSendMsg || s_showPlayersPanel || s_showSettings ||
+                             s_hudChatOpen || s_showPlayersPanel || s_showSettings ||
                              s_brainSettingsOpen || s_allianceVisible ||
                              g->OpenPopupStack.Size > 0;
 
@@ -15853,7 +15724,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
                full-screen background or tablet overlay windows). */
             static const char *dialogNames[] = {
                 "###sysinfo", "###netinfo", "###gameinfo",
-                "###sendmsg", "###playerspanel", "###settings",
+                HUD_CHAT_LINE_WINDOW, "###playerspanel", "###settings",
                 "###brainsettings", "###alliancereq",
                 "###about", "###thirdparty", "###authors", "###changename",
                 "###passwordreq", "###keysetup",
@@ -15884,7 +15755,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
                 s_showSysInfo        = false;
                 s_showNetInfo        = false;
                 s_showGameInfo       = false;
-                s_showSendMsg        = false;
+                if (s_hudChatOpen) hudChatClose();
                 s_showPlayersPanel   = false;
                 s_showSettings       = false;
                 s_brainSettingsOpen  = false;
@@ -15936,12 +15807,6 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
             renderGameInfoContent(cs);
             popOutEndContent(&s_popGameInfo);
             popOutEndFrame(&s_popGameInfo);
-        }
-        if (popOutBeginFrame(&s_popSendMsg)) {
-            popOutBeginContent();
-            renderSendMsgContent(cs);
-            popOutEndContent(&s_popSendMsg);
-            popOutEndFrame(&s_popSendMsg);
         }
         if (popOutBeginFrame(&s_popPlayers)) {
             popOutBeginContent();
@@ -16230,92 +16095,36 @@ bool sdl3ImguiIsGameInfoOpen(void) {
     return s_showGameInfo;
 }
 void sdl3ImguiShowSendMsg(bool open) {
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
-    if (!uiModeIsTablet()) {
-        if (uiShouldUseControllerMode()) {
-            /* Controller: the simplified modal (renderCtrlSendMsg).  The
-               pop-out is a separate OS window with its own ImGui context that
-               receives no controller input — Steam-nav B/Escape feeds only the
-               main context and gamepad SDL events aren't routed to pop-outs —
-               so a pad user could open it but never close it. */
-            if (open) {
-                s_pendingCtrlSendMsg = true;
-            } else {
-                s_showCtrlSendMsg = false;
-            }
-        } else if (sdl3DrawIsOverviewInWindow()) {
-            /* In-window while the overview owns the window — see
-               sdl3ImguiShowSysInfo. */
-            s_showSendMsg = open;
-            if (open) {
-                s_sendMsgFocusInput = true;
-                s_closeMenuPopups = true;
-            }
-        } else {
-            /* Mouse/keyboard desktop: the draggable pop-out window.  Opening
-               an already-open pop-out raises and refocuses it — see
-               sendMsgPopOutShow. */
-            if (open) {
-                sendMsgPopOutShow();
-            } else {
-                if (s_popSendMsg.open) popOutHide(&s_popSendMsg);
-            }
-        }
+    if (!open) {
+        if (s_hudChatOpen) hudChatClose();
         return;
     }
-#endif
-    s_showSendMsg = open;
-    if (open) {
-        /* No cooldown reset here — see sendMsgPopOutShow. s_sendMsgCooldownEnd
-           is set only by an actual send and cleared only by time, so reopening
-           the panel cannot shorten SEND_MSG_WAIT_MS. */
-        s_sendMsgFocusInput = true;
-        s_closeMenuPopups = true;
+    /* A message left unsent comes back selected, so typing replaces it. In a
+       line already open the text stays and the caret goes to its end. */
+    if (!s_hudChatOpen) s_hudChatState.selectAll = true;
+    s_hudChatOpen            = true;
+    s_hudChatState.wantCaret = true;
+    s_closeMenuPopups        = true;
 #if BOLO_MOBILE
-        /* The touch layout has room for one panel at a time; the iPad's
-           desktop layout keeps the others open, as the desktop does. */
-        if (uiModeIsTablet()) {
-            s_showSettings = false;
-            s_showPlayersPanel = false;
-        }
-#endif
+    /* The touch layout has room for one panel at a time; the iPad's
+       desktop layout keeps the others open, as the desktop does. */
+    if (uiModeIsTablet()) {
+        s_showSettings = false;
+        s_showPlayersPanel = false;
     }
+#endif
 }
 
-/* What Ctrl/Cmd+M does, for every desktop entry point that carries that
- * shortcut — the key handler here and the macOS menu item.
- *
- * It opens and never closes. The pop-out is a separate OS window usually
- * sitting behind the game, the key press lands on the main window, and a
- * player pressing it means "bring the message box forward" — see
- * sendMsgPopOutShow. The in-window panel the full screen map draws works the
- * same way: a click on the map leaves it on screen without the focus, and the
- * press puts the focus and the caret back in its box. The close box or Escape
- * is the way out of either. */
+/* What Ctrl/Cmd+M and the Players menus' Send Message item do. It opens the
+ * chat line and never closes it: a click on the map leaves the line on screen
+ * without the caret, and a player asking for it again means "let me type".
+ * Escape, or Enter, closes it. */
 void sdl3ImguiSendMsgShortcut(void) {
     sdl3ImguiShowSendMsg(true);
 }
 
-/* What a click on the macOS menu bar's Players > Send Message item does. The
- * item carries a tick, so a click on it while the in-window panel is open
- * closes the panel, as the in-window Players menu's item does. Against the
- * pop-out the click raises it and never closes it, as Ctrl/Cmd+M does. */
-void sdl3ImguiSendMsgMenuItem(void) {
-    if (panelsStandInForPopOuts() && s_showSendMsg) {
-        sdl3ImguiShowSendMsg(false);
-        return;
-    }
-    sdl3ImguiShowSendMsg(true);
-}
-
 bool sdl3ImguiIsSendMsgOpen(void) {
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
-    /* Reports the in-window panel while the overview owns the window, matching
-       where sdl3ImguiShowSendMsg puts it — see sdl3ImguiIsSysInfoOpen. */
-    if (!uiModeIsTablet())
-        return sdl3DrawIsOverviewInWindow() ? s_showSendMsg : s_popSendMsg.open;
-#endif
-    return s_showSendMsg;
+    return s_hudChatOpen;
 }
 /* The overview has no in-window twin, so in tablet mode there is nothing to
  * show and nothing to report open. On the web mapOverviewOpen and
@@ -16392,7 +16201,7 @@ void sdl3ImguiShowSettings(void) {
         imguiSettingsSeedPlayerName();
 #if BOLO_MOBILE
         if (uiModeIsTablet()) {  /* one panel at a time on the touch layout */
-            s_showSendMsg = false;
+            if (s_hudChatOpen) hudChatClose();
             s_showPlayersPanel = false;
         }
 #endif
@@ -16513,7 +16322,7 @@ void sdl3ImguiShowPlayersPanel(bool open) {
     /* Mouse/keyboard desktop: the draggable pop-out window.  Controller mode
        stays on the in-window panel — the pop-out has its own ImGui context and
        receives neither gamepad events nor Steam-nav B/Escape, so a pad user
-       could open it and never close it (see sdl3ImguiShowSendMsg).
+       could open it and never close it.
        Full screen map mode also stays on the in-window panel, as System
        Information and the other panels do: a separate OS window would land
        behind the full screen map. */
@@ -16557,7 +16366,7 @@ void sdl3ImguiShowPlayersPanel(bool open) {
     if (open) s_closeMenuPopups = true;
 #if BOLO_MOBILE
     if (open && uiModeIsTablet()) {  /* one panel at a time on the touch layout */
-        s_showSendMsg = false;
+        if (s_hudChatOpen) hudChatClose();
         s_showSettings = false;
     }
 #endif
@@ -16600,11 +16409,7 @@ bool sdl3ImguiWantsKeyboard(void) {
        Info up and the OS-focus gate in input.c muted the keys only once the
        pop-out actually took focus. The in-window stand-in has to match, or
        opening one full screen leaves the tank dead to every key with nothing
-       on screen saying why. Send Message still suspends while its window has
-       the focus (s_sendMsgPanelFocused below), not only while its box holds
-       the caret, and clicking back onto the map drops the focus and hands
-       the keys back, the way clicking the game window behind the pop-out
-       does. The Players panel follows them only without a controller, which
+       on screen saying why. The Players panel follows them only without a controller, which
        would steer the tank while navigating its rows (panelsShareKeyboard).
 
        Everywhere else they keep blocking, unchanged: the tablet panels, and
@@ -16612,13 +16417,26 @@ bool sdl3ImguiWantsKeyboard(void) {
        which are the panel itself rather than a stand-in for anything. */
     bool infoPanelsBlock = !panelsStandInForPopOuts() &&
                            (s_showSysInfo || s_showNetInfo ||
-                            s_showGameInfo || s_showSendMsg);
+                            s_showGameInfo);
     bool playersPanelBlocks = s_showPlayersPanel && !panelsShareKeyboard();
+
+    /* The chat line keeps the keys for as long as it has the focus, or is on
+       its way to getting it, not only while its text holds the caret: the
+       text lets go of the caret for a frame on an Enter that does not close
+       the line, and the game reads its keys by polling the keyboard, so keys
+       still held then reached the game (Enter bound to gunsight-shorter
+       shortened the gunsight with each message). A click on the map drops the
+       focus and hands the keys back. A pad drives the line and the tank with
+       the same buttons, and on a touch layout the line is one of the panels
+       above, so there an open line keeps them throughout. */
+    bool hudChatBlocks = s_hudChatOpen &&
+                         (s_hudChatState.focused || s_hudChatState.wantCaret ||
+                          uiModeIsTablet() || uiShouldUseControllerMode());
 
     InputGateState st;
     st.textInputActive             = io.WantTextInput;
     st.blockingModalOpen           = infoPanelsBlock || playersPanelBlocks ||
-                                     s_sendMsgPanelFocused ||
+                                     hudChatBlocks ||
                                      s_showSettings || s_brainSettingsOpen ||
                                      (sdl3DrawScene3dPreparing() &&
                                       !sdl3DrawScene3dPrepareUnderBar());
@@ -16654,6 +16472,9 @@ void sdl3ImguiNewGame(ClientSim *cs) {
        see sdl3DrawNewGame. */
     overviewSnapshotDestroy(s_overviewSnapshot);
     s_overviewSnapshot = nullptr;
+    /* A message begun in the last game is not for this one's players. */
+    s_hudChatText[0] = '\0';
+    if (s_hudChatOpen) hudChatClose();
     sdl3ImguiTabletNewGame();
     sdl3DrawNewGame(clientSimGetCurrentBuildSelect(cs));
 }
@@ -17482,7 +17303,6 @@ static void debugPopOutsStep(ClientSim *cs) {
         { "sysinfo",  sdl3ImguiShowSysInfo,      &s_popSysInfo },
         { "netinfo",  sdl3ImguiShowNetInfo,      &s_popNetInfo },
         { "gameinfo", sdl3ImguiShowGameInfo,     &s_popGameInfo },
-        { "sendmsg",  sdl3ImguiShowSendMsg,      &s_popSendMsg },
         { "players",  sdl3ImguiShowPlayersPanel, &s_popPlayers },
         { "overview", sdl3ImguiShowMapOverview,  &s_popMapOverview },
     };
@@ -17895,19 +17715,19 @@ void sdl3ImguiCleanup(void) {
         inputTouchSetScrollJoystickZone(0.0f, 0.0f, 0.0f, 0.0f);
         inputTouchSetControlRects(nullptr, 0);
     }
-    /* The five two-form panels go with the game as well. The hide below
+    /* The four two-form panels go with the game as well. The hide below
        clears the pop-out half, but the in-window half is a plain flag that
        nothing here was resetting, and this path reaches overviewInWindowSet
        directly rather than through overviewInWindowChoose, which is where the
-       mode switch clears them. Left set, a game played full screen with Send
-       Message open came back to the NEXT game — classic mode by then — with
-       the in-window panel drawn over the classic view and Players > Send
-       Message reporting it closed, because in classic mode the menu reads the
-       pop-out's flag. */
+       mode switch clears them. Left set, a game played full screen with one
+       open came back to the NEXT game — classic mode by then — with the
+       in-window panel drawn over the classic view and its menu item reporting
+       it closed, because in classic mode the menu reads the pop-out's flag. */
     s_showSysInfo      = false;
     s_showNetInfo      = false;
     s_showGameInfo     = false;
-    s_showSendMsg      = false;
+    if (s_hudChatOpen) hudChatClose();
+    s_hudChatText[0] = '\0';
     s_showPlayersPanel = false;
     /* A tutorial message still up, or waiting to come back after another
        popup took its place (Leave Game from the pause menu opened over it),

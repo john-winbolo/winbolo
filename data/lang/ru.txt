@@ -92,8 +92,6 @@ STR_DLGMSG_ALLPLAYERS=Все игроки
 STR_DLGMSG_ALLALLIES=Все союзники
 STR_DLGMSG_NEARBY=Все рядом
 STR_DLGMSG_SELECTION=Выбранные игроки
-STR_DLGMSG_SENDPLAYER=Отправка сообщения {number} игроку
-STR_DLGMSG_SENDPLAYERS=Отправка сообщения {number} игрокам
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Сведения о сети
@@ -227,7 +225,6 @@ NET_STATUS_FAILED=Ошибка
 NETERR_LOSTCONNECTION=Соединение с сервером потеряно.\nПереключаемся в режим одиночной игры
 
 # Misc dialog strings
-STR_DLGMSG_TITLE=Отправить сообщение
 STRERR_HELPFILE=Не удалось открыть файл справки.
 STR_DLGSKIN_BLURB=Недостающие изображения и звуки скина заменяются встроенными.
 

@@ -92,8 +92,6 @@ STR_DLGMSG_ALLPLAYERS=全プレイヤー
 STR_DLGMSG_ALLALLIES=全同盟
 STR_DLGMSG_NEARBY=近隣全員
 STR_DLGMSG_SELECTION=選択プレイヤー
-STR_DLGMSG_SENDPLAYER={number} 人のプレイヤーにメッセージを送信中
-STR_DLGMSG_SENDPLAYERS={number} 人のプレイヤーにメッセージを送信中
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=ネットワーク情報
@@ -227,7 +225,6 @@ NET_STATUS_FAILED=失敗
 NETERR_LOSTCONNECTION=サーバーとの接続が切れました。\nシングルプレイヤーモードに切り替えます
 
 # Misc dialog strings
-STR_DLGMSG_TITLE=メッセージを送信
 STRERR_HELPFILE=ヘルプファイルを開けませんでした。
 STR_DLGSKIN_BLURB=スキンにない画像とサウンドは、組み込みのものに置き換わります。
 

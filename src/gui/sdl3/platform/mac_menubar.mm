@@ -79,7 +79,6 @@ extern "C" void sdl3ImguiShowSendMsg(bool open);
 extern "C" void sdl3ImguiShowPlayersPanel(bool open);
 extern "C" void sdl3ImguiTogglePlayersPanel(void);
 extern "C" void sdl3ImguiSendMsgShortcut(void);
-extern "C" void sdl3ImguiSendMsgMenuItem(void);
 extern "C" void clientSimCheckAllNonePlayers(struct ClientSim *cs, bool check);
 extern "C" void clientSimCheckAlliedPlayers(struct ClientSim *cs);
 extern "C" void clientSimCheckNearbyPlayers(struct ClientSim *cs);
@@ -493,20 +492,9 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onShowSendMsg:(id)sender {
     (void)sender;
-    /* Two behaviours behind one action, as onShowPlayersPanel below. The
-       ⇧⌘M key equivalent shows and raises, against the pop-out and the
-       in-window panel the full screen map draws alike, as Ctrl/Cmd+M does.
-       A click on the ticked item closes the in-window panel when it is open,
-       as the in-window Players menu's item does. AppKit sends both through
-       this one selector; a key-down event tells them apart. See
-       sdl3ImguiSendMsgShortcut and sdl3ImguiSendMsgMenuItem in
-       sdl3imgui.cpp. */
-    NSEvent *trigger = [NSApp currentEvent];
-    if (trigger && [trigger type] == NSEventTypeKeyDown) {
-        sdl3ImguiSendMsgShortcut();
-    } else {
-        sdl3ImguiSendMsgMenuItem();
-    }
+    /* ⇧⌘M and a click do the same: the caret goes to the chat line on the
+       game screen, which opens for it. Escape closes the line. */
+    sdl3ImguiSendMsgShortcut();
 }
 - (void)onShowPlayersPanel:(id)sender {
     (void)sender;
@@ -1284,9 +1272,8 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
     /* Players menu — only the static items from the ImGui Players menu in
      * renderMenuBar(). The dynamic per-player list (alliance indicator,
      * flag, ping, name) stays in the in-window Players Panel; we don't
-     * replicate it natively. Send Message routes through the wrapper so
-     * macOS opens a real native popout (the wrapper handles desktop vs.
-     * tablet/mobile). */
+     * replicate it natively. Send Message opens the chat line on the
+     * game screen. */
     NSMenuItem *playersItem = [mainMenu addItemWithTitle:LANG_STR(STR_MENU_PLAYERS) action:nil keyEquivalent:@""];
     NSMenu *playersMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_PLAYERS)];
     [playersItem setSubmenu:playersMenu];

@@ -116,9 +116,8 @@ static TurnTapState rightTurnTap;
 *PURPOSE:
 *  Returns true if keyboard focus is on one of the windows
 *  the player drives the game from: the main window or the
-*  Map Overview pop-out.  The Send Message pop-out and the
-*  info pop-outs are not in that set, so typing in them
-*  never steers the tank.
+*  Map Overview pop-out.  The info pop-outs are not in that
+*  set, so a key pressed in them never steers the tank.
 *********************************************************/
 static bool appHasFocus(void) {
   return sdl3ImguiGameInputWindowHasFocus();
@@ -129,7 +128,7 @@ static bool appHasFocus(void) {
 
    A menu shortcut is the primary modifier and a letter, and that letter is
    usually bound to something in the game as well: Ctrl+M opens Send Message
-   and M is the default Base View key, so the message window came up and the
+   and M is the default Base View key, so the message box came up and the
    view jumped to a base behind it. Ctrl+S, Ctrl+G and Ctrl+1/2/3 collide with
    turn-left, pill view and the quick-build keys the same way.
 

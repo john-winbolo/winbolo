@@ -92,8 +92,6 @@ STR_DLGMSG_ALLPLAYERS=Wszyscy gracze
 STR_DLGMSG_ALLALLIES=Wszyscy sojusznicy
 STR_DLGMSG_NEARBY=Wszyscy w pobliżu
 STR_DLGMSG_SELECTION=Wybrani gracze
-STR_DLGMSG_SENDPLAYER=Wysyłanie wiadomości do {number} gracza
-STR_DLGMSG_SENDPLAYERS=Wysyłanie wiadomości do {number} graczy
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Informacje o sieci
@@ -227,7 +225,6 @@ NET_STATUS_FAILED=Niepowodzenie
 NETERR_LOSTCONNECTION=Utracono połączenie z serwerem.\nPrzełączanie do trybu jednoosobowego
 
 # Misc dialog strings
-STR_DLGMSG_TITLE=Wyślij wiadomość
 STRERR_HELPFILE=Nie udało się otworzyć pliku pomocy.
 STR_DLGSKIN_BLURB=Brakujące obrazy i dźwięki skórki są zastępowane wbudowanymi.
 

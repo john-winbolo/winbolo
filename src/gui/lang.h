@@ -119,8 +119,6 @@
 #define STR_DLGMSG_ALLALLIES                260
 #define STR_DLGMSG_NEARBY                   261
 #define STR_DLGMSG_SELECTION                262
-#define STR_DLGMSG_SENDPLAYER               263
-#define STR_DLGMSG_SENDPLAYERS              264
 
 /* Network info dialog */
 #define STR_DLGNETINFO_TITLE                265
@@ -260,7 +258,6 @@
 #define NETERR_LOSTCONNECTION               458
 
 /* Misc dialog strings */
-#define STR_DLGMSG_TITLE                    459
 #define STRERR_HELPFILE                     462
 #define STR_DLGSKIN_BLURB                   464
 

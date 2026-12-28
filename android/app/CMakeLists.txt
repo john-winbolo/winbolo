@@ -513,6 +513,8 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/overview_camera.cpp
     ${PROJ_ROOT}/src/gui/sdl3/overview_fog.cpp
     ${PROJ_ROOT}/src/gui/sdl3/overview_hud_layout.cpp
+    ${PROJ_ROOT}/src/gui/sdl3/hud_chat.cpp
+    ${PROJ_ROOT}/src/gui/sdl3/hud_chat_line.cpp
     ${PROJ_ROOT}/src/gui/sdl3/overview_view.cpp
     ${PROJ_ROOT}/src/gui/sdl3/map_stars.cpp
     ${PROJ_ROOT}/src/gui/sdl3/wb_theme.cpp

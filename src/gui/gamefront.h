@@ -1119,6 +1119,12 @@ extern int   gameFrontScnTextBgAlpha;   /* percent, -1 = never set (0) */
 extern int   gameFrontScnTextTextAlpha; /* percent, -1 = never set */
 extern bool  gameFrontScnTextShown;
 
+/* Who the HUD's chat line sends to, a HudChatDest (sdl3/hud_chat.h): the
+ * player's last choice, kept as a word in [WINDOW] "Chat Destination". The
+ * choice stays Selected Players while nobody is selected, when the line shows
+ * and uses All Players. Saved through gameFrontSaveWindowSettings. */
+extern int   gameFrontChatDest;
+
 /* The Scenario Text window's pop-out: whether the player put it in an OS
  * window of its own, and where that window sits, in desktop coordinates
  * ([WINDOW] "Scenario Text Popout", the "open,x,y,w,h" row a scenario

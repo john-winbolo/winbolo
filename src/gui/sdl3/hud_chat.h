@@ -1,0 +1,113 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+
+/*********************************************************
+ * Name:          hud_chat.h
+ * Purpose:       The rules of the chat line on the game
+ *                screen's HUD: who a message can go to, which
+ *                destination comes next, what colour each one
+ *                has, the word it is saved under, and where the
+ *                line goes on the classic screen, on the full
+ *                screen map and on a touch layout.
+ *
+ *                Pure logic and arithmetic — no SDL, no ImGui,
+ *                no ClientSim — so it compiles into the
+ *                unit-test binary. hud_chat_line.cpp draws the
+ *                line and sdl3imgui.cpp drives it.
+ *********************************************************/
+
+#ifndef HUD_CHAT_H
+#define HUD_CHAT_H
+
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Who a message goes to, in the order Tab steps through them. */
+typedef enum {
+    HUD_CHAT_ALL = 0,
+    HUD_CHAT_ALLIES,
+    HUD_CHAT_NEARBY,
+    HUD_CHAT_SELECTED,
+    HUD_CHAT_DEST_COUNT
+} HudChatDest;
+
+/* Whether dest can be picked now. Selected Players is offered only while at
+   least one player is selected; the others always are. */
+bool hudChatDestOffered(HudChatDest dest, bool haveSelected);
+
+/* The destination in force for the one the player chose: the choice itself
+   where it is offered, else All Players. The caller keeps the choice, so
+   Selected Players comes back by itself once somebody is selected. */
+HudChatDest hudChatDestEffective(HudChatDest chosen, bool haveSelected);
+
+/* The offered destination after (step above 0) or before (step below 0) the
+   one in force, going round at the ends. */
+HudChatDest hudChatDestStep(HudChatDest chosen, int step, bool haveSelected);
+
+/* A destination's colour: green for allies, red for all, yellow for nearby
+   and blue for the selected players, each light enough to read on the line's
+   dark background. */
+typedef struct HudChatColour {
+    unsigned char r, g, b;
+} HudChatColour;
+HudChatColour hudChatDestColour(HudChatDest dest);
+
+/* How solid the line's black background is, 0 to 255. The map shows through
+   the rest. */
+#define HUD_CHAT_BG_ALPHA 172
+
+/* The destination's word in the preferences, and the destination of a word
+   read back. A missing or unknown word reads as All Players. */
+const char *hudChatDestWord(HudChatDest dest);
+HudChatDest hudChatDestParse(const char *word);
+
+/* Where the line goes, in the coordinates the view was given in. */
+typedef struct HudChatRect {
+    float x, y, w, h;
+    float fontPx;    /* text height */
+    float pad;       /* space round the text */
+    bool  atTop;     /* the line is at the top, so its list opens downwards */
+} HudChatRect;
+
+/* The classic screen: the full width of the main view, along its bottom edge,
+   or its top edge with atTop. zoom is how many pixels one pixel of the
+   classic 515x325 layout takes. */
+void hudChatRectClassic(float viewX, float viewY, float viewW, float viewH,
+                        float zoom, bool atTop, HudChatRect *out);
+
+/* The full screen map: on the newswire strip's left edge and width, just
+   above it. newsX/newsY/newsW are the strip in the map's own coordinates, as
+   OverviewHudLayout has it, and scale is the layout's; a newsW of 0 is a map
+   with no HUD, where the line is centred along the bottom. atTop puts it at
+   the top of the map instead. */
+void hudChatRectFullScreen(float mapX, float mapY, float mapW, float mapH,
+                           float newsX, float newsY, float newsW,
+                           float scale, bool atTop, HudChatRect *out);
+
+/* A touch layout: centred at the top of the screen, clear of the system's
+   keyboard. fontPx is the layout's own text height. */
+void hudChatRectTouch(float screenW, float fontPx, HudChatRect *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* HUD_CHAT_H */

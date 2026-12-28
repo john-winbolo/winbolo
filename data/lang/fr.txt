@@ -92,8 +92,6 @@ STR_DLGMSG_ALLPLAYERS=Tous les joueurs
 STR_DLGMSG_ALLALLIES=Tous les alliés
 STR_DLGMSG_NEARBY=Joueurs proches
 STR_DLGMSG_SELECTION=Joueurs sélectionnés
-STR_DLGMSG_SENDPLAYER=Envoi d'un message à {number} joueur
-STR_DLGMSG_SENDPLAYERS=Envoi d'un message à {number} joueurs
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Infos réseau
@@ -227,7 +225,6 @@ NET_STATUS_FAILED=Échec
 NETERR_LOSTCONNECTION=Vous avez perdu la connexion au serveur.\nPassage en mode solo
 
 # Misc dialog strings
-STR_DLGMSG_TITLE=Envoyer un message
 STRERR_HELPFILE=Impossible d'ouvrir le fichier d'aide.
 STR_DLGSKIN_BLURB=Les images et les sons manquants du skin sont remplacés par ceux intégrés.
 

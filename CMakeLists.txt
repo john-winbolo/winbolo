@@ -1444,6 +1444,8 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/overview_camera.cpp
     src/gui/sdl3/overview_fog.cpp
     src/gui/sdl3/overview_hud_layout.cpp
+    src/gui/sdl3/hud_chat.cpp
+    src/gui/sdl3/hud_chat_line.cpp
     src/gui/sdl3/overview_view.cpp
     src/gui/sdl3/map_stars.cpp
     src/gui/sdl3/wbn_map_source.cpp
@@ -2455,6 +2457,8 @@ set(CLIENT_SOURCES
     src/gui/sdl3/overview_camera.cpp
     src/gui/sdl3/overview_fog.cpp
     src/gui/sdl3/overview_hud_layout.cpp
+    src/gui/sdl3/hud_chat.cpp
+    src/gui/sdl3/hud_chat_line.cpp
     src/gui/sdl3/overview_view.cpp
     src/gui/sdl3/map_stars.cpp
     src/gui/sdl3/wbn_map_source.cpp
@@ -3494,6 +3498,22 @@ else()
         COMMENT "Copying LogViewer data files to output directory"
     )
 endif()
+
+# ---------------------------------------------------------------------------
+# HudChatShot — draws the HUD's chat line over a picture of the game, with no
+# window, and checks its keys and clicks (src/tools/hud_chat_shot.cpp says
+# how). EXCLUDE_FROM_ALL: built on demand, never part of a normal build.
+# ---------------------------------------------------------------------------
+add_executable(HudChatShot EXCLUDE_FROM_ALL
+    src/tools/hud_chat_shot.cpp
+    src/gui/sdl3/hud_chat.cpp
+    src/gui/sdl3/hud_chat_line.cpp
+    src/gui/sdl3/overview_hud_layout.cpp
+)
+target_include_directories(HudChatShot PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(HudChatShot PRIVATE SDL3::SDL3 imgui_backends)
+# Beside WbvRender, which brings the SDL libraries and the fonts the tool uses.
+set_flat_output(HudChatShot "${CMAKE_BINARY_DIR}")
 
 # ---------------------------------------------------------------------------
 # WbvRender — draws a round log (.wbv) to PNG frames or raw rgb24 on stdout,
@@ -5731,6 +5751,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # both header-only logic.
     tests/unit/test_status_draw_hold.c
     tests/unit/test_overview_hud_layout.cpp
+    tests/unit/test_hud_chat.cpp
     tests/unit/test_newswire_slide.c
     tests/unit/test_sight.c
     tests/unit/test_sight_shadow.c
@@ -6249,6 +6270,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/gui/sdl3/overview_camera.cpp
     src/gui/sdl3/overview_fog.cpp
     src/gui/sdl3/overview_hud_layout.cpp
+    # The chat line's rules and place; strings and float arithmetic only.
+    src/gui/sdl3/hud_chat.cpp
     src/gui/sdl3/sprite_positions.c
     # newswire_slide.c qualifies too: stdint and stdbool, and arithmetic on
     # the times it is given.
@@ -8495,6 +8518,7 @@ set(_unit_test_names
     status_draw_hold
     text_cache_slot_pick
     overview_hud_layout
+    hud_chat
     newswire_slide
     sight
     sight_shadow

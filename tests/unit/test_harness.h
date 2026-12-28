@@ -3055,6 +3055,11 @@ int run_sight_shadow_overflow(void);
  * legible column is refused without writing to the caller's layout. */
 int run_overview_hud_layout(void);
 
+/* The HUD chat line (test_hud_chat.cpp): the destinations offered and the
+ * order Tab takes them in, the fallback when nobody is selected, the colours
+ * on the dark background, the saved words and where the line goes. */
+int run_hud_chat(void);
+
 /* Newswire slide (test_newswire_slide.c): it starts off screen, slides up at
  * the slide rate on a message, holds for the hold time, slides off, stays up
  * with auto-hide off, lands at once after a long gap with no steps, and never

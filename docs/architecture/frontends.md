@@ -537,7 +537,8 @@ set of intentional differences:
 
 - App > Preferences (⌘,) replaces the in-window WinBolo > Settings
   entry on macOS — the platform convention.
-- Send Message uses ⇧⌘M on the native bar (⌘M is reserved for
+- Send Message, which opens the chat line on the game screen's HUD
+  (`hud_chat.h`), uses ⇧⌘M on the native bar (⌘M is reserved for
   Window > Minimize on macOS) and ⌘M in the in-window bar.
 - The dynamic per-player roster row in the in-window Players menu is
   not replicated natively. The Players Panel window owns that

@@ -48,6 +48,7 @@
 #include "../gui/sound.h"
 #include "../gui/winbolo.h"
 #include "../gui/sdl3/sdl3draw.h"
+#include "../gui/sdl3/hud_chat.h"  /* hudChatDestWord, hudChatDestParse */
 #include "../gui/sdl3/bg_game.h"
 #include "../gui/sdl3/tutorial_maps.h"
 #include "../winbolonet/winbolonet_core.h"
@@ -489,6 +490,11 @@ int gameFrontScnTextH = -1;
 int gameFrontScnTextBgAlpha = -1;
 int gameFrontScnTextTextAlpha = -1;
 bool gameFrontScnTextShown = TRUE;
+/* Who the chat line sends to (gamefront.h). This browser keeps it under
+ * CHAT_DEST_LOCAL_ITEM: the WINDOW section's document lives only as long as
+ * the page. */
+int gameFrontChatDest = HUD_CHAT_ALL;
+#define CHAT_DEST_LOCAL_ITEM "wbChatDestination"
 /* The web has no pop-outs, so this is never set, but the shared code reads
  * it. */
 bool gameFrontScnTextPopped = FALSE;
@@ -856,6 +862,11 @@ bool gameFrontWasmSetup(keyItems *keys) {
      who has never chosen a 3D quality gets Low here (the desktop's Medium is
      too much for most browsers); never chosen, it is not written, as on the
      desktop. */
+  {
+    char *word = wasmView3dLocalGetJs(CHAT_DEST_LOCAL_ITEM);
+    gameFrontChatDest = (int)hudChatDestParse(word);
+    free(word);
+  }
   wasmView3dLocalLoad();
   gameFrontView3dPrefsRead();
   {
@@ -2132,7 +2143,11 @@ void gameFrontRequestPlayTutorial(void) {
   gameFrontRequestTransition(openTutorial);
 }
 
+/* The web keeps no window's place or size. The chat line's destination is the
+ * one of these settings this browser keeps. */
 void gameFrontSaveWindowSettings(void) {
+  wasmView3dLocalPutJs(CHAT_DEST_LOCAL_ITEM,
+                       hudChatDestWord((HudChatDest)gameFrontChatDest));
 }
 
 /* Called every frame by the game frame (top of sdl3ImguiPumpAndRender) and the

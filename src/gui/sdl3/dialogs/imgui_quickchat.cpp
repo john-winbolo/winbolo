@@ -8,9 +8,9 @@
  * Purpose:       Gamepad quick-chat preset menu.  Modal
  *                popup with short canned messages — sends
  *                via clientSimSendMessageAllPlayers() (the
- *                same path the free-form Send Message
- *                dialog uses).  Last entry hands off to
- *                the free-form dialog so players can type
+ *                same path the HUD's chat line uses).  Last
+ *                entry hands off to the
+ *                chat line so players can type
  *                arbitrary text via the Steam OSK.
  *
  *                English literals only for V1; can be

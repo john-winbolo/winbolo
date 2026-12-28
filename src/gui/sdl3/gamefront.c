@@ -80,6 +80,7 @@
 #include "../ui_mode.h"
 #include "../winbolo.h"
 #include "sdl3draw.h"
+#include "hud_chat.h"  /* hudChatDestWord, hudChatDestParse */
 #include "sdl3imgui.h"
 #include "input_gamepad.h"
 #include "build_cursor.h"
@@ -450,6 +451,7 @@ int   gameFrontScnTextH = -1;
 int   gameFrontScnTextBgAlpha = -1;
 int   gameFrontScnTextTextAlpha = -1;
 bool  gameFrontScnTextShown = TRUE;
+int   gameFrontChatDest = HUD_CHAT_ALL;
 bool  gameFrontScnTextPopped = FALSE;
 int   gameFrontScnTextPopX = -1;
 int   gameFrontScnTextPopY = -1;
@@ -6208,6 +6210,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
     scnOpacityFromPrefs(bgBuff, textBuff, oldBuff, &gameFrontScnTextBgAlpha,
                         &gameFrontScnTextTextAlpha);
   }
+  prefsGetString("WINDOW", "Chat Destination", "", buff, FILENAME_MAX);
+  gameFrontChatDest = (int)hudChatDestParse(buff);
   prefsGetString("WINDOW", "Scenario Text Shown", "Yes", buff, FILENAME_MAX);
   gameFrontScnTextShown = scnPanelYesNoParse(buff, true) ? TRUE : FALSE;
   {
@@ -6709,6 +6713,10 @@ static bool s_windowSettingsDirty = false;
 
 void gameFrontFlushWindowSettings(void) {
   char buff[FILENAME_MAX];
+
+  /* No window's place or size, so Big Picture saves it too. */
+  prefsSetString("WINDOW", "Chat Destination",
+                 hudChatDestWord((HudChatDest)gameFrontChatDest));
 
   /* Big Picture / Gamepad UI runs maximised and transient — don't let that
      overwrite the user's saved desktop window size/position. */
