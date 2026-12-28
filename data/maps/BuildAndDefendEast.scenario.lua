@@ -880,9 +880,25 @@ end
 -- ---------------------------------------------------------------------
 -- What the players see. Last Stand has the panel: the wave, the time to the
 -- next one, the attackers, the bases held, the best and how long the game has
--- run, in minutes and seconds. Creative has only that last clock, and a status
+-- run, in hours, minutes and seconds. Creative has only that last clock, and a status
 -- line. Each is sent when it changes; the client runs both clocks by itself.
 local started = 0                     -- the tick the round began at
+
+-- The game time as h:mm:ss, or m:ss in the first hour. The client's timer does
+-- not count hours, so from the first hour on the hours are a text that ends
+-- where a timer of the minutes and seconds in this hour begins. That text has
+-- the 0 a minute below ten needs. x is where the two meet.
+local function clock_items(list, x, y, colour, size)
+  local hours = math.floor((game.tick() - started) / secs(3600))
+  local from = started + hours * secs(3600)
+  if hours > 0 then
+    local zero = game.tick() - from < secs(600) and "0" or ""
+    list[#list + 1] = { "text", x, y, colour, size, "right",
+                        hours .. ":" .. zero }
+  end
+  list[#list + 1] = { "timer", x, y, colour, size, "left", "up", from }
+end
+
 local function draw_panel()
   local list = {}
   local function put(y, colour, size, text)
@@ -891,8 +907,8 @@ local function draw_panel()
   if creative then
     put(30, "white", "large", "CREATIVE")
     put(60, "grey", "small", "GAME TIME")
-    list[#list + 1] = { "timer", 64, 72, "yellow", "large", "centre", "up",
-                        started }
+    local first_hour = game.tick() - started < secs(3600)
+    clock_items(list, first_hour and 44 or 56, 72, "yellow", "large")
     return list
   end
   if phase == "wave" then
@@ -921,8 +937,9 @@ local function draw_panel()
     end
   end
   if best > 0 then put(99, "grey", "small", "BEST WAVE " .. best) end
-  list[#list + 1] = { "text", 72, 112, "white", "small", "right", "GAME TIME" }
-  list[#list + 1] = { "timer", 76, 112, "white", "small", "left", "up", started }
+  list[#list + 1] = { "text", 64, 112, "white", "small", "right", "GAME TIME" }
+  local first_hour = game.tick() - started < secs(3600)
+  clock_items(list, first_hour and 68 or 82, 112, "white", "small")
   return list
 end
 
