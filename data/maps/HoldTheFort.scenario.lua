@@ -7,19 +7,22 @@
 --   Creative    No attack, no time limit and free supplies. A player can
 --               call in one attacker at a time to test the fort.
 --   Last Stand  Only what is on the island, then waves of bot tanks that
---               grow until the attackers hold every base.
+--               grow until the attackers take all four of the fort's bases.
 --
 -- THE MAP. The home island is a disc of radius 14.5 round the harbour. A
 -- shallow channel lies round it, then a ring of land where the attackers
 -- come ashore. Four causeways cross the channel, so an attacker always has a
 -- way in. Four lone water squares stand on the island on a ring 10 squares
 -- out: a crater beside water floods, so a line of mines set off from one of
--- them becomes a moat.
+-- them becomes a moat. The fort's four bases stand in the middle. The
+-- attackers have four of their own on the outer ring, one by each causeway.
 --
 -- THE ATTACKERS are ten held seats on team 2, fielded with spawn_bot and
 -- handed back with remove_bot, the way Survival does it. Each attacker has
 -- one life. A wave larger than the seats there are sends the rest in as
--- seats come free, so waves go on growing past ten.
+-- seats come free, so waves go on growing past ten. A wave that is not
+-- destroyed in time stays, and the next one joins it with no break. Waves
+-- count as beaten only when the field is clear, so hiding earns nothing.
 --
 -- Nothing here is reset between rounds: the host runs this file afresh for
 -- every round.
@@ -56,7 +59,7 @@ scenario = {
     .. "just build.",
   api     = 1,
   author  = "WinBolo",
-  updated = "2026-12-27T21:00Z",
+  updated = "2026-12-28T01:05Z",
   kind    = "scenario",
   game    = "open",
   needs_bots = true,
@@ -67,12 +70,13 @@ scenario = {
     teams = {
       { id = DEF, bots = 0, max_bots = 6 },
       -- "horde" makes the brain go for the defenders' pillboxes and bases
-      -- and never drive home for supplies. The table sits here, on the team,
-      -- because the seats' brains are made ready with it before the round and
-      -- a spawn that names no table of its own starts at once.
+      -- and "normal" lets them refuel, which "horde" alone turns off. The
+      -- table sits here, on the team, because the seats' brains are made ready
+      -- with it before the round and a spawn that names no table of its own
+      -- starts at once.
       { id = ATT, bots = 10, max_bots = 10, fielded = false,
         brain = "GoalHunter", mode = "default", difficulty = "hard",
-        init = { horde = "1", portfolio = "0/25/75", blitz = "2/4" } },
+        init = { horde = "1", normal = "1", portfolio = "0/25/75", blitz = "2/4" } },
     },
   },
 
@@ -87,7 +91,7 @@ scenario = {
       type = "int", min = 0, max = 5, step = 1, default = 1 },
     { id = "breather_s", label = "Break between waves (seconds)",
       type = "int", min = 10, max = 180, step = 5, default = 45 },
-    { id = "wave_s", label = "Longest wave (seconds)",
+    { id = "wave_s", label = "Time before the next wave joins (seconds)",
       type = "int", min = 30, max = 600, step = 10, default = 240 },
     { id = "mines", label = "Mines for each player",
       type = "int", min = 0, max = 40, step = 5, default = 20 },
@@ -131,14 +135,17 @@ scenario = {
       .. "give no mines. A new tank brings no trees or mines." },
     { type = "rule", when = STAND, text = "Type \"ready\" in chat to skip "
       .. "the wait. Every player must say it." },
-    { type = "rule", when = STAND, text = "A wave ends when every attacker "
-      .. "is destroyed or its time runs out. Then you get a break to repair." },
+    { type = "rule", when = STAND, text = "Destroy every attacker to beat "
+      .. "the wave and get a break to repair. If its time runs out, they stay "
+      .. "and the next wave joins them." },
+    { type = "rule", when = STAND, text = "The attackers have four bases of "
+      .. "their own on the outer ring." },
     { type = "rule", when = CREATIVE, text = "Your tank cannot be hurt and "
       .. "never runs out." },
     { type = "rule", when = CREATIVE, text = "Type \"test\" in chat for one "
       .. "attacker. Type \"stop\" to send it away." },
     { type = "goal", when = STAND, text = "Beat as many waves as you can. "
-      .. "The fort falls when you hold no bases." },
+      .. "The fort falls when you lose all four bases in the middle." },
     { type = "goal", when = CREATIVE,
       text = "There is no winning. Build something good." },
     { type = "row", when = STAND,
@@ -197,8 +204,7 @@ local BEST_KEY = "best_" .. difficulty:lower()
 
 -- ---------------------------------------------------------------------
 -- The island. A map can be moved a square or two as it is loaded, so the
--- middle is read off the map in on_setup: the four bases stand on the corners
--- of a square round it.
+-- middle is read off the map in on_setup: the bases stand evenly round it.
 local CX, CY, HOME_R2 = 127, 128, 14.5 * 14.5
 local FIRST_SEA_START, SEA_STARTS = 7, 10
 
@@ -208,6 +214,7 @@ local function inside(x, y)
 end
 
 local home = {}                       -- every square of it, nearest first
+local fort_bases, outer_bases = {}, {}
 
 local function find_island()
   local x, y, n = 0, 0, game.num_bases()
@@ -216,6 +223,11 @@ local function find_island()
     x, y = x + base.x, y + base.y
   end
   CX, CY = math.floor(x / n + 0.5), math.floor(y / n + 0.5)
+  for b = 1, n do
+    local base = game.base(b)
+    local list = inside(base.x, base.y) and fort_bases or outer_bases
+    list[#list + 1] = b
+  end
   for sy = CY - 15, CY + 15 do
     for sx = CX - 15, CX + 15 do
       if inside(sx, sy) then home[#home + 1] = { x = sx, y = sy } end
@@ -487,12 +499,34 @@ local function watch_seats(tick)
   end
 end
 
--- An attacker never goes home for supplies, so its shells come to it.
+-- Shells for the attackers, a few at a time.
+-- That is only for when they hold no base of their own: a bot on the
+-- defenders' team is not fenced in and can take them all.
 local function feed_attackers()
+  for _, b in ipairs(outer_bases) do
+    if team_of(game.base(b).owner) == ATT then return end
+  end
   for p, s in pairs(seat) do
     local tank = s.state == "here" and game.tank(p) or nil
     if tank ~= nil and not tank.dead and tank.shells < 10 then
       game.add_stocks(p, { shells = 1 })
+    end
+  end
+end
+
+-- The outer bases are the attackers'. A base belongs to a seat and goes back
+-- to nobody when that seat leaves, so an attacker on the field takes over
+-- each one that is nobody's.
+local function hold_outer_bases()
+  for p, s in pairs(seat) do
+    local tank = s.state == "here" and game.tank(p) or nil
+    if tank ~= nil and not tank.dead then
+      for _, b in ipairs(outer_bases) do
+        if team_of(game.base(b).owner) == nil then
+          game.set_base_owner(b, p, true)
+        end
+      end
+      return
     end
   end
 end
@@ -520,7 +554,7 @@ local function tidy_field()
       end
     end
   end
-  for n = 1, game.num_bases() do
+  for _, n in ipairs(fort_bases) do
     local base = game.base(n)
     if base ~= nil and team_of(base.owner) == ATT then
       game.set_base_owner(n, game.NEUTRAL, true)
@@ -531,22 +565,22 @@ end
 
 local function bases_held()
   local n = 0
-  for b = 1, game.num_bases() do
+  for _, b in ipairs(fort_bases) do
     local base = game.base(b)
     if base ~= nil and team_of(base.owner) == DEF then n = n + 1 end
   end
   return n
 end
 
--- The first wave gives the defenders any base nobody took, so that "you hold
--- no bases" always means the attackers took them.
+-- The first wave gives the defenders any fort base nobody took, so that a
+-- fort with none left always means the attackers took them.
 local function deal_bases()
   local who = defenders()
   if #who == 0 then return end
-  for b = 1, game.num_bases() do
+  for i, b in ipairs(fort_bases) do
     local base = game.base(b)
     if base ~= nil and team_of(base.owner) ~= DEF then
-      game.set_base_owner(b, who[(b - 1) % #who + 1], true)
+      game.set_base_owner(b, who[(i - 1) % #who + 1], true)
     end
   end
 end
@@ -558,22 +592,22 @@ local function start_wave(tick)
   wave = wave + 1
   if wave == 1 then deal_bases() end
   phase, phase_end = "wave", tick + secs(WAVE_S)
-  to_spawn = FIRST_WAVE + (wave - 1) * ADD_BOTS
+  -- Added to, not set: some of the last wave may still be here or to come.
+  local left = to_spawn + attackers_out()
+  local more = FIRST_WAVE + (wave - 1) * ADD_BOTS
+  to_spawn = to_spawn + more
   next_spawn_at = tick
   spawn_turn = wave * 7
   ready = {}
-  game.announce(string.format("Wave %d: %d attacker%s", wave, to_spawn,
-                              to_spawn == 1 and "" or "s"), 4)
+  game.announce(string.format("Wave %d: %d attacker%s%s", wave, more,
+                              more == 1 and "" or "s",
+                              left > 0 and " more" or ""), 4)
   game.sound("big_explosion_far")
   game.log(string.format("Hold the Fort: [wave] %d starts, %d attackers, "
-    .. "%d bases held", wave, to_spawn, bases_held()))
+    .. "%d left from before, %d bases held", wave, more, left, bases_held()))
 end
 
-local function win_wave(tick, why)
-  for p, s in pairs(seat) do
-    if s.state == "coming" or s.state == "here" then send_away(p, tick) end
-  end
-  to_spawn = 0
+local function win_wave(tick)
   beaten = wave
   phase, phase_end = "break", tick + secs(BREATHER_S)
   ready = {}
@@ -594,7 +628,7 @@ local function win_wave(tick, why)
     end
   end
   game.announce(text, 4)
-  game.log(string.format("Hold the Fort: [wave] %d beaten, %s", wave, why))
+  game.log(string.format("Hold the Fort: [wave] %d beaten", wave))
 end
 
 local function lose(tick)
@@ -615,9 +649,9 @@ local function run_wave(tick)
     next_spawn_at = tick + secs(1)
   end
   if to_spawn == 0 and attackers_out() == 0 then
-    win_wave(tick, "all destroyed")
+    win_wave(tick)
   elseif tick >= phase_end then
-    win_wave(tick, "time ran out")
+    start_wave(tick)                  -- those still here stay
   end
 end
 
@@ -650,8 +684,8 @@ local function show_status()
     text = attackers_out() > 0 and "Creative - test attacker on its way in"
       or "Creative - type \"test\" for an attacker"
   elseif phase == "wave" then
-    text = string.format("Wave %d - attackers left: %d - best: %d", wave,
-                         to_spawn + attackers_out(), best)
+    text = string.format("Wave %d - attackers left: %d - best: %d - "
+                         .. "more in", wave, to_spawn + attackers_out(), best)
   elseif phase == "build" or phase == "break" then
     local said, people = count_ready()
     text = phase == "build" and "Build your fort"
@@ -772,6 +806,8 @@ end
 local base_told = 0
 function on_base_captured(n, old, by)
   if phase ~= "wave" or team_of(by) ~= ATT then return end
+  local base = game.base(n)
+  if not inside(base.x, base.y) then return end
   if game.tick() < base_told then return end
   base_told = game.tick() + secs(3)
   local left = bases_held()
@@ -820,5 +856,8 @@ function on_tick(tick)
     end
     show_status()
   end
-  if frame % 50 == 0 then feed_attackers() end
+  if frame % 50 == 0 then
+    hold_outer_bases()
+    feed_attackers()
+  end
 end
