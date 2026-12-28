@@ -88,10 +88,10 @@ STR_DLGKEYSETUP_SCROLLRIGHT=Праворуч
 
 # Messages dialog
 STR_DLGMSG_BUTTON=Надіслати
-STR_DLGMSG_ALLPLAYERS=Усім гравцям
-STR_DLGMSG_ALLALLIES=Усім союзникам
+STR_DLGMSG_ALLPLAYERS=Усім
+STR_DLGMSG_ALLALLIES=Союзникам
 STR_DLGMSG_NEARBY=Усім поруч
-STR_DLGMSG_SELECTION=Вибраним гравцям
+STR_DLGMSG_SELECTION=Вибраним
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Мережева інформація

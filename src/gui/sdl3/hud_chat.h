@@ -51,13 +51,13 @@ typedef enum {
     HUD_CHAT_DEST_COUNT
 } HudChatDest;
 
-/* Whether dest can be picked now. Selected Players is offered only while at
+/* Whether dest can be picked now. Selected is offered only while at
    least one player is selected; the others always are. */
 bool hudChatDestOffered(HudChatDest dest, bool haveSelected);
 
 /* The destination an empty line starts from for the one the player chose: the
-   choice itself where it is offered, else All Players. The caller keeps the
-   choice, so Selected Players comes back by itself once somebody is
+   choice itself where it is offered, else All. The caller keeps the
+   choice, so Selected comes back by itself once somebody is
    selected. */
 HudChatDest hudChatDestEffective(HudChatDest chosen, bool haveSelected);
 
@@ -111,7 +111,7 @@ HudChatColour hudChatDestColour(HudChatDest dest);
 #define HUD_CHAT_BG_ALPHA 172
 
 /* The destination's word in the preferences, and the destination of a word
-   read back. A missing or unknown word reads as All Players. */
+   read back. A missing or unknown word reads as All. */
 const char *hudChatDestWord(HudChatDest dest);
 HudChatDest hudChatDestParse(const char *word);
 

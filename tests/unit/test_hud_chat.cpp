@@ -59,7 +59,7 @@ static int cycle(void) {
     UT_ASSERT(hudChatDestStep(HUD_CHAT_ALL, -1, false) == HUD_CHAT_NEARBY);
     UT_ASSERT(hudChatDestStep(HUD_CHAT_ALLIES, -1, false) == HUD_CHAT_ALL);
     /* Text typed for selected players and none selected any more: the line
-       still shows Selected Players, and Tab goes on from there. */
+       still shows Selected, and Tab goes on from there. */
     UT_ASSERT(hudChatDestStep(HUD_CHAT_SELECTED, 1, false) == HUD_CHAT_ALL);
     UT_ASSERT(hudChatDestStep(HUD_CHAT_SELECTED, -1, false) == HUD_CHAT_NEARBY);
     return 0;
@@ -69,7 +69,7 @@ static int cycle(void) {
 static int audience(void) {
     const HudChatDest never = HUD_CHAT_DEST_COUNT;
 
-    /* Selected Players chosen: a line with no text uses All Players while
+    /* Selected chosen: a line with no text uses All while
        nobody is selected and comes back when somebody is. */
     UT_ASSERT(hudChatDestInForce(never, HUD_CHAT_SELECTED, false, false) == HUD_CHAT_ALL);
     UT_ASSERT(hudChatDestInForce(never, HUD_CHAT_SELECTED, false, true) == HUD_CHAT_SELECTED);
@@ -78,7 +78,7 @@ static int audience(void) {
     UT_ASSERT(hudChatDestInForce(HUD_CHAT_ALL, HUD_CHAT_SELECTED, false, true)
               == HUD_CHAT_SELECTED);
 
-    /* With text in it the line stays on Selected Players when the selection
+    /* With text in it the line stays on Selected when the selection
        empties, and that destination takes no message. */
     const HudChatDest d =
         hudChatDestInForce(HUD_CHAT_SELECTED, HUD_CHAT_SELECTED, true, false);

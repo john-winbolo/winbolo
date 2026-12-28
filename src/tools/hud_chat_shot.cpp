@@ -127,10 +127,10 @@ static bool start(int w, int h) {
     /* The dummy window never has the focus or a frame of its own to read. */
     io.DisplaySize = ImVec2((float)w, (float)h);
     io.AddFocusEvent(true);
-    s_in.names[HUD_CHAT_ALL]      = "All Players";
-    s_in.names[HUD_CHAT_ALLIES]   = "All Allies";
+    s_in.names[HUD_CHAT_ALL]      = "All";
+    s_in.names[HUD_CHAT_ALLIES]   = "Allies";
     s_in.names[HUD_CHAT_NEARBY]   = "All Nearby";
-    s_in.names[HUD_CHAT_SELECTED] = "Selected Players";
+    s_in.names[HUD_CHAT_SELECTED] = "Selected";
     s_in.haveSelected = true;
     s_line.wantCaret  = true;
     return true;

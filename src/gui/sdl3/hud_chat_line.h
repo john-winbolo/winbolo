@@ -43,8 +43,8 @@
 typedef struct HudChatLineIn {
     HudChatRect rect;
     HudChatDest dest;          /* the destination in force */
-    bool        haveSelected;  /* offer Selected Players. Without it, a dest of
-                                  Selected Players shows a count of 0 */
+    bool        haveSelected;  /* offer Selected. Without it, a dest of
+                                  Selected shows a count of 0 */
     const char *names[HUD_CHAT_DEST_COUNT];   /* in the player's language */
     /* A controller or a finger drives the line: the destination can be
        reached with the pad, the focus outline is left on, and the caret is

@@ -88,10 +88,10 @@ STR_DLGKEYSETUP_SCROLLRIGHT=Rechts
 
 # Messages dialog
 STR_DLGMSG_BUTTON=Versturen
-STR_DLGMSG_ALLPLAYERS=Alle spelers
-STR_DLGMSG_ALLALLIES=Alle bondgenoten
+STR_DLGMSG_ALLPLAYERS=Iedereen
+STR_DLGMSG_ALLALLIES=Bondgenoten
 STR_DLGMSG_NEARBY=Alle nabijgelegen
-STR_DLGMSG_SELECTION=Geselecteerde spelers
+STR_DLGMSG_SELECTION=Geselecteerden
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Netwerkinfo

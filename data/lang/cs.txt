@@ -88,10 +88,10 @@ STR_DLGKEYSETUP_SCROLLRIGHT=Vpravo
 
 # Messages dialog
 STR_DLGMSG_BUTTON=Odeslat
-STR_DLGMSG_ALLPLAYERS=Všichni hráči
-STR_DLGMSG_ALLALLIES=Všichni spojenci
+STR_DLGMSG_ALLPLAYERS=Všichni
+STR_DLGMSG_ALLALLIES=Spojenci
 STR_DLGMSG_NEARBY=Všichni v okolí
-STR_DLGMSG_SELECTION=Vybraní hráči
+STR_DLGMSG_SELECTION=Vybraní
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Informace o síti

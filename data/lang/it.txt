@@ -88,10 +88,10 @@ STR_DLGKEYSETUP_SCROLLRIGHT=Destra
 
 # Messages dialog
 STR_DLGMSG_BUTTON=&Invia
-STR_DLGMSG_ALLPLAYERS=Tutti i giocatori
-STR_DLGMSG_ALLALLIES=Tutti gli alleati
+STR_DLGMSG_ALLPLAYERS=Tutti
+STR_DLGMSG_ALLALLIES=Alleati
 STR_DLGMSG_NEARBY=Tutti nelle vicinanze
-STR_DLGMSG_SELECTION=Giocatori selezionati
+STR_DLGMSG_SELECTION=Selezionati
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Informazioni rete
