@@ -599,6 +599,8 @@ static const char *const kSlEveryRowCalls =
     "  tutorial_done = function() return game.tutorial_done(0) end,\n"
     /* The one setting slDeclareSetting puts in the manifest. */
     "  setting     = function() return game.setting(\"laps\") end,\n"
+    "  save_get    = function() return game.save_get(\"wins\", 0) end,\n"
+    "  save_set    = function() return game.save_set(\"wins\", 1) end,\n"
     /* The test hook. Seat 9 is empty, so the row is exercised and refused
        before the three-shot detector is handed anything — which is what the
        other write rows aimed at an empty seat do, and an answer is all this
@@ -657,6 +659,8 @@ int run_scenario_lua_every_row_answers(void) {
     slDeclareSetting(&m);
     L = slVm(&ctx, sim, &m);
     UT_ASSERT(L != NULL);
+    /* save_set names its save after the running file. */
+    ctx.runningFile = "every_row.lua";
 
     UT_ASSERT_MSG(slRun(L, kSlEveryRowCalls, err, sizeof(err)),
                   "the fixture would not run: %s", err);

@@ -805,6 +805,12 @@ const char *lobbyGameTypeStr(gameType gt);
  * beside each script name is sized in scaled pixels. */
 void lobbyRenderScenarioLine(ClientSim *cs, bool effectiveHost, float s);
 void lobbyRenderScenarioInfoLines(ClientSim *cs, float s);
+/* The pages the round's scripts describe for themselves (scenario_page.h),
+ * under the map preview: their facts, rules, presets and settings. Whoever
+ * may choose the scripts may change the settings; everyone else reads them.
+ * No taller than maxH, and scrolled past that. Draws nothing when no script
+ * has a page, or while Mods/Scenario is off. */
+void lobbyRenderScenarioPages(ClientSim *cs, float maxH, float s);
 /* Whether the round runs mods, for the lobby's header line: "Mods: Yes (3)"
  * or "Mods: No", with the names on the hover in the order the server
  * published them. Yes only when the setting is on and the round carries at

@@ -1545,6 +1545,7 @@ static void gameFrontSpPickerApply(const SpPickerChoice *pick,
   for (int i = 0; i < m->scriptCount; i++) {
     SDL_strlcpy(plan->scripts[i], m->scripts[i], sizeof(plan->scripts[i]));
   }
+  plan->settings = pick->settings;
   WB_LOG_INFO(WB_LOG_CAT_GUI,
               "Single Player picker: %s (%s), map '%s', %d bot(s), %d script(s)",
               m->name, pick->play ? "play" : "lobby", m->map, n, m->scriptCount);

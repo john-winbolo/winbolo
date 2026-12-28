@@ -8854,6 +8854,61 @@ bool scenarioHostLocalScriptPath(const char *file, char *out, size_t outLen) {
     return false;
 }
 
+static bool scnPlainFile(const char *path) {
+    SDL_PathInfo info;
+
+    return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
+}
+
+bool scenarioHostReadPage(const char *mapPath, const char *file,
+                          const char *configured, char *leaf, size_t leafLen,
+                          ScnSetting *rows, int *numRows, uint8_t *page,
+                          size_t *pageLen) {
+    char              path[SCN_SCRIPT_PATH_MAX];
+    ScenarioManifest *m;
+    const char       *at;
+    bool              found = false;
+    bool              ok;
+
+    *numRows = 0;
+    *pageLen = 0;
+    if (leafLen == 0) return false;
+    leaf[0] = '\0';
+    if (mapPath != NULL) {
+        found = scnScriptPath(mapPath, path, sizeof(path)) &&
+                scnPlainFile(path);
+    } else if (file != NULL && file[0] != '\0' && strchr(file, '/') == NULL &&
+               strchr(file, '\\') == NULL) {
+        char dirs[SCN_MOD_DIRS_MAX][SCN_SCRIPT_PATH_MAX];
+        int  count = scnModDirs(dirs, configured, NULL);
+        int  d;
+
+        for (d = 0; d < count && !found; d++) {
+            found = (size_t)snprintf(path, sizeof(path), "%s/%s", dirs[d],
+                                     file) < sizeof(path) &&
+                    scnPlainFile(path);
+        }
+    }
+    if (!found) return false;
+
+    m = (ScenarioManifest *)calloc(1, sizeof(*m));
+    if (m == NULL) return false;
+    ok = scnDirReadManifest(path, m);
+    if (ok) {
+        for (at = path + strlen(path); at > path; at--) {
+            if (at[-1] == '/' || at[-1] == '\\') break;
+        }
+        ok = strlen(at) < leafLen;
+        SDL_strlcpy(leaf, at, leafLen);
+        memcpy(rows, m->settings, m->numSettings * sizeof(rows[0]));
+        *numRows = (int)m->numSettings;
+        memcpy(page, m->page, m->pageLen);
+        *pageLen = m->pageLen;
+    }
+    free(m);
+    return ok;
+}
+
 /* What a copy is written through before it takes its own name, beside the
    upload's own prefix and dotted for the same reason: no listing shows it
    while it is there. */

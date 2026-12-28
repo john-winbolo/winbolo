@@ -85,6 +85,7 @@ extern "C" {
 #endif
 #include "scenario_details.h"           /* the rules and callbacks blob the dialog reads */
 #include "scenario_settings.h"          /* ScnSetting and the settings blob the dialog reads */
+#include "../scenario_page_view.h"      /* the page a script describes for itself */
 #include "scenario_identity.h"          /* scnIdentityUpdatedText — a script's author and updated time */
 #include "sim_rules_names.h"            /* simRulesRuleName / simRulesClassicValue */
 #include "../../../sim_rules_phrase.h"  /* simRulesPhrase — the one wording */
@@ -1248,6 +1249,8 @@ static ClientScnDetailsState lobbyScenarioDetailsOfFile(ClientSim *cs,
 
         uint8_t settings[SCN_SETTINGS_BLOB_MAX];
         int     sGot = -1;
+        uint8_t page[SCN_PAGE_BLOB_MAX];
+        int     pGot = -1;
         char    author[SCN_AUTHOR_LEN];
         char    updated[SCN_UPDATED_LEN];
         bool    idFound = false;
@@ -1257,6 +1260,7 @@ static ClientScnDetailsState lobbyScenarioDetailsOfFile(ClientSim *cs,
         if (got >= 0) {
             sGot = serverSimScenarioSettingsDecl(sim, file, settings,
                                                  sizeof(settings));
+            pGot = serverSimScenarioPage(sim, file, page, sizeof(page));
             idFound = serverSimScenarioIdentity(sim, file, author,
                                                 sizeof(author), updated,
                                                 sizeof(updated));
@@ -1269,6 +1273,8 @@ static ClientScnDetailsState lobbyScenarioDetailsOfFile(ClientSim *cs,
         if (got >= 0) {
             clientSimLobbyScenarioSettingsPut(cs, file, settings,
                                               sGot > 0 ? (size_t)sGot : 0);
+            clientSimLobbyScenarioPagePut(cs, file, page,
+                                          pGot > 0 ? (size_t)pGot : 0);
             /* And the identity, which a remote server sends beside them. */
             if (idFound) {
                 clientSimLobbyScenarioIdentityPut(cs, file, author, updated);
@@ -1282,6 +1288,154 @@ static ClientScnDetailsState lobbyScenarioDetailsOfFile(ClientSim *cs,
        taken; reading that as waiting asks again on the next frame. */
     return state == CLIENT_SCN_DETAILS_UNKNOWN ? CLIENT_SCN_DETAILS_WAITING
                                                : state;
+}
+
+/* ── The scripts' own pages, under the map ─────────────────────────── */
+
+/* One script's page unpacked, and what was asked of its settings. Kept from
+ * frame to frame so the panel holds still while the details dialog, which
+ * forgets every answer as it opens, has them asked for again. */
+typedef struct {
+    char       file[SERVER_SCENARIO_FILE_LEN];
+    uint32_t   rev;
+    ScnPage   *page;
+    ScnSetting rows[SCN_SETTINGS_MAX];
+    int        numRows;
+    /* A value sent and not yet reported back is shown as if it were, so a
+       preset does not read as Custom while its values arrive one by one.
+       askedMs 0 is none. */
+    int32_t    asked[SCN_SETTINGS_MAX];
+    Uint64     askedMs[SCN_SETTINGS_MAX];
+} LobbyScriptPage;
+
+/* How long to go on showing a value the server has not reported. */
+#define LOBBY_SCRIPT_PAGE_ASKED_MS 1500
+
+static LobbyScriptPage s_scriptPages[CMD_SCRIPT_LIST_MAX];
+
+/* The page of the script at place `at` on the list, or NULL for one that has
+ * none, or whose answer has not come yet. */
+static LobbyScriptPage *lobbyScriptPageOf(ClientSim *cs, int at,
+                                          const char *file) {
+    LobbyScriptPage *lp = &s_scriptPages[at];
+    const uint8_t   *bytes;
+    size_t           len;
+    uint32_t         rev;
+
+    (void)lobbyScenarioDetailsOfFile(cs, file, &bytes, &len);
+    if (SDL_strcmp(lp->file, file) != 0) {
+        SDL_strlcpy(lp->file, file, sizeof(lp->file));
+        if (lp->page != NULL) scnPageInit(lp->page);
+        lp->rev     = 0;
+        lp->numRows = 0;
+        SDL_zeroa(lp->askedMs);
+    }
+    if (clientSimGetLobbyScenarioPage(cs, file, &bytes, &len, &rev) &&
+        rev != lp->rev) {
+        const uint8_t *blob    = NULL;
+        size_t         blobLen = 0;
+
+        if (lp->page == NULL && len > 0) {
+            lp->page = (ScnPage *)malloc(sizeof(*lp->page));
+        }
+        if (lp->page != NULL && !scnPageBlobRead(bytes, len, lp->page)) {
+            WB_LOG_WARN(WB_LOG_CAT_GUI, "[lobby] the page of %s does not read",
+                        file);
+        }
+        lp->numRows = 0;
+        if (clientSimGetLobbyScenarioSettings(cs, file, &blob, &blobLen)) {
+            lp->numRows = scnSettingsBlobRead(blob, blobLen, lp->rows,
+                                              SCN_SETTINGS_MAX);
+            lp->numRows = SDL_clamp(lp->numRows, 0, SCN_SETTINGS_MAX);
+        }
+        lp->rev = rev;
+    }
+    return scenarioPageViewHas(lp->page) ? lp : NULL;
+}
+
+static void lobbyScriptPageDraw(ClientSim *cs, LobbyScriptPage *lp, float s) {
+    ScnPageView  v = {};
+    int32_t      values[SCN_SETTINGS_MAX];
+    bool         locked[SCN_SETTINGS_MAX];
+    const Uint64 now = SDL_GetTicks();
+
+    for (int i = 0; i < lp->numRows; i++) {
+        const ScnSetting *st = &lp->rows[i];
+        int32_t           chosen = 0;
+        const bool        held =
+            clientSimGetLobbyScriptSetting(cs, lp->file, st->id, &chosen);
+
+        values[i] = scnSettingResolve(st, held, held ? (int64_t)chosen : 0);
+        locked[i] = clientSimGetLobbyScriptSettingLocked(cs, lp->file, st->id);
+        if (lp->askedMs[i] == 0) continue;
+        if (values[i] == lp->asked[i] || locked[i] ||
+            now - lp->askedMs[i] > LOBBY_SCRIPT_PAGE_ASKED_MS) {
+            lp->askedMs[i] = 0;
+        } else {
+            values[i] = lp->asked[i];
+        }
+    }
+    v.page       = lp->page;
+    v.file       = lp->file;
+    v.localSaves = gameFrontGetServerSim() != NULL;
+    v.rows       = lp->rows;
+    v.numRows    = lp->numRows;
+    v.values     = values;
+    v.locked     = locked;
+    v.canEdit    = lobbyScenarioMayChoose(cs) &&
+                   clientSimLobbyScriptSettingsSupported(cs);
+    scenarioPageViewDraw(&v, s);
+
+    for (int c = 0; c < v.numChanges; c++) {
+        clientSimNetSendSetScriptSetting(cs, lp->file, v.changes[c].id,
+                                         v.changes[c].value);
+        for (int i = 0; i < lp->numRows; i++) {
+            if (SDL_strcmp(lp->rows[i].id, v.changes[c].id) != 0) continue;
+            lp->asked[i]   = v.changes[c].value;
+            lp->askedMs[i] = now;
+        }
+    }
+}
+
+void lobbyRenderScenarioPages(ClientSim *cs, float maxH, float s) {
+    LobbyScriptPage *shown[CMD_SCRIPT_LIST_MAX];
+    int              at[CMD_SCRIPT_LIST_MAX];
+    int              count;
+    int              n = 0;
+
+    if (cs == NULL || !clientSimGetLobbyModsEnabled(cs)) return;
+    count = SDL_min(clientSimGetLobbyScriptCount(cs), CMD_SCRIPT_LIST_MAX);
+    for (int i = 0; i < count; i++) {
+        const char *file = clientSimGetLobbyScriptFile(cs, i);
+
+        if (file == NULL || file[0] == '\0') continue;
+        shown[n] = lobbyScriptPageOf(cs, i, file);
+        if (shown[n] != NULL) at[n++] = i;
+    }
+    if (n == 0) return;
+
+    /* As tall as the pages are, up to maxH, and scrolled past that: the map
+       above is drawn in what this leaves. */
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f),
+                                        ImVec2(FLT_MAX, maxH));
+    if (ImGui::BeginChild("##scenarioPages", ImVec2(0.0f, 0.0f),
+                          ImGuiChildFlags_AutoResizeY |
+                              ImGuiChildFlags_NavFlattened)) {
+        for (int i = 0; i < n; i++) {
+            ImGui::PushID(at[i]);
+            /* Named only when there is more than one to tell apart; the lines
+               under the map name the rest. */
+            if (n > 1) {
+                const char *name = clientSimGetLobbyScriptName(cs, at[i]);
+
+                if (i > 0) ImGui::Separator();
+                ImGui::TextUnformatted(name[0] != '\0' ? name : shown[i]->file);
+            }
+            lobbyScriptPageDraw(cs, shown[i], s);
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndChild();
 }
 
 /* The order the dialog judges "overridden" against: the host's draft while
@@ -1598,52 +1752,6 @@ static void lobbyScenarioDetailsCallbacks(ClientSim *cs) {
     imguiEndPanelSection();
 }
 
-/* How one value of setting st reads, into out: the number, On or Off for a
- * bool setting, or the script's word for a choice setting, marked as the
- * default when it is st's default. */
-static void lobbyScenarioSettingText(const ScnSetting *st, int32_t v,
-                                     char *out, size_t outLen) {
-    MessageArgs args = {};
-
-    if (st->type == SCN_SETTING_TYPE_CHOICE) {
-        const char *w = scnSettingChoiceText(st, v);
-
-        if (w == NULL) w = "";
-        if (v == st->def) {
-            SDL_strlcpy(args.string1, w, sizeof(args.string1));
-            SDL_snprintf(out, outLen, "%s",
-                         langGetTextFmt(
-                             STR_DLGLOBBY_DETAILS_SETTING_CHOICE_DEFAULT,
-                             &args));
-        } else {
-            SDL_snprintf(out, outLen, "%s", w);
-        }
-        return;
-    }
-
-    if (st->type == SCN_SETTING_TYPE_BOOL) {
-        langid id;
-
-        if (v == st->def) {
-            id = v != 0 ? STR_DLGLOBBY_DETAILS_SETTING_ON_DEFAULT
-                        : STR_DLGLOBBY_DETAILS_SETTING_OFF_DEFAULT;
-        } else {
-            id = v != 0 ? STR_DLGLOBBY_DETAILS_SETTING_ON
-                        : STR_DLGLOBBY_DETAILS_SETTING_OFF;
-        }
-        SDL_snprintf(out, outLen, "%s", langGetText(id));
-        return;
-    }
-    if (v == st->def) {
-        args.number = v;
-        SDL_snprintf(out, outLen, "%s",
-                     langGetTextFmt(STR_DLGLOBBY_DETAILS_SETTING_DEFAULT,
-                                    &args));
-    } else {
-        SDL_snprintf(out, outLen, "%ld", (long)v);
-    }
-}
-
 /* The script's own settings (scenario_settings.h): one row per setting the
  * file declares, its label and its value. The host gets a dropdown of every
  * value the declaration allows, On and Off for a bool setting and the words
@@ -1723,7 +1831,7 @@ static void lobbyScenarioDetailsSettings(ClientSim *cs) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(st->label[0] != '\0' ? st->label : st->id);
         ImGui::TableSetColumnIndex(1);
-        lobbyScenarioSettingText(st, value, shown, sizeof(shown));
+        scenarioSettingText(st, value, shown, sizeof(shown));
         if (!(host && live)) {
             ImGui::TextUnformatted(shown);
             hovered = ImGui::IsItemHovered();
@@ -1767,7 +1875,7 @@ static void lobbyScenarioDetailsSettings(ClientSim *cs) {
                                       (int64_t)c * st->step);
                 char    item[64];
 
-                lobbyScenarioSettingText(st, v, item, sizeof(item));
+                scenarioSettingText(st, v, item, sizeof(item));
                 if (ImGui::Selectable(item, v == value) && v != value) {
                     clientSimNetSendSetScriptSetting(cs, s_detailsFile,
                                                      st->id, v);

@@ -27,6 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "scenario_settings.h"
 #include "server_sim.h" /* ServerSim, and MAX_TANKS / MAX_PILLS / MAX_BASES /
                          * MAX_STARTS through global.h and types.h */
 
@@ -570,6 +571,41 @@ int scenarioHostListLocalScripts(ServerScenarioEntry *out, int max);
  *  its path fits out. False otherwise, with out "".
  *********************************************************/
 bool scenarioHostLocalScriptPath(const char *file, char *out, size_t outLen);
+
+/*********************************************************
+ *NAME:          scenarioHostReadPage
+ *PURPOSE:
+ *  One script's settings and page (scenario_page.h), read
+ *  with no server running, for the Single Player screen.
+ *  The script is a map's companion, or a file in the
+ *  directories a server hosted here looks in, in the same
+ *  order. Its top level runs, as it does for a listing;
+ *  no callback does. A file read: call it when a mode is
+ *  picked, never per frame.
+ *
+ *ARGUMENTS:
+ *  mapPath    - A map, for the script beside it; or NULL
+ *  file       - A script's file name, used when mapPath is
+ *               NULL; a name with a directory separator in
+ *               it is refused
+ *  configured - The mod directory this host is set to, or
+ *               NULL
+ *  leaf       - The script's file name is written here, as
+ *               a lobby's script list says it
+ *  leafLen    - The size of leaf
+ *  rows       - Its settings, SCN_SETTINGS_MAX of them
+ *  numRows    - How many rows were written
+ *  page       - Its page, packed, SCN_PAGE_BLOB_MAX bytes
+ *  pageLen    - The bytes written, 0 for no page
+ *
+ *RETURNS:
+ *  False when there is no such script or its manifest does
+ *  not read.
+ *********************************************************/
+bool scenarioHostReadPage(const char *mapPath, const char *file,
+                          const char *configured, char *leaf, size_t leafLen,
+                          ScnSetting *rows, int *numRows, uint8_t *page,
+                          size_t *pageLen);
 
 /*********************************************************
  *NAME:          scenarioHostWorkshopDir

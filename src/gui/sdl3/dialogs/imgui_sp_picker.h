@@ -33,6 +33,7 @@ enum {
 typedef struct {
     SpMode mode;
     int    values[SP_BOT_SETTINGS_MAX];  /* the count for each bot setting */
+    SpScriptSettings settings;           /* chosen on the script's page */
     bool   play;                         /* Play: start at once */
 } SpPickerChoice;
 

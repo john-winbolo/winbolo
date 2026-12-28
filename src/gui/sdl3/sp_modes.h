@@ -46,6 +46,7 @@ extern "C" {
 #define SP_SCRIPTS_MAX         4
 #define SP_BOTS_MAX           15  /* MAX_BOT_SLOTS: every tank but the player's */
 #define SP_BEATS_MAX           8
+#define SP_SETTINGS_MAX       16  /* SCN_SETTINGS_MAX */
 
 #define SP_ID_LEN             32
 #define SP_LABEL_LEN          64
@@ -53,6 +54,7 @@ extern "C" {
 #define SP_PARA_LEN          768
 #define SP_PATH_LEN          256
 #define SP_SCRIPT_LEN         64  /* LOBBY_SCENARIO_FILE_LEN */
+#define SP_SETTING_ID_LEN     32  /* SCN_SETTING_ID_LEN */
 
 /* Which side a bot setting's bots play on. */
 typedef enum {
@@ -166,14 +168,28 @@ int  spModeBotTeams(const SpMode *mode, const int values[SP_BOT_SETTINGS_MAX],
 bool spPickerEnabled(void);
 void spPickerSetEnabled(bool on);
 
+/* What the player chose on the page of a mode's script: the script's file
+   name, as the lobby's list says it, and the value of each of its settings
+   beside the one the script starts with. count 0: nothing to set. */
+typedef struct {
+    char file[SP_SCRIPT_LEN];
+    int  count;
+    struct {
+        char    id[SP_SETTING_ID_LEN];
+        int32_t value;
+        int32_t def;
+    } row[SP_SETTINGS_MAX];
+} SpScriptSettings;
+
 /* What the lobby does once it opens on a picked game: put the scripts on the
-   list, add the bots the Single Player start could not seat itself, and, for
+   list, set the settings chosen on the script's page, add the bots the Single Player start could not seat itself, and, for
    Play, start the round. Set by the start, read and cleared by the lobby. */
 typedef struct {
     bool    active;
     bool    autoStart;
     int     scriptCount;
     char    scripts[SP_SCRIPTS_MAX][SP_SCRIPT_LEN];
+    SpScriptSettings settings;
     int     botCount;
     uint8_t botTeams[SP_BOTS_MAX];
 } SpLobbyPlan;

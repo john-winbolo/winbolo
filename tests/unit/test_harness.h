@@ -620,6 +620,14 @@ int run_scenario_settings_choice_manifest_lua(void);
 int run_scenario_settings_choice_manifest_json(void);
 int run_scenario_settings_choice_server(void);
 int run_scenario_settings_choice_game_setting(void);
+/* test_scenario_page.c: a script's own page and presets, and its saves. */
+int run_scenario_page_blob(void);
+int run_scenario_page_eval(void);
+int run_scenario_page_presets(void);
+int run_scenario_page_shipped(void);
+int run_scenario_page_dropped(void);
+int run_scenario_store_files(void);
+int run_scenario_store_lua(void);
 int run_script_list_client_apply(void);
 int run_lobby_map_search_chunked(void);
 int run_wbn_bearer_state(void);

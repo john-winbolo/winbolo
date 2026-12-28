@@ -9,7 +9,9 @@
 *Purpose:
 *  The screen Single Player opens before the lobby. Three
 *  columns: the modes in their groups on the left, the picked
-*  mode's summary, facts, rules and how to win in the middle,
+*  mode's summary and the page its script describes for itself
+*  in the middle (or, with none, the facts and rules in
+*  data/single_player.json),
 *  and on the right a recording of play from the embedded log
 *  viewer's reel, its beats played in turn with their captions
 *  and the scenario's panels over it, in 2D or in 3D by the
@@ -57,9 +59,11 @@ extern "C" {
 #include "client_net.h"
 #include "imgui_keyboard.h"
 #include "../../../common/wb_log.h"
+#include "../../../scenario/scenario_host.h"  /* scenarioHostReadPage */
 #include "../map_preview_view.h"  /* mapPreviewViewWants3d, mapPreviewDrawViewSwitch */
 #include "imgui_sp_picker.h"
 }
+#include "scenario_page_view.h"
 #include "../../../logviewer/game_view3d.h"  /* lv_view3dSetDetail, the clip's 3D looks */
 #include "../scene3d/scene3d_view.h"         /* SCENE3D_VIEW_QUALITY_HIGH */
 #include "../view3d_detail.h"                /* gameFrontView3dDetailInEffect */
@@ -514,10 +518,25 @@ static void spBox(const char *id, ImU32 bg, ImU32 border, float pad, F body) {
 /* The screen                                                          */
 /* ------------------------------------------------------------------ */
 
+static_assert(SP_SETTINGS_MAX == SCN_SETTINGS_MAX, "SP_SETTINGS_MAX");
+static_assert(SP_SETTING_ID_LEN == SCN_SETTING_ID_LEN, "SP_SETTING_ID_LEN");
+
+/* The page of a mode's script and the values chosen on it, read the first
+ * time the mode is picked and kept until the screen closes. */
+struct SpModePage {
+    char       file[SP_SCRIPT_LEN];
+    ScnPage    page;
+    ScnSetting rows[SCN_SETTINGS_MAX];
+    int32_t    values[SCN_SETTINGS_MAX];
+    int        numRows;
+    bool       has;
+};
+
 struct SpPickerState {
     SpModeList *list;
     int  sel;
     int  values[SP_MODES_MAX][SP_BOT_SETTINGS_MAX];
+    SpModePage *pages[SP_MODES_MAX];
     bool dontShow;
     bool focusPending;
 };
@@ -572,12 +591,78 @@ static void spDrawModeList(SpPickerState *st, float s) {
     }
 }
 
-static void spDrawDetails(const SpMode *m, float s) {
+/* Reads one script's page into mp. False, with mp->has false, for a script
+ * that is not there or describes none. */
+static bool spPageRead(SpModePage *mp, const char *mapPath, const char *file) {
+    uint8_t *blob = (uint8_t *)malloc(SCN_PAGE_BLOB_MAX);
+    size_t   len  = 0;
+
+    if (blob == nullptr) return false;
+    mp->has = scenarioHostReadPage(mapPath, file, gameFrontHostingScenarioDir,
+                                   mp->file, sizeof(mp->file), mp->rows,
+                                   &mp->numRows, blob, &len) &&
+              len > 0 && scnPageBlobRead(blob, len, &mp->page) &&
+              scenarioPageViewHas(&mp->page);
+    free(blob);
+    for (int i = 0; i < mp->numRows; i++) mp->values[i] = mp->rows[i].def;
+    return mp->has;
+}
+
+/* The page of the picked mode: the script beside its map, else the first of
+ * its scripts that has one. NULL when none does. */
+static SpModePage *spPageOf(SpPickerState *st) {
+    const SpMode *m  = &st->list->modes[st->sel];
+    SpModePage   *mp = st->pages[st->sel];
+
+    if (mp == nullptr) {
+        mp = (SpModePage *)SDL_calloc(1, sizeof(*mp));
+        if (mp == nullptr) return nullptr;
+        st->pages[st->sel] = mp;
+        if (m->map[0] != '\0' && !spPageRead(mp, m->map, nullptr)) {
+            const char *base = SDL_GetBasePath();
+            char        path[FILENAME_MAX];
+
+            SDL_snprintf(path, sizeof(path), "%s%s", base ? base : "", m->map);
+            spPageRead(mp, path, nullptr);
+        }
+        for (int i = 0; i < m->scriptCount && !mp->has; i++) {
+            spPageRead(mp, nullptr, m->scripts[i]);
+        }
+    }
+    return mp->has ? mp : nullptr;
+}
+
+static void spDrawPage(SpModePage *mp, float s) {
+    ScnPageView v = {};
+
+    v.page       = &mp->page;
+    v.file       = mp->file;
+    v.localSaves = true;
+    v.rows       = mp->rows;
+    v.numRows    = mp->numRows;
+    v.values     = mp->values;
+    v.canEdit    = true;
+    scenarioPageViewDraw(&v, s);
+    for (int c = 0; c < v.numChanges; c++) {
+        for (int i = 0; i < mp->numRows; i++) {
+            if (SDL_strcmp(mp->rows[i].id, v.changes[c].id) == 0) {
+                mp->values[i] = v.changes[c].value;
+            }
+        }
+    }
+}
+
+static void spDrawDetails(const SpMode *m, SpModePage *mp, float s) {
     ImGui::PushFont(nullptr, ImGui::GetFontSize() * 1.6f);
     ImGui::TextColored(spAccent(), "%s", m->name);
     ImGui::PopFont();
     ImGui::TextWrapped("%s", m->summary);
     ImGui::Spacing();
+
+    if (mp != nullptr) {
+        spDrawPage(mp, s);
+        return;
+    }
 
     /* Fact boxes, side by side, wrapping to a new row when the column runs
      * out. */
@@ -611,7 +696,7 @@ static void spDrawDetails(const SpMode *m, float s) {
 
     ImGui::Spacing();
     ImGui::Spacing();
-    spSectionHeading(langGetText(STR_SPPICK_HOW_IT_WORKS));
+    if (m->ruleCount > 0) spSectionHeading(langGetText(STR_SPPICK_HOW_IT_WORKS));
     for (int i = 0; i < m->ruleCount; i++) {
         ImGui::TextWrapped("%s", m->rules[i]);
         ImGui::Spacing();
@@ -951,7 +1036,9 @@ extern "C" int imguiSpPickerShow(SpPickerChoice *out) {
 
         ImGui::SameLine(0.0f, gap);
         ImGui::BeginChild("##details", ImVec2(midW, bodyH), ImGuiChildFlags_NavFlattened);
-        spDrawDetails(m, s);
+        ImGui::PushID(st.sel);
+        spDrawDetails(m, spPageOf(&st), s);
+        ImGui::PopID();
         ImGui::EndChild();
 
         ImGui::SameLine(0.0f, gap);
@@ -1081,10 +1168,23 @@ extern "C" int imguiSpPickerShow(SpPickerChoice *out) {
         out->mode = st.list->modes[st.sel];
         memcpy(out->values, st.values[st.sel], sizeof(out->values));
         SDL_strlcpy(s_lastId, out->mode.id, sizeof(s_lastId));
+        const SpModePage *mp = spPageOf(&st);
+        if (mp != nullptr) {
+            SpScriptSettings *set = &out->settings;
+
+            SDL_strlcpy(set->file, mp->file, sizeof(set->file));
+            set->count = mp->numRows;
+            for (int i = 0; i < mp->numRows; i++) {
+                SDL_strlcpy(set->row[i].id, mp->rows[i].id, sizeof(set->row[i].id));
+                set->row[i].value = mp->values[i];
+                set->row[i].def   = mp->rows[i].def;
+            }
+        }
     }
     /* Ticked and left with Back too: the player said not to show it. */
     if (st.dontShow) spPickerSetEnabled(false);
 
+    for (int i = 0; i < SP_MODES_MAX; i++) SDL_free(st.pages[i]);
     SDL_free(st.list);
 
     dialogDismissKeyboard(window);
@@ -1107,6 +1207,7 @@ extern "C" int imguiSpPickerShow(SpPickerChoice *out) {
 enum SpLobbyStep {
     SP_LOBBY_WAIT = 0,  /* the lobby's first frames: nothing sent yet */
     SP_LOBBY_SCRIPTS,   /* the script list sent, waiting for it to come back */
+    SP_LOBBY_SETTINGS,  /* the script's settings sent, waiting for them */
     SP_LOBBY_BOTS,      /* adding bots one at a time */
     SP_LOBBY_START,     /* Play: ready up */
     SP_LOBBY_DONE
@@ -1140,6 +1241,31 @@ static bool spLobbyScriptsMatch(ClientSim *cs, const SpLobbyPlan *plan) {
     return true;
 }
 
+/* Whether the lobby has the settings the plan asks for, sending the ones it
+ * has not when send is set. One the server's operator holds is left alone. */
+static bool spLobbySettingsMatch(ClientSim *cs, const SpScriptSettings *set,
+                                 bool send) {
+    bool match = true;
+
+    for (int i = 0; i < set->count; i++) {
+        const char *id = set->row[i].id;
+        int32_t     v  = 0;
+
+        if (clientSimGetLobbyScriptSettingLocked(cs, set->file, id)) continue;
+        /* A setting at the value the script starts with is not reported. */
+        if (!clientSimGetLobbyScriptSetting(cs, set->file, id, &v)) {
+            v = set->row[i].def;
+        }
+        if (v == set->row[i].value) continue;
+        match = false;
+        if (send) {
+            clientSimNetSendSetScriptSetting(cs, set->file, id,
+                                             set->row[i].value);
+        }
+    }
+    return match;
+}
+
 extern "C" void spPickerLobbyFrame(ClientSim *cs) {
     SpLobbyPlan *plan = spLobbyPlan();
     if (!plan->active) {
@@ -1160,8 +1286,9 @@ extern "C" void spPickerLobbyFrame(ClientSim *cs) {
             break;
         case SP_LOBBY_SCRIPTS:
             if (plan->scriptCount == 0 || spLobbyScriptsMatch(cs, plan)) {
-                s_lobbyRun.step = SP_LOBBY_BOTS;
+                s_lobbyRun.step = SP_LOBBY_SETTINGS;
                 s_lobbyRun.sentMs = 0;
+                s_lobbyRun.tries = 0;
                 break;
             }
             /* Sent again after a second without an answer: the server turns
@@ -1179,6 +1306,32 @@ extern "C" void spPickerLobbyFrame(ClientSim *cs) {
                 const char *files[SP_SCRIPTS_MAX];
                 for (int i = 0; i < plan->scriptCount; i++) files[i] = plan->scripts[i];
                 clientSimNetSendSetScriptList(cs, files, plan->scriptCount);
+                s_lobbyRun.sentMs = now;
+                s_lobbyRun.tries++;
+            }
+            break;
+        case SP_LOBBY_SETTINGS:
+            /* Before the bots and Play, because a change to a setting takes
+             * back every player's Ready. Sent again as the list is: the
+             * server turns down a setting whose script it has not put on
+             * the list yet. */
+            if (spLobbySettingsMatch(cs, &plan->settings, false)) {
+                s_lobbyRun.step = SP_LOBBY_BOTS;
+                s_lobbyRun.sentMs = 0;
+                break;
+            }
+            if (s_lobbyRun.sentMs == 0 || now - s_lobbyRun.sentMs > 1200) {
+                if (s_lobbyRun.tries >= 5) {
+                    WB_LOG_WARN(WB_LOG_CAT_GUI,
+                                "Single Player picker: the lobby did not take "
+                                "the settings of %s; left in the lobby",
+                                plan->settings.file);
+                    plan->autoStart = false;
+                    s_lobbyRun.step = SP_LOBBY_BOTS;
+                    s_lobbyRun.sentMs = 0;
+                    break;
+                }
+                spLobbySettingsMatch(cs, &plan->settings, true);
                 s_lobbyRun.sentMs = now;
                 s_lobbyRun.tries++;
             }

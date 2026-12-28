@@ -1574,6 +1574,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                             }
                         }
                     }
+                    lobbyRenderScenarioPages(cs, tabH * (mapTwoCol ? 0.6f : 0.35f), s);
                     ImGui::Spacing();
                     ImGui::Text("%s - %dP %dB %dS", clientSimGetMapName(cs), lobbyLivePillCount(cs), lobbyLiveBaseCount(cs), lobbyLiveStartCount(cs));
 
@@ -2510,6 +2511,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
             if (showMapPanel) {
                 ImGui::Spacing();
+                lobbyRenderScenarioPages(cs, ImGui::GetWindowHeight() * 0.35f, s);
                 ImGui::Separator();
                 ImGui::Spacing();
 
