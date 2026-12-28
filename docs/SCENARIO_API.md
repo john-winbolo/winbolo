@@ -969,6 +969,8 @@ scenario = {
 | `author` | string | Who wrote the file, as the lobby and the server log show it: up to 47 bytes of UTF-8. See [`author` and `updated`](#author-and-updated). |
 | `updated` | string | When the file's content last changed, in UTC to the minute: `"YYYY-MM-DDTHH:MMZ"`. See [`author` and `updated`](#author-and-updated). |
 | `settings` | table | Choices the host makes in the lobby details dialog, one dropdown each, read by the script with `game.setting(id)`. See [`scenario.settings`](#scenariosettings). Optional; a script with none shows no Settings section. |
+| `page` | table | What the Single Player screen and the lobby show for the script, as nested elements. See [`scenario.page`](#scenariopage). Optional. |
+| `presets` | table | Named sets of the settings' values, such as Easy, Medium and Hard, one button each. See [`scenario.presets`](#scenariopresets). Optional. |
 
 ### `author` and `updated`
 
@@ -1215,6 +1217,125 @@ reads `rules`. A value the host picks is held for the lobby session, per
 script file. A dedicated server's operator can give a value with `-setting`,
 and lock it on a mod the server always runs; see
 [The script list](#the-script-list) (Settings of the operator's mods).
+
+### `scenario.presets`
+
+Named sets of values for the script's own [`settings`](#scenariosettings).
+Each is one button on the script's page, and the game adds a Custom button
+after them.
+
+```lua
+presets = {
+  { name = "Easy",   settings = { rounds = 3, round_minutes = 3 } },
+  { name = "Medium", settings = { rounds = 5, round_minutes = 4 } },
+  { name = "Hard",   settings = { rounds = 5, round_minutes = 6 } },
+},
+```
+
+Pressing a preset gives each setting its value. A setting one preset names and
+another leaves out is at its own default in the other. The script reads the
+values with `game.setting` as it always did and need not know a preset was
+pressed; one that wants more than numbers can declare a `"choice"` setting,
+have each preset pick a word, and branch on it.
+
+While a preset is lit, the page hides the controls of every setting the
+presets name. Custom shows them.
+
+At most 8 presets, each with a name of 1 to 23 bytes. A value the setting
+cannot hold and an id the script does not declare are reported and dropped.
+
+### `scenario.page`
+
+What the Single Player screen shows for the script, and what the lobby shows
+under the map: a list of elements, drawn one under another.
+
+```lua
+page = {
+  { type = "fact", label = "Players", value = "Up to 6" },
+  { type = "fact", label = "Length",
+    value = "{setting.rounds} waves of {setting.round_minutes} min" },
+  { type = "presets" },
+  { type = "setting", setting = "rounds" },
+  { type = "rule", text = "Hold the middle of the island." },
+  { type = "goal", text = "Survive the last wave to win." },
+},
+```
+
+An element says what it is and never where it goes in pixels, so one page fits
+the Single Player screen, a wide lobby and a phone. The game picks the fonts,
+the colours and the wrapping.
+
+| `type` | What it draws | Fields |
+|---|---|---|
+| `column` | Its children one under another. | children |
+| `row` | Its children side by side, going to a new line when there is no room. | children |
+| `box` | A frame round its children. | `label`, children |
+| `option` | A frame that picks one value of a setting when pressed, and is outlined while the setting has it. | `setting`, `value`, `label`, children |
+| `heading` | A larger line. | `text` |
+| `text` | A paragraph. | `text` |
+| `rule` | One line of how it works. A run of them gets a heading. | `text` |
+| `fact` | A small box with a label and a value. | `label`, `value` |
+| `goal` | The How to win box. | `text` |
+| `presets` | The preset buttons and Custom. | |
+| `setting` | One setting's control. | `setting`, `label` in place of the setting's own |
+| `check` | A green check, or an empty box. | `on`, `text` |
+| `line` | A line across the page. | |
+| `panel` | A part the game draws in its own code, by name. A game with no panel of that name draws the children. | `name`, children |
+
+Any element also takes:
+
+| Field | What it is |
+|---|---|
+| `when` | A condition. The element is drawn only while it holds. |
+| `enabled` | A condition. The element is greyed out while it does not hold. |
+| `color` | `"good"`, `"warn"`, `"bad"`, `"muted"` or `"accent"`. |
+| `weight` | 1 to 9, its share of a row's spare width. |
+
+An element's children are the elements listed inside it. The table is read
+after the script's top level has run, so a loop can build it.
+
+**Values in braces.** `text`, `label` and `value` may hold `{setting.<id>}`,
+what the host has chosen, and `{save.<key>}`, what the script
+[saved](#saved-values). `{save.best:time}` writes a number of seconds as 4:05,
+and the words after `|` in `{save.best:time|none yet}` stand in for a value
+that was never saved. Without them it reads `-`. `{{` is one brace.
+
+**Conditions.** `when`, `enabled` and `on` are read by the game and are not
+Lua: names, `not`, `and`, `or` and `==`, `~=`, `<`, `<=`, `>`, `>=` against a
+number or a quoted word. There are no brackets. A name with no comparison
+holds unless its value is false, 0, empty or was never saved.
+
+A list of bosses that remembers who was beaten and how fast:
+
+```lua
+local BOSSES = { "Joshua", "David" }
+local list = { type = "column" }
+for _, name in ipairs(BOSSES) do
+  local key = name:lower()
+  list[#list + 1] = {
+    type = "option", setting = "boss", value = name,
+    { type = "row",
+      { type = "check", on = "save.beat_" .. key },
+      { type = "text", text = name, weight = 1 },
+      { type = "text", color = "muted",
+        text = "Best {save.best_" .. key .. ":time|none yet}" } },
+  }
+end
+
+scenario = {
+  name = "Challenges",
+  settings = {
+    { id = "boss", label = "Boss", type = "choice", choices = BOSSES,
+      default = BOSSES[1] },
+  },
+  page = { { type = "heading", text = "Pick a boss" }, list },
+}
+```
+
+A page holds up to 160 elements, 8 deep, 767 bytes in one field and 8 KB in
+all. An element that breaks a rule is reported and dropped; `-validate` prints
+the same reports. A package's `manifest.json` carries the same page under
+`"page"`, with an element's children under `"children"`.
 
 ### `scenario.tags`
 
@@ -2732,6 +2853,29 @@ as the index of its word, so a script that reorders or renames its words
 moves a pick the host made before the change. An older
 server, or a client that cannot send a pick, leaves every setting at its
 default, so a script must play correctly on its defaults alone.
+
+### Saved values
+
+| Call | What it does |
+|---|---|
+| `game.save_get(key[, default])` | What this script saved under `key`, in this round or in an earlier game, or `default` (nil when left out) when there is nothing. |
+| `game.save_set(key, value)` | Saves a number, `true`, `false` or text of up to 127 bytes. `nil` removes the key. |
+
+```lua
+local key = "best_" .. boss:lower()
+local best = game.save_get(key)
+if best == nil or seconds < best then game.save_set(key, seconds) end
+```
+
+A key is 1 to 47 letters, digits, `_` and `.`, and a script has up to 64. The
+save is the script's own, named after its file, so renaming the file starts a
+new one.
+
+Saves are kept on the computer that runs the script: the player's own in Single
+Player and in a game they host. A dedicated server keeps them only until it
+stops. Someone who joins another player's game sees every `{save.<key>}` on
+the page as never saved. A player can edit the file, so nothing here is proof
+of a win.
 
 ## Rules
 
