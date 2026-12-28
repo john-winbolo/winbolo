@@ -234,7 +234,7 @@ int64_t brainListTextsMtimeForPath(const char *brainPath);
  * synthesized single mode below, which is exactly the behaviour that
  * existed before manifests: Default with easy / medium / hard, hard by
  * default. */
-#define BRAIN_MODES_MAX       8    /* modes one brain may declare  */
+#define BRAIN_MODES_MAX       16   /* modes one brain may declare  */
 #define BRAIN_LEVELS_MAX      8    /* levels one mode may declare  */
 #define BRAIN_MODE_KEY_LEN    16   /* key, incl. NUL (15 chars)    */
 #define BRAIN_MODE_LABEL_LEN  32   /* label, incl. NUL (31 chars)  */
