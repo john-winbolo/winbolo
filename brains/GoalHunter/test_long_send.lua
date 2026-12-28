@@ -9,6 +9,7 @@ _G.print2 = function() end
 _G.OBJECT_TANK, _G.OBJECT_SHOT, _G.OBJECT_HOSTILE = 0, 1, 1
 
 local C   = require("constants")
+C.DOSSIER_MOMENTUM = 0   -- an enemy with no record = the plain rule here
 local A   = require("ally_state")
 local BKO = require("builder_keepout")
 local L   = require("long_send")

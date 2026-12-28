@@ -62,7 +62,8 @@ BTR_WANT = "refuse"
 BTR_TOKENS = "cfg=BUILDER_TRIP_PUSH_MAX=0;cfg=TRIP_RACE_PROJECT_NAV=false"
 
 local P0, FOE = 0, 1
-local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
+-- The first rule: start at step 5. Momentum has its own arenas (dossier_momentum_*).
+local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false;cfg=DOSSIER_MOMENTUM=0"
 local FOE_PINS = "cfg=TEST_FORCE_GOAL=attack_pill:130:129;cfg=TANK_COMBAT_ENABLED=false;noblitz"
 local T = { x = 130, y = 129 }                -- our worn pill: the trip target
 local TANK = { x = T.x - 7, y = T.y }         -- our tank: a 7-tile walk

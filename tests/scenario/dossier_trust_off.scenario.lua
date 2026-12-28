@@ -16,7 +16,7 @@
 -- THIS ARENA: the knob is on; the step rests on 0 pieces of evidence.
 -- PASS: the builder is sent once the step is back at 5.
 -- GATE: ticks=15000 bots=0 ai=yesfull gametype=open seed=2
--- GATE: print2=DOSSIER t=\d+ enemy=p1 step 6\.00 -> 5\.00 n=0 why=no_evidence
+-- GATE: print2=DOSSIER\st=\d+\senemy=p1\sstep\s6\.00\s->\s5\.00\sn=0\swhy=no_evidence
 
 local S = {
   foe = { x = 136, y = 130 }, foe_dir = 192, moat = 3,
@@ -28,7 +28,8 @@ local S = {
   pass = function(walks, deaths, home, sent) return walks > 0 end,
 }
 local P0, FOE = 0, 1
-local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
+-- The first rule: start at step 5, drift after 2 minutes. Momentum has its own arenas (dossier_momentum_*).
+local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false;cfg=DOSSIER_MOMENTUM=0;cfg=DOSSIER_DECAY_TICKS=6000"
 local TANK = { x = 120, y = 128 }             -- our tank, held still
 local WORN = 6                                -- a worn pill's armour (15 = full)
 local STOCKS = { armour = 40, shells = 0, trees = 40, mines = 0 }

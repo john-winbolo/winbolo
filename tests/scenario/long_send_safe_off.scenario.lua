@@ -20,7 +20,7 @@
 -- THIS ARENA: the knob is off.
 -- PASS: the pill is placed, and the builder left the tank at most 2 tiles from it.
 -- GATE: ticks=9600 bots=0 ai=yesfull gametype=open seed=2
--- GATE: print2=PLACE_PILL_SETMODE t=\d+ .*ldist=[5-8]\.\d .*-> no-dispatch
+-- GATE: print2=PLACE_PILL_SETMODE\st=\d+\s.*ldist=[5-8]\.\d\s.*->\sno-dispatch
 
 local KNOB = "false"
 local ON = false

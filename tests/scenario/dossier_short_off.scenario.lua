@@ -14,7 +14,7 @@
 -- THIS ARENA: the distance is 0, so his step counts at every distance (the old rule).
 -- PASS: the builder never leaves the tank.
 -- GATE: ticks=4000 bots=0 ai=yesfull gametype=open seed=2
--- GATE: print2=BUILDER_TRIP_RACE\s.*max=0\.20 land=M60 enemy=p1 step=9\s.*->\srefuse
+-- GATE: print2=BUILDER_TRIP_RACE\s.*max=0\.20\sland=M60\senemy=p1\sstep=9\s.*->\srefuse
 
 local S = {
   foe = { x = 122, y = 137 }, foe_dir = 0, moat = nil,
@@ -26,7 +26,8 @@ local S = {
   pass = function(walks, deaths, home, sent) return walks == 0 end,
 }
 local P0, FOE = 0, 1
-local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
+-- The first rule: start at step 5, drift after 2 minutes. Momentum has its own arenas (dossier_momentum_*).
+local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false;cfg=DOSSIER_MOMENTUM=0;cfg=DOSSIER_DECAY_TICKS=6000"
 local TANK = { x = 120, y = 128 }             -- our tank, held still
 local WORN = 6                                -- a worn pill's armour (15 = full)
 local STOCKS = { armour = 40, shells = 0, trees = 40, mines = 0 }

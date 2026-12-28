@@ -19,7 +19,7 @@
 -- THIS ARENA: the knob is on.
 -- PASS: the pill is placed, and the builder left the tank 6 or more tiles from it.
 -- GATE: ticks=9600 bots=0 ai=yesfull gametype=open seed=2
--- GATE: print2=DISPATCH t=\d+ .*reason=coverage
+-- GATE: print2=DISPATCH\st=\d+\s.*reason=coverage
 
 local KNOB = "true"
 local ON = true

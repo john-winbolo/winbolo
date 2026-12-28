@@ -90,6 +90,7 @@ end
 local function clear_map() GRID = {}; GRID_DEFAULT = 7 end
 
 local C       = require("constants")
+C.DOSSIER_MOMENTUM = 0   -- an enemy with no record = the plain rule here
 local builder = require("builder")
 local BKO     = require("builder_keepout")
 local R       = BKO._race

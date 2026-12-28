@@ -44,7 +44,8 @@ BTR_TOKENS = "cfg=BUILDER_TRIP_RACE=false"
 
 local FOE_BRAIN = "../tests/brains/idle.lua"
 local P0, FOE = 0, 1
-local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
+-- The first rule: start at step 5. Momentum has its own arenas (dossier_momentum_*).
+local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false;cfg=DOSSIER_MOMENTUM=0"
 local T = { x = 130, y = 128 }                -- our worn pill: the trip target
 local TANK = { x = T.x - 10, y = T.y }        -- our tank: a 10-tile walk
 local WORN, FULL = 6, 15                      -- the worn pill's armour

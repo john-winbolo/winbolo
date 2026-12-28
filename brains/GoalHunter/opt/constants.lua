@@ -2619,18 +2619,27 @@ M.BUILDER_TRIP_RACE_MEMORY = true         -- Andrew 2026-12-13
 M.BUILDER_TRIP_RACE_MEMORY_TICKS = 100    -- Andrew 2026-12-13: 2 s (brain 3,000 = 1 min)
 -- DOSSIER_SNIPER (Andrew, 2026-12-28): "keep track of how good enemies are at
 -- sniping builders and allow closer sends". Each enemy has a step 1 (poor) to
--- 9 (very good), start 5 = the rules above unchanged. His step sets, for him
+-- 9 (very good); 5 = the rules above unchanged. His step sets, for him
 -- only, the race's danger limit (0.80 .. 0.20), the land margin (0 .. 60) and
 -- the keep-out radius (4 .. 8). Module dossier.lua: the table, what counts as
 -- evidence, and the no-cheating rule (the shooter is a tank we see).
 --   DOSSIER_KILL_BUILDER   steps up when he shoots our builder
+--                          (always full size; DOSSIER_KILL_WEIGHT pieces;
+--                          to DOSSIER_KILL_FLOOR at least)
 --   DOSSIER_HARD_HIT       steps up when he hits our moving tank from
 --                          DOSSIER_HARD_TILES or farther
 --   DOSSIER_WALK_SURVIVED  steps down when our builder comes home from a walk
---                          on which he had a clear shot in time
+--                          on which he was shot at (DOSSIER_SNIPE_NEAR_TILES)
+--                          or could have been: a clear shot in time
+--   DOSSIER_SHARE          allied bots tell each other what they saw
+--   DOSSIER_SHARE_DEAD     ... and a bot hears it while its tank is dead
 --   DOSSIER_EASY_MISS      steps down when he misses our still tank from
 --                          DOSSIER_EASY_TILES or nearer
---   DOSSIER_DECAY_TICKS    no evidence for this long: one step toward 5
+--   DOSSIER_DECAY_TICKS    no evidence for this long: one step toward 5;
+--                          0 = never, the last step stays (Andrew, 2026-12-28)
+--   DOSSIER_MOMENTUM       where a new enemy starts, in steps from 5: -2 =
+--                          take more risk until he proves he can snipe. It
+--                          fades out over TRUST_EVIDENCE pieces of evidence
 --   DOSSIER_SHORT_SEND_TILES  a send this near the tank is never made stricter
 --                          by a step above 5: he is out too briefly for even
 --                          a good sniper (Andrew, 2026-12-28)
@@ -2641,7 +2650,13 @@ M.DOSSIER_KILL_BUILDER  = 2       -- Andrew 2026-12-28
 M.DOSSIER_HARD_HIT      = 1       -- Andrew 2026-12-28
 M.DOSSIER_WALK_SURVIVED = 1       -- Andrew 2026-12-28
 M.DOSSIER_EASY_MISS     = 0.5     -- Andrew 2026-12-28
-M.DOSSIER_DECAY_TICKS   = 6000    -- Andrew 2026-12-28: 2 min (brain 3,000 = 1 min)
+M.DOSSIER_DECAY_TICKS   = 0       -- Andrew 2026-12-28: no drift (was 6000 = 2 min)
+M.DOSSIER_MOMENTUM      = -2      -- 2026-12-28
+M.DOSSIER_KILL_WEIGHT   = 2       -- Andrew 2026-12-28: "1 snipe kill is worth maybe 2" misses
+M.DOSSIER_KILL_FLOOR    = 5       -- 2026-12-28: one kill = the plain rule or stricter
+M.DOSSIER_SNIPE_NEAR_TILES = 1.5  -- 2026-12-28
+M.DOSSIER_SHARE         = true    -- Andrew 2026-12-28
+M.DOSSIER_SHARE_DEAD    = true    -- Andrew 2026-12-28
 M.DOSSIER_HARD_TILES    = 5
 -- Trust (Andrew, 2026-12-28): "after a certain number of statistically correct
 -- data let's resist changing the values". With TRUST_EVIDENCE pieces of

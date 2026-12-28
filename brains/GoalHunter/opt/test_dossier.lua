@@ -33,6 +33,10 @@ for _, r in ipairs{ {1,.80,0,4}, {3,.65,20,5}, {5,.50,40,6}, {7,.35,50,7}, {9,.2
         string.format("%g %g %g", .5 + l, 40 + m, 6 + k))
 end
 
+check("no drift by default", C.DOSSIER_DECAY_TICKS == 0)
+check("momentum -2 by default", C.DOSSIER_MOMENTUM == -2)
+C.DOSSIER_DECAY_TICKS, C.DOSSIER_MOMENTUM = 6000, 0   -- sections 2-9: the first rule
+
 -- The rig: our tank at (100,100) tiles, one enemy p1.
 local T = 256
 local race = BKO._race
@@ -78,6 +82,7 @@ local function kill(cls, seen)
   inf.objects = {}; inf.man_status = 1; tick(5)
 end
 kill(1, true);  check("shot our builder: 5 -> 7", step() == 7, step())
+check("a kill counts two pieces", st._dossier.en[1].n == 2, st._dossier.en[1].n)
 kill(2, true);  check("a pillbox shot him: no change", step() == 5, step())
 kill(1, false); check("shooter not in view: no change", step() == 5, step())
 
@@ -157,6 +162,84 @@ check("placement scan uses 6", not BKO.cand_ctx(st, inf):rej(100, 104))
 st._trip_out = { mx = 98, my = 100, short = true, out_seen = true }
 inf.tankx = 110*T
 check("sent short, tank drove off: still short", BKO._short_send(st, inf, 98, 100) and BKO._short_send(st, inf, -1, -1))
+
+-- 10. momentum: starts at 3, fades with the evidence; no drift
+C.DOSSIER_DECAY_TICKS, C.DOSSIER_MOMENTUM = 0, -2
+reset(); check("starts at 3 with no record", step() == 3, step())
+check("no player number: 5", D.step(st, nil) == 5)
+foe(130, 130); tick(1); check("starts at 3 in view", step() == 3, step())
+check("keep-out 5 at the start", BKO.radius(inf, 1, st) == 5, BKO.radius(inf, 1, st))
+for i, want in ipairs{ 5.2, 7.2, 9 } do
+  D.move(st, inf, 1, 2, "test", now)
+  check("after builder " .. i, math.abs(step() - want) < 0.06, step())
+end
+reset(); foe(130, 130); tick(1); D.move(st, inf, 1, 1, "test", now)
+check("one hard hit: 4.2", math.abs(step() - 4.17) < 0.01, step())
+tick(20000); check("no drift, ever", math.abs(step() - 4.17) < 0.01, step())
+reset(); D.move(st, inf, 1, -0.5, "test", 1); check("an easy miss still lowers", step() < 3, step())
+reset(); for i = 1, 12 do D.move(st, inf, 1, 0, "test", 1) end
+check("12 pieces: momentum gone", near(step(), 5), step())
+D.move(st, inf, 1, 0, "test", 1); check("and stays gone", near(step(), 5), step())
+
+-- 11. he shoots at our builder and misses: -1, once per walk
+C.DOSSIER_MOMENTUM = 0
+local function snipe_miss(yo, setup)
+  reset(); inf.tankx = 90*T; foe(110, 97 + yo, 192)      -- out of gun range
+  if setup then setup() end
+  inf.man_status, inf.man_x, inf.man_y = 2, 100*T, 97*T
+  tick(1)
+  for _ = 1, 3 do
+    inf.objects = {}; local mv = shell(109.5, 97 + yo, 192, 100)
+    tick(1); tick(90, mv); inf.objects = {}; tick(5)
+  end
+  inf.man_status = 0; tick(3)
+end
+snipe_miss(1); check("three misses on one walk: 5 -> 4", step() == 4, step())
+snipe_miss(3); check("3 tiles off: no change", step() == 5, step())
+snipe_miss(1, function() inf.tanky = 98*T end)
+check("flying at our tank: no change", step() == 5, step())
+snipe_miss(1, function() st.world.pills = { { mx = 97, my = 98, health = 10 } } end)
+check("flying at a pill: no change", step() == 5, step())
+
+-- 12. a heavy record of misses does not hide a kill
+reset("1:1:30"); foe(130, 130); tick(1)
+local function real_kill() D.rx(st, 3, 1, "k"); tick(1) end
+real_kill(); check("30 misses, one kill: the plain rule", near(step(), 5), step())
+real_kill(); check("two kills: 7", near(step(), 7), step())
+
+-- 13. sharing
+C.DOSSIER_MOMENTUM = -2
+kill(1, true); check("no ally: nothing to send", st._dossier.out == nil)
+local r0 = reset; reset = function(s) r0(s); inf.allies = 8 end
+kill(1, true)
+check("a kill goes to the allies", st._dossier.out and #st._dossier.out == 1 and st._dossier.out[1] == "/info dos 1 k")
+local mine = step()
+reset(); st.player_number = 0; foe(130, 130)
+require("comms").process_message(3, st._dossier and "" or "/info dos 1 k", now, st)
+tick(1); check("the ally counts it the same", near(step(), mine), step())
+check("and does not send it on", st._dossier.out == nil)
+D.rx(st, 0, 1, "k"); tick(1); check("our own message: ignored", near(step(), mine), step())
+D.rx(st, 3, 1, "z"); tick(1); check("unknown kind: ignored", near(step(), mine), step())
+C.DOSSIER_SHARE = false
+D.rx(st, 3, 1, "k"); tick(1); check("knob off: ignored", near(step(), mine), step())
+kill(1, true); check("knob off: nothing sent", st._dossier.out == nil)
+C.DOSSIER_SHARE = true
+
+-- 14. sharing while our tank is dead
+local SEP = require("comms").MSG_SEP
+local function dead_rx(msgs) inf.messages = msgs; D.rx_dead(st, inf); inf.messages = nil; tick(1) end
+reset(); st.player_number = 0; foe(130, 130)
+dead_rx({ { sender = 3, text = "/info dos 1 k" .. SEP .. "/info state carry=0 goal=x low=1" } })
+check("dead: a kill in a packed message is counted", near(step(), mine), step())
+reset(); st.player_number = 0; foe(130, 130); tick(1); local fresh = step()
+dead_rx({ { sender = 1, text = "/info dos 1 k" }, { sender = 3, text = "hello" }, { sender = 3 } })
+check("dead: an enemy's message and chat are ignored", near(step(), fresh), step())
+C.DOSSIER_SHARE_DEAD = false
+dead_rx({ { sender = 3, text = "/info dos 1 k" } })
+check("dead, knob off: ignored", near(step(), fresh), step())
+C.DOSSIER_SHARE_DEAD = true
+dead_rx({ { sender = 3, text = "/info lgmback" .. SEP .. "/info dos 1 k" .. SEP .. "/info dos 1 w" } })
+check("dead: two pieces in one message", st._dossier.en[1] and st._dossier.en[1].n and st._dossier.en[1].n >= 2, step())
 C.DOSSIER_SNIPER = false
 check("knob off: 6", BKO.radius(inf, 1, st) == 6)
 

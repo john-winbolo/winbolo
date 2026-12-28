@@ -103,6 +103,13 @@ function M.process_message(sender, text, tick, state)
     return
   end
 
+  -- C.DOSSIER_SHARE: an ally's evidence on enemy <pn>'s aim (dossier.lua).
+  local dos_pn, dos_kind = text:match("^/info dos (%d+) (%a)$")
+  if dos_pn then
+    if state then require("dossier").rx(state, sender, tonumber(dos_pn), dos_kind) end
+    return
+  end
+
   -- Blitz-call registry (one-shot events). A commander broadcasts "open" once
   -- when it starts a help-wanted blitz on a pill, "close" once when it ends.
   -- "query" is a discovery request from a (re)spawned/joining bot — holders of

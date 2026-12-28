@@ -2,8 +2,8 @@
 -- dossier.lua -- C.DOSSIER_SNIPER (Andrew, 2026-12-28): how good is each
 -- enemy at shooting our builder?
 --
--- Each enemy player has a step from 1 (poor) to 9 (very good). It starts at
--- 5, and 5 is exactly the rule without the dossier. The step sets three
+-- Each enemy player has a step from 1 (poor) to 9 (very good). 5 is exactly
+-- the rule without the dossier. The step sets three
 -- values of builder_keepout.lua for THAT enemy only (M.adj):
 --
 --   step                              1     3     5     7     9
@@ -22,17 +22,30 @@
 --   +2    he shot our builder
 --   +1    he landed a hard shot on our tank: fired from HARD_TILES or
 --         farther, while our tank moved a tile or more across the shot
---   -1    our builder came home from a walk on which he had a clear shot
---         for long enough to turn, fire and land it (once per walk)
+--   -1    he shot at our builder and missed (a shell of his passed within
+--         SNIPE_NEAR_TILES of him and was not flying at our tank or a pill),
+--         or had a clear shot for long enough to turn, fire and land it; and
+--         our builder came home. Once per walk.
 --   -0.5  he missed an easy shot at our tank: fired from EASY_TILES or
 --         nearer, while our tank stood still
---   DECAY_TICKS with no new evidence: one step back toward 5.
+--   DECAY_TICKS with no new evidence: one step back toward 5. 0 = never:
+--         the last step stays until new evidence moves it.
+--
+-- Momentum (Andrew, 2026-12-28: "be more risky at the start, and make them
+-- prove they can snipe"). An enemy starts C.DOSSIER_MOMENTUM steps from 5
+-- (-2 = step 3). That start fades out evenly with the evidence: it is
+-- MOMENTUM * (1 - trust), so each piece also moves the step by
+-- -MOMENTUM / TRUST_EVIDENCE until the count is reached. 0 = start at 5.
 --
 -- Trust (Andrew, 2026-12-28: after enough data, resist changing the values
--- and stop going back to the baseline). Each piece of evidence counts one, up
--- to C.DOSSIER_TRUST_EVIDENCE. trust = count / that, 0 .. 1. A move is scaled
+-- and stop going back to the baseline). Each piece of evidence counts one (a
+-- builder he shot: C.DOSSIER_KILL_WEIGHT), up to C.DOSSIER_TRUST_EVIDENCE. trust = count / that, 0 .. 1. A move is scaled
 -- by 1 - trust * (1 - C.DOSSIER_TRUST_MOVE), the drift toward 5 by 1 - trust:
 -- a trusted step does not drift at all.
+-- A builder he shot always moves the step by its full size (Andrew,
+-- 2026-12-28: "just one or two snipes should be enough") and to at least
+-- C.DOSSIER_KILL_FLOOR (5, the plain rule): many misses must
+-- not make us so sure of him that we keep sending into his fire.
 --
 -- Only what the bot sees counts. The shooter of a shell is the visible enemy
 -- tank the shell came out of (within MUZZLE_WU behind it when it is first
@@ -40,7 +53,13 @@
 -- cannot see it. A shell with no such tank is nobody's.
 --
 -- The dossier belongs to a player number and name: a new name in the slot
--- starts again at 5. Allies do not share dossiers.
+-- starts again. C.DOSSIER_SHARE (Andrew, 2026-12-28): each piece of evidence
+-- goes to the allied bots on the bots' own channel ("/info dos <pn> <kind>",
+-- kind k h w e), and each ally counts it as if it had seen it itself. A bot
+-- that joins later does not get the earlier evidence. Each piece is sent once,
+-- so a bot whose tank is dead must read it too: its think ends before the chat
+-- is read, and M.rx_dead reads these messages, and no others, for it
+-- (C.DOSSIER_SHARE_DEAD; hvm29 g22: the ally missed a kill and stayed at 2.2).
 --
 -- Log (debug): DOSSIER t= enemy=pN step a -> b why=...
 -- TEST_DOSSIER_SEED (test only) = "pn:step[:count][+...]" sets start steps
@@ -50,6 +69,7 @@
 
 local C      = require("constants")
 local print2 = require("print2")
+local bit    = require("bitcompat")
 
 local M = {}
 
@@ -77,7 +97,12 @@ local function name_of(info, pn)
   return n and n[pn + 1] or ""
 end
 
--- The enemy's record; a new one (step 5) when the slot is new or has a new
+-- Where an enemy with no evidence stands.
+local function start_step()
+  return math.max(LO, math.min(HI, MID + (C.DOSSIER_MOMENTUM or 0)))
+end
+
+-- The enemy's record; a new one (the start step) when the slot is new or has a new
 -- player's name.
 local function rec(state, info, pn, now)
   local d = state._dossier
@@ -85,7 +110,7 @@ local function rec(state, info, pn, now)
   local r = d.en[pn]
   local nm = name_of(info, pn)
   if not r or (nm ~= "" and r.name ~= "" and nm ~= r.name) then
-    r = { step = MID, last = now, name = nm, n = 0 }
+    r = { step = start_step(), last = now, name = nm, n = 0 }
     d.en[pn] = r
   elseif r.name == "" then
     r.name = nm
@@ -93,12 +118,13 @@ local function rec(state, info, pn, now)
   return r
 end
 
--- The enemy's step; 5 with the knob off, no number or no record.
+-- The enemy's step; 5 with the knob off or no number, the start step with no
+-- record.
 function M.step(state, pn)
   if not C.DOSSIER_SNIPER or pn == nil then return MID end
   local d = state and state._dossier
   local r = d and d.en[pn]
-  return r and r.step or MID
+  return r and r.step or start_step()
 end
 
 -- builder_keepout's hook: step, limit offset, margin offset, radius offset
@@ -117,15 +143,67 @@ local function trust(r)
 end
 
 -- One piece of evidence: move his step by `by`, less the more we know.
-local function move(state, info, pn, by, why, now)
+-- weight = how many pieces it counts for; full = not less for a trusted step;
+-- from = the ally who told us.
+local function move(state, info, pn, by, why, now, weight, full, from)
   local r = rec(state, info, pn, now)
   local old = r.step
-  local new = old + by * (1 - trust(r) * (1 - (C.DOSSIER_TRUST_MOVE or 0.25)))
+  local t0 = trust(r)
+  r.n = r.n + (weight or 1)
+  local new = old + by * (full and 1 or 1 - t0 * (1 - (C.DOSSIER_TRUST_MOVE or 0.25)))
+              - (C.DOSSIER_MOMENTUM or 0) * (trust(r) - t0)
+  if full then new = math.max(new, C.DOSSIER_KILL_FLOOR or LO) end
   new = math.max(LO, math.min(HI, new))
-  r.step, r.last, r.n = new, now, r.n + 1
-  print2(string.format("DOSSIER t=%d enemy=p%d step %.2f -> %.2f n=%d why=%s", now, pn, old, new, r.n, why))
+  r.step, r.last = new, now
+  print2(string.format("DOSSIER t=%d enemy=p%d step %.2f -> %.2f n=%d why=%s%s", now, pn, old, new, r.n, why,
+                       from and " from=p" .. from or ""))
 end
 M.move = move
+
+-- The kinds of evidence, by the letter that goes to the allies.
+local KIND = {
+  k = function() return C.DOSSIER_KILL_BUILDER or 2, C.DOSSIER_KILL_WEIGHT or 2, true end,
+  h = function() return C.DOSSIER_HARD_HIT or 1 end,
+  w = function() return -(C.DOSSIER_WALK_SURVIVED or 1) end,
+  e = function() return -(C.DOSSIER_EASY_MISS or 0.5) end,
+}
+local WHY = { k = "shot_builder", h = "hard_hit", w = "walk_survived", e = "easy_miss" }
+
+-- What we saw ourselves: count it, and queue it for the allies (init.lua
+-- sends state._dossier.out).
+local function saw(state, info, pn, kind, why, now)
+  local by, weight, full = KIND[kind]()
+  move(state, info, pn, by, why or WHY[kind], now, weight, full)
+  if C.DOSSIER_SHARE and (info.allies or 0) ~= 0 then
+    local d = state._dossier
+    d.out = d.out or {}
+    d.out[#d.out + 1] = string.format("/info dos %d %s", pn, kind)
+  end
+end
+
+-- comms.lua: an ally's evidence. Counted in the next M.update.
+function M.rx(state, sender, pn, kind)
+  if not (C.DOSSIER_SNIPER and C.DOSSIER_SHARE) or not KIND[kind] then return end
+  if sender == state.player_number then return end
+  local d = state._dossier
+  if not d then d = { en = {}, sh = {} }; state._dossier = d end
+  d.inbox = d.inbox or {}
+  d.inbox[#d.inbox + 1] = { pn = pn, kind = kind, from = sender }
+end
+
+-- init.lua, while our tank is dead: only the allies' evidence out of the chat.
+function M.rx_dead(state, info)
+  if not (C.DOSSIER_SHARE_DEAD and info.messages) then return end
+  local allies = info.allies or 0
+  for _, m in ipairs(info.messages) do
+    if m.text and m.sender and bit.band(allies, bit.lshift(1, m.sender)) ~= 0 then
+      -- One message can hold several "/info" pieces (comms.MSG_SEP between).
+      for pn, kind in m.text:gmatch("/info dos (%d+) (%a)%f[^%w]") do
+        M.rx(state, m.sender, tonumber(pn), kind)
+      end
+    end
+  end
+end
 
 -- Squared distance from (px, py) to the segment (x, y) + s * (ux, uy),
 -- s in 0..len.
@@ -237,7 +315,7 @@ local function tank_shots(state, info, d, now)
       if s.pn and s.dist >= (C.DOSSIER_HARD_TILES or 5) then
         local across = math.abs((info.tankx - s.tx) * s.uy - (info.tanky - s.ty) * s.ux)
         if across >= 256 then
-          move(state, info, s.pn, C.DOSSIER_HARD_HIT or 1, string.format("hard_hit d=%.1f", s.dist), now)
+          saw(state, info, s.pn, "h", string.format("hard_hit d=%.1f", s.dist), now)
         end
       end
     end
@@ -279,12 +357,44 @@ local function watch_walk(state, info, d, et, now)
   end
 end
 
+-- Is (px, py) ahead of the shell and within `wide` world units of its line?
+local function on_line(s, px, py, wide)
+  local dx, dy = px - s.x, py - s.y
+  return dx * s.ux + dy * s.uy > 0 and math.abs(dx * s.uy - dy * s.ux) <= wide
+end
+
+-- While he is out: a visible enemy's shell that passes near him, and flies
+-- neither at our tank nor at a pill, was a shot at him.
+local function watch_shots(state, info, d)
+  local w = d.walk
+  local near = (C.DOSSIER_SNIPE_NEAR_TILES or 1.5) * 256
+  local mx, my = info.man_x, info.man_y
+  for i = 1, #d.sh do
+    local s = d.sh[i]
+    if s.pn and not s.ended and not w.tried[s.pn] then
+      local dx, dy = mx - s.x, my - s.y
+      if dx * dx + dy * dy <= near * near and not on_line(s, info.tankx, info.tanky, 192) then
+        local at_pill = false
+        for _, p in pairs(state.world and state.world.pills or {}) do
+          if p.mx and p.my and not p.in_tank and (p.health or 1) > 0
+             and on_line(s, p.mx * 256 + 128, p.my * 256 + 128, 128) then
+            local px, py = p.mx * 256 + 128 - s.x, p.my * 256 + 128 - s.y
+            if px * px + py * py <= (8 * 256) ^ 2 then at_pill = true; break end
+          end
+        end
+        if not at_pill then w.tried[s.pn] = true end
+      end
+    end
+  end
+end
+
 local function builder(state, info, d, et, now)
   local ms = info.man_status
   if ms == C.LGM_MOVING and info.man_x and info.man_y then
-    if not d.walk then d.walk = { t0 = now, clear = {}, had = {} } end
+    if not d.walk then d.walk = { t0 = now, clear = {}, had = {}, tried = {} } end
     d.walk.x, d.walk.y = info.man_x, info.man_y
     watch_walk(state, info, d, et, now)
+    watch_shots(state, info, d)
     return
   end
   local w = d.walk
@@ -296,7 +406,7 @@ local function builder(state, info, d, et, now)
     if s then
       s.used = true
       d.walk = nil
-      if s.pn then move(state, info, s.pn, C.DOSSIER_KILL_BUILDER or 2, "shot_builder", now) end
+      if s.pn then saw(state, info, s.pn, "k", nil, now) end
     elseif now - w.dead >= GRACE then
       d.walk = nil
     end
@@ -305,7 +415,8 @@ local function builder(state, info, d, et, now)
   d.walk = nil
   if w.dead then return end
   for pn = 0, 15 do
-    if w.had[pn] then move(state, info, pn, -(C.DOSSIER_WALK_SURVIVED or 1), "walk_survived", now) end
+    if w.tried[pn] then saw(state, info, pn, "w", "shot_at_builder_missed", now)
+    elseif w.had[pn] then saw(state, info, pn, "w", nil, now) end
   end
 end
 
@@ -332,6 +443,14 @@ function M.update(state, info, now)
   end
   d.tick = now
   seed(state, info, d, now)
+  if d.inbox then
+    for i = 1, #d.inbox do
+      local m = d.inbox[i]
+      local by, weight, full = KIND[m.kind]()
+      move(state, info, m.pn, by, WHY[m.kind], now, weight, full, m.from)
+    end
+    d.inbox = nil
+  end
   if not (info.tankx and info.tanky) then return end
   local et = state.perc and state.perc.enemy_tanks or {}
   for i = 1, #et do
@@ -346,14 +465,15 @@ function M.update(state, info, now)
     local s = d.sh[i]
     if s.ended and now - s.ended >= GRACE then
       if easy_miss(state, info, s) then
-        move(state, info, s.pn, -(C.DOSSIER_EASY_MISS or 0.5), string.format("easy_miss d=%.1f", s.dist), now)
+        saw(state, info, s.pn, "e", string.format("easy_miss d=%.1f", s.dist), now)
       end
     else
       keep[#keep + 1] = s
     end
   end
   d.sh = keep
-  local decay = C.DOSSIER_DECAY_TICKS or 6000
+  local decay = C.DOSSIER_DECAY_TICKS or 0
+  if decay <= 0 then return end
   for pn = 0, 15 do
     local r = d.en[pn]
     if r and r.step ~= MID and now - r.last >= decay then

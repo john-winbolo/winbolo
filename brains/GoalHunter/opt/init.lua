@@ -2857,6 +2857,9 @@ function Brain.think(info)
     -- DEAD tick line above -- sat in the buffer until the next set_tick threw
     -- it away. That is why no death has ever shown up in a print2 log. Flush
     -- here, on the dead path only, so the DEATH line actually lands on disk.
+    -- C.DOSSIER_SHARE_DEAD: this exit is before the chat is read, and an ally
+    -- sends each piece of its sniper dossier once.
+    if C.DOSSIER_SNIPER then require("dossier").rx_dead(state, info) end
     state._think_attempt = nil   -- reached an exit: this think was not killed
     return { holdkeys = 0, tapkeys = 0, build = nil,
              wantallies = info.allies, messagedest = 0, sendmessage = nil }
@@ -9755,6 +9758,20 @@ function Brain.think(info)
         end
       end
       state._repo_outbox = kept
+    end
+
+    -- C.DOSSIER_SHARE: what we saw of an enemy's aim (dossier.lua). Kept until
+    -- it fits: each piece is sent once and every ally counts it.
+    local _dos = state._dossier
+    if _dos and _dos.out then
+      local kept
+      for _, m in ipairs(_dos.out) do
+        if try_send(m, 0) then
+        else
+          kept = kept or {}; kept[#kept + 1] = m
+        end
+      end
+      _dos.out = kept
     end
 
     -- Bot-command order verbs (obd/obc/obr) queued by ORD.update / ORD.on_chat.

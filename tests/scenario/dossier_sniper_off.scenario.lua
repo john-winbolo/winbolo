@@ -28,7 +28,8 @@ local S = {
   pass = function(walks, deaths, home, sent) return sent[1] ~= nil end,
 }
 local P0, FOE = 0, 1
-local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
+-- The first rule: start at step 5, drift after 2 minutes. Momentum has its own arenas (dossier_momentum_*).
+local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false;cfg=DOSSIER_MOMENTUM=0;cfg=DOSSIER_DECAY_TICKS=6000"
 local TANK = { x = 120, y = 128 }             -- our tank, held still
 local WORN = 6                                -- a worn pill's armour (15 = full)
 local STOCKS = { armour = 40, shells = 0, trees = 40, mines = 0 }

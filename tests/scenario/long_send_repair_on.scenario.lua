@@ -15,7 +15,7 @@
 -- THIS ARENA: the knob is on, 8 allies.
 -- PASS: the pill is repaired.
 -- GATE: ticks=4600 bots=0 ai=yesfull gametype=open seed=2
--- GATE: print2=BUILDER_TRIP_RACE\s.*max=1\.00 land=M0 enemy=p1\s.*->\sok
+-- GATE: print2=BUILDER_TRIP_RACE\s.*max=1\.00\sland=M0\senemy=p1\s.*->\sok
 
 local S = {
   foe = { x = 130, y = 136 }, foe_dir = 0, moat = nil, allies = 8,
@@ -27,7 +27,8 @@ local S = {
   pass = function(walks, deaths, home, sent) return sent[1] ~= nil end,
 }
 local P0, FOE = 0, 1
-local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false"
+-- The first rule: start at step 5. Momentum has its own arenas (dossier_momentum_*).
+local PINS = "cfg=TANK_COMBAT_ENABLED=false;cfg=PILL_REPOSITION_ENABLED=false;cfg=DOSSIER_MOMENTUM=0"
 local TANK = { x = 120, y = 128 }             -- our tank, held still
 local WORN = 6                                -- a worn pill's armour (15 = full)
 local STOCKS = { armour = 40, shells = 0, trees = 40, mines = 0 }
