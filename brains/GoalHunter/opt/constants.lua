@@ -6770,6 +6770,19 @@ do
   M.MODE_LEVELS.turtle = turtle
 end
 
+-- The Bot Personalities mod's modes: each level is the matching default level
+-- with the preset of the same name on top. max has no preset.
+for _, name in ipairs({ "wally", "lance", "basil", "carrie", "shelly", "max" }) do
+  local mode = {}
+  for level, bundle in pairs(M.MODE_LEVELS.default) do
+    local t = {}
+    for k, v in pairs(bundle) do t[k] = v end
+    for k, v in pairs(M.PRESETS[name] or {}) do t[k] = v end
+    mode[level] = t
+  end
+  M.MODE_LEVELS[name] = mode
+end
+
 -- Joust Easy plays on the general Medium bundle (2026-10-01). For every
 -- knob where the general Easy bundle differs from the general Medium
 -- bundle, Joust's easy table writes the Medium value back (Hard's value

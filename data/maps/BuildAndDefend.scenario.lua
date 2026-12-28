@@ -23,10 +23,14 @@
 -- up to twelve. They come to stay: a destroyed attacker gets a new tank, and
 -- each wave adds more until all sixteen tanks are in the game. A wave is beaten when its time
 -- runs out with a fort base still held, and the next one starts at once. The
--- numbers are the same on every difficulty; the "skill" setting says how well
+-- wave numbers are the same on every difficulty; the "skill" setting says how well
 -- the attackers play. Every second attacker lands with a pillbox in its tank.
 -- Eight can be out at once, beside the defenders' own eight, which start dead
 -- by their bases.
+--
+-- A DEFENDER'S LOST BUILDER is back after the same time wherever he died: 10
+-- seconds on Easy, 20 on Medium and 30 on Hard. He flies at the game's own
+-- speed; the script picks how far off he starts.
 --
 -- Nothing here is reset between rounds: the host runs this file afresh for
 -- every round.
@@ -41,11 +45,14 @@ local DEF, ATT = 1, 2                 -- the two teams
 -- difficulty would then change the mode as well.
 local PRESETS = {
   { name = "Easy",   settings = { skill = "Easy", build_s = 300,
-      first_wave = 2, add_bots = 1, wave_s = 60, mines = 30 } },
+      first_wave = 2, add_bots = 1, wave_s = 60, mines = 30,
+      lgm_s = 10 } },
   { name = "Medium", settings = { skill = "Medium", build_s = 300,
-      first_wave = 2, add_bots = 1, wave_s = 60, mines = 20 } },
+      first_wave = 2, add_bots = 1, wave_s = 60, mines = 20,
+      lgm_s = 20 } },
   { name = "Hard",   settings = { skill = "Hard", build_s = 300,
-      first_wave = 2, add_bots = 1, wave_s = 60, mines = 10 } },
+      first_wave = 2, add_bots = 1, wave_s = 60, mines = 10,
+      lgm_s = 30 } },
 }
 
 -- What a held seat's brain is made ready with. "horde" makes the brain go for
@@ -103,6 +110,8 @@ scenario = {
       type = "int", min = 30, max = 600, step = 10, default = 60 },
     { id = "mines", label = "Mines for each player",
       type = "int", min = 0, max = 40, step = 5, default = 20 },
+    { id = "lgm_s", label = "Time a lost builder is away (seconds)",
+      type = "int", min = 5, max = 30, step = 5, default = 20 },
   },
 
   presets = PRESETS,
@@ -133,7 +142,8 @@ scenario = {
       { type = "setting", setting = "first_wave" },
       { type = "setting", setting = "add_bots" },
       { type = "setting", setting = "wave_s" },
-      { type = "setting", setting = "mines" } },
+      { type = "setting", setting = "mines" },
+      { type = "setting", setting = "lgm_s" } },
     { type = "rule", text = "Stay inside the border on the map, all "
       .. "round long. If you drive out, you are put back. Your builder cannot "
       .. "work outside it. The same goes for bot teammates." },
@@ -141,6 +151,8 @@ scenario = {
       .. "flood. Start at one of the small pools to dig a moat." },
     { type = "rule", when = STAND, text = "Only your first tank brings trees "
       .. "and mines. A new one has none." },
+    { type = "rule", text = "A builder you lose parachutes back in "
+      .. "{setting.lgm_s} seconds." },
     { type = "rule", text = "Eight dead pillboxes wait in the middle. Pick "
       .. "them up and place them." },
     { type = "rule", when = STAND, text = "Every second attacker brings a "
@@ -177,6 +189,8 @@ scenario = {
     on_tank_spawned = "Puts a new tank on land at its start, and gives every second attacker a pillbox.",
     on_base_captured = "Tells the defenders how many bases they still hold.",
     on_tank_killed = "Notes that an attacker was destroyed.",
+    on_lgm_died = "Brings a defender's lost builder back after a set time.",
+    on_lgm_landed = "Notes that the builder is back.",
     on_choose_start = "Defenders start in the middle, attackers outside the border.",
     spawn_loadout = "Last Stand: a first tank has the round's mines and some trees, later tanks have neither.",
     can_respawn = "Creative: a test attacker has one life.",
@@ -198,6 +212,7 @@ local SKILL      = game.setting("skill"):lower()
 local ADD_BOTS   = game.setting("add_bots")
 local WAVE_S     = game.setting("wave_s")
 local MINES      = game.setting("mines")
+local LGM_S      = game.setting("lgm_s")
 
 -- game.tick() counts 100 a second.
 local function secs(s) return math.floor(s * 100) end
@@ -804,13 +819,23 @@ end
 
 -- ---------------------------------------------------------------------
 -- What the players see. Last Stand has the panel: the wave, the time to the
--- next one, the attackers, the bases held and the best. Creative has no clock
--- and only a status line. Each is sent when it changes; the client counts the
--- time down by itself.
+-- next one, the attackers, the bases held, the best and how long the game has
+-- run, in hours and minutes. Creative has only that last clock, and a status
+-- line. Each is sent when it changes; the client counts the time to the next
+-- wave down by itself.
+local started = 0                     -- the tick the round began at
 local function draw_panel()
   local list = {}
+  local minutes = math.floor((game.tick() - started) / secs(60))
+  local clock = string.format("%d:%02d", math.floor(minutes / 60), minutes % 60)
   local function put(y, colour, size, text)
     list[#list + 1] = { "text", 64, y, colour, size, "centre", text }
+  end
+  if creative then
+    put(30, "white", "large", "CREATIVE")
+    put(60, "grey", "small", "GAME TIME")
+    put(72, "yellow", "large", clock)
+    return list
   end
   if phase == "wave" then
     put(5, "white", "large", "WAVE " .. wave)
@@ -825,31 +850,32 @@ local function draw_panel()
                         phase_end }
   end
   if phase == "wave" then
-    put(74, "red", "normal", "ATTACKERS " .. wanted)
-    put(90, "green", "normal", string.format("BASES %d OF %d", bases_held(),
+    put(68, "red", "normal", "ATTACKERS " .. wanted)
+    put(83, "green", "normal", string.format("BASES %d OF %d", bases_held(),
                                              #fort_bases))
   else
     if ready == 1 then
-      put(74, "red", "normal", "ARE YOU SURE?")
-      put(90, "grey", "small", "TYPE \"READY\" AGAIN")
+      put(68, "red", "normal", "ARE YOU SURE?")
+      put(83, "grey", "small", "TYPE \"READY\" AGAIN")
     elseif people() > 0 then
-      put(74, "green", "normal", "ALL DONE?")
-      put(90, "grey", "small", "TYPE \"READY\" TO START")
+      put(68, "green", "normal", "ALL DONE?")
+      put(83, "grey", "small", "TYPE \"READY\" TO START")
     end
   end
-  if best > 0 then put(110, "grey", "small", "BEST WAVE " .. best) end
+  if best > 0 then put(99, "grey", "small", "BEST WAVE " .. best) end
+  put(112, "white", "small", "GAME TIME " .. clock)
   return list
 end
 
+local last_line = nil                 -- Creative's status line
 local function show_status()
   if creative then
     local text = attackers_out() > 0 and "Creative - test attacker on its way in"
       or "Creative - type \"test\" for an attacker"
-    if text ~= last_status then
-      last_status = text
+    if text ~= last_line then
+      last_line = text
       game.status(text)
     end
-    return
   end
   local list, key = draw_panel(), {}
   for i, item in ipairs(list) do key[i] = tostring(item[#item]) end
@@ -877,6 +903,7 @@ end
 
 function on_start()
   local held = 0
+  started = game.tick()
   -- The line keep_inside stops players at. Only drawn.
   game.marker_circle(0, CX, CY, HOME_R, "yellow", { team = DEF })
   for p = 0, game.max_tanks() - 1 do
@@ -997,6 +1024,48 @@ function on_base_captured(n, old, by)
     .. "%d, %d held", by, n, game.tick(), left))
 end
 
+-- He starts whole squares away, 32 at the most, so what is left of the time
+-- is waited out before the script moves his start.
+local chute = {}                      -- seat -> the tick to move it
+
+local function chute_plan()
+  -- World units a tick at fifty ticks a second, which is half game.tick().
+  local square = 256 / game.rule("lgm_helicopter_speed") * 2
+  local from = math.min(32, math.floor(secs(LGM_S) / square))
+  return from, math.floor(secs(LGM_S) - from * square)
+end
+
+function on_lgm_died(p)
+  if team_of(p) ~= DEF then return end
+  local _, wait = chute_plan()
+  chute[p] = game.tick() + wait
+  game.log(string.format("Build and Defend: [builder] seat %d lost at %d", p,
+                         game.tick()))
+end
+
+local function send_builders(tick)
+  for p, at in pairs(chute) do
+    if tick >= at then
+      -- Refused while the player's own tank is dead: asked again until it is
+      -- taken, or until the builder has landed without it.
+      if team_of(p) ~= DEF
+          or game.builder_parachute(p, nil, nil, (chute_plan())) then
+        chute[p] = nil
+      else
+        chute[p] = tick + secs(0.5)
+      end
+    end
+  end
+end
+
+function on_lgm_landed(p)
+  chute[p] = nil
+  if team_of(p) == DEF then
+    game.log(string.format("Build and Defend: [builder] seat %d landed at %d",
+                           p, game.tick()))
+  end
+end
+
 function on_tank_killed(victim)
   local s = seat[victim]
   if s ~= nil and (s.state == "here" or s.state == "coming") then
@@ -1011,6 +1080,7 @@ function on_tick(tick)
   if phase == "over" then return end
   frame = frame + 1
   keep_inside(tick)
+  send_builders(tick)
   -- The rest does not need fifty looks a second.
   if frame % 5 ~= 0 then return end
   tell_mates()

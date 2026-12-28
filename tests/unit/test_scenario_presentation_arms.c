@@ -868,6 +868,14 @@ static int paOtherRefusals(void) {
                        PA_SQUARE_Y, 29, SCN_PANEL_COLOUR_RED) == SCN_OP_OK);
     UT_ASSERT(cap.lastMarker.u.scnMarker.kind == SCN_MARKER_KIND_CIRCLE);
     UT_ASSERT(cap.lastMarker.u.scnMarker.slot == 29);
+    /* A line's length rides there too. */
+    UT_ASSERT_MSG(paMarker(sim, 0, 2, SCN_MARKER_KIND_LINE, PA_SQUARE_X,
+                           PA_SQUARE_Y, 0, SCN_PANEL_COLOUR_RED) ==
+                  SCN_OP_RANGE, "a line with no length was taken");
+    UT_ASSERT(paMarker(sim, 0, 2, SCN_MARKER_KIND_LINE, PA_SQUARE_X,
+                       PA_SQUARE_Y, 31, SCN_PANEL_COLOUR_RED) == SCN_OP_OK);
+    UT_ASSERT(cap.lastMarker.u.scnMarker.kind == SCN_MARKER_KIND_LINE);
+    UT_ASSERT(cap.lastMarker.u.scnMarker.slot == 31);
     /* The clear reads none of the fields that place a marker, so values it
        would refuse under another kind do not reach it. */
     UT_ASSERT_MSG(paMarker(sim, 0, 0, SCN_MARKER_KIND_CLEAR, PA_EDGE_X,

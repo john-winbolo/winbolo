@@ -1910,7 +1910,8 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         }
         if (evt->u.scnMarker.kind != SCN_MARKER_KIND_SQUARE &&
             evt->u.scnMarker.kind != SCN_MARKER_KIND_FOLLOW &&
-            evt->u.scnMarker.kind != SCN_MARKER_KIND_CIRCLE) {
+            evt->u.scnMarker.kind != SCN_MARKER_KIND_CIRCLE &&
+            evt->u.scnMarker.kind != SCN_MARKER_KIND_LINE) {
             break;   /* a kind this build has no way to draw */
         }
         if (evt->u.scnMarker.kind == SCN_MARKER_KIND_FOLLOW &&

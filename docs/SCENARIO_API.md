@@ -1279,7 +1279,7 @@ the colours and the wrapping.
 | `presets` | The preset buttons and Custom. | |
 | `setting` | One setting's control. | `setting`, `label` in place of the setting's own |
 | `check` | A green check, or an empty box. | `on`, `text` |
-| `button` | A button that gives settings a value when pressed. | `text`, and `set` or `click` |
+| `button` | A button that gives settings a value when pressed, or adds bots to the lobby. | `text`, and `set`, `click` or `add_bot` |
 | `line` | A line across the page. | |
 | `panel` | A part the game draws in its own code, by name. A game with no panel of that name draws the children. | `name`, children |
 
@@ -1340,6 +1340,23 @@ the settings can press it.
 ```lua
 { type = "button", text = "Quick game", set = { rounds = 1, round_minutes = 3 } },
 ```
+
+A button with `add_bot` adds bots to the lobby. `add_bot` is the brain mode
+they play in, by its key in the brain's `modes.txt`, `count` is how many (one
+without it), and `team` is the lobby team they join (without it, or for 0, the
+server picks). `count` and `team` may hold values in braces. The button is
+greyed out on the Single Player screen, for a player who may not add bots, and
+in a full lobby.
+
+```lua
+{ type = "setting", setting = "n_wally" },
+{ type = "button", text = "Add", add_bot = "wally", count = "{setting.n_wally}" },
+```
+
+A mod can bring modes of its own: a section of `modes.txt` with
+`mod = <the script's file name>` is a mode the lobby offers only while that
+script is on the round's list. When it leaves the list, its bots go back to
+the mode a new bot starts in. See `BotPersonalities.scenario.lua`.
 
 **A page made by a function.** `page` may be a function that returns the list.
 It runs again each time a setting changes and after a round, so the page can
@@ -1881,6 +1898,7 @@ starts comes due after about twice the seconds it asked for.
 | `game.lobby_slot(p)` | `{ connected, bot, team, name, ready, fielded, alive, team_pool }`, or `nil` for an empty seat. **`fielded` is the field that tells a held seat from one on the field.** `team` is the seat's live side: during a round it includes the alliances players made and left in play, and two seats are allied exactly when they are on the same team that is not 0. `team_pool` is the label of the bot naming pool the seat's team draws bot names from, such as `"Famous Painters"`: the name the lobby shows in that team's pool dropdown. It is absent when the seat is on no team (0) or the team has no pool. A team has a pool once it is set up in the lobby; teams 1 and 2 start with the first pool, and a team the host never set up has none, so its seats read `nil` even when they hold bots. A dedicated server's `-bots` names its bots from one random pool without setting any team's pool, so there `team_pool` is the first pool's label, not the pool the bot names came from. The label comes from the server's own pools, so every client reads the same word. A script can label a team of bots only by it (see below). |
 | `game.lobby_start(p)` | The start the lobby reserved for seat `p` and has not yet used, counted from 1 as `game.start` counts, or `nil`. The same number `on_choose_start` is handed as `lobby`, so it is `nil` once the seat's first tank of the round is built (see **The lobby's start** under Policies). |
 | `game.lobby_side(p)` | The side seat `p`'s lobby team chose to start on, as `"north"`, `"east"`, `"south"` or `"west"`, or `nil` for an empty seat, a seat on no team (0) and a team with no side. A side the lobby filled in for a team, opposite the one other team's choice, reads the same as one a player chose. |
+| `game.bot_mode(p)` | The brain mode and the difficulty the lobby gave the bot in seat `p`, as two keys from its brain's `modes.txt`: `"default", "hard"`. `nil` for a seat with no bot and for a brain that lists no modes. It reads the file, so ask once for each bot and keep the answer. |
 | `game.allied(a, b)` | Whether seats `a` and `b` are on the same side in the game: `true` or `false`, `true` for a seat and itself, and `nil` when either seat is empty. This is the alliance table every game rule reads — who a pillbox fires at, which bases refuel whom — including alliances players made and left in play. Two seats are allied exactly when they are on the same team that is not 0, so this answers the same as comparing their `game.lobby_slot(p).team`. |
 
 A seat the lobby is holding for a bot reads as connected, a bot, on its team,
@@ -2514,6 +2532,7 @@ exist.
 | `game.status(text[, countdown_to[, target]])` | The status line: one line in the top row of the Scenario Text window, centred, that stays until it is changed or cleared. `countdown_to` is a tick on `game.tick()`'s clock; the client shows the time left to it after the text. Empty text takes the line away. |
 | `game.marker(id, x, y[, colour[, target]])` | Puts mark `id` on a map square. |
 | `game.marker_circle(id, x, y, radius[, colour[, target]])` | Outlines, as mark `id`, the map squares within `radius` squares of `x`, `y`. |
+| `game.marker_line(id, x, y, length[, colour[, target]])` | Draws, as mark `id`, a straight line south along the east side of square `x`, `y` and of the squares below it, `length` (1 to 255) squares in all. A client from before the call shows nothing. |
 | `game.marker_follow(id, p[, colour[, target]])` | Puts mark `id` on seat `p`, where it rides the tank rather than the ground. |
 | `game.clear_marker(id[, target])` | Takes mark `id` off the map. |
 

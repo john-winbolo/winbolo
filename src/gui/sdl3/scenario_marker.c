@@ -21,7 +21,7 @@
 #include <string.h>
 
 #include "scenario_panel_draw.h" /* scnPanelColourRGBA — the one palette */
-#include "../scenario_marker_ring.h" /* scnMarkerRingEdges: a circle's outline */
+#include "../scenario_marker_ring.h" /* scnMarkerEdges: a circle's or a line's */
 #include "scenario_marker_ground.h" /* ScnMarkerGround — the 3D view's placement */
 
 /* How much of the marker's colour shows at the top and the bottom of its
@@ -207,8 +207,8 @@ static bool scnMarkerColourNow(uint8_t colour, unsigned int nowMs, uint8_t *r,
     return true;
 }
 
-void scnMarkerDrawRing(SDL_Renderer *renderer, uint8_t colour, uint8_t radius,
-                       float cx, float cy, float tileW, float tileH,
+void scnMarkerDrawRing(SDL_Renderer *renderer, uint8_t colour, uint8_t kind,
+                       uint8_t size, float cx, float cy, float tileW, float tileH,
                        unsigned int nowMs) {
     ScnMarkerRingEdge edges[SCN_MARKER_RING_EDGES_MAX];
     uint8_t           r = 0, g = 0, b = 0;
@@ -223,7 +223,7 @@ void scnMarkerDrawRing(SDL_Renderer *renderer, uint8_t colour, uint8_t radius,
     if (stroke < 2.0f) stroke = 2.0f;
     x0 = cx - tileW * 0.5f;
     y0 = cy - tileH * 0.5f;
-    n  = scnMarkerRingEdges(radius, edges);
+    n  = scnMarkerEdges(kind, size, edges);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer, r, g, b, ca);
     for (i = 0; i < n; i++) {
@@ -245,7 +245,8 @@ void scnMarkerDrawRing(SDL_Renderer *renderer, uint8_t colour, uint8_t radius,
 }
 
 void scnMarkerDrawRingGround(SDL_Renderer *renderer, uint8_t colour,
-                             uint8_t radius, uint8_t mx, uint8_t my,
+                             uint8_t kind, uint8_t size, uint8_t mx,
+                             uint8_t my,
                              bool (*project)(const void *ctx, float mapX,
                                              float mapY, float *sx,
                                              float *sy),
@@ -264,7 +265,7 @@ void scnMarkerDrawRingGround(SDL_Renderer *renderer, uint8_t colour,
     fc.g = (float)g / 255.0f;
     fc.b = (float)b / 255.0f;
     fc.a = (float)ca / 255.0f;
-    n = scnMarkerRingEdges(radius, edges);
+    n = scnMarkerEdges(kind, size, edges);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     for (i = 0; i < n; i++) {
         /* A strip a stroke wide lying on the ground along the edge. */

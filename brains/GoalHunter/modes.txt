@@ -20,6 +20,9 @@
 #                        Easy/Medium/Hard names and descriptions for them.
 #                        Without it only [default] gets that wording.
 #
+#   mod = <file>        the script file of the mod this mode belongs to. The
+#                        lobby offers the mode only while that mod is on.
+#
 # The brain applies the level in constants.lua (M.MODE_LEVELS[mode][level],
 # a bundle of knob overrides applied before any preset= or cfg= token):
 # hard is an empty bundle, so Hard is today's brain unchanged; medium and
@@ -54,3 +57,54 @@ about = Builds its pillboxes close together in one cluster at home instead of sp
 levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
 default = hard
 standard_levels = yes
+
+# The Bot Personalities mod's modes. Each is a level of default plus the
+# preset of the same name in constants.lua, except max, which is default.
+
+[wally]
+label = Wally
+about = Takes pillboxes with no wall in front of him and never drops one as a blocker.
+levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
+default = hard
+standard_levels = yes
+mod = BotPersonalities.scenario.lua
+
+[lance]
+label = Lance
+about = Sends his builder a long way out to put pillboxes beside enemy bases and pillboxes.
+levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
+default = hard
+standard_levels = yes
+mod = BotPersonalities.scenario.lua
+
+[basil]
+label = Basil
+about = Drives at bases, even when enemy pillboxes are watching them.
+levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
+default = hard
+standard_levels = yes
+mod = BotPersonalities.scenario.lua
+
+[carrie]
+label = Carrie
+about = Carries her pillboxes for a long time before she puts them down.
+levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
+default = hard
+standard_levels = yes
+mod = BotPersonalities.scenario.lua
+
+[shelly]
+label = Shelly
+about = Stays near home and packs her pillboxes round it.
+levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
+default = hard
+standard_levels = yes
+mod = BotPersonalities.scenario.lua
+
+[max]
+label = Max
+about = Has no weak habit. He plays like Default.
+levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
+default = hard
+standard_levels = yes
+mod = BotPersonalities.scenario.lua

@@ -489,17 +489,17 @@ static bool lvScnRingColour(SDL_Renderer *renderer, BYTE colour,
     return true;
 }
 
-/* The game's scnMarkerDrawRing, for the marker with its middle square's
+/* The game's scnMarkerDrawRing, for the marker with its own square's
    north-west corner at (x0, y0). squares is the part of the map shown, NULL
    for all of it, and an edge outside it is left out. */
-static void lvDrawScnRing(SDL_Renderer *renderer, BYTE colour, BYTE radius,
-                          int mx, int my, float x0, float y0, float tileW,
+static void lvDrawScnRing(SDL_Renderer *renderer, BYTE colour, BYTE kind,
+                          BYTE size, int mx, int my, float x0, float y0, float tileW,
                           float tileH, const SDL_Rect *squares,
                           uint32_t nowMs) {
     ScnMarkerRingEdge edges[SCN_MARKER_RING_EDGES_MAX];
     SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
     float stroke = tileH * LV_SCN_MARKER_STROKE;
-    int i, n = scnMarkerRingEdges(radius, edges);
+    int i, n = scnMarkerEdges(kind, size, edges);
 
     SDL_GetRenderDrawBlendMode(renderer, &oldBlend);
     if (!lvScnRingColour(renderer, colour, nowMs)) return;
@@ -536,11 +536,12 @@ void lv_drawScnMarkers(SDL_Renderer *renderer, float mapX, float mapY,
     BYTE id;
 
     for (id = 0; id < SCN_MARKERS_MAX; id++) {
-        BYTE mx, my, colour;
+        BYTE mx, my, colour, size, kind = 0;
 
         if (!lv_screenMarkerPlace(id, &mx, &my, &colour)) continue;
-        if (lv_screenMarkerRadius(id) != 0) {
-            lvDrawScnRing(renderer, colour, lv_screenMarkerRadius(id), mx, my,
+        size = lv_screenMarkerEdges(id, &kind);
+        if (size != 0) {
+            lvDrawScnRing(renderer, colour, kind, size, mx, my,
                           mapX + (float)mx * tileW, mapY + (float)my * tileH,
                           tileW, tileH, squares, now);
             continue;
@@ -4725,14 +4726,15 @@ void lv_drawView3dOverlays(const Scene3dView *view, float rx, float ry,
         uint32_t now = (uint32_t)lv_drawClockMs();
         BYTE id;
         for (id = 0; id < SCN_MARKERS_MAX; id++) {
-            BYTE mx, my, colour;
+            BYTE mx, my, colour, size, kind = 0;
             float cx, cy, side;
             if (!lv_screenMarkerPlace(id, &mx, &my, &colour)) continue;
-            if (lv_screenMarkerRadius(id) != 0) {
+            size = lv_screenMarkerEdges(id, &kind);
+            if (size != 0) {
                 /* The outline along the ground, an edge at a time; one the
                    camera cannot place is left out. */
                 ScnMarkerRingEdge edges[SCN_MARKER_RING_EDGES_MAX];
-                int e, n = scnMarkerRingEdges(lv_screenMarkerRadius(id), edges);
+                int e, n = scnMarkerEdges(kind, size, edges);
                 if (!lvScnRingColour(sdlRenderer, colour, now)) continue;
                 for (e = 0; e < n; e++) {
                     float ax, ay, bx, by;

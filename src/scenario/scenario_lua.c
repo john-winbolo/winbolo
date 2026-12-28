@@ -842,6 +842,25 @@ static int scnLuaLobbySide(lua_State *L) {
     return 1;
 }
 
+static int scnLuaBotMode(lua_State *L) {
+    const ScnLuaCtx *c = scnCtx(L);
+    char             mode[BRAIN_MODE_KEY_LEN];
+    char             level[BRAIN_MODE_KEY_LEN];
+    BYTE             p;
+
+    if (!scnSlotOf(L, 1, "p", &p) ||
+        !serverSimGetBotModeKeys(c->sim, p, mode, level) || mode[0] == '\0') {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushstring(L, mode);
+    if (level[0] == '\0') {
+        return 1;
+    }
+    lua_pushstring(L, level);
+    return 2;
+}
+
 /* The sim's own alliance table, which is what every game rule reads. It is
  * not worked out from the two seats' teams: players ally and split in play,
  * and the table is where that shows. A seat nobody holds answers nil, as
@@ -1953,6 +1972,9 @@ static int scnLuaSetting(lua_State *L) {
     return 1;
 }
 
+static bool scnCheckingOnly(lua_State *L);
+static int  scnCheckOnlyRefusal(lua_State *L);
+
 /* game.save_get(key[, default]) and game.save_set(key[, value]): the script's
  * own save (scenario_store.h), named after the running file. */
 static int scnLuaSaveGet(lua_State *L) {
@@ -2009,6 +2031,9 @@ static int scnLuaSaveSet(lua_State *L) {
     default:
         return luaL_argerror(L, 2, "a save holds true, false, a number or a "
                                    "string");
+    }
+    if (scnCheckingOnly(L)) {
+        return scnCheckOnlyRefusal(L);
     }
     why = scenarioStoreSet(c->runningFile != NULL
                                ? scnLuaSettingFile(c->runningFile) : "",
@@ -5409,9 +5434,9 @@ static int scnLuaPopup(lua_State *L) {
     return scnDone(L, &op, "%d bytes", (int)len);
 }
 
-/* The three marker rows are one op with the kind changed, so they are one
+/* The marker rows are one op with the kind changed, so they are one
  * function: the id, the colour and the target are read the same way for all
- * three, and what a kind does not use is left as the memset put it. The
+ * of them, and what a kind does not use is left as the memset put it. The
  * clear reads no square, no seat and no colour, which is what lets a script
  * clear an id without remembering what it put there. */
 static int scnMarker(lua_State *L, BYTE kind) {
@@ -5419,7 +5444,8 @@ static int scnMarker(lua_State *L, BYTE kind) {
     lua_Integer id     = scnArgInt(L, 1, "id");
     lua_Integer x      = 0;
     lua_Integer y      = 0;
-    lua_Integer p      = 0;   /* a circle's radius, in half squares */
+    lua_Integer p      = 0;   /* a circle's radius, in half squares, or a
+                                 line's length */
     lua_Integer colour = SCN_LUA_MARKER_COLOUR;
     lua_Integer asked  = 0;
     BYTE        target = 0;
@@ -5446,6 +5472,13 @@ static int scnMarker(lua_State *L, BYTE kind) {
             targetIdx = 6;
             break;
         }
+        case SCN_MARKER_KIND_LINE:
+            x         = scnArgInt(L, 2, "x");
+            y         = scnArgInt(L, 3, "y");
+            p         = scnArgInt(L, 4, "length");
+            colourIdx = 5;
+            targetIdx = 6;
+            break;
         case SCN_MARKER_KIND_FOLLOW:
             p         = scnArgInt(L, 2, "p");
             colourIdx = 3;
@@ -5468,7 +5501,8 @@ static int scnMarker(lua_State *L, BYTE kind) {
     if (!scnPresentationTarget(L, targetIdx, &target, &asked)) {
         return scnRefused(L, SCN_OP_RANGE, "target is %d", (int)asked);
     }
-    if ((kind == SCN_MARKER_KIND_SQUARE || kind == SCN_MARKER_KIND_CIRCLE) &&
+    if ((kind == SCN_MARKER_KIND_SQUARE || kind == SCN_MARKER_KIND_CIRCLE ||
+         kind == SCN_MARKER_KIND_LINE) &&
         (!scnFitsByte(x) || !scnFitsByte(y))) {
         return scnRefused(L, SCN_OP_BAD_SQUARE, "square (%d, %d) is off the map",
                           (int)x, (int)y);
@@ -5476,6 +5510,9 @@ static int scnMarker(lua_State *L, BYTE kind) {
     if (kind == SCN_MARKER_KIND_CIRCLE && p == 0) {
         return scnRefused(L, SCN_OP_RANGE,
                           "a radius is 0.5 to 127.5 squares");
+    }
+    if (kind == SCN_MARKER_KIND_LINE && (p == 0 || !scnFitsByte(p))) {
+        return scnRefused(L, SCN_OP_RANGE, "a line is 1 to 255 squares long");
     }
     if (kind == SCN_MARKER_KIND_FOLLOW && !scnFitsByte(p)) {
         return scnRefused(L, SCN_OP_NO_SUCH_PLAYER, "player %d is not a seat",
@@ -5506,6 +5543,10 @@ static int scnLuaMarker(lua_State *L) {
 
 static int scnLuaMarkerCircle(lua_State *L) {
     return scnMarker(L, SCN_MARKER_KIND_CIRCLE);
+}
+
+static int scnLuaMarkerLine(lua_State *L) {
+    return scnMarker(L, SCN_MARKER_KIND_LINE);
 }
 
 static int scnLuaMarkerFollow(lua_State *L) {
@@ -6069,6 +6110,9 @@ static const ScnLuaOpParam kScnOpArgs_lobby_start[] = {
 static const ScnLuaOpParam kScnOpArgs_lobby_side[] = {
     { "p", SCN_PARAM_SLOT, false }, SCN_OP_ARG_END
 };
+static const ScnLuaOpParam kScnOpArgs_bot_mode[] = {
+    { "p", SCN_PARAM_SLOT, false }, SCN_OP_ARG_END
+};
 static const ScnLuaOpParam kScnOpArgs_allied[] = {
     { "a", SCN_PARAM_SLOT, false }, { "b", SCN_PARAM_SLOT, false },
     SCN_OP_ARG_END
@@ -6375,6 +6419,12 @@ static const ScnLuaOpParam kScnOpArgs_marker_circle[] = {
     { "colour", SCN_PARAM_COLOUR, true },
     { "target", SCN_PARAM_TARGET, true }, SCN_OP_ARG_END
 };
+static const ScnLuaOpParam kScnOpArgs_marker_line[] = {
+    { "id", SCN_PARAM_NUMBER, false }, { "x", SCN_PARAM_SQUARE_X, false },
+    { "y", SCN_PARAM_SQUARE_Y, false }, { "length", SCN_PARAM_NUMBER, false },
+    { "colour", SCN_PARAM_COLOUR, true },
+    { "target", SCN_PARAM_TARGET, true }, SCN_OP_ARG_END
+};
 static const ScnLuaOpParam kScnOpArgs_marker_follow[] = {
     { "id", SCN_PARAM_NUMBER, false }, { "p", SCN_PARAM_SLOT, false },
     { "colour", SCN_PARAM_COLOUR, true },
@@ -6501,6 +6551,12 @@ static const ScnLuaRow kScnLuaRows[] = {
       "\"east\", \"south\" or \"west\", or nil for an empty seat, a seat on "
       "no team and a team with no side.",
       SCN_OP_PARAMS(lobby_side), SCN_OP_READS },
+    { "bot_mode", scnLuaBotMode,
+      "bot_mode(p) — the brain mode and the difficulty the lobby gave the "
+      "bot in seat p, as the two keys its brain's modes.txt lists them by "
+      "(\"default\", \"hard\"); nil for a seat with no bot. It reads the "
+      "file, so ask once for a bot and keep the answer.",
+      SCN_OP_PARAMS(bot_mode), SCN_OP_READS },
     { "allied", scnLuaAllied,
       "allied(a, b) — whether seats a and b are on the same side in the "
       "game, including alliances players made in play, which can differ "
@@ -6814,6 +6870,11 @@ static const ScnLuaRow kScnLuaRows[] = {
       "marker_circle(id, x, y, radius[, colour[, target]]) — outline, as "
       "mark id, the map squares within radius squares of (x, y).",
       SCN_OP_PARAMS(marker_circle), SCN_OP_ACTS },
+    { "marker_line", scnLuaMarkerLine,
+      "marker_line(id, x, y, length[, colour[, target]]) — draw, as mark id, "
+      "a straight line south along the east side of (x, y) and of the squares "
+      "below it, length squares in all.",
+      SCN_OP_PARAMS(marker_line), SCN_OP_ACTS },
     { "marker_follow", scnLuaMarkerFollow,
       "marker_follow(id, p[, colour[, target]]) — put mark id on seat p, "
       "where it rides the tank rather than a square.",

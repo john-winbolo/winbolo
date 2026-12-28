@@ -377,6 +377,30 @@ static bool pgAsk(const char *file, int32_t level, ScnPage *p) {
            scnPageBlobRead(blob, len, p);
 }
 
+/* A button that adds bots: the three attributes as written, and no refusal
+ * for having neither set nor click. */
+int run_scenario_page_add_bot(void) {
+    static ScnPage p;
+
+    UT_ASSERT(pgMakeDir("add_bot"));
+    scenarioStoreSetBackend(NULL);
+    UT_ASSERT(pgWrite("add.lua",
+        "scenario = { name = \"Add\", api = 1, bound = false,\n"
+        "  settings = { { id = \"level\", label = \"Level\", min = 1,\n"
+        "                 max = 5, default = 2 } },\n"
+        "  page = { { type = \"button\", text = \"Add\", add_bot = \"wally\",\n"
+        "             count = \"{setting.level}\", team = 2 } },\n"
+        "}\n"));
+    UT_ASSERT(pgAsk("add.lua", 2, &p));
+    UT_ASSERT_MSG(p.numNodes == 1, "%d elements, wanted 1", p.numNodes);
+    UT_ASSERT(strcmp(scnPageAttr(&p, 0, SCN_PAGE_A_ADD_BOT), "wally") == 0);
+    UT_ASSERT(strcmp(scnPageAttr(&p, 0, SCN_PAGE_A_BOTS),
+                     "{setting.level}") == 0);
+    UT_ASSERT(strcmp(scnPageAttr(&p, 0, SCN_PAGE_A_TEAM), "2") == 0);
+    UT_ASSERT(!scnPageHas(&p, 0, SCN_PAGE_A_SET));
+    return 0;
+}
+
 int run_scenario_page_function(void) {
     static ScnPage p;
     ScnSaveValue   v;

@@ -505,6 +505,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
     /* A CPU speed test that has ended gives its result to the brains. */
     lobbyCpuSpeedPoll();
+
+    /* Bots a script's page asked for, one at a time. */
+    lobbyAddBotsPoll(cs);
     /* A game this client hosts: its server's bot capacity, which the
        Server max bots line shows (gameFrontPollHostedBotCapacity). */
     gameFrontPollHostedBotCapacity();

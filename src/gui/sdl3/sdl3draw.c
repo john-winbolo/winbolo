@@ -93,6 +93,7 @@
 #include "ping_overlay.h"
 #include "ping_marker.h"    /* pingMarkerDraw — the on-map ping pass */
 #include "scenario_marker.h" /* scnMarkerDraw — a scenario's marks, beside it */
+#include "../scenario_marker_ring.h" /* scnMarkerIsEdges */
 #include "scenario_marker_ground.h" /* the same marks over the 3D view */
 #include "../ping_kinds.h"  /* pingDisplayAlpha */
 #include "global.h"
@@ -3983,9 +3984,9 @@ static void scene3dDrawScnMarkers(const SDL_FRect *dest) {
     uint8_t sqX = 0, sqY = 0;
     ScnMarkerGround g;
     if (!ml[i].active) continue;
-    if (ml[i].kind == SCN_MARKER_KIND_CIRCLE) {
-      scnMarkerDrawRingGround(gRenderer, ml[i].colour, ml[i].slot, ml[i].x,
-                              ml[i].y, scene3dProjectGround, gScene3dView,
+    if (scnMarkerIsEdges(ml[i].kind)) {
+      scnMarkerDrawRingGround(gRenderer, ml[i].colour, ml[i].kind, ml[i].slot,
+                              ml[i].x, ml[i].y, scene3dProjectGround, gScene3dView,
                               dest->x, dest->y, (unsigned int)nowMs);
       continue;
     }
@@ -6421,9 +6422,9 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
           }
           vx = (int)sqX - (int)(clientSimGetXOffset(cs) + 1);
           vy = (int)sqY - (int)(clientSimGetYOffset(cs) + 1);
-          /* A circle's line can cross the view with its middle far off it;
-             the view's clip rectangle cuts it. */
-          if (m->kind != SCN_MARKER_KIND_CIRCLE) {
+          /* A circle's outline or a line can cross the view with its own
+             square far off it; the view's clip rectangle cuts it. */
+          if (!scnMarkerIsEdges(m->kind)) {
             if (vx < -1 || vx > MAIN_SCREEN_SIZE_X) continue;
             if (vy < -1 || vy > MAIN_SCREEN_SIZE_Y) continue;
           }
@@ -6431,8 +6432,8 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
              - (float)edgeX;
           cy = (float)originY + ((float)vy + 0.5f) * (float)tileH
              - (float)edgeY;
-          if (m->kind == SCN_MARKER_KIND_CIRCLE) {
-            scnMarkerDrawRing(gRenderer, m->colour, m->slot, cx, cy,
+          if (scnMarkerIsEdges(m->kind)) {
+            scnMarkerDrawRing(gRenderer, m->colour, m->kind, m->slot, cx, cy,
                               (float)tileW, (float)tileH, (unsigned int)nowMs);
             continue;
           }

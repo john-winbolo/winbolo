@@ -592,7 +592,9 @@ static const char *const kSlEveryRowCalls =
     "  popup       = function() return game.popup(\"hello {ACCEL}\") end,\n"
     "  marker      = function() return game.marker(0, 100, 100) end,\n"
     "  marker_circle = function() return game.marker_circle(2, 100, 100, 14.5) end,\n"
+    "  marker_line = function() return game.marker_line(3, 100, 100, 31) end,\n"
     "  marker_follow = function() return game.marker_follow(1, 0) end,\n"
+    "  bot_mode    = function() return game.bot_mode(0) end,\n"
     "  clear_marker = function() return game.clear_marker(0) end,\n"
     "  set_game_time = function() return game.set_game_time(1000) end,\n"
     "  add_game_time = function() return game.add_game_time(10) end,\n"
@@ -4092,6 +4094,8 @@ int run_scenario_lua_acting_rows_refuse_a_check(void) {
     slDeclareSetting(&m);
     L = slCheckOnlyVm(&ctx, sim, &m);
     UT_ASSERT(L != NULL);
+    /* save_set names its save after the running file. */
+    ctx.runningFile = "every_row.lua";
 
     UT_ASSERT_MSG(slRun(L, kSlEveryRowCalls, err, sizeof(err)),
                   "the fixture would not run: %s", err);

@@ -1387,7 +1387,12 @@ static void lobbyScriptPageDraw(ClientSim *cs, LobbyScriptPage *lp, float s) {
     v.locked     = locked;
     v.canEdit    = lobbyScenarioMayChoose(cs) &&
                    clientSimLobbyScriptSettingsSupported(cs);
+    v.canAddBots = lobbyMayAddBots(cs);
     scenarioPageViewDraw(&v, s);
+
+    if (v.addBots > 0) {
+        lobbyAddBotsInMode(cs, v.addMode, v.addBots, v.addTeam);
+    }
 
     for (int c = 0; c < v.numChanges; c++) {
         clientSimNetSendSetScriptSetting(cs, lp->file, v.changes[c].id,

@@ -30,6 +30,7 @@
 #define SCENARIO_PAGE_VIEW_H
 
 #include "scenario_page.h"
+#include "scenario_page_eval.h"  /* SCN_PAGE_NAME_LEN */
 
 typedef struct {
     char    id[SCN_SETTING_ID_LEN];
@@ -52,6 +53,15 @@ typedef struct ScnPageView {
     /* What the player changed this frame. */
     ScnPageChange     changes[SCN_SETTINGS_MAX];
     int               numChanges;
+
+    /* Whether bots can be added now. False, and a button that adds some is
+       greyed out: on the Single Player screen, which has no lobby yet. */
+    bool              canAddBots;
+    /* What a button asked for this frame: addBots bots, 0 for none, in the
+       brain mode addMode, on lobby team addTeam, 0 for any. */
+    int               addBots;
+    int               addTeam;
+    char              addMode[SCN_PAGE_NAME_LEN];
 } ScnPageView;
 
 #ifdef __cplusplus

@@ -205,14 +205,17 @@ typedef enum {
 /* A map marker's shape. SQUARE marks a map square, FOLLOW rides a
  * player slot, and CLEAR removes the id the event names. CIRCLE outlines
  * the squares within a radius of a square, and its radius, in half
- * squares from 1, is carried in the slot byte. These sit
+ * squares from 1, is carried in the slot byte. LINE runs south along the
+ * east side of a square and of those below it, as many squares as the slot
+ * byte says, from 1. These sit
  * beside the panel's own enums because a frontend draws both from the
  * same public header and neither needs the sim. */
 typedef enum {
     SCN_MARKER_KIND_SQUARE = 0,
     SCN_MARKER_KIND_FOLLOW = 1,
     SCN_MARKER_KIND_CLEAR  = 2,
-    SCN_MARKER_KIND_CIRCLE = 3
+    SCN_MARKER_KIND_CIRCLE = 3,
+    SCN_MARKER_KIND_LINE   = 4
 } ScnMarkerKind;
 
 /* Whose score a scenario score row is: one player's, or one team's. */

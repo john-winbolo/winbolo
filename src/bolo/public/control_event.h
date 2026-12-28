@@ -1761,9 +1761,10 @@ typedef struct ControlEvent {
         struct {
             uint8_t id;
             uint8_t kind;        /* ScnMarkerKind */
-            uint8_t x, y;        /* square and circle kinds */
+            uint8_t x, y;        /* square, circle and line kinds */
             uint8_t slot;        /* follow-player kind; the circle kind's
-                                    radius in half squares */
+                                    radius in half squares; the line kind's
+                                    length in squares */
             uint8_t colour;
             uint8_t destTeam;
             uint8_t destPlayer;

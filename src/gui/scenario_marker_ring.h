@@ -6,7 +6,8 @@
 /*********************************************************
  * Name:          scenario_marker_ring.h
  * Purpose:       The outline of a scenario's circle marker
- *                (SCN_MARKER_KIND_CIRCLE).
+ *                (SCN_MARKER_KIND_CIRCLE), and the edges of its
+ *                line marker (SCN_MARKER_KIND_LINE).
  *
  *                The circle is every map square whose middle
  *                is within the radius of the centre square's
@@ -25,6 +26,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+
+#include "scenario_panel.h" /* ScnMarkerKind */
 
 /* The most edges one outline has: under 2 a row and 2 a column, twice over,
  * for the 255 rows and columns the largest radius reaches. */
@@ -78,6 +81,29 @@ static inline int scnMarkerRingEdges(uint8_t half, ScnMarkerRingEdge *out) {
             n++;
         }
         above = here;
+    }
+    return n;
+}
+
+/* Whether a marker of this kind is drawn as edges, by scnMarkerEdges, and not
+ * as a mark on one square. */
+static inline bool scnMarkerIsEdges(uint8_t kind) {
+    return kind == SCN_MARKER_KIND_CIRCLE || kind == SCN_MARKER_KIND_LINE;
+}
+
+/* The edges of a circle or a line marker, from its own square, into out as
+ * scnMarkerRingEdges does. size is what the marker's slot byte carries: the
+ * radius in half squares, or how many squares south the line runs, along
+ * their east sides. */
+static inline int scnMarkerEdges(uint8_t kind, uint8_t size,
+                                 ScnMarkerRingEdge *out) {
+    int n;
+
+    if (kind != SCN_MARKER_KIND_LINE) return scnMarkerRingEdges(size, out);
+    for (n = 0; n < (int)size; n++) {
+        out[n].x    = 1;
+        out[n].y    = (int16_t)n;
+        out[n].down = true;
     }
     return n;
 }

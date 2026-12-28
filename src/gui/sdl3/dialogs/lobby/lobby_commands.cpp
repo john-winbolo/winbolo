@@ -44,6 +44,7 @@
 extern "C" {
 #include "client_sim.h"      /* ClientSim + lobby getters; MAX_TANKS, ClientLobbySlot, aiType */
 #include "client_net.h"      /* clientSimNetSend* — ready, add/remove bot, team, settings */
+#include "bolo_rand.h"       /* bolo_rand_below — the name pool of a bot with no team yet */
 #include "brain_list.h"      /* BrainList / BrainListEntry, BRAIN_LIST_MAX, brainListLoadMeta */
 #include "server_sim.h"      /* serverSim* T1 wrappers for the SP-host paths */
 #include "lobby_bot_pools.h" /* lobbyBotPoolCount / Pick */
@@ -98,6 +99,15 @@ typedef struct LobbyCommandState {
     Uint32 addBotSentMs                 = 0;
     int    addBotExpectedConn           = 0;
     int    addBotFrame                  = -1;
+
+    /* The bots a script's page asked for that have not gone out. */
+    struct {
+        char    modeKey[BRAIN_MODE_KEY_LEN];
+        int     count;
+        uint8_t team;
+    }      addQueue[BRAIN_MODES_MAX]    = {};
+    int    addQueued                    = 0;
+    int    addWantConn                  = 0;  /* seats taken when the last landed */
 } LobbyCommandState;
 
 static LobbyCommandState s_commands = {};
@@ -267,6 +277,16 @@ const BrainModes *lobbyBotModesFor(ClientSim *cs, int slot) {
     return m ? &m->modes : NULL;
 }
 
+bool lobbyBotModeOffered(ClientSim *cs, const BrainMode *mode) {
+    if (brainModeOpenWith(mode, NULL)) return true;
+    for (int i = 0; i < clientSimGetLobbyScriptCount(cs); i++) {
+        if (brainModeOpenWith(mode, clientSimGetLobbyScriptFile(cs, i))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void lobbyBotModeAndLevel(ClientSim *cs, int slot,
                           int *outMode, int *outLevel) {
     int mode = clientSimGetLobbyBotMode(cs, (BYTE)slot);
@@ -434,7 +454,8 @@ void lobbyGearTooltip(ClientSim *cs, int slot, float s) {
  * picks the name and default team — TODO: extend the protocol with a
  * teamId-aware add-bot packet). */
 static void lobbySendAddBot(ClientSim *cs,
-                            int namingPool, uint8_t teamNumber) {
+                            int namingPool, uint8_t teamNumber,
+                            const char *modeKey) {
     /* Validate the sticky brain pick against the current catalogue:
      * an out-of-range sticky (e.g. catalogue shrunk between picks)
      * falls back to the server-default sentinel. */
@@ -449,6 +470,15 @@ static void lobbySendAddBot(ClientSim *cs,
     if (stickyBrainIdx != 0xFF && cs) {
         const BrainList *bl = clientSimGetLobbyBrainList(cs);
         if (!bl || stickyBrainIdx >= bl->count) stickyBrainIdx = 0xFF;
+        /* A bot asked for by its mode needs a brain that has the mode. */
+        if (stickyBrainIdx != 0xFF && modeKey[0] != '\0') {
+            const LobbyBrainMeta *m =
+                lobbyBrainMetaFor(bl->entries[stickyBrainIdx].name);
+            if (m == NULL || brainModesFindMode(&m->modes, modeKey) < 0) {
+                int def = lobbyDefaultBrainIdx(bl);
+                stickyBrainIdx = def >= 0 ? (uint8_t)def : 0xFF;
+            }
+        }
     }
     if (cs && clientSimIsSinglePlayer(cs)) {
         ServerSim *sim = gameFrontGetSinglePlayerServerSim();
@@ -566,6 +596,7 @@ static void lobbySendAddBot(ClientSim *cs,
                 }
             }
         }
+        if (modeKey[0] != '\0') serverSimPutBotInMode(sim, slot, modeKey);
         /* Publish the slot's new state. serverSimSetBotBrainIdxFor
          * (called via either branch above) publishes the bot-brain
          * event itself. */
@@ -615,7 +646,8 @@ static void lobbySendAddBot(ClientSim *cs,
          * the parser ignores them). The AiConfig combo issues a follow-up
          * SET_BOT_BRAIN once the new slot lands when a non-default brain
          * is desired. */
-        clientSimNetSendAddBotConfigured(cs, teamNumber, stickyBrainIdx, botName);
+        clientSimNetSendAddBotConfigured(cs, teamNumber, stickyBrainIdx, botName,
+                                         modeKey);
     }
 }
 
@@ -667,7 +699,59 @@ void lobbySendAddBotDebounced(ClientSim *cs,
     s_commands.addBotFrame = ImGui::GetFrameCount();
     s_commands.addBotSentMs = SDL_GetTicks();
     s_commands.addBotExpectedConn = lobbyCountConnectedSlots(cs) + 1;
-    lobbySendAddBot(cs, namingPool, teamNumber);
+    lobbySendAddBot(cs, namingPool, teamNumber, "");
+}
+
+/* --- Bots a script's page adds, by brain mode --- */
+
+bool lobbyMayAddBots(ClientSim *cs) {
+    return cs != NULL && lobbyScenarioMayChoose(cs) &&
+           clientSimGetLobbyAiType(cs) != aiNone &&
+           lobbyAddBotOffReason(cs) == NULL &&
+           lobbyCountConnectedSlots(cs) < MAX_TANKS;
+}
+
+void lobbyAddBotsInMode(ClientSim *cs, const char *modeKey, int count,
+                        int team) {
+    if (cs == NULL || modeKey[0] == '\0') return;
+    count = SDL_min(count, MAX_TANKS);
+    if (count <= 0 || s_commands.addQueued >= BRAIN_MODES_MAX) return;
+    auto *q = &s_commands.addQueue[s_commands.addQueued++];
+    SDL_strlcpy(q->modeKey, modeKey, sizeof(q->modeKey));
+    q->count = count;
+    q->team  = (team > 0 && team < MAX_TANKS) ? (uint8_t)team : 0;
+}
+
+void lobbyAddBotsPoll(ClientSim *cs) {
+    if (cs == NULL || s_commands.addQueued == 0) return;
+    if (lobbyAddBotPending(cs)) return;
+    /* The last add ran out its time with no bot to show for it: the server
+     * refused it, and would refuse the next one the same way. */
+    if (!lobbyMayAddBots(cs) ||
+        lobbyCountConnectedSlots(cs) < s_commands.addWantConn) {
+        s_commands.addQueued   = 0;
+        s_commands.addWantConn = 0;
+        return;
+    }
+    auto *q = &s_commands.addQueue[0];
+    /* A name from the team's own pool, or from any pool for a bot whose team
+     * the server picks. */
+    int pool = q->team != 0 ? clientSimGetLobbyTeamPool(cs, q->team) : -1;
+    if (pool < 0 || pool >= lobbyBotPoolCount()) {
+        pool = lobbyBotPoolDrawCount() > 0
+                   ? (int)bolo_rand_below((uint32_t)lobbyBotPoolDrawCount())
+                   : 0;
+    }
+    s_commands.addBotFrame        = ImGui::GetFrameCount();
+    s_commands.addBotSentMs       = SDL_GetTicks();
+    s_commands.addBotExpectedConn = lobbyCountConnectedSlots(cs) + 1;
+    s_commands.addWantConn        = s_commands.addBotExpectedConn;
+    lobbySendAddBot(cs, pool, q->team, q->modeKey);
+    if (--q->count <= 0) {
+        s_commands.addQueued--;
+        SDL_memmove(q, q + 1, sizeof(*q) * (size_t)s_commands.addQueued);
+    }
+    if (s_commands.addQueued == 0) s_commands.addWantConn = 0;
 }
 
 /* --- The CPU speed test, and Add Bot's capacity rule --- */

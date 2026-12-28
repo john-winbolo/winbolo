@@ -116,7 +116,8 @@ typedef enum {
     SCN_PAGE_LINE    = 13, /* a line across the page                       */
     SCN_PAGE_PANEL   = 14, /* a panel the game draws in code, by name; its
                               children where the game has no such panel    */
-    SCN_PAGE_BUTTON  = 15, /* gives settings the values in set             */
+    SCN_PAGE_BUTTON  = 15, /* gives settings the values in set, or adds
+                              bots to the lobby                            */
     SCN_PAGE_TYPE_COUNT
 } ScnPageType;
 
@@ -134,6 +135,9 @@ typedef enum {
     SCN_PAGE_A_NAME    = 9,  /* a panel's name                            */
     SCN_PAGE_A_WEIGHT  = 10, /* its share of a row, 1 to 9                */
     SCN_PAGE_A_SET     = 11, /* what a button sets: lines of id=value     */
+    SCN_PAGE_A_ADD_BOT = 12, /* the brain mode of the bots a button adds  */
+    SCN_PAGE_A_BOTS    = 13, /* how many it adds                          */
+    SCN_PAGE_A_TEAM    = 14, /* the lobby team they join, 0 for any       */
     SCN_PAGE_A_COUNT
 } ScnPageAttr;
 
@@ -198,7 +202,8 @@ static inline int scnPageTypeFind(const char *name) {
 static inline const char *scnPageAttrName(int attr) {
     static const char *const names[SCN_PAGE_A_COUNT] = {
         "",        "text", "label", "value", "setting", "when",
-        "enabled", "on",   "color", "name",  "weight",  "set"
+        "enabled", "on",   "color", "name",  "weight",  "set",
+        "add_bot", "count", "team"
     };
     return attr > 0 && attr < SCN_PAGE_A_COUNT ? names[attr] : "";
 }

@@ -239,6 +239,7 @@ int64_t brainListTextsMtimeForPath(const char *brainPath);
 #define BRAIN_MODE_KEY_LEN    16   /* key, incl. NUL (15 chars)    */
 #define BRAIN_MODE_LABEL_LEN  32   /* label, incl. NUL (31 chars)  */
 #define BRAIN_MODE_ABOUT_LEN  160  /* about, incl. NUL (159 bytes) */
+#define BRAIN_MODE_MOD_LEN    64   /* a mod's file name, incl. NUL */
 
 typedef struct {
     char key[BRAIN_MODE_KEY_LEN];      /* "hard" — reaches the brain  */
@@ -261,6 +262,12 @@ typedef struct {
     int        defaultLevel;                   /* index into levels[] */
     char       about[BRAIN_MODE_ABOUT_LEN];    /* "" = no about line  */
     bool       standardLevels;                 /* standard_levels=yes */
+    /* The mod this mode belongs to, as its script's file name
+     * ("BotPersonalities.scenario.lua"); "" for a mode of every game. The
+     * lobby lists the mode and the server takes it only while that mod is on
+     * the round's script list (brainModeOpenWith). The mode keeps its index
+     * either way, because the wire carries indexes. */
+    char       mod[BRAIN_MODE_MOD_LEN];
 } BrainMode;
 
 typedef struct {
@@ -272,6 +279,12 @@ typedef struct {
      * declare. See brainModesStartMode. */
     int       openDefaultMode;                 /* index into modes[]  */
 } BrainModes;
+
+/* Whether a round that plays the script `file` opens this mode: true for a
+ * mode of every game, and for a mod's mode when file is that mod. A caller
+ * with a list asks once for each script on it; NULL asks whether the mode is
+ * open with no script at all. */
+bool brainModeOpenWith(const BrainMode *mode, const char *file);
 
 /* Load a brain's mode manifest by its catalogue name ("GoalHunter"),
  * searching the same parents brainListLoadMeta does. *out is ALWAYS filled

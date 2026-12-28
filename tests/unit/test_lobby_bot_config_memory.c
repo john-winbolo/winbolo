@@ -860,3 +860,72 @@ int run_lobby_bot_config_memory_dispatch_hand_mark(void) {
     return bcmRunWith("dispatch_mark", BCM_MANIFEST_OPEN,
                       bcm_dispatch_hand_mark);
 }
+
+/* A mod's mode: refused, by a config command and by an add, while the mod is
+ * not on the script list, taken while it is, never remembered as the host's
+ * pick, and gone from the seat when the mod leaves the list. */
+static int bcm_mod_mode(const char *brain) {
+    const BYTE    bot = 2;
+    ServerSim    *sim;
+    ScnDirEntry   script;
+    int           modMode = 0, level = 0, start;
+    char          mode[BRAIN_MODE_KEY_LEN], lvl[BRAIN_MODE_KEY_LEN];
+
+    if (!expected_indices(brain, "wally", "hard", &modMode, &level)) {
+        SKIP_NO_MANIFEST();
+    }
+    start = open_default_mode(brain);
+    sim = make_lobby_sim_type(gameOpen);
+    UT_ASSERT_MSG(sim != NULL, "serverSimCreateCompressed");
+    serverSimAddPlayer(sim, 0, "Host", false);
+    pretend_bot(sim, bot, brain);
+    serverSimSetBotConfig(sim, bot, 0, BOT_DIFFICULTY_MEDIUM, 0, NULL);
+
+    UT_ASSERT(!serverSimBrainModeKeyOpen(sim, brain, "wally"));
+    UT_ASSERT(serverSimBrainModeKeyOpen(sim, brain, "turtle"));
+    UT_ASSERT(apply_bot_config(sim, bot, (uint8_t)modMode, 2) ==
+              CMD_REJECT_INVALID);
+    UT_ASSERT(!serverSimPutBotInMode(sim, bot, "wally"));
+    UT_ASSERT(sim->botConfigs[bot].mode == 0);
+
+    memset(&script, 0, sizeof(script));
+    SDL_strlcpy(script.file, "THEMOD.scenario.lua", sizeof(script.file));
+    serverSimSetScriptList(sim, &script, 1);
+    serverSimPublishScriptList(sim);
+    UT_ASSERT(serverSimPutBotInMode(sim, bot, "wally"));
+    UT_ASSERT(sim->botConfigs[bot].mode == (uint8_t)modMode);
+    UT_ASSERT_MSG(sim->botConfigs[bot].difficulty == BOT_DIFFICULTY_MEDIUM,
+                  "the level went to %d", (int)sim->botConfigs[bot].difficulty);
+    UT_ASSERT(serverSimGetBotModeKeys(sim, bot, mode, lvl));
+    UT_ASSERT(strcmp(mode, "wally") == 0 && strcmp(lvl, "medium") == 0);
+    sim->lastBotModeKey[0] = '\0';
+    serverSimRememberManualBotPick(sim, bot);
+    UT_ASSERT_MSG(sim->lastBotModeKey[0] == '\0',
+                  "a mod's mode became the host's pick for new bots");
+    /* Published again with the mod still there: the bot keeps it. */
+    serverSimPublishScriptList(sim);
+    UT_ASSERT(sim->botConfigs[bot].mode == (uint8_t)modMode);
+
+    serverSimSetScriptList(sim, NULL, 0);
+    serverSimPublishScriptList(sim);
+    UT_ASSERT_MSG(sim->botConfigs[bot].mode == (uint8_t)start,
+                  "the mod is off and the bot is in mode %d",
+                  (int)sim->botConfigs[bot].mode);
+    UT_ASSERT(sim->botConfigs[bot].difficulty == BOT_DIFFICULTY_MEDIUM);
+
+    unpretend_bot(sim, bot);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+int run_lobby_bot_config_memory_mod_mode(void) {
+    return bcmRunWith("mod_mode",
+                      BCM_MANIFEST_OPEN
+                      "\n"
+                      "[wally]\n"
+                      "label = Wally\n"
+                      "levels = easy:Easy:1, medium:Medium:2, hard:Hard:3\n"
+                      "default = hard\n"
+                      "mod = TheMod.scenario.lua\n",
+                      bcm_mod_mode);
+}

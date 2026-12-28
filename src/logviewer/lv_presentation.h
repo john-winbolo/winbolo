@@ -179,9 +179,10 @@ bool lv_screenMarkerVisible(const LvPresMarker *m, BYTE followedSlot);
  * that slot has no tank on the map. False when there is nothing to draw. */
 bool lv_screenMarkerPlace(BYTE id, BYTE *mx, BYTE *my, BYTE *colour);
 
-/* A circle marker's radius in half squares, 0 for any other marker. Its
- * middle is lv_screenMarkerPlace's square. */
-BYTE lv_screenMarkerRadius(BYTE id);
+/* What scnMarkerEdges (scenario_marker_ring.h) draws marker id from, when it
+ * is a circle or a line: its kind, and its size as the return value. 0 for any
+ * other marker. Its own square is lv_screenMarkerPlace's. */
+BYTE lv_screenMarkerEdges(BYTE id, BYTE *kind);
 
 /* The server's game tick at playback time ms: the clock a scenario's timer
  * target and an announcement's arrival are counted in, a hundred a second and

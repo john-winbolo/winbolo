@@ -208,10 +208,14 @@ void clientSimNetSendAddBot(ClientSim *cs);
  * non-default brain, callers should follow this with
  * clientSimNetSendLobbySetBotBrain once the new slot lands. The
  * parameter is kept on the API for symmetry with the rest of the
- * lobby-bot send wrappers. */
+ * lobby-bot send wrappers.
+ *
+ * modeKey is the brain mode the bot is to play in, by its key in modes.txt;
+ * NULL or "" for the mode every new bot gets. */
 void clientSimNetSendAddBotConfigured(ClientSim *cs, BYTE teamNumber,
                                       uint8_t brainIdx,
-                                      const char *botName);
+                                      const char *botName,
+                                      const char *modeKey);
 void clientSimNetSendRemoveBot(ClientSim *cs, BYTE playerNum);
 /* mode indexes the brain's own mode list (brain_list.h) and difficulty
  * indexes THAT mode's level list — mode 0 with 0/1/2 is the pre-manifest

@@ -264,6 +264,7 @@ int run_lobby_bot_config_memory_game_type_change(void);
 int run_lobby_bot_config_memory_map_commit_type(void);
 int run_lobby_bot_config_memory_dispatch_hand_mark(void);
 int run_lobby_bot_config_memory_saved_mode_not_carried(void);
+int run_lobby_bot_config_memory_mod_mode(void);
 int run_lobby_add_bot_rejects_empty_brain_path(void);
 int run_lobby_add_bot_rejects_ai_none(void);
 int run_lobby_add_bot_rejects_not_in_lobby(void);
@@ -627,6 +628,7 @@ int run_scenario_page_presets(void);
 int run_scenario_page_shipped(void);
 int run_scenario_page_dropped(void);
 int run_scenario_page_function(void);
+int run_scenario_page_add_bot(void);
 int run_scenario_store_files(void);
 int run_scenario_store_lua(void);
 int run_script_list_client_apply(void);
@@ -3951,6 +3953,7 @@ int run_ping_event_wire(void);
  * (test_scenario_marker_ground.c). */
 int run_scenario_marker_ground_place(void);
 int run_scenario_marker_ring(void);
+int run_scenario_marker_line(void);
 int run_ping_sound_fallback(void);
 int run_ping_name_truncate(void);
 

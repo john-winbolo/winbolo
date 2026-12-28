@@ -405,7 +405,9 @@ static inline const char *scnPageNodeProblem(const ScnPage *p, int node,
     case SCN_PAGE_BUTTON:
         if (!scnPageHas(p, node, SCN_PAGE_A_TEXT)) return "needs text";
         if (!scnPageHas(p, node, SCN_PAGE_A_SET)) {
-            return "needs click or set, what it does";
+            return scnPageHas(p, node, SCN_PAGE_A_ADD_BOT)
+                       ? NULL
+                       : "needs click, set or add_bot, what it does";
         }
         return scnPageSetProblem(scnPageAttr(p, node, SCN_PAGE_A_SET), rows,
                                  n);

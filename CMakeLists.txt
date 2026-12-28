@@ -7139,6 +7139,7 @@ set(_unit_test_names
     lobby_bot_config_memory_map_commit_type
     lobby_bot_config_memory_dispatch_mark
     lobby_bot_config_memory_saved_mode
+    lobby_bot_config_memory_mod_mode
     lobby_add_bot_rejects_empty_brain_path
     lobby_add_bot_rejects_ai_none
     lobby_add_bot_rejects_not_in_lobby
@@ -7375,6 +7376,7 @@ set(_unit_test_names
     scenario_page_shipped
     scenario_page_dropped
     scenario_page_function
+    scenario_page_add_bot
     scenario_store_files
     scenario_store_lua
     script_list_client_apply
@@ -8974,6 +8976,7 @@ set(_unit_test_names
     ping_rect_inset
     scenario_marker_ground_place
     scenario_marker_ring
+    scenario_marker_line
     ping_event_wire
     ping_sound_fallback
     ping_name_truncate

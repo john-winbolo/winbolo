@@ -425,8 +425,17 @@ static void scnPageSetting(ScnPageDraw *d, int row, const char *label,
     }
 }
 
+/* The number an attribute reads as, 0 for one that is not a number. */
+static int scnPageNumber(const ScnPageDraw *d, int node, int attr) {
+    char text[SCN_PAGE_TEXT_MAX + 1];
+
+    scnPageText(d, node, attr, text, sizeof(text));
+    return SDL_atoi(text);
+}
+
 /* A button: pressing it gives each setting it names its value, which the
- * script worked out when the page was made. */
+ * script worked out when the page was made, and asks the caller for the bots
+ * it adds. */
 static void scnPageButton(ScnPageDraw *d, int node, float w) {
     ScnPageView *v   = d->v;
     const char  *set = scnPageAttr(d->p, node, SCN_PAGE_A_SET);
@@ -434,8 +443,10 @@ static void scnPageButton(ScnPageDraw *d, int node, float w) {
     char         id[SCN_PAGE_NAME_LEN];
     char         value[SCN_PAGE_VALUE_LEN];
 
+    const bool   adds = scnPageHas(d->p, node, SCN_PAGE_A_ADD_BOT);
+
     scnPageText(d, node, SCN_PAGE_A_TEXT, text, sizeof(text));
-    ImGui::BeginDisabled(!v->canEdit);
+    ImGui::BeginDisabled(!v->canEdit || (adds && !v->canAddBots));
     ImGui::PushID("button");
     if (ImGui::Button(text, ImVec2(SDL_min(scnPageButtonWidth(text), w),
                                    0.0f))) {
@@ -448,6 +459,14 @@ static void scnPageButton(ScnPageDraw *d, int node, float w) {
             }
             scenarioPageViewChange(v, id, to);
             if (scnPresetsCover(d->p, id)) d->keepCustom = false;
+        }
+        if (adds) {
+            scnPageText(d, node, SCN_PAGE_A_ADD_BOT, v->addMode,
+                        sizeof(v->addMode));
+            v->addBots = scnPageHas(d->p, node, SCN_PAGE_A_BOTS)
+                             ? scnPageNumber(d, node, SCN_PAGE_A_BOTS)
+                             : 1;
+            v->addTeam = scnPageNumber(d, node, SCN_PAGE_A_TEAM);
         }
     }
     ImGui::PopID();

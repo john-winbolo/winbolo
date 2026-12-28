@@ -647,7 +647,8 @@ void clientSimNetSendAddBot(ClientSim *cs) {
 
 void clientSimNetSendAddBotConfigured(ClientSim *cs, BYTE teamNumber,
                                       uint8_t brainIdx,
-                                      const char *botName) {
+                                      const char *botName,
+                                      const char *modeKey) {
   if (cs == NULL || !cs->hasTransport) return;
   if (clientSimIsSpectator(cs)) return;  /* viewer is read-only */
   /* brainIdx accepted for API symmetry; the server applies the default
@@ -660,6 +661,10 @@ void clientSimNetSendAddBotConfigured(ClientSim *cs, BYTE teamNumber,
     if (nl >= sizeof(cmd.u.lobbyAddBot.name)) return;
     cmd.u.lobbyAddBot.nameLen = (uint8_t)nl;
     memcpy(cmd.u.lobbyAddBot.name, botName, nl);
+  }
+  if (modeKey != NULL) {
+    SDL_strlcpy(cmd.u.lobbyAddBot.modeKey, modeKey,
+                sizeof(cmd.u.lobbyAddBot.modeKey));
   }
   clientSimSubmitCommand(cs, &cmd);
 }

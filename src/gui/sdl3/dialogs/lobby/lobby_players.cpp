@@ -3862,6 +3862,9 @@ static void renderBotAiConfig(ClientSim *cs,
         if (ImGui::BeginCombo("##botmode", modes->modes[curMode].label)) {
             for (int m = 0; m < modes->modeCount; m++) {
                 const bool sel = (m == curMode);
+                if (!sel && !lobbyBotModeOffered(cs, &modes->modes[m])) {
+                    continue;
+                }
                 ImGui::PushID(m);
                 if (ImGui::Selectable(modes->modes[m].label, sel)) {
                     mode = m;
@@ -3889,7 +3892,9 @@ static void renderBotAiConfig(ClientSim *cs,
             uint8_t lvl = (uint8_t)nm->defaultLevel;
             lobbySendBotConfig(cs, (uint8_t)slot, (uint8_t)mode, lvl, curPers,
                                clientSimGetLobbySlot(cs, (BYTE)(slot))->playerName);
-            gameFrontSetChosenBotModeAndLevel(nm->key, nm->levels[lvl].key);
+            if (nm->mod[0] == '\0') {
+                gameFrontSetChosenBotModeAndLevel(nm->key, nm->levels[lvl].key);
+            }
         }
         /* The mode's about line from modes.txt (brain data, so untranslated),
          * wrapped the same way as the difficulty description below. */

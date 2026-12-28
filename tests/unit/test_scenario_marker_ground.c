@@ -101,6 +101,19 @@ int run_scenario_marker_ring(void) {
     return 0;
 }
 
+/* A line marker runs down the east side of its own square and of those
+ * below it. */
+int run_scenario_marker_line(void) {
+    static ScnMarkerRingEdge edges[SCN_MARKER_RING_EDGES_MAX];
+    int i, n = scnMarkerEdges(SCN_MARKER_KIND_LINE, 255, edges);
+
+    UT_ASSERT(n == 255);
+    for (i = 0; i < n; i++) {
+        UT_ASSERT(edges[i].down && edges[i].x == 1 && edges[i].y == i);
+    }
+    return 0;
+}
+
 int run_scenario_marker_ground_place(void) {
     const float classicPx = 32.0f;
     ScnMarkerGround g;
