@@ -14,7 +14,7 @@
 -- line on the map shows its edge, and a player who drives over it is put
 -- back. The attackers start on the land outside it. The only water is four
 -- squares inside the border: a crater beside water floods, so a line of mines
--- set off from one of them becomes a moat. The fort's eight bases stand in one
+-- set off from one of them becomes a moat. The fort's eight bases touch, in one
 -- group in the middle, and the attackers have eight of their own, spread out
 -- round the land outside the border.
 --
