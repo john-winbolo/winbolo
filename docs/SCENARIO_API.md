@@ -2461,6 +2461,7 @@ exist.
 | `game.popup(text[, target])` | A message box the player reads and closes, drawn the way the built-in tutorial's are. Only the built-in tutorials (a map's own script in the shipped `data/maps/tutorials` folder) have this call. In every other scenario and in every mod, `game.popup` is nil. While the box is up, only the built-in tutorials pause the game: a single-player game, with its server in this process. See [Popups](#popups). |
 | `game.status(text[, countdown_to[, target]])` | The status line: one line in the top row of the Scenario Text window, centred, that stays until it is changed or cleared. `countdown_to` is a tick on `game.tick()`'s clock; the client shows the time left to it after the text. Empty text takes the line away. |
 | `game.marker(id, x, y[, colour[, target]])` | Puts mark `id` on a map square. |
+| `game.marker_circle(id, x, y, radius[, colour[, target]])` | Outlines, as mark `id`, the map squares within `radius` squares of `x`, `y`. |
 | `game.marker_follow(id, p[, colour[, target]])` | Puts mark `id` on seat `p`, where it rides the tank rather than the ground. |
 | `game.clear_marker(id[, target])` | Takes mark `id` off the map. |
 
@@ -2469,6 +2470,14 @@ refused with `SCN_OP_RANGE`. There are sixteen markers, numbered 0 to 15. A
 marker id holds one mark: putting a second one on an id replaces the first,
 and `clear_marker` takes it off. A colour left out of a marker call is
 `yellow`.
+
+A circle is every square whose middle is no farther than `radius` from the
+middle of square `x`, `y`, and its line runs along the edges of those squares.
+`radius` is 0.5 to 127.5 in steps of a half; anything finer is rounded down. A
+script that keeps players in with `dx * dx + dy * dy <= r * r` on map squares
+and draws `game.marker_circle(0, x, y, r)` therefore draws the exact line they
+stop at. Like every mark it is only drawn: it stops no tank and no shell. A
+client from before the call shows nothing.
 
 `announce` is counted in seconds and the client counts it down in ticks, at
 100 a second — the same rate `game.timer` converts at, and the one
@@ -2633,7 +2642,7 @@ game.announce("Go!", 2)      -- no position: centred across the window
 game.status("")              -- take the status line away
 ```
 
-**Who sees it.** The last argument of `panel`, `status`, `announce` and the three marker
+**Who sees it.** The last argument of `panel`, `status`, `announce` and the four marker
 calls is the same target every other call takes: left out, or `"all"`, for
 everyone; a number for one seat; `{ team = t }` for one team. A late joiner is
 given whatever the panels hold at the moment it arrives, so a panel put up in

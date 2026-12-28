@@ -94,7 +94,8 @@ typedef struct {
 } LvPresStatus;
 
 /* One map marker, kept by id. kind is SCN_MARKER_KIND_SQUARE, which reads x
-   and y, or SCN_MARKER_KIND_FOLLOW, which reads slot. A marker stays until a
+   and y, SCN_MARKER_KIND_FOLLOW, which reads slot, or SCN_MARKER_KIND_CIRCLE,
+   which reads x, y and, as its radius in half squares, slot. A marker stays until a
    record clears its id. */
 typedef struct {
   bool set;
@@ -177,6 +178,10 @@ bool lv_screenMarkerVisible(const LvPresMarker *m, BYTE followedSlot);
  * follow marker is on the square of its slot's tank, and is not drawn while
  * that slot has no tank on the map. False when there is nothing to draw. */
 bool lv_screenMarkerPlace(BYTE id, BYTE *mx, BYTE *my, BYTE *colour);
+
+/* A circle marker's radius in half squares, 0 for any other marker. Its
+ * middle is lv_screenMarkerPlace's square. */
+BYTE lv_screenMarkerRadius(BYTE id);
 
 /* The server's game tick at playback time ms: the clock a scenario's timer
  * target and an announcement's arrival are counted in, a hundred a second and

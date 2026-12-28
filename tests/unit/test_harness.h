@@ -3949,6 +3949,7 @@ int run_ping_event_wire(void);
  * view's projection, its size, and whether any of it is on the picture
  * (test_scenario_marker_ground.c). */
 int run_scenario_marker_ground_place(void);
+int run_scenario_marker_ring(void);
 int run_ping_sound_fallback(void);
 int run_ping_name_truncate(void);
 

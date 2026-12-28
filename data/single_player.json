@@ -174,11 +174,11 @@
       "bot_note": "The game brings the builders."
     },
     {
-      "id": "hold_the_fort",
+      "id": "build_and_defend",
       "group": "scenarios",
-      "name": "Hold the Fort",
+      "name": "Build and Defend",
       "summary": "Build a fort on an island, then hold it against growing waves of bots.",
-      "map": "data/maps/HoldTheFort.map",
+      "map": "data/maps/BuildAndDefend.map",
       "scripts": [],
       "bots": [
         { "id": "mates", "label": "Bot teammates", "side": "ally", "min": 0, "max": 5, "default": 0 }

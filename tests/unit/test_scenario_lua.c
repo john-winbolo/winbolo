@@ -591,6 +591,7 @@ static const char *const kSlEveryRowCalls =
     "  status      = function() return game.status(\"hello\", 100) end,\n"
     "  popup       = function() return game.popup(\"hello {ACCEL}\") end,\n"
     "  marker      = function() return game.marker(0, 100, 100) end,\n"
+    "  marker_circle = function() return game.marker_circle(2, 100, 100, 14.5) end,\n"
     "  marker_follow = function() return game.marker_follow(1, 0) end,\n"
     "  clear_marker = function() return game.clear_marker(0) end,\n"
     "  set_game_time = function() return game.set_game_time(1000) end,\n"

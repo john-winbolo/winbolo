@@ -101,6 +101,54 @@ void scnMarkerDraw(SDL_Renderer *renderer, uint8_t colour,
                    float cx, float cy, float tileW, float tileH,
                    unsigned int nowMs);
 
+/*********************************************************
+ *NAME:          scnMarkerDrawRing
+ *PURPOSE:
+ *  A circle marker: the outline of the squares within the
+ *  radius (scenario_marker_ring.h), at the colour and breath
+ *  scnMarkerDraw uses. It has no pointer, and any part of it
+ *  can be off the view, so the caller clips and never leaves
+ *  one out for where its centre is.
+ *
+ *ARGUMENTS:
+ *  renderer     - the renderer to draw on
+ *  colour       - a ScnPanelColour index
+ *  radius       - half squares, as the marker carries it
+ *  cx/cy        - centre of its middle square, in this view's
+ *                 pixels
+ *  tileW/tileH  - one map square, in this view's pixels
+ *  nowMs        - the wall clock
+ *********************************************************/
+void scnMarkerDrawRing(SDL_Renderer *renderer, uint8_t colour, uint8_t radius,
+                       float cx, float cy, float tileW, float tileH,
+                       unsigned int nowMs);
+
+/*********************************************************
+ *NAME:          scnMarkerDrawRingGround
+ *PURPOSE:
+ *  The same circle over a view that sees the map in
+ *  perspective, laid on the ground through that view's
+ *  projection (ScnMarkerProjectFn). An edge at or behind the
+ *  camera is left out and the rest is drawn.
+ *
+ *ARGUMENTS:
+ *  renderer     - the renderer to draw on
+ *  colour       - a ScnPanelColour index
+ *  radius       - half squares, as the marker carries it
+ *  mx/my        - its middle square
+ *  project, ctx - the view's projection and its argument
+ *  offX/offY    - where that view is in the renderer's
+ *                 coordinates
+ *  nowMs        - the wall clock
+ *********************************************************/
+void scnMarkerDrawRingGround(SDL_Renderer *renderer, uint8_t colour,
+                             uint8_t radius, uint8_t mx, uint8_t my,
+                             bool (*project)(const void *ctx, float mapX,
+                                             float mapY, float *sx,
+                                             float *sy),
+                             const void *ctx, float offX, float offY,
+                             unsigned int nowMs);
+
 struct ScnMarkerGround;
 
 /*********************************************************

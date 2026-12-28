@@ -2230,6 +2230,7 @@ static const UnitTestEntry s_tests[] = {
     { "ping_edge_size_from_distance",            run_ping_edge_size_from_distance            },
     { "ping_edge_name_anchor",                   run_ping_edge_name_anchor                   },
     { "ping_rect_inset",                         run_ping_rect_inset                         },
+    { "scenario_marker_ring",                    run_scenario_marker_ring                    },
     { "scenario_marker_ground_place",            run_scenario_marker_ground_place            },
     { "ping_event_wire",                         run_ping_event_wire                         },
     { "ping_sound_fallback",                     run_ping_sound_fallback                     },

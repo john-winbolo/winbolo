@@ -249,9 +249,10 @@ typedef struct {
  * the CTRL_SCN_MARKER that placed it carried, destination pair included. */
 typedef struct {
     bool    valid;
-    uint8_t kind;          /* SCN_MARKER_KIND_SQUARE or _FOLLOW */
-    uint8_t x, y;          /* the square, for SCN_MARKER_KIND_SQUARE */
-    uint8_t slot;          /* the 0-based slot, for SCN_MARKER_KIND_FOLLOW */
+    uint8_t kind;          /* SCN_MARKER_KIND_SQUARE, _FOLLOW or _CIRCLE */
+    uint8_t x, y;          /* the square, for _SQUARE and _CIRCLE */
+    uint8_t slot;          /* the 0-based slot, for _FOLLOW; the radius in
+                              half squares, for _CIRCLE */
     uint8_t colour;
     uint8_t destTeam;      /* 0 = everyone, else the team */
     uint8_t destPlayer;    /* 0xFF = everyone, else a 0-based slot */

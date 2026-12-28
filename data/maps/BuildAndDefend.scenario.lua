@@ -1,21 +1,21 @@
 -- =========================================================================
--- Hold the Fort -- a scripted round on HoldTheFort.map.
+-- Build and Defend -- a scripted round on BuildAndDefend.map.
 --
--- Up to six defenders share a round island and build a fort on it. There are
+-- Up to six defenders build a fort in the middle of a round island. There are
 -- two ways to play, picked by the "mode" setting:
 --
 --   Creative    No attack, no time limit and free supplies. A player can
 --               call in one attacker at a time to test the fort.
---   Last Stand  Only what is on the island, then waves of bot tanks that
+--   Last Stand  Only what the island has, then waves of bot tanks that
 --               grow until the attackers take all four of the fort's bases.
 --
--- THE MAP. The home island is a disc of radius 14.5 round the harbour. A
--- shallow channel lies round it, then a ring of land where the attackers
--- come ashore. Four causeways cross the channel, so an attacker always has a
--- way in. Four lone water squares stand on the island on a ring 10 squares
--- out: a crater beside water floods, so a line of mines set off from one of
--- them becomes a moat. The fort's four bases stand in the middle. The
--- attackers have four of their own on the outer ring, one by each causeway.
+-- THE MAP is one island, all road, with patches of trees that mirror each
+-- other. The defenders' part is the disc of radius 14.5 round its middle. A
+-- line on the map shows its edge, and a player who drives over it is put
+-- back. The attackers start on the land outside it. The only water is four
+-- squares inside the border: a crater beside water floods, so a line of mines
+-- set off from one of them becomes a moat. The fort's four bases stand in the
+-- middle, and the attackers have four of their own outside the border.
 --
 -- THE ATTACKERS are ten held seats on team 2, fielded with spawn_bot and
 -- handed back with remove_bot, the way Survival does it. Each attacker has
@@ -23,6 +23,7 @@
 -- seats come free, so waves go on growing past ten. A wave that is not
 -- destroyed in time stays, and the next one joins it with no break. Waves
 -- count as beaten only when the field is clear, so hiding earns nothing.
+-- Every second attacker lands with a pillbox in its tank.
 --
 -- Nothing here is reset between rounds: the host runs this file afresh for
 -- every round.
@@ -53,13 +54,13 @@ local function best_fact(name)
 end
 
 scenario = {
-  name = "Hold the Fort",
-  description = "Build a fort on an island with your friends, then hold it "
+  name = "Build and Defend",
+  description = "Build a fort with your friends, then hold it "
     .. "against waves of bot tanks that keep growing. Or take your time and "
     .. "just build.",
   api     = 1,
   author  = "WinBolo",
-  updated = "2026-12-28T01:05Z",
+  updated = "2026-12-28T04:00Z",
   kind    = "scenario",
   game    = "open",
   needs_bots = true,
@@ -127,19 +128,21 @@ scenario = {
       { type = "setting", setting = "wave_s" },
       { type = "setting", setting = "mines" },
       { type = "setting", setting = "pills" } },
-    { type = "rule", text = "Stay on your island. If you drive off, you are "
-      .. "put back. Your builder cannot work off it." },
+    { type = "rule", text = "Stay inside the border on the map. If you "
+      .. "drive out, you are put back. Your builder cannot work outside it." },
     { type = "rule", text = "Blow up mines next to water and the holes "
       .. "flood. Start at one of the small pools to dig a moat." },
-    { type = "rule", when = STAND, text = "Trees do not grow back and bases "
-      .. "give no mines. A new tank brings no trees or mines." },
+    { type = "rule", when = STAND, text = "Only your first tank brings trees "
+      .. "and mines. A new one has none." },
+    { type = "rule", when = STAND, text = "Every second attacker brings a "
+      .. "pillbox. Destroy it and the pillbox can be yours." },
     { type = "rule", when = STAND, text = "Type \"ready\" in chat to skip "
       .. "the wait. Every player must say it." },
     { type = "rule", when = STAND, text = "Destroy every attacker to beat "
       .. "the wave and get a break to repair. If its time runs out, they stay "
       .. "and the next wave joins them." },
     { type = "rule", when = STAND, text = "The attackers have four bases of "
-      .. "their own on the outer ring." },
+      .. "their own outside the border." },
     { type = "rule", when = CREATIVE, text = "Your tank cannot be hurt and "
       .. "never runs out." },
     { type = "rule", when = CREATIVE, text = "Type \"test\" in chat for one "
@@ -154,20 +157,20 @@ scenario = {
   },
 
   callbacks = {
-    on_setup = "Finds the island, takes away pillboxes the settings do not allow, stops trees growing back in Last Stand.",
-    on_start = "Starts the build time.",
-    on_tick = "Runs the countdowns and the waves, and keeps players on their island.",
+    on_setup = "Finds the island, takes away pillboxes the settings do not allow.",
+    on_start = "Draws the border and starts the build time.",
+    on_tick = "Runs the countdowns and the waves, and keeps players inside the border.",
     on_chat = "Reads \"ready\" in Last Stand, and \"test\" and \"stop\" in Creative.",
     on_player_join = "Puts a player who joins during the round on the defenders.",
     on_player_leave = "Forgets whether the player was ready.",
     on_team_changed = "Puts a defender who leaves the team back on it.",
-    on_tank_spawned = "Counts an attacker as landed.",
+    on_tank_spawned = "Puts a new tank on land at its start, and gives every second attacker a pillbox.",
     on_base_captured = "Tells the defenders how many bases they still hold.",
     on_tank_killed = "Counts an attacker as destroyed.",
-    on_choose_start = "Defenders start in the harbour, attackers at sea.",
+    on_choose_start = "Defenders start in the middle, attackers outside the border.",
     spawn_loadout = "Last Stand: a first tank has the round's mines and some trees, later tanks have neither.",
     can_respawn = "Attackers have one life.",
-    can_build = "Keeps players' builders on the island.",
+    can_build = "Keeps players' builders inside the border.",
     damage_scale = "Creative: defenders take no damage.",
     allow_base_win = "Holding every base does not win.",
     allow_extra_teams = "There are only defenders and attackers.",
@@ -205,15 +208,15 @@ local BEST_KEY = "best_" .. difficulty:lower()
 -- ---------------------------------------------------------------------
 -- The island. A map can be moved a square or two as it is loaded, so the
 -- middle is read off the map in on_setup: the bases stand evenly round it.
-local CX, CY, HOME_R2 = 127, 128, 14.5 * 14.5
-local FIRST_SEA_START, SEA_STARTS = 7, 10
+local CX, CY, HOME_R = 127, 128, 14.5
+local FIRST_ATTACK_START, ATTACK_STARTS = 7, 10
 
 local function inside(x, y)
   local dx, dy = x - CX, y - CY
-  return dx * dx + dy * dy <= HOME_R2
+  return dx * dx + dy * dy <= HOME_R * HOME_R
 end
 
-local home = {}                       -- every square of it, nearest first
+local home = {}                       -- every square in the border, nearest first
 local fort_bases, outer_bases = {}, {}
 
 local function find_island()
@@ -240,7 +243,7 @@ local function find_island()
     if a.y ~= b.y then return a.y < b.y end
     return a.x < b.x
   end)
-  game.log(string.format("Hold the Fort: [map] middle %d,%d, %d squares",
+  game.log(string.format("Build and Defend: [map] middle %d,%d, %d squares",
                          CX, CY, #home))
 end
 
@@ -258,7 +261,8 @@ local best      = 0
 local best_told = false
 local to_spawn  = 0                   -- attackers of this wave still to come
 local next_spawn_at = 0
-local spawn_turn = 0                  -- which sea start is next
+local spawn_turn = 0                  -- which attack start is next
+local landed    = 0                   -- attackers so far, for the pillboxes
 local seats     = {}                  -- the attackers' held seats
 local seat      = {}                  -- seat -> { state, at }; nil = free
 local ready     = {}                  -- seat -> true
@@ -287,8 +291,8 @@ local function is_attacker(p)
   return s ~= nil and s.bot and s.team == ATT
 end
 
--- The harbour start for a defender: one each, in seat order.
-local function harbour_start(p)
+-- The start in the middle for a defender: one each, in seat order.
+local function home_start(p)
   local rank = 0
   for q = 0, p - 1 do
     if team_of(q) == DEF then rank = rank + 1 end
@@ -338,8 +342,8 @@ function announce(kind, subject)
 end
 
 function on_choose_start(p)
-  if is_attacker(p) then return FIRST_SEA_START + p % SEA_STARTS end
-  return harbour_start(p)
+  if is_attacker(p) then return FIRST_ATTACK_START + p % ATTACK_STARTS end
+  return home_start(p)
 end
 
 -- A new tank in an open game comes full, which would make being destroyed the
@@ -379,7 +383,7 @@ end
 -- ---------------------------------------------------------------------
 -- The fence.
 
--- The dry, unmined square of the island nearest to x, y with nothing on it.
+-- The dry, unmined square inside the border nearest to x, y with nothing on it.
 local function safe_square(x, y)
   local taken = {}
   for n = 1, game.num_pills() do
@@ -412,6 +416,28 @@ local function safe_square(x, y)
   return found
 end
 
+-- The game puts a new tank on the deep sea nearest to its start, which here is
+-- off the edge of the island. So every tank is moved to the start itself, on
+-- the road, as it appears.
+local BESIDE = { { 0, 0 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
+                 { 1, 1 }, { -1, -1 }, { 1, -1 }, { -1, 1 } }
+
+local function land(p, n)
+  local at = game.start(n)
+  if at == nil then return false end
+  if inside(at.x, at.y) then
+    local sq = safe_square(at.x, at.y)
+    return sq ~= nil and game.teleport(p, sq.x, sq.y, at.dir * 16)
+  end
+  -- Refused on a wall or a live pillbox, so the squares round it are tried.
+  for _, d in ipairs(BESIDE) do
+    if game.teleport(p, at.x + d[1], at.y + d[2], at.dir * 16) then
+      return true
+    end
+  end
+  return false
+end
+
 local function keep_inside(tick)
   for p = 0, game.max_tanks() - 1 do
     if is_person(p) then
@@ -422,19 +448,19 @@ local function keep_inside(tick)
         if sq ~= nil then
           game.teleport(p, sq.x, sq.y)
           game.log(string.format(
-            "Hold the Fort: [fence] seat %d at %d,%d put back on %d,%d",
+            "Build and Defend: [fence] seat %d at %d,%d put back on %d,%d",
             p, tank.mx, tank.my, sq.x, sq.y))
         else
           game.teleport_to_start(p)
         end
         if tick >= (fence_told[p] or 0) then
           fence_told[p] = tick + secs(4)
-          game.announce("Stay on your island", 2, p)
+          game.announce("Stay inside the border", 2, p)
         end
       end
       if refused[p] and tick >= (build_told[p] or 0) then
         build_told[p] = tick + secs(4)
-        game.message("Your builder can only work on your island.", p)
+        game.message("Your builder can only work inside the border.", p)
       end
       refused[p] = nil
     end
@@ -452,14 +478,36 @@ local function attackers_out()
   return n
 end
 
+-- A pillbox in an attacker's tank. When the map is at its limit, a dead one
+-- outside the border is used again, and with none the attacker goes without.
+-- One inside is the defenders' to pick up and is never taken from them.
+local function bring_pillbox(p, tank)
+  local n = nil
+  if game.num_pills() < 16 then
+    n = game.add_pill(tank.mx, tank.my, p)
+  else
+    for i = 1, game.num_pills() do
+      local pill = game.pill(i)
+      if pill ~= nil and not pill.in_tank and pill.armour == 0
+          and not inside(pill.x, pill.y) then
+        n = i
+        break
+      end
+    end
+  end
+  local given = n and game.give_pill(p, n)
+  game.log(string.format("Build and Defend: [pillbox] seat %d, attacker %d: %s",
+    p, landed, given and ("brings pillbox " .. n) or "none to bring"))
+end
+
 local function send_attacker(tick)
   for _, p in ipairs(seats) do
     if seat[p] == nil then
       -- Three starts on each time, so a small wave comes from several sides.
-      local start = FIRST_SEA_START + spawn_turn % SEA_STARTS
+      local start = FIRST_ATTACK_START + spawn_turn % ATTACK_STARTS
       if game.spawn_bot{ slot = p, start = start, loadout = "open" } then
         spawn_turn = spawn_turn + 3
-        seat[p] = { state = "coming", at = tick }
+        seat[p] = { state = "coming", at = tick, start = start }
         untidy = true
         return true
       end
@@ -532,8 +580,9 @@ local function hold_outer_bases()
 end
 
 -- Between waves nothing of the attackers' may stay in the fight. A pillbox
--- they took is left dead for the players to pick up, and one that lies off
--- the island comes back to it, because the players cannot go and fetch it.
+-- they took or brought is left dead for the players to pick up, and one that
+-- lies outside the border comes inside it, because the players cannot go and
+-- fetch it.
 -- Answers true while there is more to do.
 local function tidy_field()
   for n = 1, game.num_pills() do
@@ -548,7 +597,7 @@ local function tidy_field()
           game.set_pill_armour(n, 0)
           game.move_pill(n, sq.x, sq.y)
           game.log(string.format(
-            "Hold the Fort: [tidy] pillbox %d came back to the island", n))
+            "Build and Defend: [tidy] pillbox %d moved inside the border", n))
           return true                 -- one a call: the next needs a new square
         end
       end
@@ -603,7 +652,7 @@ local function start_wave(tick)
                               more == 1 and "" or "s",
                               left > 0 and " more" or ""), 4)
   game.sound("big_explosion_far")
-  game.log(string.format("Hold the Fort: [wave] %d starts, %d attackers, "
+  game.log(string.format("Build and Defend: [wave] %d starts, %d attackers, "
     .. "%d left from before, %d bases held", wave, more, left, bases_held()))
 end
 
@@ -618,7 +667,7 @@ local function win_wave(tick)
     local first = best == 0
     best = beaten
     game.save_set(BEST_KEY, best)
-    game.log(string.format("Hold the Fort: [best] saved %s = %d, reads %s",
+    game.log(string.format("Build and Defend: [best] saved %s = %d, reads %s",
       BEST_KEY, best, tostring(game.save_get(BEST_KEY))))
     if not first and not best_told then
       best_told = true
@@ -628,7 +677,7 @@ local function win_wave(tick)
     end
   end
   game.announce(text, 4)
-  game.log(string.format("Hold the Fort: [wave] %d beaten", wave))
+  game.log(string.format("Build and Defend: [wave] %d beaten", wave))
 end
 
 local function lose(tick)
@@ -638,7 +687,7 @@ local function lose(tick)
   if best_told or (beaten > 0 and beaten == best) then
     text = text .. " New best!"
   end
-  game.log("Hold the Fort: [end] " .. text)
+  game.log("Build and Defend: [end] " .. text)
   game.end_round(text, ATT)
 end
 
@@ -660,7 +709,7 @@ end
 local function run_wait(tick)
   local said, people = count_ready()
   if people > 0 and said == people then
-    game.log(string.format("Hold the Fort: [ready] all %d ready", people))
+    game.log(string.format("Build and Defend: [ready] all %d ready", people))
     start_wave(tick)
   elseif phase_end ~= nil and tick >= phase_end then
     if anybody_home() then
@@ -699,7 +748,7 @@ local function show_status()
   if key ~= last_status then
     last_status = key
     game.status(text, till)
-    game.log("Hold the Fort: [status] " .. text .. (till and string.format(
+    game.log("Build and Defend: [status] " .. text .. (till and string.format(
       " %ds", math.floor((till - game.tick()) / 100)) or ""))
   end
 end
@@ -711,13 +760,11 @@ function on_setup()
   find_island()
   if creative then return end
   for n = game.num_pills(), PILLS + 1, -1 do game.remove_pill(n) end
-  -- No square ever scores this high, so no tree is ever grown.
-  game.set_rule("tree_grow_initial_score", 32767)
-  game.set_rule("base_mines_give", 0)
-  for b = 1, game.num_bases() do game.set_base_stock(b, nil, nil, 0) end
 end
 
 function on_start()
+  -- The line keep_inside stops players at. Only drawn.
+  game.marker_circle(0, CX, CY, HOME_R, "yellow", { team = DEF })
   for p = 0, game.max_tanks() - 1 do
     local s = game.lobby_slot(p)
     if s ~= nil and s.team == ATT and s.bot and not s.fielded then
@@ -727,11 +774,11 @@ function on_start()
     end
   end
   -- A server started without a lobby puts its bots on their team after their
-  -- tanks are placed, so some may be at sea.
+  -- tanks are placed, so some may be outside the border.
   for _, p in ipairs(defenders()) do
     local tank = game.tank(p)
     if not inside(tank.mx, tank.my) then
-      game.teleport_to_start(p, harbour_start(p))
+      land(p, home_start(p))
     end
   end
   best = game.save_get(BEST_KEY, 0)
@@ -744,7 +791,7 @@ function on_start()
     game.announce("Build your fort. They are coming.", 4)
     game.message("Type \"ready\" when your fort is done.")
   end
-  game.log(string.format("Hold the Fort: [start] %s, %s, %d attacker seats, "
+  game.log(string.format("Build and Defend: [start] %s, %s, %d attacker seats, "
     .. "build %ds, best read back %d", creative and "Creative" or "Last Stand",
     difficulty, #seats, BUILD_S, best))
 end
@@ -791,12 +838,19 @@ function on_chat(p, text)
 end
 
 function on_tank_spawned(p)
+  if not is_attacker(p) then
+    land(p, home_start(p))
+    return
+  end
   local s = seat[p]
   if s ~= nil and s.state == "coming" then
     s.state = "here"
+    land(p, s.start)
     local tank = game.tank(p)
-    game.log(string.format("Hold the Fort: [attacker] seat %d landed at %d,%d",
+    game.log(string.format("Build and Defend: [attacker] seat %d landed at %d,%d",
       p, tank and tank.mx or 0, tank and tank.my or 0))
+    landed = landed + 1
+    if tank ~= nil and landed % 2 == 0 then bring_pillbox(p, tank) end
   end
 end
 
@@ -812,7 +866,7 @@ function on_base_captured(n, old, by)
   base_told = game.tick() + secs(3)
   local left = bases_held()
   game.message(string.format("Base lost. You hold %d.", left))
-  game.log(string.format("Hold the Fort: [base] seat %d took base %d at tick "
+  game.log(string.format("Build and Defend: [base] seat %d took base %d at tick "
     .. "%d, %d held", by, n, game.tick(), left))
 end
 
@@ -820,7 +874,7 @@ function on_tank_killed(victim)
   local s = seat[victim]
   if s ~= nil and (s.state == "here" or s.state == "coming") then
     seat[victim] = { state = "dead", at = game.tick() }
-    game.log(string.format("Hold the Fort: [attacker] seat %d destroyed",
+    game.log(string.format("Build and Defend: [attacker] seat %d destroyed",
                            victim))
   end
 end

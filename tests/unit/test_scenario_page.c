@@ -298,7 +298,7 @@ int run_scenario_page_shipped(void) {
     UT_ASSERT(pgRead(WB_DATA_MAPS_DIR "/OpenSeason.map", NULL, NULL, leaf,
                      rows, &n, &p));
     UT_ASSERT(p.numNodes > 0 && p.numPresets == 3);
-    UT_ASSERT(pgRead(WB_DATA_MAPS_DIR "/HoldTheFort.map", NULL, NULL, leaf,
+    UT_ASSERT(pgRead(WB_DATA_MAPS_DIR "/BuildAndDefend.map", NULL, NULL, leaf,
                      rows, &n, &p));
     UT_ASSERT(p.numNodes > 0 && p.numPresets == 3);
     UT_ASSERT(pgRead(NULL, "Virus.scenario.lua", WB_DATA_MAPS_DIR "/../mods",

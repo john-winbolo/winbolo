@@ -3983,6 +3983,12 @@ static void scene3dDrawScnMarkers(const SDL_FRect *dest) {
     uint8_t sqX = 0, sqY = 0;
     ScnMarkerGround g;
     if (!ml[i].active) continue;
+    if (ml[i].kind == SCN_MARKER_KIND_CIRCLE) {
+      scnMarkerDrawRingGround(gRenderer, ml[i].colour, ml[i].slot, ml[i].x,
+                              ml[i].y, scene3dProjectGround, gScene3dView,
+                              dest->x, dest->y, (unsigned int)nowMs);
+      continue;
+    }
     if (ml[i].kind == SCN_MARKER_KIND_FOLLOW) {
       if (!scnMarkerTankSquare(tks, ml[i].slot, &sqX, &sqY)) continue;
     } else {
@@ -6415,12 +6421,21 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
           }
           vx = (int)sqX - (int)(clientSimGetXOffset(cs) + 1);
           vy = (int)sqY - (int)(clientSimGetYOffset(cs) + 1);
-          if (vx < -1 || vx > MAIN_SCREEN_SIZE_X) continue;
-          if (vy < -1 || vy > MAIN_SCREEN_SIZE_Y) continue;
+          /* A circle's line can cross the view with its middle far off it;
+             the view's clip rectangle cuts it. */
+          if (m->kind != SCN_MARKER_KIND_CIRCLE) {
+            if (vx < -1 || vx > MAIN_SCREEN_SIZE_X) continue;
+            if (vy < -1 || vy > MAIN_SCREEN_SIZE_Y) continue;
+          }
           cx = (float)originX + ((float)vx + 0.5f) * (float)tileW
              - (float)edgeX;
           cy = (float)originY + ((float)vy + 0.5f) * (float)tileH
              - (float)edgeY;
+          if (m->kind == SCN_MARKER_KIND_CIRCLE) {
+            scnMarkerDrawRing(gRenderer, m->colour, m->slot, cx, cy,
+                              (float)tileW, (float)tileH, (unsigned int)nowMs);
+            continue;
+          }
           scnMarkerDraw(gRenderer, m->colour, cx, cy,
                         (float)tileW, (float)tileH, (unsigned int)nowMs);
         }

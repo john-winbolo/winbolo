@@ -1276,6 +1276,11 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
                 overviewCameraWorldToScreen(&v->cam, w, h,
                                             (float)sqX + 0.5f,
                                             (float)sqY + 0.5f, &sx, &sy);
+                if (ml[i].kind == SCN_MARKER_KIND_CIRCLE) {
+                    scnMarkerDrawRing(r, ml[i].colour, ml[i].slot, sx, sy,
+                                      tilePx, tilePx, (unsigned int)nowMs);
+                    continue;
+                }
                 scnMarkerDraw(r, ml[i].colour, sx, sy, tilePx, tilePx,
                               (unsigned int)nowMs);
             }

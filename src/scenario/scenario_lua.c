@@ -5143,7 +5143,7 @@ static int scnMarker(lua_State *L, BYTE kind) {
     lua_Integer id     = scnArgInt(L, 1, "id");
     lua_Integer x      = 0;
     lua_Integer y      = 0;
-    lua_Integer p      = 0;
+    lua_Integer p      = 0;   /* a circle's radius, in half squares */
     lua_Integer colour = SCN_LUA_MARKER_COLOUR;
     lua_Integer asked  = 0;
     BYTE        target = 0;
@@ -5157,6 +5157,19 @@ static int scnMarker(lua_State *L, BYTE kind) {
             colourIdx = 4;
             targetIdx = 5;
             break;
+        case SCN_MARKER_KIND_CIRCLE: {
+            lua_Number r;
+
+            x = scnArgInt(L, 2, "x");
+            y = scnArgInt(L, 3, "y");
+            r = scnArgNumber(L, 4, "radius");
+            /* Rounded down to a half square. Off the ends, NaN included, is
+               0, which is refused below. */
+            p = (r >= 0.5 && r < 128.0) ? (lua_Integer)(r * 2.0) : 0;
+            colourIdx = 5;
+            targetIdx = 6;
+            break;
+        }
         case SCN_MARKER_KIND_FOLLOW:
             p         = scnArgInt(L, 2, "p");
             colourIdx = 3;
@@ -5179,9 +5192,14 @@ static int scnMarker(lua_State *L, BYTE kind) {
     if (!scnPresentationTarget(L, targetIdx, &target, &asked)) {
         return scnRefused(L, SCN_OP_RANGE, "target is %d", (int)asked);
     }
-    if (kind == SCN_MARKER_KIND_SQUARE && (!scnFitsByte(x) || !scnFitsByte(y))) {
+    if ((kind == SCN_MARKER_KIND_SQUARE || kind == SCN_MARKER_KIND_CIRCLE) &&
+        (!scnFitsByte(x) || !scnFitsByte(y))) {
         return scnRefused(L, SCN_OP_BAD_SQUARE, "square (%d, %d) is off the map",
                           (int)x, (int)y);
+    }
+    if (kind == SCN_MARKER_KIND_CIRCLE && p == 0) {
+        return scnRefused(L, SCN_OP_RANGE,
+                          "a radius is 0.5 to 127.5 squares");
     }
     if (kind == SCN_MARKER_KIND_FOLLOW && !scnFitsByte(p)) {
         return scnRefused(L, SCN_OP_NO_SUCH_PLAYER, "player %d is not a seat",
@@ -5202,11 +5220,16 @@ static int scnMarker(lua_State *L, BYTE kind) {
     return scnDone(L, &op, "marker %d, %s", (int)id,
                    (kind == SCN_MARKER_KIND_SQUARE)   ? "on a square"
                    : (kind == SCN_MARKER_KIND_FOLLOW) ? "on a seat"
+                   : (kind == SCN_MARKER_KIND_CIRCLE) ? "a circle"
                                                       : "cleared");
 }
 
 static int scnLuaMarker(lua_State *L) {
     return scnMarker(L, SCN_MARKER_KIND_SQUARE);
+}
+
+static int scnLuaMarkerCircle(lua_State *L) {
+    return scnMarker(L, SCN_MARKER_KIND_CIRCLE);
 }
 
 static int scnLuaMarkerFollow(lua_State *L) {
@@ -6070,6 +6093,12 @@ static const ScnLuaOpParam kScnOpArgs_marker[] = {
     { "colour", SCN_PARAM_COLOUR, true },
     { "target", SCN_PARAM_TARGET, true }, SCN_OP_ARG_END
 };
+static const ScnLuaOpParam kScnOpArgs_marker_circle[] = {
+    { "id", SCN_PARAM_NUMBER, false }, { "x", SCN_PARAM_SQUARE_X, false },
+    { "y", SCN_PARAM_SQUARE_Y, false }, { "radius", SCN_PARAM_NUMBER, false },
+    { "colour", SCN_PARAM_COLOUR, true },
+    { "target", SCN_PARAM_TARGET, true }, SCN_OP_ARG_END
+};
 static const ScnLuaOpParam kScnOpArgs_marker_follow[] = {
     { "id", SCN_PARAM_NUMBER, false }, { "p", SCN_PARAM_SLOT, false },
     { "colour", SCN_PARAM_COLOUR, true },
@@ -6505,6 +6534,10 @@ static const ScnLuaRow kScnLuaRows[] = {
       "marker(id, x, y[, colour[, target]]) — put mark id on a map square; "
       "a second marker on the same id replaces the first.",
       SCN_OP_PARAMS(marker), SCN_OP_ACTS },
+    { "marker_circle", scnLuaMarkerCircle,
+      "marker_circle(id, x, y, radius[, colour[, target]]) — outline, as "
+      "mark id, the map squares within radius squares of (x, y).",
+      SCN_OP_PARAMS(marker_circle), SCN_OP_ACTS },
     { "marker_follow", scnLuaMarkerFollow,
       "marker_follow(id, p[, colour[, target]]) — put mark id on seat p, "
       "where it rides the tank rather than a square.",

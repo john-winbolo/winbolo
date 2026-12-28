@@ -908,12 +908,13 @@ typedef struct {
 
 /* One scenario map marker. A marker SCN_MARKER_KIND_CLEAR removed, or
  * one nothing has set, reads back with active false; kind is therefore
- * only ever SQUARE or FOLLOW. */
+ * only ever SQUARE, FOLLOW or CIRCLE. */
 typedef struct {
     bool    active;
     uint8_t kind;      /* ScnMarkerKind */
-    uint8_t x, y;      /* SCN_MARKER_KIND_SQUARE */
-    uint8_t slot;      /* SCN_MARKER_KIND_FOLLOW */
+    uint8_t x, y;      /* SCN_MARKER_KIND_SQUARE and _CIRCLE */
+    uint8_t slot;      /* SCN_MARKER_KIND_FOLLOW; _CIRCLE: the radius in
+                          half squares */
     uint8_t colour;
 } ClientScnMarker;
 

@@ -8972,6 +8972,7 @@ set(_unit_test_names
     ping_edge_name_anchor
     ping_rect_inset
     scenario_marker_ground_place
+    scenario_marker_ring
     ping_event_wire
     ping_sound_fallback
     ping_name_truncate

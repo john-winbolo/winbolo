@@ -4149,16 +4149,20 @@ static ScnOpResult scenarioOpMarker(ServerSim *sim, const ScnOpMarker *p) {
         return SCN_OP_RANGE;
     }
     if (p->kind != SCN_MARKER_KIND_SQUARE && p->kind != SCN_MARKER_KIND_FOLLOW &&
-        p->kind != SCN_MARKER_KIND_CLEAR) {
+        p->kind != SCN_MARKER_KIND_CLEAR && p->kind != SCN_MARKER_KIND_CIRCLE) {
         return SCN_OP_RANGE;
     }
     if (p->kind != SCN_MARKER_KIND_CLEAR) {
         if (p->colour >= SCN_PANEL_COLOURS) {
             return SCN_OP_RANGE;
         }
-        if (p->kind == SCN_MARKER_KIND_SQUARE &&
+        if ((p->kind == SCN_MARKER_KIND_SQUARE ||
+             p->kind == SCN_MARKER_KIND_CIRCLE) &&
             !scenarioSquareOnMap(p->x, p->y)) {
             return SCN_OP_BAD_SQUARE;
+        }
+        if (p->kind == SCN_MARKER_KIND_CIRCLE && p->slot == 0) {
+            return SCN_OP_RANGE;   /* no radius */
         }
         /* A 0-based slot with somebody in it: a marker riding an empty seat
            has nothing to follow. */
