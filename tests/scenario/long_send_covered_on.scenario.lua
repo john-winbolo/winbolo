@@ -2,7 +2,7 @@
 -- the builder goes from up to 10 tiles.
 --
 -- THE FEATURE. C.LONG_SEND (brains/GoalHunter/long_send.lua, Andrew,
--- 2026-12-28; off by default): the more allied bots there are, the farther a
+-- 2026-12-28; on in HELM): the more allied bots there are, the farther a
 -- bot sends its builder. For a build on a covered square the send
 -- distance is 5 tiles (PLACE_COVERAGE_SEND_DIST); with 8 or more allied bots
 -- it is 10.
@@ -12,6 +12,9 @@
 -- Our HELM bot carries one pill and builds it. Eight allies stand at the back
 -- and only talk (tests/brains/ally_talker.lua); one of them holds the reserve
 -- pill, so the build is ours.
+--
+-- The team has about a third of the pills, so the pill share (tested in
+-- long_send_repair_behind) would keep the plain distance; it is pinned out.
 --
 -- THIS ARENA: the knob is on.
 -- PASS: the pill is placed, and the builder left the tank 6 or more tiles from it.
@@ -25,6 +28,7 @@ local P0, FOE, ALLY = 0, 1, 2
 local ALLIES = 8             -- slots 2 to 9, all talkers; the first holds the reserve pill
 -- The attackers' orders of BuildAndDefendEast.scenario.lua.
 local ORDERS = "horde=1;normal=1;portfolio=0/25/75;noblitz;cfg=LONG_SEND=" .. KNOB
+  .. ";cfg=LONG_SEND_PILL_FREE=0;cfg=LONG_SEND_PILL_FULL=0.1"
 local TANK = { x = 134, y = 114, dir = 55, armour = 25, shells = 20, mines = 40, trees = 24 }
 local CARRIED, ALLY_PILL = 11, 15
 -- Script n = the game's pill number + 1 up to 10; 11 is in our tank, 12, 13 and

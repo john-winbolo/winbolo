@@ -2656,14 +2656,17 @@ M.TEST_DOSSIER_SEED     = ""
 -- LONG_SEND (Andrew, 2026-12-28): "the more bots there are the more they long
 -- send the lgm, as if they don't trust the enemy will be able to kill the
 -- lgm". Level 0 at FREE_ALLIES allied bots with a live builder, 1 at
--- FULL_ALLIES. At level 1 the trip race's danger limit goes up by DANGER, its
+-- FULL_ALLIES, times the team's pill share (0 at PILL_FREE, 1 at PILL_FULL:
+-- "with more pills, we can afford to be more reckless"). At level 1 the trip race's danger limit goes up by DANGER, its
 -- land margin is 0, the keep-out radius shrinks by KEEPOUT tiles, a pill
 -- placement is sent from PLACE_DIST tiles on safe ground and from COVER_DIST
 -- on a square a hostile pill covers. Module long_send.lua. Log: LONG_SEND;
 -- DISPATCH reason=long_send. PRESETS.mast and PRESETS.keel = false.
-M.LONG_SEND             = false
+M.LONG_SEND             = true    -- HELM (Andrew 2026-12-28)
 M.LONG_SEND_FREE_ALLIES = 2
 M.LONG_SEND_FULL_ALLIES = 8
+M.LONG_SEND_PILL_FREE   = 0.40    -- pill share (ours / ours + enemy's): full caution
+M.LONG_SEND_PILL_FULL   = 0.80    -- pill share: the ally count alone sets it
 M.LONG_SEND_DANGER      = 0.50
 M.LONG_SEND_KEEPOUT     = 3       -- tiles
 M.LONG_SEND_PLACE_DIST  = 8       -- tiles, U.leash_dist

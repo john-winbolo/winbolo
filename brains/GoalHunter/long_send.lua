@@ -1,16 +1,25 @@
 -- =========================================================================
--- long_send.lua -- C.LONG_SEND (Andrew, 2026-12-28; off by default): "the
+-- long_send.lua -- C.LONG_SEND (Andrew, 2026-12-28; on in HELM): "the
 -- more bots there are the more they long send the lgm, as if they don't trust
 -- the enemy will be able to kill the lgm ... so many bots it's fine if a few
 -- lose builder; some will have builder".
 --
--- The level goes from 0 (LONG_SEND_FREE_ALLIES or fewer allied bots with a
--- live builder) to 1 (LONG_SEND_FULL_ALLIES or more), straight line between.
+-- level = allies part * pills part, each 0 .. 1 on a straight line. The log
+-- shows caution = 1 - level: 100% is the plain rule.
+--
+-- Allies part: 0 at LONG_SEND_FREE_ALLIES or fewer allied bots with a live
+-- builder, 1 at LONG_SEND_FULL_ALLIES or more.
 -- An allied bot counts when it was heard within SQUAD_ALLY_MAX_AGE, its tank
 -- is alive, and it does not say that its builder is dead ("nol=1" in its
 -- /info state, sent only with the knob on). So when builders die the level
 -- drops, and the bots that still have one get careful again. Human team-mates
 -- do not count.
+--
+-- Pills part (Andrew, 2026-12-28: "with more pills, we can afford to be more
+-- reckless"): 0 at a pill share of LONG_SEND_PILL_FREE or less, 1 at
+-- LONG_SEND_PILL_FULL or more. Share = our team's pills / (ours + enemy's),
+-- carried ones too. Neutral and dead pills do not count; a pill on the map
+-- the bot knows nothing about counts as the enemy's.
 --
 -- What the level changes (all of it at level 1, none at level 0):
 --   * the trip race's danger limit: + LONG_SEND_DANGER (at most 1 = the race
@@ -24,7 +33,8 @@
 -- With C.DOSSIER_SNIPER the enemy's step is applied first, this on top.
 --
 -- Knob off: every function gives the old value.
--- Log: LONG_SEND, one line when the ally count changes.
+-- Log: LONG_SEND, one line when the ally count or the pill share changes.
+-- No line while the caution stays at 100%.
 -- =========================================================================
 
 local C          = require("constants")
@@ -46,6 +56,31 @@ function M.count(state, now)
   return n
 end
 
+-- Our team's pills and the enemy's, as the bot knows them.
+function M.pills(state)
+  local w = state.world
+  local ours, own, theirs = 0, 0, 0
+  local pills = w and w.pills or {}
+  for _, p in pairs(pills) do
+    if p.in_tank or (p.health or 0) > 0 then
+      if p.owner == "hostile" then theirs = theirs + 1
+      elseif p.owner == "friendly" and p.in_tank then own = own + 1
+      elseif p.owner == "friendly" or p.owner == "allied" then ours = ours + 1 end
+    end
+  end
+  local mask = w and w._pills_on_map
+  if type(mask) == "number" then
+    for id = 0, 31 do
+      if bit.band(mask, bit.lshift(1, id)) ~= 0 and not pills[id] then theirs = theirs + 1 end
+    end
+  end
+  return ours + math.max(own, state.prev_carried_pills or 0), theirs
+end
+
+local function part(v, lo, hi)
+  return math.max(0, math.min(1, (v - lo) / math.max(0.001, hi - lo)))
+end
+
 -- 0 .. 1. One count a tick.
 function M.level(state)
   if not C.LONG_SEND or not state then return 0 end
@@ -53,13 +88,17 @@ function M.level(state)
   local m = state._long_send
   if m and m.tick == now then return m.level end
   local n = M.count(state, now)
-  local lo, hi = C.LONG_SEND_FREE_ALLIES or 2, C.LONG_SEND_FULL_ALLIES or 8
-  local f = math.max(0, math.min(1, (n - lo) / math.max(1, hi - lo)))
-  if not m or m.n ~= n then
-    print2(string.format("LONG_SEND t=%d allies_with_builder=%d level=%.2f", now, n, f))
+  local ours, theirs = M.pills(state)
+  local share = ours + theirs > 0 and ours / (ours + theirs) or 0
+  local f = part(n, C.LONG_SEND_FREE_ALLIES or 2, C.LONG_SEND_FULL_ALLIES or 8)
+            * part(share, C.LONG_SEND_PILL_FREE or 0.4, C.LONG_SEND_PILL_FULL or 0.8)
+  if (f > 0 or (m and m.level > 0))
+     and (not m or m.n ~= n or m.ours ~= ours or m.theirs ~= theirs) then
+    print2(string.format("LONG_SEND t=%d allies_with_builder=%d pills=%d/%d caution=%.0f%%",
+                         now, n, ours, ours + theirs, 100 * (1 - f)))
   end
   if not m then m = {}; state._long_send = m end
-  m.tick, m.n, m.level = now, n, f
+  m.tick, m.n, m.level, m.ours, m.theirs = now, n, f, ours, theirs
   return f
 end
 

@@ -3492,6 +3492,8 @@ M.C_NAMES = {
   "LONG_SEND_FREE_ALLIES",             -- 2026-12-28 Andrew
   "LONG_SEND_FULL_ALLIES",             -- 2026-12-28 Andrew
   "LONG_SEND_KEEPOUT",                 -- 2026-12-28 Andrew
+  "LONG_SEND_PILL_FREE",               -- 2026-12-28 Andrew
+  "LONG_SEND_PILL_FULL",               -- 2026-12-28 Andrew
   "LONG_SEND_PLACE_DIST",              -- 2026-12-28 Andrew
   "MAP_SPEED",
   "NEUTRAL_NEAR_ENEMY_FACTOR",     -- 2026-12-18 Andrew

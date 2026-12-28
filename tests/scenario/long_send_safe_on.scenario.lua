@@ -2,7 +2,7 @@
 -- up to 8 tiles.
 --
 -- THE FEATURE. C.LONG_SEND (brains/GoalHunter/long_send.lua, Andrew,
--- 2026-12-28; off by default): the more allied bots there are, the farther a
+-- 2026-12-28; on in HELM): the more allied bots there are, the farther a
 -- bot sends its builder. For a build no hostile pill is in range
 -- of, the plain rule drives the tank to the spot first; with 8 or more allied
 -- bots the builder goes from up to 8 tiles.

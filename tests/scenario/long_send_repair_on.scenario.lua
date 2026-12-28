@@ -1,9 +1,10 @@
 -- long_send_repair_on -- a big team: the builder is sent.
 --
 -- THE FEATURE. C.LONG_SEND (brains/GoalHunter/long_send.lua, Andrew,
--- 2026-12-28; off by default): the more allied bots there are, the more danger
+-- 2026-12-28; on in HELM): the more allied bots there are, the more danger
 -- a bot accepts for its builder. 2 allies or fewer = no change, 8 or more = the
--- trip race refuses nothing, straight line between.
+-- trip race refuses nothing, straight line between. The team's pill share
+-- (ours / ours + enemy's) scales it: nothing at 40% or less, all at 80%.
 --
 -- THE CASE. Open grass. Our HELM bot stands still at (120,128) with 40 trees
 -- and no shells; our worn pill 10 tiles east wants a repair, a 10-tile walk.
@@ -94,7 +95,7 @@ function on_tick(g, tick)
     local p = 1 + i
     if not spawned[p] and frame >= 6 + 4 * i then
       spawned[p] = true
-      local u, err = g.spawn_bot{ slot = p, name = "Ally" .. i, brain = "../tests/brains/ally_talker.lua", team = 2, start = 1 }
+      local u, err = g.spawn_bot{ slot = p, name = "Ally" .. i, brain = i <= (S.no_builder or 0) and "../tests/brains/ally_talker_nol.lua" or "../tests/brains/ally_talker.lua", team = 2, start = 1 }
       if u == nil then say("spawn_bot(ally %d) failed: %s", i, tostring(err)) end
     end
   end
@@ -125,6 +126,10 @@ function on_tick(g, tick)
         local n, e = g.add_pill(p.x, p.y, P0, WORN)
         if not n then say("add_pill %d refused: %s", i, tostring(e)) end
         ids[i] = n
+      end
+      for i, p in ipairs(S.foe_pills or {}) do
+        local n, e = g.add_pill(p.x, p.y, FOE, 15)
+        if not n then say("add_pill foe %d refused: %s", i, tostring(e)) end
       end
     end
     if frame == 154 then

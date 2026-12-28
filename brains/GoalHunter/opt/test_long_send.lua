@@ -20,15 +20,22 @@ local function check(name, cond, got)
 end
 local function near(a, b) return math.abs(a - b) < 1e-9 end
 
-check("off by default", C.LONG_SEND == false)
+check("on by default (HELM)", C.LONG_SEND == true)
+C.LONG_SEND = false   -- the first checks are the knob-off ones
 check("off in keel and mast", C.PRESETS.keel.LONG_SEND == false and C.PRESETS.mast.LONG_SEND == false)
 local listed = false
 for _, n in ipairs(require("pool_render").C_NAMES) do if n == "LONG_SEND" then listed = true end end
 check("C_NAMES lists the knob", listed)
 
 local T0, st = 10000, nil
+-- a world of `a` friendly and `b` hostile live pills
+local function world(a, b)
+  local w = { pills = {} }
+  for i = 0, a + b - 1 do w.pills[i] = { owner = i < a and "friendly" or "hostile", health = 15 } end
+  return w
+end
 local function team(n, tick)
-  st = { tick = tick or T0, player_number = 0 }
+  st = { tick = tick or T0, player_number = 0, world = world(8, 2) }
   for pn = 1, 15 do A.set_info(pn, 0, {}) end
   for pn = 1, n do A.set_info(pn, T0, { goal = "explore" }) end
 end
@@ -70,6 +77,28 @@ check("not counting ourselves", L.count(st, T0) == 7, L.count(st, T0))
 C.DOSSIER_SNIPER = true
 team(5); st._dossier = { en = { [14] = { step = 9 } }, sh = {} }
 check("dossier step 9 at half: keep-out 8 - 1.5", BKO.radius(inf, 14, st) == 6.5, BKO.radius(inf, 14, st))
+
+-- the pill share (the approved table: caution = 1 - level)
+C.DOSSIER_SNIPER = false
+for _, r in ipairs{ {8,4,6,0}, {8,5,5,.25}, {8,6,4,.5}, {8,7,3,.75}, {8,8,2,1}, {8,10,0,1}, {8,0,0,0},
+                    {6,5,5,1/6}, {4,5,5,1/12}, {4,8,2,1/3}, {2,10,0,0}, {1,10,0,0} } do
+  team(r[1]); st.world = world(r[2], r[3])
+  check(string.format("%d allies, pills %d-%d", r[1], r[2], r[3]), near(L.level(st), r[4]), L.level(st))
+end
+team(8); st.world = world(5, 5); l, m = L.race(st, .5, 40)
+check("8 allies, even pills: limit .625, margin 30", near(l, .625) and near(m, 30), l .. " " .. m)
+team(8); for pn = 1, 7 do A.set_info(pn, T0, { goal = "explore", nol = "1" }) end
+st.world = world(10, 0)
+check("two builders alive on the team: full caution", L.level(st) == 0, L.level(st))
+-- what counts as a pill
+team(8); st.world = world(2, 2)
+st.world.pills[4] = { owner = "allied", in_tank = true, health = 0 }
+st.world.pills[5] = { owner = "friendly", in_tank = true, health = 0 }
+st.world.pills[6] = { owner = "neutral", health = 15 }
+st.world.pills[7] = { owner = "hostile", health = 0 }
+st.world._pills_on_map = 0x1ff
+local a, b = L.pills(st)
+check("carried ours, neutral and dead nobody's, unknown theirs", a == 4 and b == 3, a .. "-" .. b)
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)
