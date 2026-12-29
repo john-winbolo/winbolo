@@ -193,6 +193,7 @@ scenario = {
     on_lgm_landed = "Notes that the builder is back.",
     on_choose_start = "Defenders start in the middle, attackers outside the border.",
     spawn_loadout = "Last Stand: a first tank has the round's mines and some trees, later tanks have no mines and two trees.",
+    can_capture = "Bot teammates leave the pillboxes alone while people build the fort.",
     can_respawn = "Creative: a test attacker has one life.",
     can_build = "Keeps the defenders' builders inside the border.",
     damage_scale = "Creative: defenders take no damage.",
@@ -354,6 +355,13 @@ local function people()
   return n
 end
 
+-- While people build the fort, its pillboxes are theirs to place: a bot
+-- teammate leaves them alone until the attack starts. With no person on the
+-- team the bots may take them at once.
+local function pills_kept()
+  return phase == "build" and people() > 0
+end
+
 -- ---------------------------------------------------------------------
 -- Policies.
 function allow_base_win() return false end
@@ -384,6 +392,13 @@ function spawn_loadout(p)
   end
   had_tank[who] = true
   return { shells = 40, mines = MINES, armour = 40, trees = 20 }
+end
+
+-- The brain is told as well, in tell_mates. This stops a bot that drives over
+-- a pillbox on its way somewhere else.
+function can_capture(kind, n, p)
+  if kind == "pill" and pills_kept() and is_mate(p) then return false end
+  return nil
 end
 
 function can_respawn(p)
@@ -468,21 +483,28 @@ end
 -- out. The brain takes rectangles and a value has room for three, which cover
 -- the disc but for its edge.
 local knows_area = {}
+local knows_kept = {}                 -- what it was last told of the pillboxes
 local function tell_mates()
+  local kept = pills_kept()
   for p = 0, game.max_tanks() - 1 do
     if not is_mate(p) then
       knows_area[p] = nil
-    elseif not knows_area[p] then
+    elseif not knows_area[p] or knows_kept[p] ~= kept then
       local rects = {}
       for i, half in ipairs({ { 13, 6 }, { 10, 10 }, { 6, 13 } }) do
         rects[i] = string.format("%d:%d:%d:%d", CX - half[1], CY - half[2],
                                  CX + half[1], CY + half[2])
       end
       local area = table.concat(rects, "/")
-      if game.bot_init(p, { cfg = "STAY_AREA=" .. area }) then
+      -- Two calls, as one value has no room for both. A setting stays where
+      -- it was put when a later table leaves it out.
+      if game.bot_init(p, { cfg = "PILL_PICKUP_OFF=" .. tostring(kept) })
+          and game.bot_init(p, { cfg = "STAY_AREA=" .. area }) then
         knows_area[p] = true
-        game.log(string.format("Build and Defend: [fence] bot %d keeps to %s",
-                               p, area))
+        knows_kept[p] = kept
+        game.log(string.format("Build and Defend: [fence] bot %d keeps to %s, "
+          .. "pillboxes %s", p, area,
+          kept and "left to the players" or "free to take"))
       end
     end
   end
