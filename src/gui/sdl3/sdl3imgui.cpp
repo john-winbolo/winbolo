@@ -7799,10 +7799,12 @@ static void hudChatRender(ClientSim *cs) {
     else if (out.step != 0)
         hudChatChoose(hudChatDestStep(s_hudChatDest, out.step, selected));
 
+    /* A Tab or a pick in the same frame counts for this Enter, so the text goes
+       by s_hudChatDest and not by in.dest, the destination before it. */
     if (out.enter) {
         if (s_hudChatText[0] == '\0') {
             hudChatClose();
-        } else if (!hudChatDestOffered(in.dest, selected)) {
+        } else if (!hudChatDestOffered(s_hudChatDest, selected)) {
             /* Typed for selected players, and the last of them has left or
                been unticked. It is not for anybody else to read: the text
                stays, and the player selects somebody or picks another
@@ -7815,7 +7817,7 @@ static void hudChatRender(ClientSim *cs) {
             s_hudChatRefusedAt = now;
             s_hudChatLimitHit  = true;
         } else {
-            hudChatSend(cs, in.dest);
+            hudChatSend(cs, s_hudChatDest);
         }
     }
 }
