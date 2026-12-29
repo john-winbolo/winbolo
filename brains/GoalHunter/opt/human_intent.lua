@@ -345,12 +345,53 @@ function M.yield_claim(state, pid, now)
   return cl
 end
 
+-- HUMAN_REPAIR_HOLD: leave a freshly shot pill of ours alone while a human
+-- team-mate stands by it. A person shoots their own pill down to pick it up
+-- and move it; a repair undoes that work. Held while ALL of these are true:
+--   * a visible allied human is within HUMAN_REPAIR_HOLD_TILES of the pill,
+--   * the pill lost health (or died) in the last HUMAN_REPAIR_HOLD_TICKS,
+--   * no enemy tank or builder in view is within HUMAN_REPAIR_HOLD_FOE_TILES
+--     of it, and no live enemy pill has it in range.
+-- A person's order on the pill (repair ping, bot command) always wins.
+-- Returns true, or nil. H.foes comes from M.update this tick.
+function M.repair_hold(state, info, p, now)
+  if not C.HUMAN_REPAIR_HOLD or not p or not p.mx or not info then return nil end
+  local hit = math.max(p.last_hit_tick or 0, p._died_tick or 0)
+  if hit <= 0 or now - hit > (C.HUMAN_REPAIR_HOLD_TICKS or 500) then return nil end
+  local hd, hpn = U.human_ally_near(info, p.mx, p.my, C.HUMAN_REPAIR_HOLD_TILES or 6)
+  if not hd then return nil end
+  local pills = state._hi and state._hi.pills
+  local rp, ord = state._repair_ping, state._order
+  if pills then
+    if rp and rp.tid and pills[rp.tid] == p then return nil end
+    if ord and ord.tkind == "pill" and ord.tid and pills[ord.tid] == p then return nil end
+  end
+  local pwx, pwy = U.m2w(p.mx), U.m2w(p.my)
+  local foe_r = C.HUMAN_REPAIR_HOLD_FOE_TILES or 12
+  for _, f in ipairs(state._hi and state._hi.foes or {}) do
+    if tiles(f.x or 0, f.y or 0, pwx, pwy) <= foe_r then return nil end
+  end
+  for _, q in pairs(pills or {}) do
+    if q ~= p and q.owner == "hostile" and q.mx and not q.in_tank and (q.health or 0) > 0
+       and tiles(U.m2w(q.mx), U.m2w(q.my), pwx, pwy) <= (C.PILL_FIRE_RANGE or 8) then
+      return nil
+    end
+  end
+  return true
+end
+
 -- The bot's current goal is a pill a human now claims: drop the goal so this
 -- tick's replan picks the next one. Returns true when it dropped.
-function M.drop_goal(state, now)
+function M.drop_goal(state, now, info)
   local g = state.goal
   if not g or not g.target_id then return false end
   if g.kind ~= "capture_pill" and g.kind ~= "repair_pill" then return false end
+  if g.kind == "repair_pill" and C.HUMAN_REPAIR_HOLD and info and state._hi and state._hi.pills
+     and M.repair_hold(state, info, state._hi.pills[g.target_id], now) then
+    state.goal = { kind = "none", mx = 0, my = 0, wx = 0, wy = 0 }
+    state._force_replan_reason = "human_repair_hold"
+    return true
+  end
   local cl = M.yield_claim(state, g.target_id, now)
   if not cl then return false end
   state.goal = { kind = "none", mx = 0, my = 0, wx = 0, wy = 0 }

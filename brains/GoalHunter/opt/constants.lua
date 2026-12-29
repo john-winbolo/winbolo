@@ -5642,6 +5642,21 @@ M.HUMAN_YIELD_LIMIT_TICKS       = 750   -- hard limit 15 s ... (Andrew, 2026-11-
 M.HUMAN_YIELD_LIMIT_NEAR_TILES  = 2     -- ... unless within 2 tiles (Andrew, 2026-11-19)
 M.HUMAN_YIELD_POST_TICKS        = 50    -- still claimed 1 s after the release (Andrew, 2026-11-19)
 M.HUMAN_YIELD_ENEMY_RATIO       = 0.7   -- no yield: a seen enemy tank/LGM < 0.7 x the human's distance
+-- 2026-12-28 (play game, viewer tick 3386): the claim also ends our own
+-- "I killed it, I grab it" claim (state.kill_pickup). Without it the bot
+-- dropped the pill and picked it again on every tick. KEEL / MAST: false.
+M.HUMAN_YIELD_KILL_GRAB         = true
+-- HUMAN_REPAIR_HOLD (2026-12-28, play game, viewer tick 8038): do not repair
+-- a pill of ours that was just shot down while a human team-mate is close and
+-- no enemy is about; they may be shooting it to move it. Rules in
+-- human_intent.repair_hold. KEEL / MAST: false.
+M.HUMAN_REPAIR_HOLD             = true
+M.HUMAN_REPAIR_HOLD_TILES       = 6     -- the human is within 6 tiles of the pill
+M.HUMAN_REPAIR_HOLD_TICKS       = 500   -- the pill was hit in the last 10 s
+M.HUMAN_REPAIR_HOLD_FOE_TILES   = 12    -- an enemy tank/builder this close ends the hold
+-- Test only: bit mask of player seats every human rule reads as human (a
+-- scripted bot cannot be one). 0 in play.
+M.HUMAN_TEST_SEATS              = 0
 M.GOAL_POOL_COUNT          = 10    -- number of pool evaluators to spread across ticks
 M.GOAL_CANDS_PER_TICK      = 1     -- A* cost_to evaluations per tick (round-robin)
 M.STARTUP_HOLD_TICKS       = 16    -- hold still for this many ticks after brain start so the eval queue warms up before we commit to a direction
@@ -10347,6 +10362,14 @@ M.SEA_PILL_LEG_COMMITMENT     = 150   -- smaller surcharge for the NON-committed
 -- sea_pick_board_from skips such a diagonal tile. false = the old pick;
 -- false in PRESETS.mast and PRESETS.keel.
 M.SEA_BOARD_NO_CORNER_CUT = true
+-- 2026-12-28 (play game, viewer tick 26174: 105 s of circles in deep sea with
+-- the pill aboard, then drowned). LAND_EXIT: the no-go brake lets the boat
+-- speed up to SEA_NOGO_SPEED_CAP, and to full throttle when it heads straight
+-- ashore within LAND_TILES with no marked tile on the way. REFRESH: after the
+-- harvest, a tile whose pill is dead or ours is unmarked. KEEL / MAST: false.
+M.SEA_NOGO_LAND_EXIT    = true
+M.SEA_NOGO_LAND_TILES   = 4
+M.SEA_NOGO_REFRESH      = true
 M.SEA_PILL_ABORT_RECHECK      = 25    -- ticks between abort re-checks while holding at F
 M.SEA_PILL_LOG_PERIOD         = 50    -- rate limit for SEA_REJECT lines
 M.SEA_PILL_BLACKLIST_TICKS    = 1500  -- an S that did not flood is off the table this long
@@ -14691,6 +14714,12 @@ M.PRESETS = {
     WARMUP_KEEP_QUEUE = false,
     --   2026-11-19: no human pill claim.
     HUMAN_PILL_YIELD = false,
+    --   2026-12-28: human claim over the kill claim, repair hold near a
+    --   human, boat no-go brake that lets the boat land.
+    HUMAN_YIELD_KILL_GRAB = false,
+    HUMAN_REPAIR_HOLD = false,
+    SEA_NOGO_LAND_EXIT = false,
+    SEA_NOGO_REFRESH = false,
     --   2026-11-19: no repair boost (REPAIR_SMALL_TOPUP and
     --   HUMAN_ALLY_BOOST_TEST_FORCE are false by default).
     REPAIR_BOOST = false,
@@ -15454,6 +15483,10 @@ M.PRESETS.mast = {
   WARMUP_IGNORE_EVAL_IV             = false,  -- 2.2.1: eval_iv throttle in warm-up too
   WARMUP_KEEP_QUEUE                 = false,  -- 2.2.1: every replan rebuilt the queue
   HUMAN_PILL_YIELD                  = false,  -- 2.2.1 had no human pill claim
+  HUMAN_YIELD_KILL_GRAB             = false,  -- 2.2.1 had no human pill claim
+  HUMAN_REPAIR_HOLD                 = false,  -- 2.2.1 had no repair hold
+  SEA_NOGO_LAND_EXIT                = false,  -- 2.2.1: no throttle near no-go water
+  SEA_NOGO_REFRESH                  = false,  -- 2.2.1: no-go water frozen at plan time
   REPAIR_BOOST                      = false,  -- 2.2.1 had no repair boost
   DEFEND_BOOST                      = false,  -- 2.2.1 had no defend boost
   APPROACH_SKIP_RUNUP_ON_LANE       = false,  -- 2.2.1 drove back to the run-up point

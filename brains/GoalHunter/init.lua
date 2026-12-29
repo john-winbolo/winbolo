@@ -4336,6 +4336,10 @@ function Brain.think(info)
     end
   end
 
+  -- HUMAN_TEST_SEATS (test only): count these seats as human team-mates.
+  if (C.HUMAN_TEST_SEATS or 0) ~= 0 then
+    info.player_bots = bit.band(info.player_bots or 0, bit.bnot(C.HUMAN_TEST_SEATS))
+  end
   -- Update world knowledge
   local t_wu0 = BRAIN_PROFILE and clock_us() or 0
   W.update(world, info, now)
@@ -7248,7 +7252,7 @@ function Brain.think(info)
     -- HUMAN_PILL_YIELD: the goal's pill is now a human's claim. Drop the goal
     -- (before goal selection, so the replan lands this tick), like the
     -- ally_blocker yield below.
-    if C.HUMAN_PILL_YIELD then require("human_intent").drop_goal(state, now) end
+    if C.HUMAN_PILL_YIELD then require("human_intent").drop_goal(state, now, info) end
 
     -- ── attack_pill steal negotiation (stq/sta/str) ──────────────────────
     -- Companion to sync_ally_claimed_rejects' pool-6 rules. Three duties:
@@ -8978,7 +8982,7 @@ function Brain.think(info)
   goals.sea_update(state, world, info)
   -- Keeps the covered-water no-go set alive for the whole boat trip, including
   -- the run home after the harvest plan itself has ended.
-  goals.sea_nogo_tick(state, info)
+  goals.sea_nogo_tick(state, info, world)
   -- REPAIR_STANDOFF (2026-11-03): pick or keep the repair_pill standoff
   -- square before steering drives to it (the builder pool's feeder reads it
   -- later this tick). Through bpool: think() has no free upvalue.
@@ -9028,12 +9032,19 @@ function Brain.think(info)
     end
     local cap = C.SEA_NOGO_SPEED_CAP or 16
     if near_d <= slow_r or stop_in_nogo then
-      if (info.speed or 0) > cap then
+      -- SEA_NOGO_LAND_EXIT: heading straight ashore with no marked tile on the
+      -- way, the boat keeps full throttle (a boat lands only at full speed).
+      -- Otherwise it may speed up to the cap, not past it: with FASTER taken
+      -- away at every speed it crept at 8 and never came ashore.
+      local land = C.SEA_NOGO_LAND_EXIT and goals.sea_nogo_landing(state, world, info)
+      if land then
+        if BRAIN_DEBUG_MODE then print2(string.format("SEA_NOGO_LAND t=%d spd=%d", now, info.speed or 0)) end
+      elseif (info.speed or 0) > cap then
         keys = bit.bor(bit.band(keys, bit.bnot(KEY_FASTER)), KEY_SLOWER)
-      else
+      elseif not (C.SEA_NOGO_LAND_EXIT and (info.speed or 0) < cap) then
         keys = bit.band(keys, bit.bnot(KEY_FASTER))
       end
-      if BRAIN_DEBUG_MODE then print2(string.format("SEA_NOGO_SLOW t=%d spd=%d near=%.1f stop_in_nogo=%s cap=%d", now, info.speed or 0, near_d, tostring(stop_in_nogo), cap)) end
+      if BRAIN_DEBUG_MODE and not land then print2(string.format("SEA_NOGO_SLOW t=%d spd=%d near=%.1f stop_in_nogo=%s cap=%d", now, info.speed or 0, near_d, tostring(stop_in_nogo), cap)) end
     elseif near_d <= near_r and state._steer_lx then
       -- (b) Never accelerate THROUGH a turn near the set: a wide arc is exactly
       -- how the boat drifted sideways into the tile it was refusing to enter.

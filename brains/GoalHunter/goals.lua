@@ -2393,6 +2393,9 @@ local function eval_repair_pill(state, world, info, tmx, tmy, boat, ammo)
              and not (p._friendly_shot_tick
                       and (state.tick - p._friendly_shot_tick)
                           < (C.REPAIR_FRIENDLY_FIRE_REJECT_TICKS or 50))
+             -- HUMAN_REPAIR_HOLD: a human team-mate just shot it down.
+             and not (C.HUMAN_REPAIR_HOLD
+                      and require("human_intent").repair_hold(state, info, p, state.tick or 0))
     end, boat, ammo, state, info, KIND_NORMAL)
   if not pill then return nil end
   local damage = C.PILLS_MAX_HEALTH - pill.health
@@ -16315,13 +16318,61 @@ end
 -- once the other two were aboard, and then scooped the refused one anyway
 -- because the no-go set was released with it. Called every tick from init.lua,
 -- right after sea_update.
-function M.sea_nogo_tick(state, info)
+--
+-- SEA_NOGO_REFRESH: once the plan has ended, a tile stays marked only while
+-- the pill that covered it can still shoot us there. The set was computed at
+-- plan time, so without this a boat kept braking for a pill that had died.
+function M.sea_nogo_refresh(state, world)
+  local set = state._sea_nogo
+  if not set or state._sea_live then return end
+  local keep, gone = {}, 0
+  for k, pid in pairs(set) do
+    local p = world.pills and world.pills[pid]
+    if type(pid) ~= "number"
+       or (p and not p.in_tank and (p.health or 0) > 0
+           and p.owner ~= "friendly" and p.owner ~= "allied") then
+      keep[k] = pid
+    else
+      gone = gone + 1
+    end
+  end
+  if gone > 0 then
+    print2(string.format("SEA_NOGO_REFRESH t=%d cleared=%d left=%s",
+      state.tick or 0, gone, next(keep) and "some" or "none"))
+    state._sea_nogo = keep
+    state._sea_nogo_last = keep
+  end
+end
+
+-- SEA_NOGO_LAND_EXIT: true when the boat, going straight on, comes ashore
+-- before it meets a marked tile. A boat leaves the water only at full speed
+-- (tankBoatExitSpeed), so the no-go speed cap must not hold it here.
+function M.sea_nogo_landing(state, world, info)
+  local nogo = state._sea_nogo
+  if not nogo then return false end
+  local a  = (info.tank_angle or info.direction or 0) * math.pi / 128
+  local dx, dy = math.sin(a) * 64, -math.cos(a) * 64
+  local x, y = info.tankx, info.tanky
+  for _ = 1, (C.SEA_NOGO_LAND_TILES or 4) * 4 do
+    x, y = x + dx, y + dy
+    local mx, my = math.floor(x / 256), math.floor(y / 256)
+    if not U.in_map(mx, my) or nogo[my * 256 + mx] then return false end
+    if not sea_is_water(world, mx, my) then
+      local tt = U.ttype(mx, my)
+      return tt ~= C.T_BUILDING and tt ~= C.T_HALFBUILD and tt ~= C.T_PILLBOX
+    end
+  end
+  return false
+end
+
+function M.sea_nogo_tick(state, info, world)
   if info.inboat then
     if state._sea_nogo then
       state._sea_nogo_last = state._sea_nogo
     elseif state._sea_nogo_last then
       state._sea_nogo = state._sea_nogo_last
     end
+    if C.SEA_NOGO_REFRESH and world then M.sea_nogo_refresh(state, world) end
   else
     state._sea_nogo_last = nil
     if not (state.goal and state.goal.sea) then state._sea_nogo = nil end
@@ -19061,6 +19112,13 @@ function M.step_eval_queue(state, world, info)
           end
         elseif state._rsplit_seen then
           state._rsplit_seen[id] = nil
+        end
+        -- HUMAN_REPAIR_HOLD: the same hold as the builder pool's row, so the
+        -- tank does not drive in for a repair the builder may not start.
+        if C.HUMAN_REPAIR_HOLD
+           and require("human_intent").repair_hold(state, info, obj, now) then
+          c = 1e30
+          entry_skipped_builder = "human_repair_hold"
         end
       end
 
@@ -24922,7 +24980,18 @@ local function goal_selection(state, world, info, quiet)
     -- normal pool decide, so a safer goal (take_cover, refuel) can win.
     local kp_lethal = p and (p.health or 0) == 0
                       and M.kill_pickup_lethal_verdict(state, p, kp.id, now, tmx, tmy)
-    if ttl_lapsed or capped or not p or p.in_tank
+    -- HUMAN_YIELD_KILL_GRAB: an allied human goes for this body, so the kill
+    -- claim ends. human_intent.drop_goal only drops the goal; with the kill
+    -- claim alive this block picked the same pill again on the same tick.
+    local kp_human = nil
+    if C.HUMAN_PILL_YIELD and C.HUMAN_YIELD_KILL_GRAB and p then
+      kp_human = require("human_intent").yield_claim(state, kp.id, now)
+    end
+    if kp_human then
+      print2(string.format("KILL_PICKUP_EXIT human_claim t=%d pid=%d p%d",
+        now, kp.id, kp_human.pn or -1))
+      state.kill_pickup = nil
+    elseif ttl_lapsed or capped or not p or p.in_tank
        or (p.owner == "friendly" and (p.health or 0) > 0) then
       state.kill_pickup = nil
     elseif kp_lethal then

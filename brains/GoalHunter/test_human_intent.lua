@@ -256,5 +256,40 @@ do
   check("sync: reject clears after the release + post", state.cost_cache.a._reject == nil, state.cost_cache.a._reject)
 end
 
+-- ── HUMAN_REPAIR_HOLD: a freshly shot own pill beside a human ──────────
+do
+  C.HUMAN_REPAIR_HOLD = true
+  local function setup(hit, hx, foe, extra)
+    local state, world = {}, new_world({ [7] = { 100, 100 } })
+    local p = world.pills[7]
+    p.health, p.owner, p.last_hit_tick = 4, "friendly", hit
+    if extra then world.pills[8] = extra end
+    local tanks = { { HUM, hx, 100.5, 0 } }
+    if foe then tanks[2] = { FOE, foe, 100.5, 0, true } end
+    local info = new_info(tanks)
+    HI.update(state, world, info, 1000)
+    return state, info, p
+  end
+  local s, i, p = setup(900, 103.5)
+  check("hold: human near a fresh hit", HI.repair_hold(s, i, p, 1000) == true)
+  s.goal = { kind = "repair_pill", target_id = 7, mx = 100, my = 100 }
+  check("hold: drop_goal drops the repair", HI.drop_goal(s, 1000, i) == true
+        and s._force_replan_reason == "human_repair_hold", s._force_replan_reason)
+  s._order = { tkind = "pill", tid = 7, kind = "repair_pill" }
+  check("hold: an order on the pill wins", HI.repair_hold(s, i, p, 1000) == nil)
+  s, i, p = setup(1000 - C.HUMAN_REPAIR_HOLD_TICKS - 1, 103.5)
+  check("hold: an old hit does not hold", HI.repair_hold(s, i, p, 1000) == nil)
+  s, i, p = setup(900, 100.5 + C.HUMAN_REPAIR_HOLD_TILES + 2)
+  check("hold: a far human does not hold", HI.repair_hold(s, i, p, 1000) == nil)
+  s, i, p = setup(900, 103.5, 108.5)
+  check("hold: an enemy tank near ends it", HI.repair_hold(s, i, p, 1000) == nil)
+  s, i, p = setup(900, 103.5, nil, { mx = 105, my = 100, health = 15, owner = "hostile" })
+  check("hold: a live hostile pill in range ends it", HI.repair_hold(s, i, p, 1000) == nil)
+  C.HUMAN_REPAIR_HOLD = false
+  s, i, p = setup(900, 103.5)
+  check("hold: knob off", HI.repair_hold(s, i, p, 1000) == nil)
+  C.HUMAN_REPAIR_HOLD = true
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end

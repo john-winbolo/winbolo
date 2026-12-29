@@ -1639,6 +1639,12 @@ local function pill_blocked(state, p, skip_take, info, walk, world)
      and g.mx == p.mx and g.my == p.my then
     return "our_target"
   end
+  -- HUMAN_REPAIR_HOLD: a human team-mate stands by a pill that was just shot
+  -- down, with no enemy about. They may want it dead, to move it.
+  if C.HUMAN_REPAIR_HOLD
+     and require("human_intent").repair_hold(state, info, p, state.tick or 0) then
+    return "human_hold"
+  end
   return nil
 end
 
