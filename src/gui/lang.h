@@ -2307,9 +2307,10 @@
 /* Key setup — pause game binding */
 #define STR_DLGKEYSETUP_PAUSE                   4007
 
-/* Key setup — the second key that opens the chat line; the first has
- * STR_MENU_SEND_MESSAGE */
-#define STR_DLGKEYSETUP_MESSAGE_ALT             4882
+/* Key setup — the keys that open the chat line to the allies and to
+ * everybody; the one that keeps the last choice has STR_MENU_SEND_MESSAGE */
+#define STR_DLGKEYSETUP_MESSAGE_ALLIES          4882
+#define STR_DLGKEYSETUP_MESSAGE_ALL             4883
 
 /* WinBolo menu — pause and resume a single player game */
 #define STR_MENU_PAUSE_GAME                     4008

@@ -62,7 +62,7 @@ bool gameFrontWasmSetup(keyItems *keys);
 struct cJSON;
 void gameFrontWasmView3dKeysGiveWay(keyItems *keys, const struct cJSON *kSection);
 /* The same for the chat line's second key. */
-void gameFrontWasmMessageKeyGivesWay(keyItems *keys, const struct cJSON *kSection);
+void gameFrontWasmMessageKeysGiveWay(keyItems *keys, const struct cJSON *kSection);
 
 /* Make the menu's shared background game on a newly picked map and set it as
  * the shared one (bgGameGetShared). Leaves none and logs when it cannot be

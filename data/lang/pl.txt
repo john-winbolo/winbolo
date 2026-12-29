@@ -2507,9 +2507,10 @@ STR_PAUSE_NOTE_WAITING=Oczekiwanie na gracza
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=Wstrzymaj grę
 
-# Key setup — the second key that opens the chat line; the first has
-# STR_MENU_SEND_MESSAGE
-STR_DLGKEYSETUP_MESSAGE_ALT=Wyślij wiadomość – klawisz alternatywny
+# Key setup — the keys that open the chat line to the allies and to
+# everybody; the one that keeps the last choice has STR_MENU_SEND_MESSAGE
+STR_DLGKEYSETUP_MESSAGE_ALLIES=Wyślij wiadomość do sojuszników
+STR_DLGKEYSETUP_MESSAGE_ALL=Wyślij wiadomość do wszystkich
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Wstrzymaj grę
 STR_MENU_RESUME_GAME=Wznów grę

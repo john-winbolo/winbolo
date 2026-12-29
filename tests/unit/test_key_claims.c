@@ -274,39 +274,61 @@ int run_key_claims(void) {
     return 0;
 }
 
-/* The chat line's second key defaults to the main Enter, which a player may
- * already use: it was Decrease Range's default. */
+/* The chat line's keys default to Enter for the allies and Shift+Enter for
+ * everybody. A player may already use the main Enter: it was Decrease Range's
+ * default. */
 int run_key_message_default(void) {
     const int enter = 40, keypadEnter = 88;
+    const int shiftEnter = pingBindingEncode(PING_BIND_MOD_SHIFT, enter);
     keyItems k;
+    int *allies = &k.kiMessage[MESSAGE_BIND_ALLIES];
+    int *all    = &k.kiMessage[MESSAGE_BIND_ALL];
 
-    /* Enter is free: it opens the chat line. The keypad's Enter is another
-     * key, so Decrease Range on it is no conflict. */
+    /* Enter is free: both chords stay, and neither takes the other's. The
+     * keypad's Enter is another key, so Decrease Range on it is no conflict. */
     memset(&k, 0, sizeof(k));
     k.kiGunDecrease = keypadEnter;
-    k.kiMessage[1]  = enter;
-    UT_ASSERT(!keyDefaultGiveWay(&k, &k.kiMessage[1], false));
-    UT_ASSERT(k.kiMessage[1] == enter);
-    UT_ASSERT(k.kiGunDecrease == keypadEnter);
+    k.kiLayMine     = 225;   /* SDL_SCANCODE_LSHIFT */
+    *allies = enter;
+    *all    = shiftEnter;
+    UT_ASSERT(!keyChordDefaultGiveWay(&k, allies, false));
+    UT_ASSERT(!keyChordDefaultGiveWay(&k, all, false));
+    UT_ASSERT(*allies == enter && *all == shiftEnter);
 
-    /* Enter is Decrease Range: that binding stays, and the chat line's
-     * second key is unbound. */
-    memset(&k, 0, sizeof(k));
+    /* One press fires the one it is, and only that. */
+    UT_ASSERT(pingBindingMatchAny(k.kiMessage, MESSAGE_BIND_SLOTS, enter, 0)
+              == MESSAGE_BIND_ALLIES);
+    UT_ASSERT(pingBindingMatchAny(k.kiMessage, MESSAGE_BIND_SLOTS, enter,
+                                  PING_BIND_MOD_SHIFT) == MESSAGE_BIND_ALL);
+    UT_ASSERT(pingBindingMatchAny(k.kiMessage, MESSAGE_BIND_SLOTS, enter,
+                                  PING_BIND_MOD_ALT) == -1);
+
+    /* Enter is Decrease Range: that binding stays, and as the game reads it
+     * with Shift held too, both chords are unbound. */
     k.kiGunDecrease = enter;
-    k.kiMessage[1]  = enter;
-    UT_ASSERT(keyDefaultGiveWay(&k, &k.kiMessage[1], false));
-    UT_ASSERT(k.kiMessage[1] == 0);
+    UT_ASSERT(keyChordDefaultGiveWay(&k, allies, false));
+    UT_ASSERT(keyChordDefaultGiveWay(&k, all, false));
+    UT_ASSERT(*allies == 0 && *all == 0);
     UT_ASSERT(k.kiGunDecrease == enter);
 
-    /* A second key the player set is kept, whatever else is on it. */
-    k.kiMessage[1] = enter;
-    UT_ASSERT(!keyDefaultGiveWay(&k, &k.kiMessage[1], true));
-    UT_ASSERT(k.kiMessage[1] == enter);
+    /* A chord the player set is kept, whatever else is on it. */
+    *all = shiftEnter;
+    UT_ASSERT(!keyChordDefaultGiveWay(&k, all, true));
+    UT_ASSERT(*all == shiftEnter);
+
+    /* The same chord on a ping takes it; Enter alone then stays. */
+    memset(&k, 0, sizeof(k));
+    k.kiPing[2] = shiftEnter;
+    *allies = enter;
+    *all    = shiftEnter;
+    UT_ASSERT(!keyChordDefaultGiveWay(&k, allies, false));
+    UT_ASSERT(keyChordDefaultGiveWay(&k, all, false));
+    UT_ASSERT(*allies == enter && *all == 0 && k.kiPing[2] == shiftEnter);
 
     /* The second window leaves the chat line's keys to the game. */
     memset(&k, 0, sizeof(k));
-    k.kiMessage[0] = pingBindingEncode(PING_BIND_MOD_CTRL, 16);
-    k.kiMessage[1] = enter;
+    k.kiMessage[MESSAGE_BIND_LAST] = pingBindingEncode(PING_BIND_MOD_CTRL, 16);
+    *all = shiftEnter;
     UT_ASSERT(keyIsClaimedByGame(&k, 16) && keyIsClaimedByGame(&k, enter));
     UT_ASSERT(!keyIsClaimedByGame(&k, keypadEnter));
     return 0;

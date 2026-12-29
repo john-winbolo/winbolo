@@ -660,8 +660,9 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
                in a network game. */
             section(langGetText(STR_DLGSETTINGS_GAME));
             keyRow(langGetText(STR_DLGKEYSETUP_PAUSE), ksPause);
-            pingRow(MESSAGE_CHORD_ROW,     STR_MENU_SEND_MESSAGE);
-            pingRow(MESSAGE_CHORD_ROW + 1, STR_DLGKEYSETUP_MESSAGE_ALT);
+            pingRow(MESSAGE_CHORD_ROW + MESSAGE_BIND_LAST,   STR_MENU_SEND_MESSAGE);
+            pingRow(MESSAGE_CHORD_ROW + MESSAGE_BIND_ALLIES, STR_DLGKEYSETUP_MESSAGE_ALLIES);
+            pingRow(MESSAGE_CHORD_ROW + MESSAGE_BIND_ALL,    STR_DLGKEYSETUP_MESSAGE_ALL);
 #if defined(WINBOLO_FRAME_GRAPH)
             keyRow(langGetText(STR_FRAMEGRAPH_KEY), ksFrameGraph);
 #endif

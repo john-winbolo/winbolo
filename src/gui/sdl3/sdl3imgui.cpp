@@ -5247,11 +5247,11 @@ static void view3dMapInputAfter(OverviewView *map, int zoomBefore) {
     }
 }
 
-/* Whether a key press is one of the player's chords for opening the chat
-   line. Cmd (the Windows key elsewhere) is in no chord, so a press with it
-   held is not one of them. */
-static bool messageKeyMatches(const SDL_KeyboardEvent &key) {
-    if (key.mod & SDL_KMOD_GUI) return false;
+/* Which of the player's chords for opening the chat line a key press is, a
+   MESSAGE_BIND_* slot, or -1 for none. Cmd (the Windows key elsewhere) is in
+   no chord, so a press with it held is not one of them. */
+static int messageKeySlot(const SDL_KeyboardEvent &key) {
+    if (key.mod & SDL_KMOD_GUI) return -1;
     int mods = 0;
     if (key.mod & SDL_KMOD_CTRL)  mods |= PING_BIND_MOD_CTRL;
     if (key.mod & SDL_KMOD_ALT)   mods |= PING_BIND_MOD_ALT;
@@ -5259,7 +5259,7 @@ static bool messageKeyMatches(const SDL_KeyboardEvent &key) {
     keyItems ki;
     windowGetKeys(&ki);
     return pingBindingMatchAny(ki.kiMessage, MESSAGE_BIND_SLOTS,
-                               (int)key.scancode, mods) >= 0;
+                               (int)key.scancode, mods);
 }
 
 /* Whether a press of the mouse button (SDL_BUTTON_*) with the modifiers
@@ -7682,6 +7682,19 @@ static void hudChatChoose(HudChatDest dest) {
     if (gameFrontChatDest == (int)dest) return;
     gameFrontChatDest = (int)dest;
     gameFrontSaveWindowSettings();
+}
+
+/* Opens the line for the chat key of a MESSAGE_BIND_* slot. The allies' and
+   everybody's keys pick the destination, for text left in the line too, as
+   Tab does. With no ally in the game the allies' key picks All, as nobody
+   would get the message. The count of allies includes the player. */
+static void hudChatOpenForKey(ClientSim *cs, int slot) {
+    if (slot == MESSAGE_BIND_ALL ||
+        (slot == MESSAGE_BIND_ALLIES && clientSimGetNumAllies(cs) <= 1))
+        hudChatChoose(HUD_CHAT_ALL);
+    else if (slot == MESSAGE_BIND_ALLIES)
+        hudChatChoose(HUD_CHAT_ALLIES);
+    sdl3ImguiSendMsgShortcut();
 }
 
 /* Where the line goes this frame. A phone's or a pad's on-screen keyboard
@@ -12800,7 +12813,7 @@ static void renderMenuBar(ClientSim *cs) {
 #if defined(__APPLE__)
         const char *chatKey = KMOD_PRIMARY_LABEL "M";
 #else
-        /* The player's key for it, or the alternate one if only that is set. */
+        /* The first of the player's keys for it that is set. */
         char chatKey[96] = "";
         keyItems chatKeys;
         windowGetKeys(&chatKeys);
@@ -14162,8 +14175,10 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 /* Ctrl+M is the player's to change in Key Setup. It is read
                    here while it is bound, as it works with the caret in a
                    text box; any other chord is read below. */
-                if (messageKeyMatches(ev.key)) sdl3ImguiSendMsgShortcut();
-                else                           shortcutTook = false;
+                if (int slot = messageKeySlot(ev.key); cs && slot >= 0)
+                    hudChatOpenForKey(cs, slot);
+                else
+                    shortcutTook = false;
 #endif
                 break;
             case SDL_SCANCODE_K:
@@ -14637,8 +14652,9 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                caret until a later frame, and the line ignores the repeats of
                a held Enter. The Enter that sends does not come here, as ImGui
                has the keyboard then. */
-            if (cs && clientSimIsRunning(cs) && messageKeyMatches(ev.key)) {
-                sdl3ImguiSendMsgShortcut();
+            const int chatSlot = messageKeySlot(ev.key);
+            if (cs && clientSimIsRunning(cs) && chatSlot >= 0) {
+                hudChatOpenForKey(cs, chatSlot);
                 inputSwallowKeyUntilRelease((int)ev.key.scancode);
                 continue;
             }

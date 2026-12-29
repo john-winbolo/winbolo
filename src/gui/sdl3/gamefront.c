@@ -5047,11 +5047,19 @@ bool gameFrontSetupServer(void) {
   return TRUE;
 }
 
-/* The chat line's second key was left unbound on loading, because the player
-   uses its default, the main Enter, for something else. It is then not
-   written while it stays unbound, so the default is offered again once that
-   key is free. */
-static bool gameFrontMessageAltHeld = false;
+/* The chat line's keys, by MESSAGE_BIND_* slot: the name in [KEYS] and the
+   default. */
+static const struct { const char *name; int dflt; }
+gameFrontMessageKeys[MESSAGE_BIND_SLOTS] = {
+  { "Message",        DEFAULT_MESSAGE },
+  { "Message Allies", DEFAULT_MESSAGE_ALLIES },
+  { "Message All",    DEFAULT_MESSAGE_ALL },
+};
+
+/* A chat key was left unbound on loading, because the player uses its default
+   for something else. It is then not written while it stays unbound, so the
+   default is offered again once that key is free. */
+static bool gameFrontMessageKeyHeld[MESSAGE_BIND_SLOTS];
 
 #if defined(WINBOLO_SCENE3D)
 /* The 3D view's keys came after the others, so a player's preferences may
@@ -5579,14 +5587,21 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
     }
   }
 
-  /* The chat line's two keys, packed like the pings. */
-  intToStr(DEFAULT_MESSAGE1, def, sizeof(def));
-  prefsGetString("KEYS", "Message", def, buff, FILENAME_MAX);
-  keys->kiMessage[0] = atoi(buff);
-  prefsGetString("KEYS", "Message Alternate", "", buff, FILENAME_MAX);
-  keys->kiMessage[1] = buff[0] != '\0' ? atoi(buff) : DEFAULT_MESSAGE2;
-  gameFrontMessageAltHeld =
-      keyDefaultGiveWay(keys, &keys->kiMessage[1], buff[0] != '\0');
+  /* The chat line's keys, packed like the pings. All are read before any
+     default gives way, so a default is held against every key the player set. */
+  {
+    bool set[MESSAGE_BIND_SLOTS];
+    int mi;
+    for (mi = 0; mi < MESSAGE_BIND_SLOTS; mi++) {
+      prefsGetString("KEYS", gameFrontMessageKeys[mi].name, "", buff, FILENAME_MAX);
+      set[mi] = buff[0] != '\0';
+      keys->kiMessage[mi] = set[mi] ? atoi(buff) : gameFrontMessageKeys[mi].dflt;
+    }
+    for (mi = 0; mi < MESSAGE_BIND_SLOTS; mi++) {
+      gameFrontMessageKeyHeld[mi] =
+          keyChordDefaultGiveWay(keys, &keys->kiMessage[mi], set[mi]);
+    }
+  }
 #if defined(WINBOLO_SCENE3D)
   gameFrontView3dKeysGiveWay(keys);
 #endif
@@ -6517,12 +6532,14 @@ void gameFrontPutPrefs(keyItems *keys) {
       prefsSetString("KEYS", name, buff);
     }
   }
-  intToStr(keys->kiMessage[0], buff, sizeof(buff));
-  prefsSetString("KEYS", "Message", buff);
-  if (keys->kiMessage[1] != 0) gameFrontMessageAltHeld = false;
-  if (!gameFrontMessageAltHeld) {
-    intToStr(keys->kiMessage[1], buff, sizeof(buff));
-    prefsSetString("KEYS", "Message Alternate", buff);
+  {
+    int mi;
+    for (mi = 0; mi < MESSAGE_BIND_SLOTS; mi++) {
+      if (keys->kiMessage[mi] != 0) gameFrontMessageKeyHeld[mi] = false;
+      if (gameFrontMessageKeyHeld[mi]) continue;
+      intToStr(keys->kiMessage[mi], buff, sizeof(buff));
+      prefsSetString("KEYS", gameFrontMessageKeys[mi].name, buff);
+    }
   }
 
   /* Gamepad — right-stick scroll sensitivity multiplier. */

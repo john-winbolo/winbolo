@@ -2512,9 +2512,10 @@ STR_PAUSE_NOTE_WAITING=Väntar på en spelare
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=Pausa spelet
 
-# Key setup — the second key that opens the chat line; the first has
-# STR_MENU_SEND_MESSAGE
-STR_DLGKEYSETUP_MESSAGE_ALT=Skicka meddelande – alternativ tangent
+# Key setup — the keys that open the chat line to the allies and to
+# everybody; the one that keeps the last choice has STR_MENU_SEND_MESSAGE
+STR_DLGKEYSETUP_MESSAGE_ALLIES=Skicka meddelande till allierade
+STR_DLGKEYSETUP_MESSAGE_ALL=Skicka meddelande till alla
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Pausa spelet
 STR_MENU_RESUME_GAME=Återuppta spelet

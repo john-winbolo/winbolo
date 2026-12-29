@@ -60,10 +60,14 @@ extern "C" {
  * tests/unit/test_ping.c pins it to PING_KIND_COUNT. */
 #define PING_BIND_DIRECT_SLOTS 6
 
-/* The keys that open the chat line: a key and an alternate one. They are not
- * pings, but they are chords of the same packed form. Key Setup binds them to
- * keys only, not to mouse buttons. */
-#define MESSAGE_BIND_SLOTS 2
+/* The keys that open the chat line. They are not pings, but they are chords of
+ * the same packed form. Key Setup binds them to keys only, not to mouse
+ * buttons. The slots differ in who the line then sends to: whoever the player
+ * chose last, the allies, or everybody. */
+#define MESSAGE_BIND_LAST   0
+#define MESSAGE_BIND_ALLIES 1
+#define MESSAGE_BIND_ALL    2
+#define MESSAGE_BIND_SLOTS  3
 
 #define PING_BIND_CODE_MASK   0xFFFF
 #define PING_BIND_MOUSE_BASE  512      /* one past SDL_SCANCODE_COUNT */
