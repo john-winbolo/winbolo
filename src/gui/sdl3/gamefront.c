@@ -5599,7 +5599,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
     }
     for (mi = 0; mi < MESSAGE_BIND_SLOTS; mi++) {
       gameFrontMessageKeyHeld[mi] =
-          keyChordDefaultGiveWay(keys, &keys->kiMessage[mi], set[mi]);
+          keyChordDefaultGiveWay(keys, &keys->kiMessage[mi], set[mi],
+                                 mi != MESSAGE_BIND_LAST);
     }
   }
 #if defined(WINBOLO_SCENE3D)

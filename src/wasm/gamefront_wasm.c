@@ -438,7 +438,8 @@ void gameFrontWasmMessageKeysGiveWay(keyItems *keys, const cJSON *kSection) {
     bool named = kSection != NULL &&
                  cJSON_GetObjectItemCaseSensitive(kSection, s_messageKeys[i].name) != NULL;
     if (named || keys->kiMessage[i] != s_messageKeys[i].dflt) continue;
-    if (keyChordDefaultGiveWay(keys, &keys->kiMessage[i], false)) s_messageKeyHeld[i] = true;
+    if (keyChordDefaultGiveWay(keys, &keys->kiMessage[i], false, i != MESSAGE_BIND_LAST))
+      s_messageKeyHeld[i] = true;
   }
 }
 

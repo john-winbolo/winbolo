@@ -94,10 +94,13 @@ static inline bool keyDefaultGiveWay(keyItems *k, int *field, bool playerSet) {
 }
 
 /* The same decision for a default chord in one of the chord slots (kiPing,
-   kiPingDirect, kiMessage). The game reads its plain keys whatever modifiers
-   are held, so a plain key on the chord's scancode takes it. Another chord
-   takes it only when it is the same chord: Enter and Ctrl+Enter are two. */
-static inline bool keyChordDefaultGiveWay(keyItems *k, int *field, bool playerSet) {
+   kiPingDirect, kiMessage). Another chord takes it only when it is the same
+   chord: Enter and Ctrl+Enter are two. The game reads its plain keys whatever
+   modifiers are held, so with `plainTakes` a plain key on the chord's scancode
+   takes it too. Ctrl+M passes false: it has always opened chat while M alone
+   is Base View (the default), and the press is hidden from the game. */
+static inline bool keyChordDefaultGiveWay(keyItems *k, int *field, bool playerSet,
+                                          bool plainTakes) {
     keyItems plain;
     int chord, i;
     bool taken = false;
@@ -112,7 +115,7 @@ static inline bool keyChordDefaultGiveWay(keyItems *k, int *field, bool playerSe
     for (i = 0; i < PING_BIND_SLOTS; i++)        plain.kiPing[i] = 0;
     for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) plain.kiPingDirect[i] = 0;
     for (i = 0; i < MESSAGE_BIND_SLOTS; i++)     plain.kiMessage[i] = 0;
-    if (keyIsTakenByPlayer(&plain, pingBindingScancode(chord))) taken = true;
+    if (plainTakes && keyIsTakenByPlayer(&plain, pingBindingScancode(chord))) taken = true;
     if (!taken) *field = chord;
     return taken;
 }
