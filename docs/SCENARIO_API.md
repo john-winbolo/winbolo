@@ -2166,7 +2166,8 @@ makes the bot leave every dead pillbox on the ground: it picks none up and does
 not reposition one. `cfg=PILL_PICKUP_OFF=false` puts it back. Build and Defend
 sets it on its bot teammates while people build the fort. It changes what the
 bot goes for, not what its tank drives over, so a script that must be sure also
-answers `can_capture`.
+answers `can_capture`. `PILL_REPAIR_OFF` works the same way and stops the bot
+repairing pillboxes.
 
 A bot whose brain is not running yet still keeps the table: the record is what
 its next brain is built from, so nothing the script asked for is lost.

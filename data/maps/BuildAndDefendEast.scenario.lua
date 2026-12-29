@@ -201,9 +201,9 @@ scenario = {
     on_lgm_landed = "Notes that the builder is back.",
     on_choose_start = "Defenders start in the middle, attackers outside the border.",
     spawn_loadout = "Last Stand: a first tank has the round's mines and some trees, later tanks have no mines and two trees.",
-    can_capture = "Bot teammates leave the pillboxes alone while people build the fort.",
+    can_capture = "Bot teammates take no pillbox while people build the fort.",
     can_respawn = "Creative: a test attacker has one life.",
-    can_build = "Keeps the defenders' builders inside the border.",
+    can_build = "Keeps the defenders' builders inside the border, and bot teammates off the pillboxes while people build the fort.",
     damage_scale = "Creative: defenders take no damage.",
     allow_base_win = "Holding every base does not win.",
     allow_extra_teams = "There are only defenders and attackers.",
@@ -421,7 +421,7 @@ local function people()
 end
 
 -- While people build the fort, its pillboxes are theirs to place: a bot
--- teammate leaves them alone until the attack starts. With no person on the
+-- teammate does not take, move or repair one until the attack starts. With no person on the
 -- team the bots may take them at once.
 local function pills_kept()
   return phase == "build" and people() > 0
@@ -474,6 +474,7 @@ end
 -- A policy may not send a message, so a refusal is noted here and on_tick
 -- tells the player.
 function can_build(p, action, x, y)
+  if action == "pill" and pills_kept() and is_mate(p) then return false end
   if team_of(p) == DEF and not inside(x, y) then
     refused[p] = is_person(p) or nil
     return false
@@ -558,7 +559,8 @@ local function tell_mates()
                                  CY + 15)
       -- Two calls, as one value has no room for both. A setting stays where
       -- it was put when a later table leaves it out.
-      if game.bot_init(p, { cfg = "PILL_PICKUP_OFF=" .. tostring(kept) })
+      if game.bot_init(p, { cfg = "PILL_PICKUP_OFF=" .. tostring(kept)
+          .. ";cfg=PILL_REPAIR_OFF=" .. tostring(kept) })
           and game.bot_init(p, { cfg = "STAY_AREA=" .. area }) then
         knows_area[p] = true
         knows_kept[p] = kept
