@@ -41,7 +41,7 @@
 #include "lv_dock_fit.h"
 #include "lv_dock_layout.h"
 
-/* The most panels packed in one sidebar. The viewer has nine. */
+/* The most panels packed in one sidebar. The viewer has eleven. */
 #define LV_DOCK_CLEAR_SLOTS 16
 
 /* How thick the grip on a panel's far edge is. */
@@ -75,7 +75,7 @@ typedef struct {
     const char *key;
 } LvDockClearPanel;
 
-#define LV_DOCK_CLEAR_PANELS 10
+#define LV_DOCK_CLEAR_PANELS 11
 
 static const LvDockClearPanel lvDockClearPanels[LV_DOCK_CLEAR_PANELS] = {
     { "###controls",   "Controls" },
@@ -88,6 +88,7 @@ static const LvDockClearPanel lvDockClearPanels[LV_DOCK_CLEAR_PANELS] = {
     { "###events",     "Events" },
     { "###comments",   "Comments" },
     { "###chat",       "Chat" },
+    { "###coach",      "Coach" },
 };
 
 /* The index of a panel by its ID, -1 for a window that is not a panel. */

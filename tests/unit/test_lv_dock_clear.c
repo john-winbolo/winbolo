@@ -489,11 +489,11 @@ int run_lv_dock_default_layout(void) {
 
     /* The right sidebar from the top, Events taking the slack. */
     stack = lvDockDefaultStackOf(LV_DOCK_RIGHT);
-    UT_ASSERT_MSG(stack.count == 7, "seven panels on the right");
+    UT_ASSERT_MSG(stack.count == 8, "eight panels on the right");
     UT_ASSERT_MSG(strcmp(stack.slot[0].id, "###gameinfo") == 0 && strcmp(stack.slot[1].id, "###lvscnpanel") == 0 &&
                   strcmp(stack.slot[2].id, "###overview") == 0 && strcmp(stack.slot[3].id, "###iteminfo") == 0 &&
                   strcmp(stack.slot[4].id, "###events") == 0 && strcmp(stack.slot[5].id, "###chat") == 0 &&
-                  strcmp(stack.slot[6].id, "###comments") == 0,
+                  strcmp(stack.slot[6].id, "###comments") == 0 && strcmp(stack.slot[7].id, "###coach") == 0,
                   "the order on the right");
     UT_ASSERT_MSG(stack.slot[4].anchor, "Events takes the slack");
     stack = lvDockDefaultStackOf(LV_DOCK_LEFT);

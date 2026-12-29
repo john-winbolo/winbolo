@@ -46,6 +46,11 @@ bool lv_imgui_game_viewport_mouse_held(void);
  * in the ImGui frame, before the frame is drawn. */
 void lv_imgui_game_viewport_draw_marks(void);
 
+/* Where a point of the map, in squares, is in the window as the overview
+ * shows it now, on the 2D map or on the ground of the 3D view. False when
+ * the 3D view has no place for it. */
+bool lv_imgui_game_viewport_map_to_screen(float mapX, float mapY, float *sx, float *sy);
+
 #ifdef __cplusplus
 }
 #endif

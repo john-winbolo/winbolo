@@ -42,6 +42,7 @@
 #include "imgui.h"
 #include "lobby_internal.h"
 #include "lobby_post_game_coach.h"
+#include "../../post_game_coach_view.h"  /* what the Log Viewer's coach draws the same way */
 #include "../../wb_theme.h"
 #include "../dialog_footer.h"  /* WBUI::DialogFooter — the Close row and its Esc binding */
 
@@ -60,15 +61,10 @@ static const ImU32 COACH_COL_THEIRS = IM_COL32(228, 96, 84, 255);
 static const ImU32 COACH_COL_OPEN   = IM_COL32(74, 98, 132, 255);
 static const ImU32 COACH_COL_WAR    = IM_COL32(150, 112, 52, 255);
 static const ImU32 COACH_COL_CLOSED = IM_COL32(132, 66, 74, 255);
-static const ImU32 COACH_COL_GOOD   = IM_COL32(96, 200, 112, 255);
 static const ImU32 COACH_COL_BAD    = IM_COL32(236, 150, 72, 255);
-static const ImU32 COACH_COL_MID    = IM_COL32(200, 200, 120, 255);
-static const ImU32 COACH_COL_LOST   = IM_COL32(232, 84, 72, 255);
-static const ImU32 COACH_COL_FIX    = IM_COL32(200, 56, 48, 255);
 
-/* Text sizes against the style's own: the headline and the small print. */
+/* The headline's size against the style's own. */
 static const float COACH_FONT_BIG   = 1.6f;
-static const float COACH_FONT_SMALL = 0.85f;
 
 enum CoachView { COACH_VIEW_ROUND = 0, COACH_VIEW_SPIKES, COACH_VIEW_STAGES };
 
@@ -182,29 +178,6 @@ static void coachLoadBands(void) {
 
 /* ── small pieces ───────────────────────────────────────────────── */
 
-/* m:ss of round time, into one of a few buffers so a sentence can hold two. */
-static const char *coachClock(uint32_t ms) {
-    static char buf[4][16];
-    static int  next = 0;
-    char *out = buf[next];
-    next = (next + 1) % 4;
-    unsigned secs = (unsigned)(ms / 1000u);
-    snprintf(out, sizeof(buf[0]), "%u:%02u", secs / 60u, secs % 60u);
-    return out;
-}
-
-static void coachWrapped(const char *text) {
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextUnformatted(text);
-    ImGui::PopTextWrapPos();
-}
-
-static void coachWrappedColored(ImU32 col, const char *text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, col);
-    coachWrapped(text);
-    ImGui::PopStyleColor();
-}
-
 static void coachSay(langid id) {
     coachWrapped(langGetText(id));
 }
@@ -225,41 +198,6 @@ static void coachSayAt(langid id, uint32_t ms, int a = 0, int b = 0, uint32_t ms
     args.number = a;
     args.number2 = b;
     coachWrapped(langGetTextFmt(id, &args));
-}
-
-static void coachPushSmall(void) {
-    ImGui::PushFont(NULL, ImGui::GetStyle().FontSizeBase * COACH_FONT_SMALL);
-}
-
-/* A word on a coloured tab, in the small print, on the line's text middle:
- * the FIX before a fix's heading and the Try: before its tip. */
-static void coachChip(const char *text, ImU32 fill, ImU32 ink) {
-    const float lineH = ImGui::GetTextLineHeight();
-    coachPushSmall();
-    ImVec2 sz = ImGui::CalcTextSize(text);
-    ImGui::PopFont();
-    const float padX = 4.0f;
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    const float top = p.y + (lineH - sz.y) * 0.5f - 1.0f;
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    if (fill != 0) {
-        dl->AddRectFilled(ImVec2(p.x, top), ImVec2(p.x + sz.x + padX * 2.0f, top + sz.y + 2.0f), fill, 3.0f);
-    } else {
-        dl->AddRect(ImVec2(p.x, top), ImVec2(p.x + sz.x + padX * 2.0f, top + sz.y + 2.0f), ink, 3.0f);
-    }
-    dl->AddText(NULL, ImGui::GetStyle().FontSizeBase * COACH_FONT_SMALL, ImVec2(p.x + padX, top + 1.0f), ink, text);
-    ImGui::Dummy(ImVec2(sz.x + padX * 2.0f, lineH));
-    ImGui::SameLine();
-}
-
-/* A tick, drawn: the UI font has no glyph for one. Sized to a line. */
-static void coachTick(ImU32 col) {
-    const float h = ImGui::GetTextLineHeight();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    const ImVec2 pts[3] = { ImVec2(p.x + h * 0.15f, p.y + h * 0.52f), ImVec2(p.x + h * 0.40f, p.y + h * 0.78f),
-                            ImVec2(p.x + h * 0.85f, p.y + h * 0.22f) };
-    dl->AddPolyline(pts, 3, col, ImDrawFlags_None, SDL_max(2.0f, h * 0.12f));
 }
 
 /* Squares across the reel's shorter side when the reel shows a place: close
@@ -898,50 +836,11 @@ static void coachPageSeek(const CoachItem *it) {
     coachPageShowPlace(it);
 }
 
-/* The same for one of the player's own fixes, with how often it happened and
- * when. */
-static void coachSelfFixText(const CoachItem *it, langid *title, char *body, size_t bodySz, langid *tip) {
-    MessageArgs args = {};
-    langid b = 0;
-    args.number = it->a;
-    SDL_strlcpy(args.string2, coachClock(it->spanMs), sizeof(args.string2));
-    *tip = 0;
-    switch (it->kind) {
-        case COACH_SELF_WATER:
-            *title = STR_COACH_SELF_WATER_T; b = STR_COACH_SELF_WATER_B; *tip = STR_COACH_SELF_WATER_TIP;
-            break;
-        case COACH_SELF_REFUEL:
-            *title = STR_COACH_SELF_REFUEL_T; b = STR_COACH_SELF_REFUEL_B; *tip = STR_COACH_SELF_REFUEL_TIP;
-            break;
-        case COACH_SELF_MANY:
-            *title = STR_COACH_SELF_MANY_T; b = STR_COACH_SELF_MANY_B; *tip = STR_COACH_SELF_MANY_TIP;
-            break;
-        case COACH_SELF_NOTHING:
-            *title = STR_COACH_SELF_NOTHING_T; b = STR_COACH_SELF_NOTHING_B; *tip = STR_COACH_SELF_NOTHING_TIP;
-            break;
-        case COACH_SELF_STAY:
-            *title = STR_COACH_SELF_STAY_T; b = STR_COACH_SELF_STAY_B; *tip = STR_COACH_SELF_STAY_TIP;
-            break;
-        default:
-            *title = STR_COACH_SELF_SOONER_T;
-            b = it->variant ? STR_COACH_SELF_SOONER_B_NONE : STR_COACH_SELF_SOONER_B;
-            break;
-    }
-    SDL_strlcpy(body, langGetTextFmt(b, &args), bodySz);
-    if (it->kind == COACH_SELF_SOONER) return;
-    args.number = it->b;
-    SDL_strlcpy(args.string2, coachClock(it->atMs), sizeof(args.string2));
-    SDL_strlcat(body, " ", bodySz);
-    SDL_strlcat(body, langGetTextFmt(it->b <= 1 ? STR_COACH_SELF_ONCE
-                                      : it->kind == COACH_SELF_WATER ? STR_COACH_SELF_TIMES_FIRST
-                                                                     : STR_COACH_SELF_TIMES, &args), bodySz);
-}
-
 /* The heading, what happened and what to try for one fix; tip is 0 for a
  * fix with nothing to try. */
 static void coachPageFixText(const CoachItem *it, langid *title, char *body, size_t bodySz, langid *tip) {
     if (s_coach.coach.self) {
-        coachSelfFixText(it, title, body, bodySz, tip);
+        coachSelfFixText(it, 0, title, body, bodySz, tip);
         return;
     }
     MessageArgs args = {};
@@ -985,23 +884,12 @@ static void coachPageFixText(const CoachItem *it, langid *title, char *body, siz
 
 /* One thing that went well, as a short line. */
 static const char *coachPageWellText(const CoachItem *it) {
+    if (s_coach.coach.self) return coachSelfWellText(it);
     MessageArgs args = {};
     langid id;
     SDL_strlcpy(args.string2, coachClock(it->spanMs), sizeof(args.string2));
     args.number = it->a;
     args.number2 = it->b;
-    if (s_coach.coach.self) {
-        switch (it->kind) {
-            case COACH_SELF_WELL_KILLS:  id = STR_COACH_SELF_W_KILLS; break;
-            case COACH_SELF_WELL_PICKUP:
-                id = it->a == it->b ? STR_COACH_SELF_W_PICKUP_ALL : STR_COACH_SELF_W_PICKUP;
-                break;
-            case COACH_SELF_WELL_STEALS: id = STR_COACH_SELF_W_STEALS; break;
-            case COACH_SELF_WELL_LIFE:   id = STR_COACH_SELF_W_LIFE; break;
-            default:                     id = STR_COACH_SELF_W_START; break;
-        }
-        return langGetTextFmt(id, &args);
-    }
     switch (it->kind) {
         case COACH_WELL_BROKE_LINE: id = STR_COACH_PAGE_W_BROKE; break;
         case COACH_WELL_LINE_HELD:  id = STR_COACH_PAGE_W_HELD; break;
@@ -1015,25 +903,6 @@ static const char *coachPageWellText(const CoachItem *it) {
 }
 
 /* ── marks over the reel ────────────────────────────────────────── */
-
-/* Points round each ring: enough to look round when the reel is close in. */
-static const int COACH_RING_POINTS = 48;
-
-/* A ring of `radius` squares round map point (cx, cy), in the picture: a
- * circle in 2D, the circle on the ground in 3D. fill 0 for none. False when
- * part of it could not be placed. */
-static bool coachMarkRing(float cx, float cy, float radius, ImU32 line, float thick, ImU32 fill = 0) {
-    ImVec2 pts[COACH_RING_POINTS];
-    for (int i = 0; i < COACH_RING_POINTS; i++) {
-        const float a = (float)i * 6.2831853f / (float)COACH_RING_POINTS;
-        if (!lobbyReelMapToScreen(cx + radius * cosf(a), cy + radius * sinf(a), &pts[i])) return false;
-    }
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    if (fill != 0) dl->AddConvexPolyFilled(pts, COACH_RING_POINTS, fill);
-    dl->AddPolyline(pts, COACH_RING_POINTS, IM_COL32(0, 0, 0, 160), ImDrawFlags_Closed, thick + 2.0f);
-    dl->AddPolyline(pts, COACH_RING_POINTS, line, ImDrawFlags_Closed, thick);
-    return true;
-}
 
 /* A cross on a square, a little under a square wide. */
 static void coachMarkCross(int x, int y, ImU32 col) {
@@ -1079,18 +948,13 @@ static void coachDrawMarks(const CoachRound *g, const CoachPage *pg) {
     dl->PushClipRect(lo, hi, true);
 
     if (!pg->well && it != nullptr && s_coach.coach.self) {
-        /* The reach of each pillbox that could hit them. */
-        const CoachSelfThing *t = &g->self.fix[it->kind < COACH_SELF_COUNT ? it->kind : 0];
-        for (int i = 0; i < t->nPills && i < COACH_SELF_PILLS_MAX; i++) {
-            coachMarkRing((float)t->pillX[i] + 0.5f, (float)t->pillY[i] + 0.5f, (float)g->pillRange,
-                       IM_COL32(232, 84, 72, 200), 2.0f, IM_COL32(232, 84, 72, 24));
-        }
+        coachSelfDrawReach(dl, lobbyReelMapToScreen, g, it);
     } else if (!pg->well && it != nullptr) {
         const CoachWhy *y = &g->ownLine;
         switch (it->kind) {
             case COACH_FIX_LINE_THIN:
                 for (int i = 0; i < y->weakPills && i < COACH_SLOTS; i++) {
-                    coachMarkRing((float)y->weakX[i] + 0.5f, (float)y->weakY[i] + 0.5f, 1.1f, COACH_COL_LOST, 3.0f);
+                    coachMarkRing(dl, lobbyReelMapToScreen, (float)y->weakX[i] + 0.5f, (float)y->weakY[i] + 0.5f, 1.1f, COACH_COL_LOST, 3.0f);
                 }
                 break;
             case COACH_FIX_DEAD_PILLS: {
@@ -1102,7 +966,7 @@ static void coachDrawMarks(const CoachRound *g, const CoachPage *pg) {
             case COACH_FIX_CLOSED: {
                 const float range = (float)(g->pillRange > 0 ? g->pillRange : COACH_CLOSED_REACH);
                 for (int i = 0; i < g->nClosedPills[0]; i++) {
-                    coachMarkRing((float)g->closedPillX[0][i] + 0.5f, (float)g->closedPillY[0][i] + 0.5f, range,
+                    coachMarkRing(dl, lobbyReelMapToScreen, (float)g->closedPillX[0][i] + 0.5f, (float)g->closedPillY[0][i] + 0.5f, range,
                                IM_COL32(232, 84, 72, 200), 2.0f, IM_COL32(232, 84, 72, 34));
                 }
                 break;
@@ -1125,7 +989,7 @@ static void coachDrawMarks(const CoachRound *g, const CoachPage *pg) {
         float r = it->span > 0 && !s_coach.coach.self ? SDL_min((float)it->span * 0.5f + 1.5f, 4.0f) : 2.0f;
         r *= 1.0f + 0.12f * pulse;
         const int alpha = 150 + (int)(105.0f * pulse);
-        coachMarkRing((float)it->x + 0.5f, (float)it->y + 0.5f, r, IM_COL32(255, 230, 90, alpha), 2.5f);
+        coachMarkRing(dl, lobbyReelMapToScreen, (float)it->x + 0.5f, (float)it->y + 0.5f, r, IM_COL32(255, 230, 90, alpha), 2.5f);
     }
     dl->PopClipRect();
 }
@@ -1181,14 +1045,7 @@ static void coachViewPages(const CoachRound *g) {
         langid title = 0, tip = 0;
         char body[400];
         coachPageFixText(pg->fix, &title, body, sizeof(body), &tip);
-        coachChip(langGetText(STR_COACH_PAGE_FIX), COACH_COL_FIX, IM_COL32(255, 255, 255, 255));
-        coachWrapped(langGetText(title));
-        coachWrappedColored(ImGui::GetColorU32(ImGuiCol_TextDisabled), body);
-        if (tip != 0) {
-            ImGui::Spacing();
-            coachChip(langGetText(STR_COACH_PAGE_TRY), 0, COACH_COL_MID);
-            coachWrappedColored(COACH_COL_MID, langGetText(tip));
-        }
+        coachDrawFix(title, body, tip);
     }
 
     /* Back, the page count, Next, and Replay for the moment again: along the

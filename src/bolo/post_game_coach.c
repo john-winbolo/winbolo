@@ -1176,6 +1176,8 @@ bool coachRoundDerive(const uint8_t *logDat, size_t logLen,
     w->pillRange = rulesJsonPillRange(rulesJson);
     if (w->pillRange == 0) w->pillRange = (opt && opt->pillRange > 0) ? opt->pillRange : COACH_CLASSIC_PILL_RANGE;
 
+    /* The first two versions of the log came before the track. */
+    if (logLen >= 10 && memcmp(logDat, "WBOLOMOV", 8) == 0 && logDat[8] < 2) return fail(g, w, COACH_FAIL_NO_TRACK);
     if (!readLog(w)) return fail(g, w, w->oom ? COACH_FAIL_MEMORY : COACH_FAIL_FORMAT);
     /* The classic game: a tournament or a strict tournament. An open game,
        where tanks start armed, and a scenario's round are played otherwise. */
@@ -1198,7 +1200,11 @@ bool coachRoundDerive(const uint8_t *logDat, size_t logLen,
         }
     }
     if (nTeams != 2) return fail(g, w, COACH_FAIL_SIDES);
-    if (opt && opt->viewerName && opt->viewerName[0]) {
+    if (opt && opt->bySlot) {
+        for (i = 0; i < COACH_SLOTS && viewer < 0; i++) {
+            if (w->seen[i] && w->team[i] != 0 && (opt->slot < 0 || opt->slot == i)) viewer = i;
+        }
+    } else if (opt && opt->viewerName && opt->viewerName[0]) {
         for (i = 0; i < COACH_SLOTS; i++) {
             if (w->seen[i] && strncmp(w->name[i], opt->viewerName, COACH_NAME_LEN - 1) == 0) viewer = i;
         }

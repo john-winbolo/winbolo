@@ -966,6 +966,7 @@ else()
         src/gui/sdl3/dialogs/lobby/lobby_commands.cpp
         src/gui/sdl3/dialogs/lobby/lobby_recap.cpp
         src/gui/sdl3/dialogs/lobby/lobby_post_game_coach.cpp
+        src/gui/sdl3/post_game_coach_view.cpp
         src/gui/sdl3/dialogs/lobby/lobby_rating.cpp
         src/gui/sdl3/dialogs/lobby/lobby_reel.cpp
         src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp
@@ -1402,6 +1403,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/dialogs/lobby/lobby_commands.cpp
     src/gui/sdl3/dialogs/lobby/lobby_recap.cpp
     src/gui/sdl3/dialogs/lobby/lobby_post_game_coach.cpp
+    src/gui/sdl3/post_game_coach_view.cpp
     src/gui/sdl3/dialogs/lobby/lobby_reel.cpp
     src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp
     src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp
@@ -2426,7 +2428,7 @@ set(CLIENT_SOURCES
     src/client_frontend/mute_session.c
     # The address of WinBolo.net's report form for a player.
     src/client_frontend/report_link.c
-    src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_post_game_coach.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp src/gui/sdl3/dialogs/imgui_connecting.cpp
+    src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_post_game_coach.cpp src/gui/sdl3/post_game_coach_view.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp src/gui/sdl3/dialogs/imgui_connecting.cpp
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
     src/gui/sdl3/map_preview_popup.cpp
     src/gui/sdl3/lobby_start_list.cpp
@@ -2588,6 +2590,7 @@ set(LOGVIEWER_LIB_SOURCES
     src/logviewer/imgui/imgui_lv_icons.cpp
     src/logviewer/imgui/imgui_game_view.cpp
     src/logviewer/imgui/imgui_comments.cpp
+    src/logviewer/imgui/imgui_coach.cpp
     src/logviewer/imgui/imgui_logviewer_menu.cpp
     # Action > Recording Mode and Windows > Clips. The GIF code and the gallery
     # it uses are in CLIENT_SOURCES already.
@@ -3251,6 +3254,7 @@ set(LOGVIEWER_IMGUI_SOURCES
     src/logviewer/imgui/imgui_lv_icons.cpp
     src/logviewer/imgui/imgui_game_view.cpp
     src/logviewer/imgui/imgui_comments.cpp
+    src/logviewer/imgui/imgui_coach.cpp
     src/logviewer/imgui/imgui_logviewer_menu.cpp
     src/logviewer/imgui/imgui_clip_gif.cpp
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
@@ -3331,6 +3335,12 @@ add_executable(LogViewer
     src/bolo/screenlgm.c
     src/bolo/global.c
     src/bolo/util_dir.c
+    # The Post-Game Coach panel's numbers and pages (imgui_coach.cpp).
+    src/bolo/post_game_coach.c
+    src/bolo/post_game_coach_pages.c
+    src/bolo/post_game_coach_player.c
+    src/bolo/post_game_coach_zip.c
+    src/gui/sdl3/post_game_coach_view.cpp
     # No-op stubs for the spectator_drain.h seam: logviewer.c carries
     # spectatorRun, but the standalone links no bolo sim (the real wrappers
     # live in client_sim.c / bolo_static for the WinBolo client) and never
@@ -3428,9 +3438,11 @@ target_include_directories(LogViewer PRIVATE
 )
 bolo_apply_include_rules(LogViewer runtime_only)
 # sim_rules.c spells the classic values in the sim's own constants, which
-# live in internal/ headers.
+# live in internal/ headers, and the coach's reader has a header there.
 bolo_grant_internal_source_access(LogViewer
-    src/bolo/sim_rules.c)
+    src/bolo/sim_rules.c
+    src/bolo/post_game_coach.c
+    src/bolo/post_game_coach_player.c)
 
 target_link_libraries(LogViewer PRIVATE
     winbolonet_core

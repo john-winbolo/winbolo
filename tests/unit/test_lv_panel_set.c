@@ -29,9 +29,11 @@ int run_lv_panel_set_live(void) {
                   "a live feed has the Comments panel");
     UT_ASSERT_MSG((live & LV_PANEL_SET_SPEC_BADGE) != 0,
                   "a live feed has no phase badge");
-    UT_ASSERT_MSG(live == ((file & ~LV_PANEL_SET_COMMENTS) | LV_PANEL_SET_SPEC_BADGE),
+    UT_ASSERT_MSG((file & LV_PANEL_SET_COACH) != 0 && (live & LV_PANEL_SET_COACH) == 0,
+                  "the Post-Game Coach is for a log file and not a live feed");
+    UT_ASSERT_MSG(live == ((file & ~(LV_PANEL_SET_COMMENTS | LV_PANEL_SET_COACH)) | LV_PANEL_SET_SPEC_BADGE),
                   "a live feed is not a log file's set without Comments and "
-                  "with the badge: file 0x%x, live 0x%x", file, live);
+                  "the coach and with the badge: file 0x%x, live 0x%x", file, live);
 
     /* The panels the spectator did not have before: each is in both sets. */
     UT_ASSERT_MSG((live & LV_PANEL_SET_MENU_BAR) && (live & LV_PANEL_SET_SIDEBARS) &&

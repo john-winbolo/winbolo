@@ -28,7 +28,8 @@ typedef enum {
     LV_PANEL_EVENTS = 0,
     LV_PANEL_GAME_INFO,
     LV_PANEL_ITEM_INFO,
-    LV_PANEL_COMMENTS
+    LV_PANEL_COMMENTS,
+    LV_PANEL_COACH
 } LvCompactPanel;
 
 void lvMenuOpen(void);                              /* call when Start pressed */

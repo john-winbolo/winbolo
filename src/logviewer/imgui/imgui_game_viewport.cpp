@@ -660,6 +660,31 @@ int lv_imgui_game_viewport_process_input(void) {
     return input_processed;
 }
 
+bool lv_imgui_game_viewport_map_to_screen(float mapX, float mapY, float *sx, float *sy) {
+    float originX, originY, panX, panY, zoom;
+    if (lv_view3dHasInput()) {
+#if defined(LV_SCENE3D)
+        float rx, ry, rw, rh, px, py;
+        const Scene3dView *view = lv_view3dView();
+        const float scale = ImGui::GetIO().DisplayFramebufferScale.x > 0.0f
+                                ? ImGui::GetIO().DisplayFramebufferScale.x : 1.0f;
+        if (view == nullptr || !lv_view3dRect(&rx, &ry, &rw, &rh) ||
+            !scene3dViewProject(view, mapX, mapY, 0.0f, &px, &py)) {
+            return false;
+        }
+        *sx = (rx + px) / scale;
+        *sy = (ry + py) / scale;
+        return true;
+#else
+        return false;
+#endif
+    }
+    marks_view(&originX, &originY, &panX, &panY, &zoom);
+    *sx = originX + (mapX * TILE_SIZE_X - panX) * zoom;
+    *sy = originY + (mapY * TILE_SIZE_Y - panY) * zoom;
+    return true;
+}
+
 void lv_imgui_game_viewport_draw_marks(void) {
     static ImVec2 pts[LV_MARKS_MAX_POINTS];
     float originX, originY, panX, panY, zoom;

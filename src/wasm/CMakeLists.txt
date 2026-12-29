@@ -296,6 +296,7 @@ set(GUI_SOURCES
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_commands.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_recap.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_post_game_coach.cpp
+    ${SRC_ROOT}/gui/sdl3/post_game_coach_view.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_reel.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_chooser.cpp
     ${SRC_ROOT}/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp

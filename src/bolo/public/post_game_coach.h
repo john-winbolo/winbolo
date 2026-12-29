@@ -50,7 +50,8 @@ extern "C" {
 typedef enum {
     COACH_OK = 0,
     COACH_FAIL_FORMAT,        /* not a framed log, or cut short before a round */
-    COACH_FAIL_NO_TRACK,      /* no attribution track, so no sides and no captures */
+    COACH_FAIL_NO_TRACK,      /* no attribution track, so no sides and no captures,
+                                 or a log from before there was one */
     COACH_FAIL_NOT_CLASSIC,   /* an open game or a scenario's round */
     COACH_FAIL_SIDES,         /* not exactly two sides */
     COACH_FAIL_VIEWER,        /* the viewer is on neither side */
@@ -267,6 +268,8 @@ typedef struct {
 typedef struct {
     const char *viewerName;   /* the viewer's player name; the side it is on is side 0 */
     int         pillRange;    /* map squares a pillbox reaches when the recording does not say; 0 = classic */
+    bool        bySlot;       /* the viewer is slot, not viewerName */
+    int         slot;         /* bySlot: a player's slot; -1 for the first with a tank */
 } CoachOptions;
 
 /* Fills *out from one round's log.dat and attribution.trk. Returns true and

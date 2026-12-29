@@ -13,6 +13,8 @@
  *
  *   - The Comments panel is not drawn on a live feed: its comments belong to
  *     a finished log on WinBolo.net, and a feed has none.
+ *   - The Post-Game Coach panel is not drawn on a live feed: it reads a
+ *     finished recording.
  *   - The badge that says the phase of the game (Lobby, Live, Game Over) is
  *     drawn only on a live feed.
  *
@@ -45,6 +47,7 @@ extern "C" {
 #define LV_PANEL_SET_SPEC_BADGE (1u << 11)
 #define LV_PANEL_SET_CHAT       (1u << 12)
 #define LV_PANEL_SET_BOT_HOSTS  (1u << 13)
+#define LV_PANEL_SET_COACH      (1u << 14)
 
 /* The parts the desktop overview draws. live is not 0 on the spectator's
  * live feed. Each panel still draws only when its own Windows menu option is
@@ -56,9 +59,9 @@ static inline unsigned lvPanelSetDesktop(int live) {
                    LV_PANEL_SET_GAME_INFO | LV_PANEL_SET_EVENTS |
                    LV_PANEL_SET_ITEM_INFO | LV_PANEL_SET_COMMENTS |
                    LV_PANEL_SET_SCENARIO | LV_PANEL_SET_CHAT |
-                   LV_PANEL_SET_BOT_HOSTS;
+                   LV_PANEL_SET_BOT_HOSTS | LV_PANEL_SET_COACH;
     if (live) {
-        set &= ~LV_PANEL_SET_COMMENTS;
+        set &= ~(LV_PANEL_SET_COMMENTS | LV_PANEL_SET_COACH);
         set |= LV_PANEL_SET_SPEC_BADGE;
     }
     return set;

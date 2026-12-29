@@ -480,6 +480,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_commands.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_recap.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_post_game_coach.cpp
+    ${PROJ_ROOT}/src/gui/sdl3/post_game_coach_view.cpp
     ${PROJ_ROOT}/src/gui/sdl3/dialogs/lobby/lobby_reel.cpp
     # The recap's clips (Preview clip and Save clip) and the encoder's one
     # implementation TU. The GIF is written into the app's files directory

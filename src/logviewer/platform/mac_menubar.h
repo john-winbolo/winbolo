@@ -43,6 +43,7 @@ struct LvMenuState {
     bool showTank;
     bool showChat;
     bool showBotHosts;
+    bool showCoach;
     bool showScenarioPanel;
     bool tankBars;             /* Options > Tank Bars checkmark */
     bool builderStatus;        /* Options > Tank Builder Status checkmark */

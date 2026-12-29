@@ -527,7 +527,9 @@ static void buildRound(Rec *r, const RoundOpt *o) {
     recQuit(r, base + end);
 }
 
-static bool planFor(const RoundOpt *o, const char *viewer, CoachRound *g) {
+/* The round as the player called viewer sees it or, bySlot, as the one in
+ * slot does. */
+static bool planForViewer(const RoundOpt *o, const char *viewer, bool bySlot, int slot, CoachRound *g) {
     Rec r;
     CoachOptions opt;
     uint8_t *trk;
@@ -537,10 +539,16 @@ static bool planFor(const RoundOpt *o, const char *viewer, CoachRound *g) {
     trk = trkBuild(&r, kTeams, kNames, &trkLen);
     memset(&opt, 0, sizeof(opt));
     opt.viewerName = viewer;
+    opt.bySlot = bySlot;
+    opt.slot = slot;
     ok = coachRoundDerive(r.d, r.n, trk, trkLen, NULL, &opt, g);
     free(trk);
     recFree(&r);
     return ok;
+}
+
+static bool planFor(const RoundOpt *o, const char *viewer, CoachRound *g) {
+    return planForViewer(o, viewer, false, 0, g);
 }
 
 /* CoachRound is a few kilobytes of arrays; the tests keep theirs off the stack. */
@@ -618,6 +626,12 @@ int run_post_game_coach_viewer_side(void) {
     UT_CHECK(a->why.present && a->why.owner == 0);
     UT_CHECK(b->why.present && b->why.owner == 1);
     UT_CHECK(a->why.ms == b->why.ms && a->why.linePills == b->why.linePills);
+    /* Picked by slot, it is the same round; -1 is the first player, and a
+       slot with nobody in it is nobody. */
+    UT_CHECK(planForViewer(&o, NULL, true, SEAT_DELTA, a));
+    UT_CHECK(memcmp(a, b, sizeof(*a)) == 0);
+    UT_CHECK(planForViewer(&o, NULL, true, -1, a) && a->players[a->self.slot].present);
+    UT_CHECK(!planForViewer(&o, NULL, true, COACH_SLOTS - 1, a) && a->fail == COACH_FAIL_VIEWER);
 done:
     free(a);
     free(b);
@@ -1108,9 +1122,10 @@ int run_post_game_coach_none(void) {
        shorter round. */
     UT_CHECK(!coachRoundDerive((const uint8_t *)"nonsense", 8, trk, trkLen, NULL, &opt, g));
     UT_CHECK(g->fail == COACH_FAIL_FORMAT);
+    /* The log versions from before there was a track. */
     r.d[8] = 1;
     UT_CHECK(!coachRoundDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
-    UT_CHECK(g->fail == COACH_FAIL_FORMAT);
+    UT_CHECK(g->fail == COACH_FAIL_NO_TRACK);
     r.d[8] = 3;
     {
         size_t cut;

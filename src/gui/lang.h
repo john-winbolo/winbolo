@@ -4833,6 +4833,14 @@
 #define STR_COACH_SELF_NOTHING_BIG           5041
 #define STR_COACH_SELF_TIMES_FIRST           5042
 #define STR_COACH_SELF_W_PICKUP_ALL          5043
+/* The Log Viewer's Post-Game Coach panel */
+#define STR_LV_COACH_NO_LOG                      5044
+#define STR_LV_COACH_NO_TRACK                    5045
+#define STR_LV_COACH_NOT_CLASSIC                 5046
+#define STR_LV_COACH_SIDES                       5047
+#define STR_LV_COACH_SHORT                       5048
+#define STR_LV_COACH_UNREADABLE                  5049
+#define STR_LV_COACH_NO_ARMOUR                   5050
 
 /* The 3D view's keys and controls */
 /* Key Setup's rows for the 3D view's keys and the controller's rows for

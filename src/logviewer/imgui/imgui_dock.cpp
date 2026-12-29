@@ -91,6 +91,7 @@ static const LvDockPanel k_panels[] = {
     { "###events",     &lv_g_show_events_window,         0.0f,               5.0f, true,  nullptr, nullptr },
     { "###comments",   &lv_g_show_comments_window,       0.0f,               3.0f, false, nullptr, nullptr },
     { "###chat",       &lv_g_show_chat_window,           0.0f,               2.0f, false, nullptr, nullptr },
+    { "###coach",      &lv_g_show_coach_window,          0.0f,               3.0f, false, nullptr, nullptr },
 };
 #define LV_DOCK_PANEL_COUNT ((int)(sizeof(k_panels) / sizeof(k_panels[0])))
 static_assert(LV_DOCK_PANEL_COUNT == LV_DOCK_CLEAR_PANELS,

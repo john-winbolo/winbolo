@@ -3957,6 +3957,15 @@ STR_COACH_SELF_NOTHING_BIG=Nothing big to fix in your own play this round.
 STR_COACH_SELF_TIMES_FIRST=It happened {number} times. This was the first, at {string2}.
 STR_COACH_SELF_W_PICKUP_ALL=Your side picked up all {number} pillboxes you shot down
 
+# The Log Viewer's Post-Game Coach panel
+STR_LV_COACH_NO_LOG=Open a recording to see how each player did.
+STR_LV_COACH_NO_TRACK=This recording doesn't have the details the coach needs. Older ones often don't.
+STR_LV_COACH_NOT_CLASSIC=The coach only works with Tournament and Strict Tournament games. This was another kind.
+STR_LV_COACH_SIDES=The coach only works with games between two teams.
+STR_LV_COACH_SHORT=This round was too short to say anything about.
+STR_LV_COACH_UNREADABLE=The coach can't find a round in this recording.
+STR_LV_COACH_NO_ARMOUR=This recording doesn't say how much armour tanks had, so the two checks on low armour are left out.
+
 # The 3D view's keys and controls
 STR_DLGKEYSETUP_VIEW3D=3D view on / off
 STR_DLGKEYSETUP_VIEW3D_UP=3D camera towards top-down

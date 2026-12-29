@@ -121,6 +121,11 @@ void lvMenuRender(struct LogViewerState *lv) {
                 ImGui::CloseCurrentPopup();
                 s_open = false;
             }
+            if (!live && ImGui::Button(langGetText(STR_COACH_BTN), btnSize)) {
+                s_activePanel = LV_PANEL_COACH;
+                ImGui::CloseCurrentPopup();
+                s_open = false;
+            }
             ImGui::Separator();
         }
 

@@ -66,6 +66,7 @@
 #include "imgui/imgui_chat.h"
 #include "imgui/imgui_bothosts.h"
 #include "imgui/imgui_comments.h"
+#include "imgui/imgui_coach.h"
 #include "imgui/imgui_clip_gif.h"
 #include "imgui/imgui_dialogs.h"
 #include "imgui/imgui_game_viewport.h"
@@ -774,6 +775,7 @@ static void lvHostLoadSteps(void) {
         if (result == 0) {
             g_lv->isLoaded = TRUE;
             lvStatsEmitRoundSummary();
+            lv_imgui_coach_log_opened();
             lv_windowCollectAllEvents();
             lv_windowNeedRedraw();
         }
@@ -2875,6 +2877,7 @@ static void lvHostRenderFrame(const char *overlay) {
         lvms.showTank         = lv_g_show_tank_window;
         lvms.showChat         = lv_g_show_chat_window;
         lvms.showBotHosts     = lv_g_show_bot_hosts_window;
+        lvms.showCoach        = lv_g_show_coach_window;
         lvms.tankBars         = lv_drawGetTankBars() ? true : false;
         lvms.builderStatus    = lv_drawGetBuilderStatus() ? true : false;
         lvms.pillNumbers      = lv_drawGetPillNumbers() ? true : false;
@@ -2956,10 +2959,12 @@ static void lvHostRenderFrame(const char *overlay) {
             bool save_gi    = lv_g_show_game_info_window;
             bool save_ii    = lv_g_show_item_info_window;
             bool save_cmt   = lv_g_show_comments_window;
-            /* A live feed has no Comments panel (lvPanelSetDesktop): the
-             * Events panel is up in its place. */
+            bool save_coach = lv_g_show_coach_window;
+            /* A live feed has no Comments or Post-Game Coach panel
+             * (lvPanelSetDesktop): the Events panel is up in its place. */
             LvCompactPanel active = lvCompactGetActivePanel();
-            if (active == LV_PANEL_COMMENTS && !(panels & LV_PANEL_SET_COMMENTS)) {
+            if ((active == LV_PANEL_COMMENTS && !(panels & LV_PANEL_SET_COMMENTS)) ||
+                (active == LV_PANEL_COACH && !(panels & LV_PANEL_SET_COACH))) {
                 active = LV_PANEL_EVENTS;
             }
             lv_g_show_controls_window  = true;
@@ -2967,6 +2972,7 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_g_show_game_info_window = (active == LV_PANEL_GAME_INFO);
             lv_g_show_item_info_window = (active == LV_PANEL_ITEM_INFO);
             lv_g_show_comments_window  = (active == LV_PANEL_COMMENTS);
+            lv_g_show_coach_window     = (active == LV_PANEL_COACH);
 
             /* Toolbar (controls window) is always visible in compact;
              * it IS the toolbar (playback + speed + seek). */
@@ -2976,6 +2982,7 @@ static void lvHostRenderFrame(const char *overlay) {
                 case LV_PANEL_GAME_INFO: lv_imgui_game_info_window(); break;
                 case LV_PANEL_ITEM_INFO: lv_imgui_item_info_window(); break;
                 case LV_PANEL_COMMENTS:  lv_imgui_comments_window();  break;
+                case LV_PANEL_COACH:     lv_imgui_coach_window(g_lv->isLoaded ? true : false);     break;
                 case LV_PANEL_EVENTS:
                 default:                 lv_imgui_events_window();    break;
             }
@@ -2995,6 +3002,7 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_g_show_game_info_window = save_gi;
             lv_g_show_item_info_window = save_ii;
             lv_g_show_comments_window  = save_cmt;
+            lv_g_show_coach_window     = save_coach;
         } else if (lvHostPhotoMode()) {
             /* Only the scene: no menu bar and no panel. */
         } else {
@@ -3020,6 +3028,9 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_imgui_item_info_window();
             if (panels & LV_PANEL_SET_COMMENTS) {
                 lv_imgui_comments_window();
+            }
+            if (panels & LV_PANEL_SET_COACH) {
+                lv_imgui_coach_window(g_lv->isLoaded ? true : false);
             }
             lv_imgui_scenario_panel_window(g_lv->isLoaded ? true : false);
             lv_imgui_scenario_status(g_lv->isLoaded ? true : false);
@@ -3059,6 +3070,7 @@ static void lvHostRenderFrame(const char *overlay) {
         if (!lvHostPhotoMode()) {
             lv_imgui_zoom_label();
             lv_imgui_game_viewport_draw_marks();
+            lv_imgui_coach_draw_marks();
             /* The pointer is the Settings window's while a frame is drawn
              * again for its backdrop: nothing on the map is under it. */
             if (!s_settingsRedraw) {
