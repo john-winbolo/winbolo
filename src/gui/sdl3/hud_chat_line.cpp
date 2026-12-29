@@ -58,6 +58,17 @@ static bool enterRepeats(void) {
     return held;
 }
 
+/* Whether an Enter went down before the Tab of the same frame. Key state does
+   not say which was first; ImGui's record of the frame's events does. */
+static bool enterBeforeTab(void) {
+    for (const ImGuiInputEvent &e : ImGui::GetCurrentContext()->InputEventsTrail) {
+        if (e.Type != ImGuiInputEventType_Key || !e.Key.Down) continue;
+        if (e.Key.Key == ImGuiKey_Tab) return false;
+        if (e.Key.Key == ImGuiKey_Enter || e.Key.Key == ImGuiKey_KeypadEnter) return true;
+    }
+    return false;
+}
+
 /* The destination and its arrow; a click opens the list. Returns the width
    it took. */
 static float drawDestButton(const HudChatLineIn *in, HudChatLineState *state) {
@@ -246,6 +257,8 @@ HudChatLineOut hudChatLineDraw(const HudChatLineIn *in, HudChatLineState *state,
     if (lineFocused || state->caret) {
         if (!g.IO.KeyCtrl && !g.IO.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Tab, false))
             out.step = g.IO.KeyShift ? -1 : 1;
+        /* The Enter was for the destination shown when it was pressed. */
+        if (out.enter && enterBeforeTab()) out.step = 0;
         /* ImGui moves its focus on keys nobody owns. A line driven with the
            pad keeps the arrows, which are how the pad gets to the
            destination. */

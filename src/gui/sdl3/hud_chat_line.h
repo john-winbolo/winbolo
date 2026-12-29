@@ -74,7 +74,9 @@ typedef struct HudChatLineState {
 typedef struct HudChatLineOut {
     bool enter;                /* Enter was pressed in the text. One press is
                                   one, however long the key is held */
-    int  step;                 /* 1 for Tab, -1 for Shift+Tab, else 0 */
+    int  step;                 /* 1 for Tab, -1 for Shift+Tab, else 0. With
+                                  enter, the Tab came first: one after the
+                                  Enter in the same frame is left out */
     int  picked;               /* the HudChatDest picked in the list, or -1 */
     bool clickedAway;          /* a click outside every window took the caret */
 } HudChatLineOut;

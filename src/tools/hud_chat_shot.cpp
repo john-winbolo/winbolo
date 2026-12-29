@@ -113,6 +113,19 @@ static HudChatLineOut key(ImGuiKey k, bool shift) {
     return out;
 }
 
+/* Two keys that go down in the same frame, first before second. */
+static HudChatLineOut twoKeys(ImGuiKey first, ImGuiKey second) {
+    ImGuiIO &io = ImGui::GetIO();
+    io.AddKeyEvent(first, true);
+    io.AddKeyEvent(second, true);
+    const HudChatLineOut out = frame();
+    io.AddKeyEvent(first, false);
+    io.AddKeyEvent(second, false);
+    /* The caret comes back after the Enter. */
+    for (int i = 0; i < 6; i++) frame();
+    return out;
+}
+
 static bool start(int w, int h) {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     if (!SDL_Init(SDL_INIT_VIDEO)) return false;
@@ -231,6 +244,16 @@ static int check(void) {
     CHECK(out.enter);
     s_in.limitMs = 0;
     for (int i = 0; i < 6; i++) frame();
+
+    /* Tab and Enter in one frame: a Tab before the Enter moves the destination
+       the message goes to, and one after it does not. */
+    out = twoKeys(ImGuiKey_Tab, ImGuiKey_Enter);
+    CHECK(out.enter && out.step == 1);
+    out = twoKeys(ImGuiKey_Enter, ImGuiKey_Tab);
+    CHECK(out.enter && out.step == 0);
+    out = twoKeys(ImGuiKey_KeypadEnter, ImGuiKey_Tab);
+    CHECK(out.enter && out.step == 0);
+    CHECK(s_line.caret);
 
     /* The caret came and went above, and no frame drew the focus outline. */
     CHECK(s_outlined == 0);

@@ -7799,8 +7799,8 @@ static void hudChatRender(ClientSim *cs) {
     else if (out.step != 0)
         hudChatChoose(hudChatDestStep(s_hudChatDest, out.step, selected));
 
-    /* A Tab or a pick in the same frame counts for this Enter, so the text goes
-       by s_hudChatDest and not by in.dest, the destination before it. */
+    /* A Tab reported with this Enter was pressed before it, so the text goes by
+       s_hudChatDest and not by in.dest, the destination before the Tab. */
     if (out.enter) {
         if (s_hudChatText[0] == '\0') {
             hudChatClose();
