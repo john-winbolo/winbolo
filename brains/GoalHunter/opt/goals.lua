@@ -19323,6 +19323,7 @@ local function sync_ally_claimed_rejects(state, info, panel_refresh)
       -- Units of the ally's advertised `cost=`. VARIANT (c) advertises no cost
       -- tag at all, so every ally price is a RAW pool cost. Kept as a variable
       -- (rather than inlined) so the DECISION line still states the units the
+                 and not squad.uninvited_waiter(slot.info)
       -- comparison was made in.
       local match_units = "raw"
       -- PT2_CHAIN_CLAIM (pt2_claim.lua): an ally's v2 chain claims every

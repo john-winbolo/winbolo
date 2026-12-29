@@ -7149,6 +7149,29 @@ function M.blitz_unsafe_txt(why, adj, apid, ad, eid, ed, ptxt)
     tostring(eid), ed and string.format("%.2f", ed) or "-", ptxt or "")
 end
 
+-- C.BLITZ_HOLD_GIVE_UP: a bot that holds in plan_position for an invite to an
+-- ally's blitz gives up after SQUAD_BLITZ_NEGOTIATE_TIMEOUT_TICKS in a row,
+-- unless it has an offer open on this pill (squad.update times that out). The
+-- pill stays off its list for SQUAD_BLITZ_NEGOTIATE_REJECT_TICKS. True = the
+-- caller clears the goal.
+function M.blitz_hold_expired(state, goal, now)
+  if not C.BLITZ_HOLD_GIVE_UP then return false end
+  if state.squad_negotiate_pill == goal.target_id
+     or not goal._hold_last or now - goal._hold_last > 25 then
+    goal._hold_t0 = now
+  end
+  goal._hold_last = now
+  if now - goal._hold_t0 < (C.SQUAD_BLITZ_NEGOTIATE_TIMEOUT_TICKS or 250) then return false end
+  local till = now + (C.SQUAD_BLITZ_NEGOTIATE_REJECT_TICKS or 500)
+  state._pp_blacklist = state._pp_blacklist or {}
+  state._pp_blacklist[goal.target_id] = till
+  state._blitz_pill_reject = state._blitz_pill_reject or {}
+  state._blitz_pill_reject[goal.target_id] = till
+  print2(string.format("BLITZ_HOLD_GIVE_UP t=%d pill=%s held=%d -> pick something else",
+    now, tostring(goal.target_id), now - goal._hold_t0))
+  return true
+end
+
 -- A blitz soldier leaves the blitz because it has no safe spot
 -- (C.BLITZ_SOLDIER_SPOT_SAFETY / C.BLITZ_SPOT_RECHECK).  The existing drop-out
 -- signals: no accept (our cmdr broadcast goes, the commander's roster drops
@@ -7156,6 +7179,7 @@ end
 -- the pool (_pp_blacklist) and off the call list (_blitz_pill_reject) for
 -- PP_BLACKLIST_TICKS, so we do not rejoin at once.  The caller clears the
 -- goal when it is the blitz take (or the blitz-ended check does it).
+-- (M.blitz_hold_expired, below, is the give-up for a bot with no invite.)
 function M.blitz_soldier_leave_unsafe(state, pid, now, where, txt)
   local hold = C.PP_BLACKLIST_TICKS or 500
   local cmdr = state.squad_blitz_accepted or state.squad_negotiate_cmdr
@@ -9886,6 +9910,10 @@ local function update_attack_substate_body(goal, state, world, info)
             local _swr = C.SETUP_NO_WATER and SW.plan_reject(goal)
             if _swr then
               setup_water_replan(state, goal, pmx, pmy, now, "plan", _swr)
+              return
+            end
+            if M.blitz_hold_expired(state, goal, now) then
+              clear_attack_goal(state, "blitz hold: no invite")
               return
             end
             goal.substate = "approach"

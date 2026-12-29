@@ -1392,6 +1392,15 @@ local _TICK_FIELDS = {
 local _N_TICK_FIELDS = #_TICK_FIELDS
 local update_body
 
+-- C.BLITZ_WAITERS_NOT_CREW: an ally that wants a blitzed pill but has no
+-- invite (a soldier in plan_position that names no commander). It holds still
+-- and takes no crew spot, so the "is the crew full" counts skip it.
+function M.uninvited_waiter(si)
+  return C.BLITZ_WAITERS_NOT_CREW and si ~= nil and si.goal == "attack_pill"
+     and si.role == M.ROLE_SOLDIER and si.cmdr == nil
+     and si.sub == "plan_position" or false
+end
+
 function M.update(state, info, now, world)
   if not C.SQUAD_KILL_RECOVER then
     local r0 = update_body(state, info, now, world)
@@ -2010,7 +2019,8 @@ update_body = function(state, info, now, world)
           if c then members[c] = (members[c] or 0) + 1 end
         end
         local g = slot.info.goal
-        if g == "attack_pill" or g == "capture_pill" then
+        if (g == "attack_pill" or g == "capture_pill")
+           and not M.uninvited_waiter(slot.info) then
           local t = tonumber(slot.info.target or "")
           if t then pill_attackers[t] = (pill_attackers[t] or 0) + 1 end
         end

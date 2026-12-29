@@ -9697,6 +9697,13 @@ M.INFO_EXTRA_KEEP_HANDSHAKE = true     -- Andrew 2026-12-08
 -- it (attack.blitz_cmdr_on_take, the blitz_wait test) and has no open call
 -- on the pill. Log: BLITZ_CMDR_OFF_TAKE. Off (MAST, KEEL) = as before.
 M.BLITZ_CANCEL_CLEARS_ACCEPT = true    -- Andrew 2026-12-08
+-- 2026-12-29 (Andrew: 5 bots stood still for 17 s): four bots waited for an
+-- invite to one blitz with 2 crew spots open. Each counted the other waiters
+-- as crew, read "full" and never offered. WAITERS_NOT_CREW: a bot with no
+-- invite is not counted (squad.uninvited_waiter). HOLD_GIVE_UP: the wait ends
+-- (attack.blitz_hold_expired). KEEL / MAST: both false.
+M.BLITZ_WAITERS_NOT_CREW = true
+M.BLITZ_HOLD_GIVE_UP     = true
 -- ── DIFFICULTY (Stage 3 Pass A) control-flow knobs ───────────────────────
 -- All default to the NO-OP value so Hard (MODE_LEVELS.default.hard = {}) stays
 -- bit-for-bit today's brain; Easy/Medium set them in MODE_LEVELS below. Read on
@@ -13551,6 +13558,8 @@ M.PRESETS = {
     -- 2026-12-08: a soldier stays committed after bcc, as before
     -- (BLITZ_CANCEL_CLEARS_ACCEPT comment).
     BLITZ_CANCEL_CLEARS_ACCEPT = false,
+    BLITZ_WAITERS_NOT_CREW = false,
+    BLITZ_HOLD_GIVE_UP = false,
     -- 2026-12-07: no forward bias on farm rows and the slow-terrain road
     -- (BUILDER_FORWARD_BIAS comment).
     BUILDER_FORWARD_BIAS = false,
@@ -15357,6 +15366,8 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-08): in 2.2.1 a soldier stayed committed
   -- after bcc (BLITZ_CANCEL_CLEARS_ACCEPT comment).
   BLITZ_CANCEL_CLEARS_ACCEPT        = false,
+  BLITZ_WAITERS_NOT_CREW            = false,
+  BLITZ_HOLD_GIVE_UP                = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
   PT2_DBL_NO_CROSS_INFLUENCE        = false,
