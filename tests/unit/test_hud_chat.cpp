@@ -228,6 +228,24 @@ static int classicPlace(void) {
         hudChatRectClassic(x, y, side, side, z, true, &r);
         UT_ASSERT(r.y == y && r.atTop);
     }
+
+    /* A window at no whole zoom puts the view's edges inside pixels. The line
+       is in whole pixels, as ImGui rounds a window down to them, and no part
+       of the map shows past its ends or its outer edge. */
+    for (int step = 0; step < 200; step++) {
+        const float z = 1.0f + (float)step * 0.0173f;
+        const float x = 81 * z + 0.3f, y = 18 * z + 0.6f, side = 240 * z;
+        for (int top = 0; top < 2; top++) {
+            HudChatRect r;
+            hudChatRectClassic(x, y, side, side, z, top != 0, &r);
+            UT_ASSERT(r.x == floorf(r.x) && r.y == floorf(r.y));
+            UT_ASSERT(r.w == floorf(r.w) && r.h == floorf(r.h));
+            UT_ASSERT(r.x <= x && r.x > x - 1);
+            UT_ASSERT(r.x + r.w >= x + side && r.x + r.w < x + side + 1);
+            if (top != 0) UT_ASSERT(r.y <= y && r.y > y - 1);
+            else UT_ASSERT(r.y + r.h >= y + side && r.y + r.h < y + side + 1);
+        }
+    }
     return 0;
 }
 

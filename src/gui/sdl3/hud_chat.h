@@ -124,8 +124,8 @@ typedef struct HudChatRect {
 } HudChatRect;
 
 /* The classic screen: the full width of the main view, along its bottom edge,
-   or its top edge with atTop. zoom is how many pixels one pixel of the
-   classic 515x325 layout takes. */
+   or its top edge with atTop, in whole pixels that cover the view's edges.
+   zoom is how many pixels one pixel of the classic 515x325 layout takes. */
 void hudChatRectClassic(float viewX, float viewY, float viewW, float viewH,
                         float zoom, bool atTop, HudChatRect *out);
 

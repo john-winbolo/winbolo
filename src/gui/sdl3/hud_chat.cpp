@@ -128,9 +128,12 @@ static float scaledFont(float scale) {
 void hudChatRectClassic(float viewX, float viewY, float viewW, float viewH,
                         float zoom, bool atTop, HudChatRect *out) {
     setText(out, scaledFont(zoom));
-    out->x     = viewX;
-    out->w     = viewW;
-    out->y     = atTop ? viewY : viewY + viewH - out->h;
+    /* Whole pixels covering the view's edges: ImGui rounds a window's place
+       and size down, which left a strip of the map showing. */
+    const float left = floorf(viewX);
+    out->x     = left;
+    out->w     = ceilf(viewX + viewW) - left;
+    out->y     = atTop ? floorf(viewY) : ceilf(viewY + viewH) - out->h;
     out->atTop = atTop;
 }
 
