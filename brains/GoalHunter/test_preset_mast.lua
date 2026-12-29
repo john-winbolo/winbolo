@@ -874,6 +874,7 @@ local R221 = {
   WARMUP_KEEP_QUEUE = false,
   HUMAN_PILL_YIELD = false,
   HUMAN_YIELD_KILL_GRAB = false,
+  HUMAN_NEAR_KEEP_FREE_DBL = false,
   HUMAN_REPAIR_HOLD = false,
   SEA_NOGO_LAND_EXIT = false,
   SEA_NOGO_REFRESH = false,

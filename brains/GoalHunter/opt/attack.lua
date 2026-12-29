@@ -2586,8 +2586,54 @@ end
 -- ally's blocker is the cover, so the bot builds no wall of its own.
 function M.hd_no_blockers(state, goal)
   if not C.HUMAN_DECOY_NO_BLOCKERS then return false end
+  if goal and goal._hn_dbl then return false end   -- it builds nothing (hn_free_dbl)
   local f = state and state._human_decoy
   return f ~= nil and goal ~= nil and f.tid == goal.target_id
+end
+
+-- HUMAN_NEAR_KEEP_FREE_DBL (2026-12-28): with a human team-mate near, or an
+-- ally as decoy on the pill, a take is planned with no shield scan, and the
+-- double take plan comes from that scan. The reason for the skip is the wait
+-- for trees and walls. A double take that is safe on the blockers that stand
+-- now has no such wait, so it keeps its plan. True when this bot's own
+-- double take cache has a fresh entry on the pill that qualifies and builds
+-- nothing (no wall, no pill to place), or its last entry there qualified.
+function M.hn_free_dbl(state, goal, world, info, human_near)
+  if not C.HUMAN_NEAR_KEEP_FREE_DBL then return false end
+  if not (goal and goal._is_ppt and goal.target_id) or goal._blitz then return false end
+  if state.is_pill_suicider or C.PPT_NEVER then return false end
+  if not (human_near or M.hd_no_blockers(state, goal)) then return false end
+  local D = require("pt2_dbl")
+  local now = state.tick or 0
+  local e = D.peek(state, world, info, goal.target_id, now)
+  local ok, why = D.qualifies(e, info)
+  -- The entry can go stale (250 ticks) while the take waits in
+  -- plan_position. The last answer stands then; hn_dbl_check judges the plan.
+  local last = not e and D.last_q(state, goal.target_id) or nil
+  if last then ok, why = true, nil end
+  if e and ok and ((e.walls or 0) > 0 or (e.pills or 0) > 0) then ok, why = false, "builds" end
+  if _G._PRINT2_ENABLED then
+  end
+  return ok and true or false
+end
+
+-- The scan's answer for such a take. The map can have changed since the
+-- cache entry (a blocker fell), so the plan the take got must still kill two
+-- pills and build nothing. If not, the take goes on as every take near a
+-- human does: no shield. True when it dropped the plan.
+function M.hn_dbl_check(state, goal, sscan)
+  if not goal._hn_dbl then return false end
+  local w = sscan and sscan.best
+  local aim = w and w.best_aim_idx and w.aims and w.aims[w.best_aim_idx]
+  local n = aim and aim.potential_blockers and #aim.potential_blockers or 0
+  local kills = sscan and sscan.pt2 and goal._pt2 and goal._pt2.kills or 0
+  if kills >= 2 and n == 0 then return false end
+  goal._hn_dbl = nil
+  goal._is_ppt = false
+  goal._pt2 = nil
+  if _G._PRINT2_ENABLED then
+  end
+  return true
 end
 
 -- plan_position's PPT call: a decoy pill is not a protected take.  Clears
@@ -8596,7 +8642,10 @@ local function update_attack_substate_body(goal, state, world, info)
         -- PPT_NEVER (Virus horde: it can build and farm; this knob alone stops
         -- its protected take) does the same: the take goes straight in, with no
         -- shield scan and no tree gathering.
-        if (state.is_pill_suicider or human_near or C.PPT_NEVER) and goal._is_ppt then
+        -- HUMAN_NEAR_KEEP_FREE_DBL: a double take that builds nothing keeps
+        -- its plan (M.hn_free_dbl).
+        goal._hn_dbl = M.hn_free_dbl(state, goal, world, info, human_near) or nil
+        if (state.is_pill_suicider or (human_near and not goal._hn_dbl) or C.PPT_NEVER) and goal._is_ppt then
           goal._is_ppt = false
         end
         -- An ally decoys this pill (C.HUMAN_DECOY_NO_BLOCKERS): no PPT.
@@ -8632,7 +8681,7 @@ local function update_attack_substate_body(goal, state, world, info)
         -- planning, and the scan's tick budget goes unspent. So does
         -- PPT_NEVER, and so does a decoy pill (C.HUMAN_DECOY_NO_BLOCKERS).
         goal._shield_scan_pending =
-          (not (state.is_pill_suicider or goal._human_near or C.PPT_NEVER
+          (not (state.is_pill_suicider or (goal._human_near and not goal._hn_dbl) or C.PPT_NEVER
                 or M.hd_no_blockers(state, goal))) or nil
         -- PT2_AFTER_SCAN_SPLIT: a new plan starts a new v2 run
         goal._pt2_split = nil
@@ -8945,6 +8994,7 @@ local function update_attack_substate_body(goal, state, world, info)
         -- approach_skip.shield_check: which planned squares are pill drops
         if sscan.num_pill_blockers == nil then sscan.num_pill_blockers = _num_pill_blockers end
       end
+      if M.hn_dbl_check(state, goal, sscan) then sscan = nil end
       goal._shield_scan = sscan
       goal._pt2_v1_need = nil
       if _keep_pending then goal._shield_scan_pending = nil end

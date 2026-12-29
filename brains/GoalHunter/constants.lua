@@ -9415,6 +9415,11 @@ M.ORDER_HUMAN_SHOT_SKIP_TANK_ON_LINE = true -- keel false
 -- (GO) and soldier (goes without the GO) alike.  A commander with no soldier
 -- at all goes the moment it reaches its spot, blitz-only or not.
 M.HUMAN_NEAR_BLITZ_CAP              = true  -- keel false (no cap)
+-- 2026-12-28 (play game, viewer tick 11024): the wall skip near a human also
+-- threw away a double take that needed no walls. Such a take keeps its plan:
+-- a fresh double take entry on the pill, safe, two kills, nothing to build
+-- (attack.hn_free_dbl). Also on a pill an ally decoys.
+M.HUMAN_NEAR_KEEP_FREE_DBL          = true  -- false: the skip drops every plan
 -- 2026-10-02 (Andrew): a blitz SOLDIER still driving to its setup point when
 -- the commander charges (GO, or the commander's broadcast shows a firing
 -- substate): as close to the pill as its setup point is, or closer
@@ -14717,6 +14722,7 @@ M.PRESETS = {
     --   2026-12-28: human claim over the kill claim, repair hold near a
     --   human, boat no-go brake that lets the boat land.
     HUMAN_YIELD_KILL_GRAB = false,
+    HUMAN_NEAR_KEEP_FREE_DBL = false,
     HUMAN_REPAIR_HOLD = false,
     SEA_NOGO_LAND_EXIT = false,
     SEA_NOGO_REFRESH = false,
@@ -15485,6 +15491,7 @@ M.PRESETS.mast = {
   HUMAN_PILL_YIELD                  = false,  -- 2.2.1 had no human pill claim
   HUMAN_YIELD_KILL_GRAB             = false,  -- 2.2.1 had no human pill claim
   HUMAN_REPAIR_HOLD                 = false,  -- 2.2.1 had no repair hold
+  HUMAN_NEAR_KEEP_FREE_DBL          = false,  -- 2.2.1 had no pill take v2
   SEA_NOGO_LAND_EXIT                = false,  -- 2.2.1: no throttle near no-go water
   SEA_NOGO_REFRESH                  = false,  -- 2.2.1: no-go water frozen at plan time
   REPAIR_BOOST                      = false,  -- 2.2.1 had no repair boost
