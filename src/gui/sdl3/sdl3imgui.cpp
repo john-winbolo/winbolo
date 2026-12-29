@@ -17899,6 +17899,9 @@ void sdl3ImguiCleanup(void) {
         ImGui_ImplSDL3_Shutdown();
         ImGui::DestroyContext();
     }
+    /* The macOS menu bar stays up after a game, and its shortcuts ask this
+       context whether the player is typing (sdl3ImguiMainWindowTyping). */
+    s_mainImguiCtx = nullptr;
     s_window   = nullptr;
     s_renderer = nullptr;
 }
