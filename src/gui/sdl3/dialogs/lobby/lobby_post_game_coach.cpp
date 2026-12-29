@@ -87,6 +87,7 @@ struct CoachState {
     bool             open = false;      /* the popup is up, and has the reel */
     int              view = COACH_VIEW_ROUND;
     bool             numbers = false;   /* the views of numbers are up, not the coach */
+    bool             team = false;      /* the coach's pages are the team's, not the player's own */
     CoachPages    coach = {};        /* the coach's pages, worked out as the popup opens */
     int              page = 0;          /* the coach's page showing */
     int              seekedPage = -1;   /* the page the reel was last moved for */
@@ -819,14 +820,25 @@ struct CoachPage {
 
 /* The pages in the order they are read. A side that did not win reads what
  * to fix, biggest first, and ends on what went well; a side that won starts
- * with what went well and ends on its one thing to work on. */
+ * with what went well and ends on its one thing to work on. The player's own
+ * pages are in the first order whoever won. */
 static int coachPageList(const CoachRound *g, const CoachPages *c, CoachPage out[COACH_FIX_MAX + 1]) {
     int n = 0;
-    const bool won = g->winner == 0;
+    const bool won = g->winner == 0 && !c->self;
     if (won && c->nWell > 0) out[n++] = { true, nullptr };
     for (int i = 0; i < c->nFix; i++) out[n++] = { false, &c->fix[i] };
     if (!won && c->nWell > 0) out[n++] = { true, nullptr };
     return n;
+}
+
+/* Works out the player's own pages, or their team's, and starts at the first. */
+static void coachUsePages(const CoachRound *g, bool team) {
+    s_coach.team = team;
+    s_coach.page = 0;
+    s_coach.seekedPage = -1;
+    s_coach.well = -1;
+    if (team) coachPagesBuild(g, &s_coach.coach);
+    else coachSelfPagesBuild(g, &s_coach.coach);
 }
 
 /* The page showing, with the page number kept in range; NULL when the
@@ -872,7 +884,10 @@ static void coachPageShowPlace(const CoachItem *it) {
        over them, which the page's shading draws. */
     int span = it->span;
     const bool fix = it >= s_coach.coach.fix && it < s_coach.coach.fix + s_coach.coach.nFix;
-    if (fix && it->kind == COACH_FIX_CLOSED && span < 2 * COACH_CLOSED_REACH) span = 2 * COACH_CLOSED_REACH;
+    if (fix && !s_coach.coach.self && it->kind == COACH_FIX_CLOSED && span < 2 * COACH_CLOSED_REACH) span = 2 * COACH_CLOSED_REACH;
+    /* The player's own: close enough to follow the tank, far enough to show
+       what could hit it. */
+    if (fix && s_coach.coach.self && span < COACH_CLOSED_REACH) span = COACH_CLOSED_REACH;
     coachShowPlace(it->x, it->y, span);
 }
 
@@ -883,9 +898,52 @@ static void coachPageSeek(const CoachItem *it) {
     coachPageShowPlace(it);
 }
 
+/* The same for one of the player's own fixes, with how often it happened and
+ * when. */
+static void coachSelfFixText(const CoachItem *it, langid *title, char *body, size_t bodySz, langid *tip) {
+    MessageArgs args = {};
+    langid b = 0;
+    args.number = it->a;
+    SDL_strlcpy(args.string2, coachClock(it->spanMs), sizeof(args.string2));
+    *tip = 0;
+    switch (it->kind) {
+        case COACH_SELF_WATER:
+            *title = STR_COACH_SELF_WATER_T; b = STR_COACH_SELF_WATER_B; *tip = STR_COACH_SELF_WATER_TIP;
+            break;
+        case COACH_SELF_REFUEL:
+            *title = STR_COACH_SELF_REFUEL_T; b = STR_COACH_SELF_REFUEL_B; *tip = STR_COACH_SELF_REFUEL_TIP;
+            break;
+        case COACH_SELF_MANY:
+            *title = STR_COACH_SELF_MANY_T; b = STR_COACH_SELF_MANY_B; *tip = STR_COACH_SELF_MANY_TIP;
+            break;
+        case COACH_SELF_NOTHING:
+            *title = STR_COACH_SELF_NOTHING_T; b = STR_COACH_SELF_NOTHING_B; *tip = STR_COACH_SELF_NOTHING_TIP;
+            break;
+        case COACH_SELF_STAY:
+            *title = STR_COACH_SELF_STAY_T; b = STR_COACH_SELF_STAY_B; *tip = STR_COACH_SELF_STAY_TIP;
+            break;
+        default:
+            *title = STR_COACH_SELF_SOONER_T;
+            b = it->variant ? STR_COACH_SELF_SOONER_B_NONE : STR_COACH_SELF_SOONER_B;
+            break;
+    }
+    SDL_strlcpy(body, langGetTextFmt(b, &args), bodySz);
+    if (it->kind == COACH_SELF_SOONER) return;
+    args.number = it->b;
+    SDL_strlcpy(args.string2, coachClock(it->atMs), sizeof(args.string2));
+    SDL_strlcat(body, " ", bodySz);
+    SDL_strlcat(body, langGetTextFmt(it->b <= 1 ? STR_COACH_SELF_ONCE
+                                      : it->kind == COACH_SELF_WATER ? STR_COACH_SELF_TIMES_FIRST
+                                                                     : STR_COACH_SELF_TIMES, &args), bodySz);
+}
+
 /* The heading, what happened and what to try for one fix; tip is 0 for a
  * fix with nothing to try. */
 static void coachPageFixText(const CoachItem *it, langid *title, char *body, size_t bodySz, langid *tip) {
+    if (s_coach.coach.self) {
+        coachSelfFixText(it, title, body, bodySz, tip);
+        return;
+    }
     MessageArgs args = {};
     langid b = 0;
     args.number = it->a;
@@ -932,6 +990,18 @@ static const char *coachPageWellText(const CoachItem *it) {
     SDL_strlcpy(args.string2, coachClock(it->spanMs), sizeof(args.string2));
     args.number = it->a;
     args.number2 = it->b;
+    if (s_coach.coach.self) {
+        switch (it->kind) {
+            case COACH_SELF_WELL_KILLS:  id = STR_COACH_SELF_W_KILLS; break;
+            case COACH_SELF_WELL_PICKUP:
+                id = it->a == it->b ? STR_COACH_SELF_W_PICKUP_ALL : STR_COACH_SELF_W_PICKUP;
+                break;
+            case COACH_SELF_WELL_STEALS: id = STR_COACH_SELF_W_STEALS; break;
+            case COACH_SELF_WELL_LIFE:   id = STR_COACH_SELF_W_LIFE; break;
+            default:                     id = STR_COACH_SELF_W_START; break;
+        }
+        return langGetTextFmt(id, &args);
+    }
     switch (it->kind) {
         case COACH_WELL_BROKE_LINE: id = STR_COACH_PAGE_W_BROKE; break;
         case COACH_WELL_LINE_HELD:  id = STR_COACH_PAGE_W_HELD; break;
@@ -1008,7 +1078,14 @@ static void coachDrawMarks(const CoachRound *g, const CoachPage *pg) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(lo, hi, true);
 
-    if (!pg->well && it != nullptr) {
+    if (!pg->well && it != nullptr && s_coach.coach.self) {
+        /* The reach of each pillbox that could hit them. */
+        const CoachSelfThing *t = &g->self.fix[it->kind < COACH_SELF_COUNT ? it->kind : 0];
+        for (int i = 0; i < t->nPills && i < COACH_SELF_PILLS_MAX; i++) {
+            coachMarkRing((float)t->pillX[i] + 0.5f, (float)t->pillY[i] + 0.5f, (float)g->pillRange,
+                       IM_COL32(232, 84, 72, 200), 2.0f, IM_COL32(232, 84, 72, 24));
+        }
+    } else if (!pg->well && it != nullptr) {
         const CoachWhy *y = &g->ownLine;
         switch (it->kind) {
             case COACH_FIX_LINE_THIN:
@@ -1045,7 +1122,7 @@ static void coachDrawMarks(const CoachRound *g, const CoachPage *pg) {
         const float pulse = 0.5f + 0.5f * sinf(t * 4.0f);
         /* Round a spot, or the middle of a line: a ring round a whole long
            line would fill the picture and say nothing. */
-        float r = it->span > 0 ? SDL_min((float)it->span * 0.5f + 1.5f, 4.0f) : 2.0f;
+        float r = it->span > 0 && !s_coach.coach.self ? SDL_min((float)it->span * 0.5f + 1.5f, 4.0f) : 2.0f;
         r *= 1.0f + 0.12f * pulse;
         const int alpha = 150 + (int)(105.0f * pulse);
         coachMarkRing((float)it->x + 0.5f, (float)it->y + 0.5f, r, IM_COL32(255, 230, 90, alpha), 2.5f);
@@ -1062,7 +1139,7 @@ static void coachViewPages(const CoachRound *g) {
     coachHeadline(g);
     ImGui::Spacing();
     if (pg == nullptr) {
-        coachSay(STR_COACH_PAGE_NOTHING);
+        coachSay(s_coach.coach.self ? STR_COACH_SELF_NOTHING_BIG : STR_COACH_PAGE_NOTHING);
         return;
     }
     /* A page turned to shows its moment without being asked. */
@@ -1202,12 +1279,9 @@ void lobbyCoachRenderModal(float s) {
             s_coach.open = true;
             s_coach.view = COACH_VIEW_ROUND;
             s_coach.numbers = false;
-            s_coach.page = 0;
-            s_coach.seekedPage = -1;
-            s_coach.well = -1;
             s_coach.reelRect = ImVec2(0.0f, 0.0f);
             s_coach.underExtra = 0.0f;
-            coachPagesBuild(coachReady(), &s_coach.coach);
+            coachUsePages(coachReady(), false);
             s_coach.stage = -1;
             ImGui::OpenPopup(COACH_POPUP_ID);
         }
@@ -1244,15 +1318,26 @@ void lobbyCoachRenderModal(float s) {
         return;
     }
 
-    /* Along the top: the coach has one button, to the numbers; the numbers
-       have one back to the coach and one for each of their views. */
+    /* Along the top: the coach has a button to the numbers; the numbers have
+       one back to the coach, one to the team's advice and one for each of
+       their views. */
     if (!s_coach.numbers) {
+        if (s_coach.team) {
+            if (ImGui::Button(langGetText(STR_COACH_PAGE_BTN_COACH))) coachUsePages(g, false);
+            ImGui::SameLine();
+        }
         if (ImGui::Button(langGetText(STR_COACH_PAGE_BTN_NUMBERS))) s_coach.numbers = true;
     } else {
         if (ImGui::Button(langGetText(STR_COACH_PAGE_BTN_COACH))) {
             s_coach.numbers = false;
             /* Back on the coach, the reel goes back to the page's moment. */
+            if (s_coach.team) coachUsePages(g, false);
             s_coach.seekedPage = -1;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(langGetText(STR_COACH_SELF_BTN_TEAM))) {
+            s_coach.numbers = false;
+            coachUsePages(g, true);
         }
         const struct { int view; langid label; langid tip; } views[3] = {
             { COACH_VIEW_ROUND, STR_COACH_VIEW_ROUND, 0 },

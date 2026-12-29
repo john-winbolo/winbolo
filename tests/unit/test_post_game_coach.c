@@ -29,6 +29,7 @@
 #include <zlib.h>
 
 #include "attribution_track.h"
+#include "byte_order.h"
 #include "post_game_coach.h"
 #include "global.h"
 #include "log.h"
@@ -478,7 +479,7 @@ static void buildRound(Rec *r, const RoundOpt *o) {
     /* Alpha is shot by a pillbox and comes back away from the line. */
     recAt(r, base + 148000);
     recTank(r, SEAT_ALPHA, 0, 0);
-    trkKill(r, 148000, SEAT_BRAVO, SEAT_ALPHA, DEATH_CAUSE_SHELL_PILL);
+    trkKill(r, 148000, NEUTRAL, SEAT_ALPHA, LAST_DEATH_BY_SHELL);
     recAt(r, base + 150000);
     recTank(r, SEAT_ALPHA, 45, 110);
     recTank(r, SEAT_BRAVO, 100, 102);
@@ -1532,6 +1533,191 @@ int run_post_game_coach_pages_from_round(void) {
     UT_CHECK_MSG(found, "wells %d: %d %d", c.nWell, c.well[0].kind, c.well[1].kind);
     for (i = 0; i < c.nFix; i++) UT_CHECK(c.fix[i].kind < COACH_FIX_LINE_THIN || c.fix[i].kind > COACH_FIX_LINE_BUILDERS);
 done:
+    free(g);
+    return rc;
+}
+
+/* ── one player's own play ──────────────────────────────────────── */
+
+static void recStock(Rec *r, uint8_t slot, uint8_t armour) {
+    uint8_t p[6] = { slot, 20, 0, armour, 0, 0 };
+    recEvent(r, log_TankSetStock, p, 6);
+}
+
+static void trkTankHit(Rec *r, uint32_t ms, uint8_t slot) {
+    AttrDamageRecord d;
+    memset(&d, 0, sizeof(d));
+    d.type = ATTR_REC_DAMAGE;
+    d.source = ATTR_SRC_SHELL;
+    d.target = ATTR_TGT_TANK;
+    d.targetIndex = slot;
+    d.attacker = NEUTRAL;
+    d.amount = 5;
+    trkAdd(r, &d, ms);
+}
+
+static void recDeath(Rec *r, uint32_t ms, uint8_t slot, uint8_t cause) {
+    uint8_t p[2] = { slot, 255 };
+    recAt(r, ms);
+    recEvent(r, log_KillPlayer, p, 2);
+    trkKill(r, ms, cause == LAST_DEATH_BY_SHELL ? NEUTRAL : slot, slot, cause);
+}
+
+/* Alpha at `home`, out of everything's range, then beside the east's front
+ * pillboxes or its rear one, over and over: each stay ends as it says. */
+#define FAR_X  80
+#define REAR_X 152    /* 3 squares from the east's rear pillbox, on its own */
+#define REAR_Y 112
+#define FRONT_X 101   /* 3 squares from the middle one of the east's front three */
+#define FRONT_Y 103
+
+static void goTo(Rec *r, uint32_t ms, uint8_t armour, uint8_t x, uint8_t y) {
+    recAt(r, ms);
+    recStock(r, SEAT_ALPHA, armour);
+    recTank(r, SEAT_ALPHA, x, y);
+}
+
+/* lag: the server's tick runs this many ms a second behind the log's clock,
+ * with nothing in the log to say so. */
+static CoachRound *selfRound(Rec *r, uint32_t lag) {
+    CoachRound *g = newPlan();
+    CoachOptions opt;
+    uint8_t *trk;
+    size_t len = 0;
+    uint32_t i, q;
+    recHeader(r, 3, 2);
+    recSnapshot(r, kPills, 8, kBases, 6, kTanks, true);
+    goTo(r, 1000, 40, FAR_X, 100);
+
+    /* 70 s: in on 10 armour, and dead. */
+    goTo(r, 70000, 10, REAR_X, REAR_Y);
+    recDeath(r, 71000, SEAT_ALPHA, LAST_DEATH_BY_SHELL);
+    goTo(r, 75000, 40, FAR_X, 100);
+    /* 90 s: again, on 5, the worse of the two. */
+    goTo(r, 90000, 5, REAR_X, REAR_Y);
+    recDeath(r, 92000, SEAT_ALPHA, LAST_DEATH_BY_SHELL);
+    goTo(r, 95000, 40, FAR_X, 100);
+    /* 110 s: full armour, three pillboxes in range. */
+    goTo(r, 110000, 40, FRONT_X, FRONT_Y);
+    recDeath(r, 113000, SEAT_ALPHA, LAST_DEATH_BY_SHELL);
+    goTo(r, 115000, 40, FAR_X, 100);
+    /* 130 s: one pillbox, five hits, none back. */
+    goTo(r, 130000, 40, REAR_X, REAR_Y);
+    for (i = 0; i < 5; i++) trkTankHit(r, 130500 + i * 400, SEAT_ALPHA);
+    recDeath(r, 133000, SEAT_ALPHA, LAST_DEATH_BY_SHELL);
+    goTo(r, 135000, 40, FAR_X, 100);
+    /* 150 s: hits it, then stays on 10 for five seconds. */
+    goTo(r, 150000, 40, REAR_X, REAR_Y);
+    trkPillHit(r, 150500, 7, SEAT_ALPHA, 1);
+    goTo(r, 152000, 10, REAR_X, REAR_Y);
+    recDeath(r, 157000, SEAT_ALPHA, LAST_DEATH_BY_SHELL);
+    goTo(r, 160000, 40, FAR_X, 100);
+    /* 180 s: drowns; and at 200 s again, with a hit just before. */
+    recDeath(r, 180000, SEAT_ALPHA, LAST_DEATH_BY_DEEPSEA);
+    goTo(r, 185000, 40, FAR_X, 100);
+    trkTankHit(r, 199000, SEAT_ALPHA);
+    recDeath(r, 200000, SEAT_ALPHA, LAST_DEATH_BY_DEEPSEA);
+    goTo(r, 205000, 40, FAR_X, 100);
+    /* 220 s: in range for 4 s, shoots it down and lives; the side has it next. */
+    goTo(r, 220000, 40, REAR_X, REAR_Y);
+    recAt(r, 223000);
+    recPillHealth(r, 7, 0);
+    trkPillDead(r, 223000, 7, SEAT_ALPHA, 155, 112);
+    recAt(r, 226000);
+    recPillInTank(r, 7, true);
+    recPillOwner(r, 7, SEAT_CHARLIE);
+    trkCapture(r, 226000, ATTR_CAP_TGT_PILL, 7, SEAT_CHARLIE, SEAT_DELTA, ATTR_CAP_ENEMY, 155, 112);
+    recQuit(r, 300000);
+
+    /* The server's clock: every tick a little behind. */
+    for (q = 0; lag != 0 && q < r->trkN; q += (uint32_t)attrTrackRecordSize(r->trk[q])) {
+        uint32_t t = byteOrderGetLe32(r->trk + q + 1);
+        t -= t * lag / 1000u;
+        r->trk[q + 1] = (uint8_t)t;
+        r->trk[q + 2] = (uint8_t)(t >> 8);
+        r->trk[q + 3] = (uint8_t)(t >> 16);
+        r->trk[q + 4] = (uint8_t)(t >> 24);
+    }
+    memset(&opt, 0, sizeof(opt));
+    opt.viewerName = "Alpha";
+    trk = trkBuild(r, kTeams, kNames, &len);
+    coachRoundDerive(r->d, r->n, trk, len, NULL, &opt, g);
+    free(trk);
+    return g;
+}
+
+int run_post_game_coach_self_checks(void) {
+    Rec r;
+    CoachRound *g = selfRound(&r, 0);
+    const CoachSelf *s = &g->self;
+    int rc = 0;
+    UT_CHECK(g->fail == COACH_OK);
+    UT_CHECK(s->present && s->hasArmour && s->slot == SEAT_ALPHA);
+    UT_CHECK(s->deaths == 7);
+    UT_CHECK(s->fix[COACH_SELF_REFUEL].count == 2);
+    UT_CHECK(s->fix[COACH_SELF_REFUEL].value == 5);
+    UT_CHECK(s->fix[COACH_SELF_REFUEL].ms / 1000 == 92);
+    UT_CHECK(s->fix[COACH_SELF_REFUEL].fromMs / 1000 == 84);
+    UT_CHECK(s->fix[COACH_SELF_REFUEL].nPills == 1);
+    UT_CHECK(s->fix[COACH_SELF_REFUEL].pillX[0] == 155);
+    UT_CHECK(s->fix[COACH_SELF_MANY].count == 1 && s->fix[COACH_SELF_MANY].value == 3);
+    UT_CHECK(s->fix[COACH_SELF_NOTHING].count == 1 && s->fix[COACH_SELF_NOTHING].value == 5);
+    UT_CHECK(s->fix[COACH_SELF_STAY].count == 1 && s->fix[COACH_SELF_STAY].value == 5);
+    UT_CHECK(s->fix[COACH_SELF_WATER].count == 1);
+    UT_CHECK(s->fix[COACH_SELF_WATER].ms / 1000 == 180);
+    UT_CHECK(s->fix[COACH_SELF_SOONER].count == 1);
+    UT_CHECK(s->firstHitMs / 1000 == 150);
+    UT_CHECK(s->pillsShotDown == 1);
+    UT_CHECK(s->well[COACH_SELF_WELL_KILLS].count == 1);
+    UT_CHECK(s->well[COACH_SELF_WELL_PICKUP].count == 1);
+done:
+    recFree(&r);
+    free(g);
+    return rc;
+}
+
+/* The track's clock runs behind and the log has no server ticks: the kills
+ * give the time, and the same things are found. */
+int run_post_game_coach_self_clock(void) {
+    Rec r, r2;
+    CoachRound *a = selfRound(&r, 0), *b = selfRound(&r2, 60);
+    int k, rc = 0;
+    UT_CHECK(a->fail == COACH_OK && b->fail == COACH_OK);
+    for (k = 1; k < COACH_SELF_COUNT; k++) UT_CHECK(a->self.fix[k].count == b->self.fix[k].count);
+    UT_CHECK(b->self.fix[COACH_SELF_WATER].ms / 1000 == 180);
+    UT_CHECK(b->self.pillsShotDown == 1);
+done:
+    recFree(&r);
+    recFree(&r2);
+    free(a);
+    free(b);
+    return rc;
+}
+
+int run_post_game_coach_self_pages(void) {
+    Rec r;
+    CoachRound *g = selfRound(&r, 0);
+    CoachPages p;
+    int rc = 0;
+    coachSelfPagesBuild(g, &p);
+    UT_CHECK(p.self == 1 && p.nFix == COACH_FIX_MAX);
+    /* Two low attacks come before one of each of the rest. */
+    UT_CHECK(p.fix[0].kind == COACH_SELF_REFUEL && p.fix[0].a == 5 && p.fix[0].b == 2);
+    UT_CHECK(p.fix[1].kind == COACH_SELF_MANY);
+    UT_CHECK(p.fix[2].kind == COACH_SELF_WATER);
+    UT_CHECK(p.fix[0].ms < p.fix[0].atMs);
+    UT_CHECK(p.nWell == 0);
+    g->self.well[COACH_SELF_WELL_KILLS].value = 2;
+    g->self.longestLifeMs = 400000;
+    g->self.well[COACH_SELF_WELL_LIFE].count = 1;
+    coachSelfPagesBuild(g, &p);
+    UT_CHECK(p.nWell == 2 && p.well[0].kind == COACH_SELF_WELL_KILLS);
+    UT_CHECK(p.well[1].kind == COACH_SELF_WELL_LIFE && p.well[1].ms == COACH_NONE_MS);
+    g->fail = COACH_FAIL_SHORT;
+    coachSelfPagesBuild(g, &p);
+    UT_CHECK(p.nFix == 0 && p.nWell == 0);
+done:
+    recFree(&r);
     free(g);
     return rc;
 }

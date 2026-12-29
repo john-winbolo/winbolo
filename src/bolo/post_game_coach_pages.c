@@ -284,3 +284,88 @@ void coachPagesBuild(const CoachRound *g, CoachPages *out) {
     out->nFix = (uint8_t)takeBest(fixes, COACH_FIX_COUNT, out->fix, g->winner == 0 ? 1 : COACH_FIX_MAX);
     out->nWell = (uint8_t)takeBest(wells, COACH_WELL_COUNT, out->well, COACH_WELL_MAX);
 }
+
+/* ── the player's own play ──────────────────────────────────────── */
+
+/* Indexed by CoachSelfFix: how many more of a hundred players lost the round
+ * when it happened to them twice or more (once for a slow start) than when it
+ * never did, over 2,960 player rounds of five minutes or more. Those with no
+ * armour in the recording are left out of the two that need it. */
+static const uint8_t kSelfFix[COACH_SELF_COUNT] = {
+    0,
+    22,  /* COACH_SELF_WATER: 68% against 46% */
+    21,  /* COACH_SELF_REFUEL: 58% against 37% */
+    30,  /* COACH_SELF_MANY: 68% against 38% */
+    21,  /* COACH_SELF_NOTHING: 62% against 41% */
+    20,  /* COACH_SELF_STAY: 54% with one against 46%, and too few had two to go by */
+    4,   /* COACH_SELF_SOONER: 50% against 46% */
+};
+
+#define SELF_WELL_KILLS    2        /* pillboxes shot down in one attack */
+#define SELF_WELL_PICKUPS  3        /* shot down in the round, before the share says anything */
+#define SELF_WELL_STEALS   4
+#define SELF_WELL_LIFE_MS  360000u
+
+int coachSelfFixWeight(int fix) {
+    return fix > 0 && fix < COACH_SELF_COUNT ? kSelfFix[fix] : 0;
+}
+
+static CoachItem *selfOn(CoachItem *all, int kind, const CoachSelfThing *t, int score) {
+    CoachItem *it = &all[kind];
+    it->kind = (uint8_t)kind;
+    it->score = (uint16_t)score;
+    it->ms = t->ms == COACH_NONE_MS ? COACH_NONE_MS : t->fromMs;
+    it->atMs = t->ms;
+    it->x = t->x;
+    it->y = t->y;
+    it->a = t->value;
+    it->b = t->count;
+    return it;
+}
+
+void coachSelfPagesBuild(const CoachRound *g, CoachPages *out) {
+    CoachItem fixes[COACH_SELF_COUNT], wells[COACH_SELF_WELL_COUNT];
+    const CoachSelf *s;
+    const CoachSelfThing *t;
+    int k;
+
+    memset(out, 0, sizeof(*out));
+    memset(fixes, 0, sizeof(fixes));
+    memset(wells, 0, sizeof(wells));
+    out->self = 1;
+    if (g == NULL || g->fail != COACH_OK || !g->self.present) return;
+    s = &g->self;
+
+    for (k = 1; k < COACH_SELF_COUNT; k++) {
+        t = &s->fix[k];
+        if (t->count == 0) continue;
+        /* Once can be bad luck; again and again is a habit. */
+        selfOn(fixes, k, t, kSelfFix[k] * (t->count == 1 ? 50 : t->count == 2 ? 75 : 100));
+    }
+    if (fixes[COACH_SELF_SOONER].kind != 0) {
+        CoachItem *it = &fixes[COACH_SELF_SOONER];
+        it->variant = s->firstHitMs == COACH_NONE_MS;
+        it->spanMs = it->variant ? 0 : s->firstHitMs;
+    }
+
+    t = &s->well[COACH_SELF_WELL_KILLS];
+    if (t->value >= SELF_WELL_KILLS) selfOn(wells, COACH_SELF_WELL_KILLS, t, 500);
+    t = &s->well[COACH_SELF_WELL_STEALS];
+    if (t->count >= SELF_WELL_STEALS) selfOn(wells, COACH_SELF_WELL_STEALS, t, 400);
+    t = &s->well[COACH_SELF_WELL_LIFE];
+    if (t->count > 0 && s->longestLifeMs >= SELF_WELL_LIFE_MS) {
+        /* A long life is a count over the round: no one moment to watch. */
+        CoachItem *it = selfOn(wells, COACH_SELF_WELL_LIFE, t, 300);
+        it->ms = COACH_NONE_MS;
+        it->spanMs = s->longestLifeMs;
+    }
+    t = &s->well[COACH_SELF_WELL_PICKUP];
+    if (s->pillsShotDown >= SELF_WELL_PICKUPS && t->count * 4 >= s->pillsShotDown * 3) {
+        selfOn(wells, COACH_SELF_WELL_PICKUP, t, 200);
+    }
+    t = &s->well[COACH_SELF_WELL_START];
+    if (t->count > 0) selfOn(wells, COACH_SELF_WELL_START, t, 100)->spanMs = s->firstHitMs;
+
+    out->nFix = (uint8_t)takeBest(fixes, COACH_SELF_COUNT, out->fix, COACH_FIX_MAX);
+    out->nWell = (uint8_t)takeBest(wells, COACH_SELF_WELL_COUNT, out->well, COACH_WELL_MAX);
+}

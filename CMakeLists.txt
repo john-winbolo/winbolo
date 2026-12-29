@@ -7225,6 +7225,9 @@ set(_unit_test_names
     post_game_coach_tick_anchors
     post_game_coach_none
     post_game_coach_from_wbv
+    post_game_coach_self_checks
+    post_game_coach_self_clock
+    post_game_coach_self_pages
     post_game_coach_bands_parse
     post_game_coach_pages_order
     post_game_coach_pages_fewer

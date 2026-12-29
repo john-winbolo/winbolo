@@ -40,6 +40,7 @@ add_library(bolo_static STATIC
     bot_host_guard.c
     post_game_coach.c
     post_game_coach_pages.c
+    post_game_coach_player.c
     post_game_coach_zip.c
     machine_cpu_free.c
     machine_id.c

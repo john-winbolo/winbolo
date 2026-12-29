@@ -143,6 +143,59 @@ typedef struct {
     uint16_t heatHits;         /* shots at their own side's standing pillboxes, to heat them */
 } CoachPlayer;
 
+/* ── one player's own play (post_game_coach_player.c) ────────────── */
+
+/* One thing the player themselves could fix. A death counts under one of
+ * these at most, the first that fits. */
+typedef enum {
+    COACH_SELF_NONE = 0,
+    COACH_SELF_WATER,      /* drowned */
+    COACH_SELF_REFUEL,     /* went in range of a pillbox on low armour and it killed them */
+    COACH_SELF_MANY,       /* killed by a pillbox with several in range */
+    COACH_SELF_NOTHING,    /* hit again and again by pillboxes, damaged none, died */
+    COACH_SELF_STAY,       /* stayed in range on very low armour and died */
+    COACH_SELF_SOONER,     /* a long time before their first hit on a pillbox */
+    COACH_SELF_COUNT
+} CoachSelfFix;
+
+/* One thing the player did well. */
+typedef enum {
+    COACH_SELF_WELL_NONE = 0,
+    COACH_SELF_WELL_KILLS, /* shot down pillboxes and lived */
+    COACH_SELF_WELL_PICKUP,/* the pillboxes they shot down were picked up by their side */
+    COACH_SELF_WELL_STEALS,/* took pillboxes from the other side */
+    COACH_SELF_WELL_LIFE,  /* a long life */
+    COACH_SELF_WELL_START, /* an early first hit on a pillbox */
+    COACH_SELF_WELL_COUNT
+} CoachSelfWell;
+
+#define COACH_SELF_PILLS_MAX 6
+
+/* How often something happened, and the worst (or best) time it did. */
+typedef struct {
+    uint16_t count;
+    uint16_t value;        /* the worst one's number: armour, pillboxes, hits or seconds */
+    uint32_t ms;           /* when the worst one ended, a death for most */
+    uint32_t fromMs;       /* when it began */
+    uint8_t  x, y;         /* where; 0 when the recording does not say */
+    uint8_t  nPills;       /* the pillboxes in range then */
+    uint8_t  pillX[COACH_SELF_PILLS_MAX], pillY[COACH_SELF_PILLS_MAX];
+} CoachSelfThing;
+
+typedef struct {
+    uint8_t  present;
+    uint8_t  hasArmour;        /* the recording says how much armour the tank had */
+    uint8_t  slot;
+    uint32_t aliveMs;
+    uint16_t deaths;
+    uint32_t firstHitMs;       /* from their first moment on the map; COACH_NONE_MS if never */
+    uint32_t longestLifeMs;
+    uint16_t attacks;          /* times in range of a pillbox */
+    uint16_t pillsShotDown;    /* not their own side's */
+    CoachSelfThing fix[COACH_SELF_COUNT];
+    CoachSelfThing well[COACH_SELF_WELL_COUNT];
+} CoachSelf;
+
 /* A count out of a total, for a row that is a share. */
 typedef struct {
     uint16_t num, den;
@@ -207,6 +260,7 @@ typedef struct {
     CoachWhy why;
     CoachWhy ownLine;           /* the same for the viewer's own line, when it broke */
     CoachPlayer players[COACH_SLOTS];
+    CoachSelf   self;              /* the viewer's own play */
 } CoachRound;
 
 /* What coachRoundDerive needs besides the recording. */
@@ -292,11 +346,14 @@ typedef struct {
     uint16_t score;        /* how much it cost: the weight times how badly it happened */
     uint32_t ms;           /* when to watch from; COACH_NONE_MS when there is no moment */
     uint32_t atMs;         /* the time the page names */
-    uint32_t spanMs;       /* COACH_WELL_SPIKE: how long it stood */
+    uint32_t spanMs;       /* COACH_WELL_SPIKE: how long it stood; the length of a life or the wait
+                              before a first hit on the player's own pages */
     uint16_t a, b;         /* the two counts the page names */
 } CoachItem;
 
 typedef struct {
+    uint8_t self;                 /* the pages are on the player's own play: the kinds are
+                                     CoachSelfFix and CoachSelfWell */
     uint8_t nFix;
     CoachItem fix[COACH_FIX_MAX];    /* biggest first */
     uint8_t nWell;
@@ -311,6 +368,14 @@ void coachPagesCandidates(const CoachRound *g, CoachItem fixes[COACH_FIX_COUNT],
 /* The pages: up to three fixes for a side that did not win and one for a side
  * that did, and up to two things that went well. */
 void coachPagesBuild(const CoachRound *g, CoachPages *out);
+
+/* The pages on the viewer's own play, from g->self: what cost them most often,
+ * then what they did well. On a fix, a is the worst one's number (CoachSelfThing
+ * value) and b is how many times it happened. */
+void coachSelfPagesBuild(const CoachRound *g, CoachPages *out);
+
+/* How many more of a hundred players lost with a CoachSelfFix than without. */
+int coachSelfFixWeight(int fix);
 
 /* The weight a candidate is ranked by; 0 when it is never shown. */
 int coachFixWeight(int fix);

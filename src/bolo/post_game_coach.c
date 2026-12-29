@@ -40,9 +40,10 @@
 #include <string.h>
 
 #include "post_game_coach.h"
+#include "post_game_coach_work.h"
 #include "attribution_track.h"
 #include "byte_order.h"
-#include "global.h"            /* NEUTRAL, MAX_TANKS, DEATH_CAUSE_* */
+#include "global.h"            /* NEUTRAL, MAX_TANKS, LAST_DEATH_BY_* */
 #include "log.h"               /* LOG_* opcodes, logitem codes */
 #include "sim_rules_names.h"   /* SIM_RULE_pill_range */
 
@@ -77,90 +78,6 @@
 #define COACH_GAME_TOURNAMENT      2     /* gameTournament and gameStrictTournament (gametype.h) */
 #define COACH_GAME_STRICT          3
 #define COACH_VOTE_SURRENDER       2     /* GAME_VOTE_KIND_SURRENDER (client_sim.h) */
-
-enum { PILL_ON_MAP = 0, PILL_IN_TANK = 1, PILL_DEAD = 2 };
-
-typedef struct {
-    uint32_t ms;
-    uint8_t  owner;   /* slot, or NEUTRAL */
-    uint8_t  state;
-    uint8_t  x, y;
-} PillCh;
-
-typedef struct {
-    uint32_t ms;
-    uint8_t  owner;
-} BaseCh;
-
-typedef struct {
-    uint32_t ms;
-    uint8_t  armour;
-} ArmourCh;
-
-typedef struct {
-    uint32_t ms;
-    uint8_t  a, b, c, d, x, y;
-} TrkEv;
-
-typedef struct {
-    TrkEv *v;
-    int    n, cap;
-} TrkList;
-
-typedef struct {
-    uint32_t tick, ms;
-} Anchor;
-
-typedef struct {
-    uint8_t  n;         /* pillboxes in the side's line */
-    uint16_t mask;      /* which ones */
-    float    cx, cy;    /* their middle; valid when n > 0 */
-    uint8_t  span;      /* map squares they cover, the widest way */
-} LineSample;
-
-typedef struct {
-    /* decode state */
-    const uint8_t *d;
-    size_t   len, p;
-    uint8_t  ver;
-    uint8_t  gameType;
-    uint8_t  voteSlot, voteTeam;    /* who started the surrender vote now open, and for which team */
-    bool     surrendered;           /* a surrender vote passed */
-    uint8_t  surrenderSlot, surrenderTeam;
-    bool     started;
-    bool     bad;
-    bool     oom;
-    uint64_t ticks;
-    uint32_t startAbsMs;
-    uint32_t endMs;                 /* round-relative */
-
-    int      nPills, nBases;
-    uint8_t  pillCur[COACH_SLOTS][5];  /* x, y, owner, armour, inTank */
-    uint8_t  baseCur[COACH_SLOTS][3];  /* x, y, owner */
-    PillCh  *pch[COACH_SLOTS];
-    int      pchN[COACH_SLOTS], pchCap[COACH_SLOTS];
-    BaseCh  *bch[COACH_SLOTS];
-    int      bchN[COACH_SLOTS], bchCap[COACH_SLOTS];
-    ArmourCh *ach[COACH_SLOTS];        /* each pillbox's armour, as it changed */
-    int      achN[COACH_SLOTS], achCap[COACH_SLOTS];
-
-    uint8_t  tankX[COACH_SLOTS], tankY[COACH_SLOTS];   /* 0 = no tank on the map */
-    uint8_t *tx, *ty;               /* [slot * COACH_SECONDS_MAX + second] */
-    uint32_t nSecs;
-    bool     seen[COACH_SLOTS];
-
-    Anchor  *anchors;
-    int      nAnchors, capAnchors;
-    int      pillRange;
-
-    /* track */
-    uint8_t  team[COACH_SLOTS], isBot[COACH_SLOTS];
-    char     name[COACH_SLOTS][COACH_NAME_LEN];
-    int8_t   side[COACH_SLOTS];
-    TrkList  caps, kills, lgms, places, deadPills, pillHits;
-
-    LineSample *line[2];
-} Work;
 
 /* ── small helpers ──────────────────────────────────────────────── */
 
@@ -274,6 +191,35 @@ static void noteSeconds(Work *w, uint32_t ms) {
     }
 }
 
+/* The same every COACH_FRAME_MS, with the place in the square and the armour. */
+static void noteFrames(Work *w, uint32_t ms) {
+    int want = (int)(ms / COACH_FRAME_MS) + 1, s;
+    const int most = (int)(COACH_SECONDS_MAX * (1000u / COACH_FRAME_MS));
+    if (!w->started) return;
+    if (want > most) want = most;
+    if (want > w->capFrames) {
+        int cap = w->capFrames ? w->capFrames * 2 : 4096;
+        TankFrame *g;
+        while (cap < want) cap *= 2;
+        g = (TankFrame *)realloc(w->frames, (size_t)cap * COACH_SLOTS * sizeof(TankFrame));
+        if (g == NULL) {
+            w->oom = true;
+            return;
+        }
+        w->frames = g;
+        w->capFrames = cap;
+    }
+    for (; w->nFrames < want; w->nFrames++) {
+        TankFrame *f = &w->frames[(size_t)w->nFrames * COACH_SLOTS];
+        for (s = 0; s < COACH_SLOTS; s++) {
+            f[s].x = w->tankX[s];
+            f[s].y = w->tankY[s];
+            f[s].sub = w->tankSub[s];
+            f[s].armour = w->tankArmour[s];
+        }
+    }
+}
+
 /* ── log.dat ────────────────────────────────────────────────────── */
 
 static bool need(Work *w, size_t n) {
@@ -294,12 +240,23 @@ static void applyEvent(Work *w, uint8_t code, const uint8_t *q, size_t n, uint32
                 } else {
                     w->tankX[q[0]] = q[1];
                     w->tankY[q[0]] = q[2];
+                    if (n >= 4) w->tankSub[q[0]] = q[3];
                 }
             }
+            break;
+        case log_TankSetStock:
+            if (n >= 4 && q[0] < COACH_SLOTS) w->tankArmour[q[0]] = q[3];
             break;
         case log_KillPlayer:
         case log_PlayerQuit:
             if (n >= 1 && q[0] < COACH_SLOTS) {
+                if (code == log_KillPlayer && w->started) {
+                    TrkEv k;
+                    memset(&k, 0, sizeof(k));
+                    k.ms = absMs - w->startAbsMs;
+                    k.a = q[0];
+                    trkPush(w, &w->logKills, &k);
+                }
                 w->tankX[q[0]] = 0;
                 w->tankY[q[0]] = 0;
             }
@@ -473,6 +430,15 @@ static bool readSnapshot(Work *w, bool *hadWorld) {
             if (b[1] && !(b[2] == 0 || b[3] == 0 || b[2] == 255 || b[3] == 255)) {
                 w->tankX[s] = b[2];
                 w->tankY[s] = b[3];
+                w->tankSub[s] = b[4];
+                /* The stocks follow three strings: the name, the place and
+                   the alliances. */
+                if (n > 11) {
+                    size_t o = 11;
+                    int k;
+                    for (k = 0; k < 3 && o < n; k++) o += 1u + b[o];
+                    if (o + 4 <= n) w->tankArmour[s] = b[o + 2];
+                }
             } else {
                 w->tankX[s] = 0;
                 w->tankY[s] = 0;
@@ -567,6 +533,7 @@ static bool readLog(Work *w) {
             if (now >= w->startAbsMs) {
                 w->endMs = now - w->startAbsMs;
                 noteSeconds(w, w->endMs);
+                noteFrames(w, w->endMs);
             }
         }
     }
@@ -599,6 +566,44 @@ static uint32_t tickToMs(const Work *w, uint32_t tick) {
     return ms > w->endMs ? w->endMs : (uint32_t)ms;
 }
 
+/* A recording from before the log carried the server's tick: the server falls
+ * a little behind its 100 ticks a second, so a tick is not quite 10 ms. The
+ * log and the track both have every kill, in the same order, so those give
+ * the time of a tick. They are used up to the first one that does not match. */
+static void anchorsFromKills(Work *w, const uint8_t *t, size_t len) {
+    size_t q = sizeof(AttrTrackHeader);
+    int    k = 0;
+    if (w->nAnchors != 0 || w->logKills.n == 0) return;
+    free(w->anchors);
+    w->capAnchors = 0;
+    w->anchors = (Anchor *)calloc((size_t)w->logKills.n + 1u, sizeof(Anchor));
+    if (w->anchors == NULL) {
+        w->oom = true;
+        return;
+    }
+    w->capAnchors = w->logKills.n + 1;
+    w->nAnchors = 1;               /* the round's start is tick 0 */
+    while (q < len && k < w->logKills.n) {
+        size_t size = attrTrackRecordSize(t[q]);
+        if (size == 0 || q + size > len) break;
+        if (t[q] == ATTR_REC_KILL) {
+            const Anchor *last = &w->anchors[w->nAnchors - 1];
+            uint32_t tick = byteOrderGetLe32(t + q + 1);
+            AttrKillRecord r;
+            memcpy(&r, t + q, sizeof(r));
+            if (r.killed != w->logKills.v[k].a) break;
+            if (tick > last->tick && w->logKills.v[k].ms > last->ms) {
+                w->anchors[w->nAnchors].tick = tick;
+                w->anchors[w->nAnchors].ms = w->logKills.v[k].ms;
+                w->nAnchors++;
+            }
+            k++;
+        }
+        q += size;
+    }
+    if (w->nAnchors == 1) w->nAnchors = 0;
+}
+
 static bool readTrack(Work *w, const uint8_t *t, size_t len) {
     AttrTrackHeader h;
     size_t q = sizeof(AttrTrackHeader);
@@ -616,6 +621,7 @@ static bool readTrack(Work *w, const uint8_t *t, size_t len) {
         }
         w->name[i][k] = '\0';
     }
+    anchorsFromKills(w, t, len);
     while (q < len) {
         uint8_t type = t[q];
         size_t  size = attrTrackRecordSize(type);
@@ -638,6 +644,13 @@ static bool readTrack(Work *w, const uint8_t *t, size_t len) {
                     e.x = r.mapX;
                     e.y = r.mapY;
                     trkPush(w, r.destroyed ? &w->deadPills : &w->pillHits, &e);
+                } else if (r.target == ATTR_TGT_TANK) {
+                    e.a = r.targetIndex;
+                    e.b = r.attacker;
+                    e.c = r.source;
+                    e.x = r.mapX;
+                    e.y = r.mapY;
+                    trkPush(w, &w->tankHits, &e);
                 }
                 break;
             }
@@ -1055,7 +1068,7 @@ static void whyBroke(const Work *w, CoachRound *g, int owner, CoachWhy *y) {
         const TrkEv *e = &w->kills.v[i];
         if (e->ms < from || e->ms > T || sideOf(w, e->b) != owner) continue;
         if (y->tanksLost < 255) y->tanksLost++;
-        if (e->c == DEATH_CAUSE_SHELL_PILL && y->tanksLostToPills < 255) y->tanksLostToPills++;
+        if (e->c == LAST_DEATH_BY_SHELL && e->a >= COACH_SLOTS && y->tanksLostToPills < 255) y->tanksLostToPills++;
     }
     for (i = 0; i < w->lgms.n; i++) {
         const TrkEv *e = &w->lgms.v[i];
@@ -1113,6 +1126,9 @@ static void freeWork(Work *w) {
     free(w->places.v);
     free(w->deadPills.v);
     free(w->pillHits.v);
+    free(w->tankHits.v);
+    free(w->logKills.v);
+    free(w->frames);
     free(w->line[0]);
     free(w->line[1]);
     free(w);
@@ -1154,6 +1170,7 @@ bool coachRoundDerive(const uint8_t *logDat, size_t logLen,
     w->tx = (uint8_t *)calloc(COACH_SLOTS, COACH_SECONDS_MAX);
     w->ty = (uint8_t *)calloc(COACH_SLOTS, COACH_SECONDS_MAX);
     if (w->tx == NULL || w->ty == NULL) return fail(g, w, COACH_FAIL_MEMORY);
+    memset(w->tankArmour, COACH_ARMOUR_UNKNOWN, sizeof(w->tankArmour));
     w->d = logDat;
     w->len = logLen;
     w->pillRange = rulesJsonPillRange(rulesJson);
@@ -1501,6 +1518,9 @@ bool coachRoundDerive(const uint8_t *logDat, size_t logLen,
         if (owner == 0) g->ownLine = g->why;
         else if (g->lineBrokenMs[0] != COACH_NONE_MS) whyBroke(w, g, 0, &g->ownLine);
     }
+
+    /* The viewer's own play. */
+    coachPlayerDerive(w, viewer, &g->self);
 
     freeWork(w);
     return true;

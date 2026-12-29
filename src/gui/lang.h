@@ -4801,6 +4801,39 @@
 #define STR_COACH_STAGES_LEGEND               5013
 #define STR_COACH_STAGES_BETTER               5014
 
+/* The Post-Game Coach's pages on the player's own play: a title (_T), what
+ * happened (_B) and what to try (_TIP) for each, the line that says how often
+ * and when, and what they did well (_W_). */
+#define STR_COACH_SELF_WATER_T               5015
+#define STR_COACH_SELF_WATER_B               5016
+#define STR_COACH_SELF_WATER_TIP             5017
+#define STR_COACH_SELF_REFUEL_T              5018
+#define STR_COACH_SELF_REFUEL_B              5019
+#define STR_COACH_SELF_REFUEL_TIP            5020
+#define STR_COACH_SELF_MANY_T                5021
+#define STR_COACH_SELF_MANY_B                5022
+#define STR_COACH_SELF_MANY_TIP              5023
+#define STR_COACH_SELF_NOTHING_T             5024
+#define STR_COACH_SELF_NOTHING_B             5025
+#define STR_COACH_SELF_NOTHING_TIP           5026
+#define STR_COACH_SELF_STAY_T                5027
+#define STR_COACH_SELF_STAY_B                5028
+#define STR_COACH_SELF_STAY_TIP              5029
+#define STR_COACH_SELF_SOONER_T              5030
+#define STR_COACH_SELF_SOONER_B              5031
+#define STR_COACH_SELF_SOONER_B_NONE         5032
+#define STR_COACH_SELF_TIMES                 5033
+#define STR_COACH_SELF_ONCE                  5034
+#define STR_COACH_SELF_W_KILLS               5035
+#define STR_COACH_SELF_W_PICKUP              5036
+#define STR_COACH_SELF_W_STEALS              5037
+#define STR_COACH_SELF_W_LIFE                5038
+#define STR_COACH_SELF_W_START               5039
+#define STR_COACH_SELF_BTN_TEAM              5040
+#define STR_COACH_SELF_NOTHING_BIG           5041
+#define STR_COACH_SELF_TIMES_FIRST           5042
+#define STR_COACH_SELF_W_PICKUP_ALL          5043
+
 /* The 3D view's keys and controls */
 /* Key Setup's rows for the 3D view's keys and the controller's rows for
  * its actions, and the note over the lobby's replay when a GIF of it is
