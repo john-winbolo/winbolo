@@ -9912,6 +9912,11 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
   -- plus reposition claiming (R3a, ally_claimed-scoped) are the actual remedy,
   -- so the flag defaults ON in constants.lua. Flip it off to A/B.
   if not C.PILL_REPOSITION_ENABLED then return nil end
+  -- A reposition ends in a pickup, so PILL_PICKUP_OFF rules it out too.
+  if C.PILL_PICKUP_OFF then
+    state._repo_candidate = nil
+    return nil
+  end
 
   -- Human teammate on the roster and repositioning turned off for that case
   -- (the chat order "reposition off", or REPOSITION_DISABLE_WITH_HUMAN_ALLIES,
@@ -13218,6 +13223,8 @@ local function filter_capture_pill(obj, state)
   -- _synth_carry stamped by world.sync_ally_carried from a carry= advert) is in
   -- flight even if the in_tank flag itself didn't get set. Never a ground take.
   if obj.carrier or obj._synth_carry then return { reason = "in_tank" } end
+  -- C.PILL_PICKUP_OFF: a script told this bot to leave dead pills alone.
+  if C.PILL_PICKUP_OFF then return { reason = "pickup_off" } end
   -- kill_claimed: a blitz member has claimed this fresh kill and is going HARD
   -- for it (Override 3b). Don't contest — recognize the claim and move on. The
   -- claimer itself never reaches this filter (its Override 3b force-wins before
@@ -13333,7 +13340,8 @@ local function filter_repair_pill(obj, state, info)
     -- and the LGM rebuilt the bot's own capture target 2 tiles away.)
     local cap_reject = filter_capture_pill(obj, state)
     if not cap_reject then return false end
-    if cap_reject.reason ~= "blocked" and cap_reject.reason ~= "stale" then return false end
+    if cap_reject.reason ~= "blocked" and cap_reject.reason ~= "stale"
+       and cap_reject.reason ~= "pickup_off" then return false end
   end
   if state and state.blocked then
     local bk = U.mkey(obj.mx, obj.my)
@@ -25628,6 +25636,16 @@ local function goal_selection(state, world, info, quiet)
       end
     end
 
+    -- C.PILL_PICKUP_OFF: every capture_pill row goes to the reject sentinel.
+    if C.PILL_PICKUP_OFF then
+      for _, c in ipairs(pool) do
+        if c.goal and c.goal.kind == "capture_pill" then
+          c.cost = C.POOL_REJECT_COST or 1e30
+          c.desc = (c.desc or "") .. " REJECT pickup_off"
+        end
+      end
+    end
+
     -- ── HAUL_AVOID_COVER reject pass (haul_avoid.lua) ───────────────────
     -- Pills aboard and no builder (haul level 1.0): a row whose target or
     -- route is in hostile/neutral pill fire or on enemy ground goes to the
@@ -27501,6 +27519,17 @@ function M.pick_goal(state, world, info, quiet)
         state.tick or 0, tostring(g.kind), tostring(g.target_id), g.mx, g.my, cx, cy))
     end
     state._stay_rejected = { kind = g.kind, mx = g.mx, my = g.my, tick = state.tick or 0 }
+    g = { kind = "explore", mx = cx, my = cy, wx = U.m2w(cx), wy = U.m2w(cy),
+          _stay_fallback = true }
+  end
+  -- C.PILL_PICKUP_OFF: the same guard for a pickup chosen ahead of the pool
+  -- (a kill grab, the sea harvest). The bot waits where it is instead.
+  if C.PILL_PICKUP_OFF and g and g.kind == "capture_pill" then
+    local cx, cy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+    if not quiet then
+      print2(string.format("PICKUP_OFF reject t=%d capture_pill#%s @(%s,%s)",
+        state.tick or 0, tostring(g.target_id), tostring(g.mx), tostring(g.my)))
+    end
     g = { kind = "explore", mx = cx, my = cy, wx = U.m2w(cx), wy = U.m2w(cy),
           _stay_fallback = true }
   end

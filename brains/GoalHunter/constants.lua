@@ -3950,6 +3950,12 @@ M.BLOCKER_ORTHOGONAL_ONLY = false  -- keel false
 -- splitter eats them. Per-bot: the Tutorial sets it on its Station 7 bot.
 -- "" = off, the old behaviour (PRESETS.keel).
 M.STAY_AREA = ""  -- keel ""
+-- PILL_PICKUP_OFF: the bot takes no dead pillbox off the ground and does not
+-- reposition one: no capture_pill goal of any kind. A round-scoped knob for
+-- scripts (cfg=PILL_PICKUP_OFF=true through game.bot_init, =false to lift
+-- it). Build and Defend sets it while the players build their fort, so the
+-- pillboxes stay for them to place. false = off, everywhere else.
+M.PILL_PICKUP_OFF = false
 M.SHIELD_SCAN_BLACKLIST_TRIES = 2    -- a shield.scan that starts but never completes (per-tick budget kill unwinds the whole think) leaves its attempt marker behind; after this many incomplete attempts on the SAME scan key, skip the scan and attack with the no-shield plan instead of livelocking on a scan that can't fit the budget
 M.SHIELD_SCAN_BLACKLIST_TICKS = 250  -- blacklist expiry (~5 s): after this long the marker is dropped and the scan may be retried (the key changing ??? pill hp, our armour, standoff ??? also resets it immediately)
 M.WALL_SHIELD_LGM_STUCK_TICKS = 150  -- same-tile timeout for LGM simulation (~3 seconds)
@@ -14114,6 +14120,7 @@ M.PRESETS = {
     --   2026-10-10: shield blockers on orthogonal squares only (Tutorial).
     BLOCKER_ORTHOGONAL_ONLY       = false,
     STAY_AREA                     = "",
+    PILL_PICKUP_OFF               = false,
     --   2026-10-14: the "release" scenario hint ends a held order. KEEL
     --   had no such verb: an unknown verb, ignored.
     ORDER_RELEASE_HINT            = false,

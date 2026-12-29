@@ -5464,7 +5464,11 @@ function M.update(state, world, info, now)
           print2(string.format("ORDER_CONVERT t=%d oid=%d attack_pill->capture_pill pill=%d",
                  now, h.oid, h.tid))
         end
-        if h.kind == "attack_pill" or h.kind == "capture_pill" then
+        if C.PILL_PICKUP_OFF and h.kind == "capture_pill" and not p.in_tank then
+          -- A script holds pickups off (Build and Defend's build time), so
+          -- the bot says so and is free again.
+          done, why = true, "can't take pills yet"
+        elseif h.kind == "attack_pill" or h.kind == "capture_pill" then
           -- DONE is any of three things, and they are all "there is nothing
           -- left to go and do at that square":
           --   * the pill flew our flag again (someone swept it, us or an ally)
