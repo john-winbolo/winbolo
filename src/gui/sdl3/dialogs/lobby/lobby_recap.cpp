@@ -43,6 +43,7 @@
  * macro, and imgui_internal.h (which clip_gif_controls.h needs) uses that name. */
 #include "imgui_internal.h"
 #include "lobby_internal.h"
+#include "lobby_gameplan.h"  /* lobbyGamePlanRenderButton — opens the round's Game plan */
 #if BOLO_RECAP_CLIP_GIF
 #include "../clip_gif_controls.h"  /* clipGifPreviewButton / clipGifButton */
 #endif
@@ -286,6 +287,10 @@ void lobbyRenderLastRoundBody(ClientSim *cs, float s) {
     const float bodyStartY = ImGui::GetCursorPosY();
 
     lobbyRenderReel(cs, st, s);
+
+    /* The round's Game plan, in a popup of its own. No button for a round
+     * that has none. */
+    lobbyGamePlanRenderButton(s);
 #endif
 
     /* ── Highlight clips ─────────────────────────────────────────── */

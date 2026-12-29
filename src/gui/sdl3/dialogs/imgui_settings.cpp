@@ -63,6 +63,7 @@ extern "C" {
 #include "playername_validate.h"
 #include "frame_pacing.h"  /* FrameLimit — the Frame rate choices */
 #include "word_filter.h"   /* the Hide Offensive Words checkbox */
+#include "lobby/lobby_gameplan.h"  /* the Game plan switch */
 #include "../bg_game.h"
 #include "../view3d_switch.h"
 #include "../skin_source.h"
@@ -2920,6 +2921,17 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
      * setting itself; gamefront.c reads and saves it with the rest of the
      * MENU preferences. */
     { bool fw = wordFilterIsEnabled() != 0;      if (settingsRowCheckbox(langGetText(STR_MENU_FILTER_WORDS),   &fw)) wordFilterSetEnabled(fw ? 1 : 0); }
+
+    /* The lobby recap's Game plan (lobby_gameplan.h holds the switch;
+     * gamefront.c reads and saves it with the rest of the MENU preferences). */
+    {
+        bool gp = lobbyGamePlanEnabled();
+        if (settingsRowCheckbox(langGetText(STR_GAMEPLAN_SETTING), &gp,
+                                langGetText(STR_GAMEPLAN_SETTING_TIP))) {
+            lobbyGamePlanSetEnabled(gp);
+            gameFrontSaveCurrentPrefs();
+        }
+    }
 }
 
 /* Folder-picker glue for the Hosting tab's Upload Directory field. The

@@ -459,6 +459,11 @@ static int s_embedPanStartPxY = 0;
  * after lvEmbedBegin has stored it. */
 static int s_embedSavedZoomStep = 0;
 
+/* The host's rect for the reel, in its points, as last given to
+ * lvEmbedSetViewportSize. */
+static int s_embedViewW = 0;
+static int s_embedViewH = 0;
+
 /* The player watching the reel, by name — the only key the host shares with the
  * log. Empty when the host named nobody (a spectator has no slot of their own),
  * and the reel then draws exactly as it did before it could be told. */
@@ -602,6 +607,8 @@ void lvEmbedSetViewportSize(int viewW, int viewH) {
     if (!s_embedActive || g_lv == NULL) {
         return;
     }
+    s_embedViewW = viewW;
+    s_embedViewH = viewH;
     lv_drawSetEmbedViewport(viewW, viewH);
 
     zoom = lv_drawGetZoomLevel();
@@ -638,6 +645,9 @@ void lvEmbedSetViewportSize(int viewW, int viewH) {
  * lv_clientMutex. */
 static int s_embedSubX = 0;
 static int s_embedSubY = 0;
+/* The square at the render target's top left, latched with the offset. */
+static int s_embedOffX = 0;
+static int s_embedOffY = 0;
 
 bool lvEmbedFrameTexture(void **outTexture, int *outTexW, int *outTexH,
                          int *outSrcX, int *outSrcY, int *outSrcW, int *outSrcH) {
@@ -681,6 +691,12 @@ bool lvEmbedFrameTexture(void **outTexture, int *outTexW, int *outTexH,
         lv_playersSetSelf(savedSelf);
         g_lv->wantScreenUpdate = FALSE;
         lv_screenGetSubOffset(&s_embedSubX, &s_embedSubY);
+        {
+            BYTE ox = 0, oy = 0;
+            lv_screenGetOffsets(&ox, &oy);
+            s_embedOffX = ox;
+            s_embedOffY = oy;
+        }
     }
     subX = s_embedSubX;
     subY = s_embedSubY;
@@ -706,6 +722,19 @@ bool lvEmbedFrameTexture(void **outTexture, int *outTexW, int *outTexH,
     if (outSrcW != NULL) *outSrcW = lv_screenGetSizeX() * TILE_SIZE_X;
     if (outSrcH != NULL) *outSrcH = lv_screenGetSizeY() * TILE_SIZE_Y;
     return true;
+}
+
+/* Where the slice lvEmbedFrameTexture last reported starts on the map, in
+ * map pixels at 1x (16 a square), so a host can put its own marks over the
+ * picture on the squares they belong to. */
+void lvEmbedFrameMapOrigin(int *outPxX, int *outPxY) {
+    int x, y;
+    lv_clientMutexWaitFor();
+    x = s_embedOffX * TILE_SIZE_X + s_embedSubX;
+    y = s_embedOffY * TILE_SIZE_Y + s_embedSubY;
+    lv_clientMutexRelease();
+    if (outPxX != NULL) *outPxX = x;
+    if (outPxY != NULL) *outPxY = y;
 }
 
 /* Scale the slice reported by lvEmbedFrameTexture is meant to be drawn at:
@@ -1034,6 +1063,53 @@ void lvEmbedSeekToClip(uint32_t roundRelMs, int mapX, int mapY) {
 /* A timestamp names only a moment — the view stays where the player left it. */
 void lvEmbedSeekToTime(uint32_t roundRelMs) {
     lvEmbedSeekWindowMs(roundRelMs, false, 0, 0);
+}
+
+/* Zoom in on a map square and put it in the middle of the reel: the nearest
+ * zoom step at which the shorter side of the reel still shows at least
+ * `squares` squares, so the place and what is round it fill the picture.
+ * Stops the camera following a tank, as a drag does. The 3D reel's camera
+ * looks there as well, as it does for a clip. */
+void lvEmbedShowPlace(int mapX, int mapY, int squares) {
+    int   step, best = 0, n;
+    float side;
+
+    if (!s_embedActive || g_lv == NULL || g_lv->isLoaded == FALSE) {
+        return;
+    }
+    if (squares < 1) squares = 1;
+    side = (float)(s_embedViewW < s_embedViewH ? s_embedViewW : s_embedViewH);
+    n = lv_drawGetZoomStepCount();
+    for (step = 0; step < n; step++) {
+        if ((float)(squares * TILE_SIZE_X) * lv_drawGetZoomStepValue(step) <= side) best = step;
+    }
+    lv_clientMutexWaitFor();
+    lv_drawView2dPut(best, (float)mapX + 0.5f, (float)mapY + 0.5f,
+                     (float)s_embedViewW, (float)s_embedViewH);
+    lv_screenFirstViewCancel();
+    lv_clientMutexRelease();
+    lv_view3dReelLookAt((float)mapX + 0.5f, (float)mapY + 0.5f);
+}
+
+/* The whole map in the reel: the box round everything that is not deep sea,
+ * in the middle, at the closest zoom step it fits at (or the furthest out). */
+void lvEmbedShowWholeMap(void) {
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0, has, w, h;
+
+    if (!s_embedActive || g_lv == NULL || g_lv->isLoaded == FALSE) {
+        return;
+    }
+    lv_clientMutexWaitFor();
+    has = lv_screenLandBox(&x0, &y0, &x1, &y1);
+    lv_clientMutexRelease();
+    if (!has) {
+        return;
+    }
+    w = x1 - x0 + 1;
+    h = y1 - y0 + 1;
+    /* The reel's shorter side is the one lvEmbedShowPlace fits; the box's
+       longer side goes across it. */
+    lvEmbedShowPlace((x0 + x1) / 2, (y0 + y1) / 2, w > h ? w : h);
 }
 
 /* Walk the log forward by whole ticks with no timer driving it, for a host that

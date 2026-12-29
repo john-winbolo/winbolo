@@ -398,6 +398,16 @@ void lvEmbedGetProgress(uint32_t *outCurMs, uint32_t *outTotalMs);
 void lvEmbedSeekRatio(float ratio);
 void lvEmbedSeekToClip(uint32_t roundRelMs, int mapX, int mapY);
 void lvEmbedSeekToTime(uint32_t roundRelMs);
+/* Zooms in on map square (mapX, mapY) and puts it in the middle of the reel,
+ * at the nearest zoom step that still shows `squares` squares across the
+ * reel's shorter side, and stops the camera following a tank. */
+void lvEmbedShowPlace(int mapX, int mapY, int squares);
+/* The whole map: the land in the middle of the reel, as far out as it needs
+ * to fit, or the furthest zoom step. */
+void lvEmbedShowWholeMap(void);
+/* Map pixels at 1x (16 a square) of the top left of the slice the last
+ * lvEmbedFrameTexture reported. */
+void lvEmbedFrameMapOrigin(int *outPxX, int *outPxY);
 void lvEmbedStepTicks(int ticks);
 void lvEmbedSetSelfName(const char *name);
 /* true: the errors the reel would show in a message box are written to stderr

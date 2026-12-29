@@ -1,0 +1,18 @@
+# Game plan bands: where winning sides land, by players a side.
+# Each row is lower quartile, median, upper quartile, in percent.
+# Made by make_bands.py from recorded tournament and strict games.
+# steal_share: the side's share of the pillboxes that changed sides.
+# dead_lost: its own pillboxes shot dead by the enemy that the enemy kept.
+# few_safe: samples after minute two with two safe bases or fewer.
+shape1.games=243
+shape1.steal_share=56,64,75
+shape1.dead_lost=50,67,78
+shape1.few_safe=0,0,0
+shape2.games=337
+shape2.steal_share=57,64,72
+shape2.dead_lost=33,50,67
+shape2.few_safe=0,0,0
+shape3.games=28
+shape3.steal_share=60,65,70
+shape3.dead_lost=12,33,70
+shape3.few_safe=0,0,0

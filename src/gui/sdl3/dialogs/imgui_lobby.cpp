@@ -42,6 +42,7 @@
 #include "../glyphs.h"   /* glyphForActionAuto — controller footer legend */
 
 #include "lobby/lobby_internal.h"
+#include "lobby/lobby_gameplan.h"  /* lobbyGamePlanRenderModal */
 #include "imgui_report_player.h"  /* reportPlayerCloseIfNotDrawn */
 #include "../wbn_map_source.h"  /* wbnMapSourceResetDownload — drops a WinBolo.net map fetch left in flight */
 extern "C" {
@@ -1167,8 +1168,10 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                the pointer and the keyboard on its own, but a shoulder button
                is read here as a raw key and would cycle the tabs behind it. */
             /* And while Settings is up, whose own tabs they step. */
+            /* And while the Game plan is up, a modal as the details dialog is. */
             if (!lobbyChooser()->open && !lobbyScenarioChooserIsOpen() &&
-                !lobbyScenarioDetailsIsOpen() && !lobbySettingsPanelIsOpen()) {
+                !lobbyScenarioDetailsIsOpen() && !lobbySettingsPanelIsOpen() &&
+                !lobbyGamePlanPopupOpen()) {
                 const ClientLobbySlot *myTabSlot =
                     clientSimGetLobbySlot(cs, myPlayerNum);
                 bool onTeam = !spectator && myTabSlot && myTabSlot->teamNumber != 0;
@@ -2668,6 +2671,10 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
            turns it into a popup. --- */
         lobbyScenarioDetailsRenderModal(cs, s);
 
+        /* --- The last round's Game plan, opened from the recap. Here for the
+           same reason: its button is drawn inside the recap's container. --- */
+        lobbyGamePlanRenderModal(s);
+
         /* --- Leave confirmation popup --- */
         char leavePopupModalId[64];
         SDL_snprintf(leavePopupModalId, sizeof(leavePopupModalId), "%s##lobby", langGetText(STR_DLGLOBBY_LEAVE_TITLE));
@@ -3152,6 +3159,8 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
              keydown=n        the key with ImGuiKey number n down, and
              keyup=n          that key up
              wheel=n          the wheel turned n steps
+             size=WxH         the lobby's window given that size
+             tab=n            the controller layout's tab n shown (5 is Last round)
              start            starts the game, as WINBOLO_DEBUG_AUTOSTART
                               does on its own when this is not set
            A click is the button down on its frame and up on the next.
@@ -3207,6 +3216,16 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                             dio.AddMouseButtonEvent(0, false);
                         } else if (SDL_strncmp(op, "wheel=", 6) == 0) {
                             dio.AddMouseWheelEvent(0.0f, (float)SDL_atof(op + 6));
+                        } else if (SDL_strncmp(op, "tab=", 4) == 0) {
+                            /* tab=n shows the n-th tab of the controller
+                               layout, as a shoulder button would. */
+                            *lobbyPlayersForceTab() = SDL_atoi(op + 4);
+                        } else if (SDL_strncmp(op, "size=", 5) == 0) {
+                            /* size=WxH gives the lobby's window that size. */
+                            int dw = 0, dh = 0;
+                            if (SDL_sscanf(op + 5, "%dx%d", &dw, &dh) == 2 && dw > 0 && dh > 0) {
+                                SDL_SetWindowSize(window, dw, dh);
+                            }
                         } else if (SDL_strncmp(op, "start", 5) == 0) {
                             if (clientSimIsSinglePlayer(cs)) lobbySendReadyToggle(cs, true);
                         } else if (SDL_strncmp(op, "shot=", 5) == 0) {

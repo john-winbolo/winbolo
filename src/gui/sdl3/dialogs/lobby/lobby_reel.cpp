@@ -50,6 +50,8 @@
  * points; and through imgui_dialog_utils.h imguiHelpTooltip and
  * imguiPush/PopNearestSampling. */
 #include "lobby_internal.h"
+#include "lobby_gameplan.h"   /* the plan is fed the bytes the reel opens */
+#include "../../../../common/debug_switches.h"  /* WINBOLO_DEBUG_RECAP_LOG */
 #if BOLO_RECAP_CLIP_GIF
 /* The recording mode controls the Log Viewer draws too: the camera toggle,
  * the Preview and Save buttons, Cancel, the length field, the zoomed
@@ -86,6 +88,11 @@ extern "C" {
  * recap stops drawing it or the summary clears. */
 
 static LobbyReelState s_reel = {};
+
+/* Set while the Game plan's popup draws the reel: the picture, play, the view
+ * buttons and the seek bar, without the GIF and Log Viewer buttons, whose
+ * windows belong to the recap under the popup. */
+static bool s_reelPlain = false;
 
 /* Core reads what is playing, recap the slack the reel hands back, clipgif
  * the crop frame and the last blitted slice. */
@@ -403,6 +410,8 @@ void lobbyReelEnd(void) {
     if (s_reel.active) {
         lvEmbedEnd();
     }
+    /* The Game plan is worked out from this round's recording and goes with it. */
+    lobbyGamePlanReset();
     /* The picture the 3D reel fades through is made again when next wanted. */
     lobbyReelDropFade();
 #if BOLO_REEL_SPAWN_VIEWER
@@ -625,6 +634,7 @@ bool lobbyClipGifActive(void);
 /* Whether the GIF controls are drawn this frame: in recording mode, and while
  * a capture runs, so the controls of a GIF being made stay until it ends. */
 static bool lobbyReelGifToolsShown(void) {
+    if (s_reelPlain) return false;
     return clipGifToolsShown(s_reel.clip.on, lobbyClipGifActive());
 }
 
@@ -1406,6 +1416,21 @@ static void lobbyReelSpawnMessage(void) {
 }
 #endif /* BOLO_REEL_SPAWN_VIEWER */
 
+/* Who is watching the recap's reel: the player's own name, the key the log
+ * shares with the lobby slot. A spectator has no slot of their own (and
+ * myPlayerNum is a stale index for one), so they are named as nobody. */
+static const char *lobbyReelWatcherName(ClientSim *cs) {
+    /* With WINBOLO_DEBUG_RECAP_LOG (below), WINBOLO_DEBUG_RECAP_NAME is the
+     * player in that recording to watch it as. */
+    const char *debugName = debugSwitchGet("WINBOLO_DEBUG_RECAP_NAME");
+    if (debugName != nullptr && debugName[0] != '\0') return debugName;
+    const ClientLobbySlot *watcher =
+        clientSimIsSpectator(cs)
+            ? nullptr
+            : clientSimGetLobbySlot(cs, clientSimGetMyPlayerNum(cs));
+    return watcher ? watcher->playerName : "";
+}
+
 void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
                             float s) {
     /* Source, in order: the file this process wrote, else the copy the server
@@ -1421,9 +1446,18 @@ void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
      * the accessor as it tears each server down. */
     const char *replayPath = serverDedicatedLogLastRoundFile();
     SDL_PathInfo replayInfo;
-    const bool haveLocalFile = gameFrontHasLocalServer() &&
-                               replayPath[0] != '\0' &&
-                               SDL_GetPathInfo(replayPath, &replayInfo);
+    bool haveLocalFile = gameFrontHasLocalServer() &&
+                         replayPath[0] != '\0' &&
+                         SDL_GetPathInfo(replayPath, &replayInfo);
+    /* A check for machines with nobody at them: WINBOLO_DEBUG_RECAP_LOG is a
+     * recording the recap plays, and works its Game plan out from, in place
+     * of the round just finished. The scoreboard is still that round's. */
+    const char *debugLog = debugSwitchGet("WINBOLO_DEBUG_RECAP_LOG");
+    if (debugLog != nullptr && debugLog[0] != '\0' &&
+        SDL_GetPathInfo(debugLog, &replayInfo)) {
+        replayPath = debugLog;
+        haveLocalFile = true;
+    }
 
     /* Sized before the source is settled, because a round still on its way from
      * the server draws its delivery state into this same rect. Nothing has been
@@ -1551,6 +1585,8 @@ void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
                         lobbyReelKeepSpawnCopy(buf, (size_t)len);
 #endif
                         lobbyReelNoteGame(buf, (size_t)len);
+                        lobbyGamePlanFeed(buf, (size_t)len,
+                                          lobbyReelWatcherName(cs));
                         s_reel.active = lvEmbedBegin(sdl3DrawGetWindow(),
                                                     sdl3DrawGetRenderer(),
                                                     buf, (size_t)len,
@@ -1586,6 +1622,7 @@ void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
                 lobbyReelKeepSpawnCopy(buf, len);
 #endif
                 lobbyReelNoteGame(buf, len);
+                lobbyGamePlanFeed(buf, len, lobbyReelWatcherName(cs));
                 s_reel.active = lvEmbedBegin(sdl3DrawGetWindow(),
                                             sdl3DrawGetRenderer(),
                                             buf, len,
@@ -1596,14 +1633,9 @@ void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
          * from their side: their team's tanks green, the other side's red.
          * The lobby slot is where that lives — its name is the key the log
          * shares, and the team alliances the server applied at kickoff are in
-         * the log itself, so the reel needs nothing else. A spectator has no
-         * slot of their own (and myPlayerNum is a stale index for one), so
-         * they are named as nobody and the reel draws as it always did. */
-        const ClientLobbySlot *watcher =
-            clientSimIsSpectator(cs)
-                ? nullptr
-                : clientSimGetLobbySlot(cs, clientSimGetMyPlayerNum(cs));
-        lvEmbedSetSelfName(watcher ? watcher->playerName : "");
+         * the log itself, so the reel needs nothing else. A spectator is
+         * named as nobody and the reel draws as it always did. */
+        lvEmbedSetSelfName(lobbyReelWatcherName(cs));
 
         /* No reel out of the attempt means there is no replay to be had for
          * this round, whichever way it fell short — the file would not open,
@@ -1622,7 +1654,27 @@ void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
     }
     if (!s_reel.active) return;
 
+    /* While the Game plan's popup is up the one reel there is plays in it, so
+     * its Watch buttons have a picture beside them. The recap keeps the room
+     * and has the reel back, at this size, the frame the popup closes. */
+    if (lobbyGamePlanPopupOpen()) {
+        ImGui::Dummy(rect);
+        ImGui::Dummy(ImVec2(rect.x, ImGui::GetFrameHeight()));
+        return;
+    }
+
     lobbyReelRenderPlayer(cs, rect, true, true);
+}
+
+/* The recap's reel inside the Game plan's popup, sized to rect: the picture
+ * and a transport row with play, the view buttons and the seek bar. False,
+ * with nothing drawn, when there is no reel up. */
+bool lobbyReelRenderForGamePlan(ImVec2 rect) {
+    if (!s_reel.active) return false;
+    s_reelPlain = true;
+    lobbyReelRenderPlayer(NULL, rect, false, true);
+    s_reelPlain = false;
+    return true;
 }
 
 /* A reel opened outside the lobby, on a round's bytes handed over whole: the
@@ -1673,6 +1725,39 @@ void lobbyReelRenderSpectator(ImVec2 rect) {
     lobbyReelRenderPlayer(NULL, rect, false, false);
 }
 
+/* Where the last picture of the reel went and how the map was laid on it,
+ * for a host that marks squares over it (lobbyReelMapToScreen). */
+static struct {
+    bool   valid;
+    bool   is3d;          /* the 3D scene had the pointer: project through its camera */
+    ImVec2 min, size;     /* the picture, in screen points */
+    float  zoom;          /* 2D: points to a map pixel at 1x */
+    int    originX, originY; /* 2D: map pixels at 1x (16 a square) of the picture's top left */
+} s_reelPic;
+
+bool lobbyReelMapToScreen(float mapX, float mapY, ImVec2 *out) {
+    if (!s_reelPic.valid || out == NULL) return false;
+    if (s_reelPic.is3d) {
+        Scene3dView *view = lv_view3dView();
+        float fb = ImGui::GetIO().DisplayFramebufferScale.x;
+        float sx = 0.0f, sy = 0.0f;
+        if (fb <= 0.0f) fb = 1.0f;
+        if (view == NULL || !scene3dViewProject(view, mapX, mapY, 0.0f, &sx, &sy)) return false;
+        *out = ImVec2(s_reelPic.min.x + sx / fb, s_reelPic.min.y + sy / fb);
+        return true;
+    }
+    out->x = s_reelPic.min.x + (mapX * 16.0f - (float)s_reelPic.originX) * s_reelPic.zoom;
+    out->y = s_reelPic.min.y + (mapY * 16.0f - (float)s_reelPic.originY) * s_reelPic.zoom;
+    return true;
+}
+
+bool lobbyReelPictureRect(ImVec2 *min, ImVec2 *max) {
+    if (!s_reelPic.valid) return false;
+    if (min != NULL) *min = s_reelPic.min;
+    if (max != NULL) *max = ImVec2(s_reelPic.min.x + s_reelPic.size.x, s_reelPic.min.y + s_reelPic.size.y);
+    return true;
+}
+
 /* The playing reel itself, sized to rect: the picture with its pan and zoom
  * input, then the transport row under it. Shared by the lobby's recap and by
  * a reel opened outside the lobby. chatTime adds the button that drops the
@@ -1721,8 +1806,15 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
     SDL_Texture *faded = (scene3d != NULL && lv_view3dMapShare() > 0.0f)
         ? lobbyReelFadeFrame(scene3d, tex, srcX, srcY, srcW, srcH, rect)
         : NULL;
+    s_reelPic.valid = false;
     if (scene3d != NULL) {
         ImGui::Image((ImTextureID)(faded != NULL ? faded : scene3d), rect);
+        s_reelPic.valid = true;
+        s_reelPic.is3d = reel3dInput;
+        s_reelPic.min = imgMin;
+        s_reelPic.size = rect;
+        s_reelPic.zoom = lvEmbedGetZoomLevel() > 0.0f ? lvEmbedGetZoomLevel() : 1.0f;
+        lvEmbedFrameMapOrigin(&s_reelPic.originX, &s_reelPic.originY);
         if (reel3dInput) {
             lobbyReelDrawScene3dLabels(imgMin, rect);
         } else {
@@ -1765,6 +1857,12 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
         imguiPushNearestSampling();
         ImGui::Image((ImTextureID)tex, imgSize, uv0, uv1);
         imguiPopNearestSampling();
+        s_reelPic.valid = true;
+        s_reelPic.is3d = false;
+        s_reelPic.min = imgMin;
+        s_reelPic.size = imgSize;
+        s_reelPic.zoom = zoom;
+        lvEmbedFrameMapOrigin(&s_reelPic.originX, &s_reelPic.originY);
         lobbyReelDrawTankLabels(imgMin, imgSize, srcX, srcY, zoom);
         /* The scenario's panels, while a host has turned them on. */
         lvEmbedDrawPanelsImGui(imgMin.x, imgMin.y, imgSize.x, imgSize.y);
@@ -1918,20 +2016,22 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
      * pressed while the GIF window is open. Held still while a capture
      * runs: the capture's own window has the cancel control, and the
      * controls stay up until the capture ends whatever this says. */
-    ImGui::SameLine();
-    ImGui::BeginDisabled(lobbyClipGifActive());
-    if (clipGifToggleButton("##reelrecmode", lobbyReelGifToolsShown(),
-                            CLIP_GIF_GLYPH_CAMERA,
-                            langGetText(STR_REEL_RECORD_MODE_TIP))) {
-        clipGifModeToggle(&s_reel.clip, lobbyClipGifActive());
+    if (!s_reelPlain) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(lobbyClipGifActive());
+        if (clipGifToggleButton("##reelrecmode", lobbyReelGifToolsShown(),
+                                CLIP_GIF_GLYPH_CAMERA,
+                                langGetText(STR_REEL_RECORD_MODE_TIP))) {
+            clipGifModeToggle(&s_reel.clip, lobbyClipGifActive());
+        }
+        ImGui::EndDisabled();
     }
-    ImGui::EndDisabled();
 #endif
 
 #if BOLO_REEL_SPAWN_VIEWER
     /* The round in the separate Log Viewer, with the rest of the reel's own
      * buttons. */
-    lobbyReelSpawnButton(cs);
+    if (!s_reelPlain) lobbyReelSpawnButton(cs);
 #endif
 
     lobbyReelViewButtons(gifTakes2d, scene3d != NULL);
@@ -2070,7 +2170,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
 #endif
 
 #if BOLO_REEL_SPAWN_VIEWER
-    lobbyReelSpawnMessage();
+    if (!s_reelPlain) lobbyReelSpawnMessage();
 #endif
 
     s_reel.drawn = true;

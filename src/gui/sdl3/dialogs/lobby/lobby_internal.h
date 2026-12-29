@@ -866,6 +866,14 @@ void lobbyRenderMapSkipVote(ClientSim *cs, bool spectator, bool hasTransport,
 #if BOLO_LOBBY_REEL
 /* lobbyReelEnd and the reels outside the lobby are in lobby_reel.h. */
 void lobbyReelDropRoundLog(ClientSim *cs);
+/* The recap's reel drawn inside the Game plan's popup instead, sized to rect.
+ * False when there is no reel up. */
+bool lobbyReelRenderForGamePlan(ImVec2 rect);
+/* Where map point (mapX, mapY), in squares, was drawn in the reel's last
+ * picture, in screen points; false when it was not drawn (behind the 3D
+ * camera, or no picture). The picture's rect, for clipping marks to it. */
+bool lobbyReelMapToScreen(float mapX, float mapY, ImVec2 *out);
+bool lobbyReelPictureRect(ImVec2 *min, ImVec2 *max);
 void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
                      float s);
 #endif
@@ -1057,6 +1065,9 @@ void lvEmbedGetProgress(uint32_t *outCurMs, uint32_t *outTotalMs);
 void lvEmbedSeekRatio(float ratio);
 void lvEmbedSeekToClip(uint32_t roundRelMs, int mapX, int mapY);
 void lvEmbedSeekToTime(uint32_t roundRelMs);
+void lvEmbedShowPlace(int mapX, int mapY, int squares);
+void lvEmbedShowWholeMap(void);
+void lvEmbedFrameMapOrigin(int *outPxX, int *outPxY);
 bool lvEmbedFocusPlayerByName(const char *name);
 void lvEmbedStepTicks(int ticks);
 void lvEmbedSetSelfName(const char *name);
