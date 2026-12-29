@@ -47,6 +47,7 @@
 extern "C" {
 #include "../../../steam/steam_input_actions.h"  /* SI_ACTION_MENU_* names */
 #include "../sdl3draw.h"
+#include "../flags.h"  /* flagsCreate */
 #include "../../gamefront.h"
 #include "global.h"
 #include "client_sim.h"
@@ -3103,6 +3104,12 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
     dialogApplyScaling(s);
+
+    /* The lobby draws a flag beside each player. The game finder registers
+     * the renderer for flags too, but a join by address never opens it, and
+     * the end of every game unregisters it before the lobby comes back.
+     * Does nothing when the renderer is already registered. */
+    flagsCreate(renderer);
 
     /* Load a large font for the countdown overlay */
     float countdownFontSize = (s <= 1.05f) ? 54.0f : 60.0f * s;
