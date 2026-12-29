@@ -2507,6 +2507,7 @@ void Browser::drawEditor() {
             std::lock_guard<std::mutex> lock(suggestMtx);
             sug = suggestions;
         }
+        ImGui::PushID("suggestions");
         for (size_t i = 0; i < sug.size(); i++) {
             if (SDL_strcasecmp(sug[i].c_str(), mapInput) == 0) continue;
             ImGui::PushID((int)i);
@@ -2517,6 +2518,7 @@ void Browser::drawEditor() {
             }
             ImGui::PopID();
         }
+        ImGui::PopID();
         ImGui::TextColored(COL_DIM, "%s", langGetText(editParam == WBN_GS_MAP ? STR_DLGWBN_NOTE_MAP_IS : STR_DLGWBN_NOTE_MAP_LIKE));
         break;
     }

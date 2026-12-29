@@ -142,7 +142,11 @@ static void renderIndexDialog(int follow_bot) {
     }
     ImGui::Text("%d entries this tick", shown);
     ImGui::SameLine();
-    ImGui::Checkbox("single window", &sSingleWindowMode);
+    if (ImGui::Checkbox("single window", &sSingleWindowMode) && sSingleWindowMode) {
+        /* One window has room for one entry: close the others, or they
+         * would all draw the same buttons into it. */
+        for (int i = 1; i < sOpenDetailCount; i++) sOpenDetails[i].open = false;
+    }
     if (sSelectedID[0]) {
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.55f, 1.0f),

@@ -12469,7 +12469,11 @@ static void renderSettingsPanel(ClientSim *cs) {
                     for (int bi = 0; bi < numBrains; bi++) {
                         const char *name = luaBrainGetName(bi);
                         bool isActive    = running && (bi == runIdx);
-                        if (ImGui::Selectable(name ? name : "?", isActive)) {
+                        /* Two brains can have one name (Foo.lua and Foo/init.lua). */
+                        ImGui::PushID(bi);
+                        bool picked = ImGui::Selectable(name ? name : "?", isActive);
+                        ImGui::PopID();
+                        if (picked) {
                             if (!isActive) {
                                 const char *path = luaBrainGetPath(bi);
                                 if (path) {
@@ -13142,7 +13146,11 @@ static void renderMenuBar(ClientSim *cs) {
                 for (int bi = 0; bi < numBrains; bi++) {
                     const char *name = luaBrainGetName(bi);
                     bool isActive    = running && (bi == runIdx);
-                    if (ImGui::MenuItem(name ? name : "?", nullptr, isActive)) {
+                    /* Two brains can have one name (Foo.lua and Foo/init.lua). */
+                    ImGui::PushID(bi);
+                    bool picked = ImGui::MenuItem(name ? name : "?", nullptr, isActive);
+                    ImGui::PopID();
+                    if (picked) {
                         if (!isActive) {
                             const char *path = luaBrainGetPath(bi);
                             if (path) {

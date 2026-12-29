@@ -463,7 +463,11 @@ extern "C" void imguiSettingsRenderLanguagePicker(LangFileEntry *entries,
                     ? entries[i].meta.name
                     : entries[i].code;
             bool selected = (curLangIdx == i);
-            if (ImGui::Selectable(itemLabel, selected)) {
+            /* Two language files can give the same name. */
+            ImGui::PushID(i);
+            bool picked = ImGui::Selectable(itemLabel, selected);
+            ImGui::PopID();
+            if (picked) {
                 /* CJK region in effect before the switch, for the
                    rebuild decision below. */
                 char oldCode[32] = {0};

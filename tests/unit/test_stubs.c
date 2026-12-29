@@ -41,9 +41,13 @@ const char *langGetTextFmt(langid id, const MessageArgs *args);
 
 static char s_lang_placeholder[] = "?";
 
+/* A test that needs real labels sets this (test_mapgen_imgui_ids.cpp) and
+ * clears it when it is done. NULL from it gives the placeholder. */
+char *(*ut_langText)(langid id) = NULL;
+
 char *langGetText(langid id) {
-  (void)id;
-  return s_lang_placeholder;
+  char *text = ut_langText ? ut_langText(id) : NULL;
+  return text ? text : s_lang_placeholder;
 }
 
 const char *langGetTextFmt(langid id, const MessageArgs *args) {

@@ -861,7 +861,7 @@ This runs `sentry-cli upload-dif --include-sources` on the given path. It works 
 
 | Platform | What gets uploaded | Build path |
 |----------|-------------------|------------|
-| Windows (MSVC) | `.pdb` files | `build/RelWithDebInfo/` |
+| Windows (MSVC) | `.pdb`, `.dll` and `.exe` files | `build/RelWithDebInfo/` |
 | macOS | `.dSYM` bundles | `build/` |
 | Linux | ELF binaries with DWARF | `build/` |
 | iOS | `.dSYM` bundles | Xcode derived-data `Build/Products/` path |

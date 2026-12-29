@@ -1294,6 +1294,7 @@ static const UnitTestEntry s_tests[] = {
     { "settings_rows_narrow_stacks", run_settings_rows_narrow_stacks },
     { "settings_rows_nav_order", run_settings_rows_nav_order },
     { "settings_rows_group", run_settings_rows_group },
+    { "mapgen_imgui_ids_unique", run_mapgen_imgui_ids_unique },
     { "controller_disconnect_reshows_after_popup", run_controller_disconnect_reshows_after_popup },
     { "controller_disconnect_reconnect_while_replaced", run_controller_disconnect_reconnect_while_replaced },
     { "controller_disconnect_reconnect_as_replaced", run_controller_disconnect_reconnect_as_replaced },

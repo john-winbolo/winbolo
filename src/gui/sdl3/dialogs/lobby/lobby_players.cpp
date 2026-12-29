@@ -1731,7 +1731,11 @@ void lobbyRenderTeamGroupedPlayers(ClientSim *cs,
                         }
                         ImGuiSelectableFlags flags = takenElsewhere
                             ? ImGuiSelectableFlags_Disabled : 0;
-                        if (ImGui::Selectable(lobbyBotPoolLabel(p), sel, flags)) {
+                        /* A bot_names.json can give two pools one label. */
+                        ImGui::PushID(p);
+                        bool picked = ImGui::Selectable(lobbyBotPoolLabel(p), sel, flags);
+                        ImGui::PopID();
+                        if (picked) {
                             const char *nameForMeta = clientSimGetLobbyTeamInUse(cs, (BYTE)(teamId))
                                 ? clientSimGetLobbyTeamName(cs, (BYTE)(teamId)) : defaultName;
                             lobbySendTeamPool(cs, (uint8_t)teamId,
@@ -3809,7 +3813,11 @@ static void renderBotAiConfig(ClientSim *cs,
                 else
                     SDL_snprintf(label, sizeof(label), "%s", e->name);
                 bool sel = (curEntry == e);
-                if (ImGui::Selectable(label, sel)) {
+                /* Long brain names are cut short, so two can look the same. */
+                ImGui::PushID(b);
+                bool picked = ImGui::Selectable(label, sel);
+                ImGui::PopID();
+                if (picked) {
                     pendingBrainPick = b;
                 }
                 /* Hover shows the short one-line tagline only. The longer

@@ -10,7 +10,9 @@
 #   - SENTRY_AUTH_TOKEN environment variable set
 #
 # Platform notes:
-#   Windows (MSVC) : uploads .pdb files from the build directory
+#   Windows (MSVC) : uploads .pdb, .dll and .exe files from the build
+#                    directory (64-bit stack walking data is in the .dll and
+#                    .exe, not the .pdb)
 #   macOS          : uploads .dSYM bundles from the build directory
 #   Linux          : uploads ELF binaries containing DWARF debug info
 #   iOS            : uploads .dSYM bundles from the Xcode build (pass the
@@ -73,7 +75,9 @@ echo ""
 
 # Find our own binaries plus third-party debug info from _deps (SDL3, libcurl,
 # onnxruntime, sentry/crashpad, etc.) so vendor frames symbolicate too.
-#   - Windows      : .pdb files
+#   - Windows      : .pdb files AND the .dll/.exe files. On 64-bit Windows the
+#                    data for walking the stack is in the .dll/.exe, not the
+#                    .pdb; without SDL3.dll a crash inside it shows no callers
 #   - macOS        : .dSYM bundles AND .dylib files (cmake RelWithDebInfo
 #                    embeds DWARF in the dylib; no .dSYM is generated)
 #   - Linux        : .so shared objects with embedded DWARF
@@ -81,14 +85,17 @@ echo ""
 #   - crashpad's bundled zlib test data (malformed .zip files)
 #   - breakpad's testdata PDBs (e.g. kernel32.pdb) which would upload as noise
 #   - sentry/crashpad/breakpad .so test fixtures and fuzzer corpora
+#   - crashpad's z7_test.dll test fixture
 find "$BUILD_PATH" \
     \( -path "*/_deps/sentry-src/external/crashpad/third_party/zlib*" \
     -o -path "*/_deps/sentry-src/external/breakpad/src/processor/testdata*" \
     -o -path "*/_deps/sentry-src/external/breakpad/src/tools/windows/dump_syms/testdata*" \
     -o -path "*/_deps/sentry-src/tests/fixtures*" \
     -o -path "*/_deps/sentry-src/external/crashpad/snapshot/elf/elf_image_reader_fuzzer_corpus*" \
+    -o -path "*/_deps/sentry-src/external/crashpad/handler/win*/z7_test.dll" \
     \) -prune -o \( \
     -name "*.pdb" -o \
+    -name "*.dll" -o \
     -name "*.dSYM" -o \
     -name "*.dylib" -o \
     -name "*.so" -o \

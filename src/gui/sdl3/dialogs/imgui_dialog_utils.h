@@ -687,7 +687,11 @@ static inline void imguiTextWrappedWithLinks(const char *text) {
             if (urlLen >= sizeof(urlBuf)) urlLen = sizeof(urlBuf) - 1;
             memcpy(urlBuf, urlStart, urlLen);
             urlBuf[urlLen] = '\0';
+            /* The place in the text is part of the ID: two lines can have
+             * the same address. */
+            ImGui::PushID((int)(lineStart - text));
             ImGui::TextLinkOpenURL(urlBuf);
+            ImGui::PopID();
 
             if (urlEnd < lineEnd) {
                 ImGui::SameLine(0, 0);
