@@ -15,6 +15,7 @@
 --                            (ORDER_NO_FREE_TAKES_LOWEST; M.note_bid).
 --                            Older bots read any negative cost as "no".
 --   /info obc <oid> <cost>   CLAIM. the winner (or a stealer) holds it.
+--   /info obk <oid> <cost>   COST.  the holder's cost now (C.ORDER_COST_REFRESH_TICKS).
 --   /info obr <oid>          RELEASE. re-bid it among the rest.
 -- They are their own verbs, NOT fields on the /info state slate: that slate
 -- is already close to the 124-byte batch budget (C.MSG_BATCH_MAX) and order
@@ -858,7 +859,13 @@ end
 function M.breaks_lock(state, new_goal)
   local ord = state._order
   if not M.obeys_now(ord) or state._suicide or not new_goal then return false end
-  if M.goal_is_order(state.goal, ord) then return false end
+  if M.goal_is_order(state.goal, ord) then
+    -- C.ORDER_NO_TANK_FIGHT: a retreat, or a refuel stop for armour, breaks
+    -- off the ordered take itself.
+    if not M.no_tank_fight(state) or state.goal.substate == "shoot_pill" then return false end
+    return (new_goal.kind == "take_cover" and state._order_retreat ~= nil)
+           or (new_goal.kind == "refuel_at_base" and ord.refuel_first == "armour")
+  end
   local yes = M.goal_is_order(new_goal, ord)
               or (new_goal.kind == "refuel_at_base" and ord.refuel_first ~= nil)
   if yes then
@@ -867,6 +874,58 @@ function M.breaks_lock(state, new_goal)
       tostring(ord.kind), tostring(ord.tid)))
   end
   return yes
+end
+
+-- C.ORDER_NO_TANK_FIGHT: does this bot leave tanks alone for its order?
+function M.no_tank_fight(state)
+  local ord = state._order
+  if not (C.ORDER_NO_TANK_FIGHT and C.BOT_COMMANDS_ENABLED and M.obeys_now(ord)) then return false end
+  return not (ord.hold or ord.kind == "attack_tank" or ord.kind == "take_cover"
+              or ord.kind == "defend_pill")
+end
+
+-- C.ORDER_NO_TANK_FIGHT, the retreat.  Called once a think.  Sets
+-- state._order_retreat while the bot backs off from a tank that hits it; the
+-- reject pass in goals.lua prices take_cover under the ordered goal then.
+function M.tank_retreat(state, world, info, now)
+  local r = state._order_retreat
+  local function stop(why)
+    if not r then return end
+    state._order_retreat = nil
+    state._force_replan_reason = state._force_replan_reason or "order_retreat_over"
+    print2(string.format("ORDER_TANK_RETREAT t=%d over: %s after %d ticks", now, why, now - r.tick))
+  end
+  if not M.no_tank_fight(state) then return stop("no order") end
+  local ord, g = state._order, state.goal
+  if g and g.kind == "refuel_at_base" then return stop("refuel first") end
+  local hit = state._last_damage_tick or -1e9
+  if now - hit > C.ORDER_RETREAT_HIT_TICKS then return stop("no hit") end
+  local tmx, tmy = math.floor(info.tankx / 256), math.floor(info.tanky / 256)
+  local near, nd
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    local d = et.mx and U.edist(tmx, tmy, et.mx, et.my)
+    if d and d <= C.ORDER_RETREAT_TILES and (not nd or d < nd) then near, nd = et, d end
+  end
+  if not near then return stop("tank gone") end
+  if r then
+    if now - r.tick > C.ORDER_RETREAT_MAX_TICKS then
+      state._order_retreat_block = now + C.ORDER_RETREAT_MAX_TICKS
+      return stop("too long")
+    end
+    return
+  end
+  if now < (state._order_retreat_block or 0) then return end
+  if M.goal_is_order(g, ord) and g.kind == "attack_pill" and g.substate == "shoot_pill" then return end
+  -- The road to the target leads away from the tank: driving on is the retreat.
+  -- A bot that stands at the pill for its take drives nowhere.
+  local mx, my = M.target_tile(world, state, ord)
+  local at_pill = M.goal_is_order(g, ord) and g.kind == "attack_pill"
+                  and g.substate ~= "plan_position" and g.substate ~= "approach"
+  if not mx or not at_pill and (mx - tmx) * (near.mx - tmx) + (my - tmy) * (near.my - tmy) <= 0 then return end
+  state._order_retreat = { tick = now, id = near.id }
+  state._force_replan_reason = state._force_replan_reason or "order_retreat"
+  print2(string.format("ORDER_TANK_RETREAT t=%d start: tank #%s at (%d,%d) d=%.1f armour=%d order=%s#%s",
+    now, tostring(near.id), near.mx, near.my, nd, info.armour or -1, ord.kind, tostring(ord.tid)))
 end
 
 -- REFUEL FIRST: mark the base, then the target, so the person sees "there
@@ -1392,6 +1451,13 @@ function M.rx(sender, text, tick, state)
     o.rx[#o.rx + 1] = { kind = "claim", oid = tonumber(oid), cost = tonumber(cost),
                         from = sender, tick = tick }
     print2(string.format("ORDER_RX obc from p%s oid=%s cost=%s t=%d", tostring(sender), oid, cost, tick))
+    return true
+  end
+  oid, cost = text:match("^/info obk (%d+) (%-?%d+)$")
+  if oid then
+    local o = S(state)
+    o.rx[#o.rx + 1] = { kind = "cost", oid = tonumber(oid), cost = tonumber(cost),
+                        from = sender, tick = tick }
     return true
   end
   -- Team-wide LATCHES.  One bot decides (it heard the chat line), every bot
@@ -4072,6 +4138,34 @@ end
 
 -- `retreat` = true for a caution-ping retreat on this bot: getting out of a
 -- pill's fire is the one order a pill take must not refuse.
+-- C.ORDER_COST_REFRESH_TICKS: the holder of a solo order sends its cost again,
+-- so a steal compares two costs of the same moment.  A bot that is shooting the
+-- ordered pill, or stands in its fire for the take, sends 0: nobody takes the
+-- job from it then.
+function M.refresh_cost(state, world, info, now)
+  local o = S(state)
+  local h, every = o.held, C.ORDER_COST_REFRESH_TICKS or 0
+  if every <= 0 or not h or h.group or o.handoff then return end
+  local anc = o.anchors[h.oid]
+  if anc and (anc.want or 1) > 1 then return end
+  if now - (h.cost_tick or h.since or now) < every then return end
+  h.cost_tick = now
+  local cost, terms
+  if M.shooting_pill(state) or M.ordered_take_in_fire(state, info) then
+    cost = 0
+  else
+    cost, terms = M.bid_cost(state, world, info, h)
+    if not cost or cost >= 1e29 then return end
+  end
+  local ic = math.floor(math.min(cost, 999999))
+  if ic == h.claim_cost then return end
+  print2(string.format("ORDER_COST t=%d oid=%d %s -> %d %s", now, h.oid,
+         tostring(h.claim_cost), ic, M.bid_terms_str(terms)))
+  h.claim_cost = ic
+  if o.gclaims[h.oid] then o.gclaims[h.oid][state.player_number] = ic end
+  tx(state, string.format("/info obk %d %d", h.oid, ic))
+end
+
 function M.busy(state, info, retreat)
   local g = state.goal or {}
   -- A SUICIDE RUN TAKES NO OTHER ORDER.  It ends on death, on the pill's
@@ -4875,6 +4969,18 @@ function M.update(state, world, info, now)
 
   -- 1. Drain the inbound verbs.
   for _, r in ipairs(o.rx) do
+    -- C.ORDER_COST_REFRESH_TICKS: the holder's cost now.  It keeps the claim's
+    -- first tick (the steal hold time).  A bot that took the same order
+    -- meanwhile ranks it as a claim, so exactly one of them keeps it.
+    if r.kind == "cost" then
+      if o.held and o.held.oid == r.oid and r.from ~= me then
+        r.kind = "claim"
+      else
+        local cl, gc = o.claims[r.oid], o.gclaims[r.oid]
+        if cl and cl.pn == r.from then cl.cost = r.cost end
+        if gc and gc[r.from] then gc[r.from] = r.cost end
+      end
+    end
     if r.kind == "bid" then
       local a = o.auctions[r.oid]
       if a then
@@ -5356,6 +5462,9 @@ function M.update(state, world, info, now)
       if next(e) == nil then o.early[oid] = nil end
     end
   end
+
+  -- 2d. The holder tells the team what the job costs it now.
+  M.refresh_cost(state, world, info, now)
 
   -- 3. Steal, with hysteresis: cheaper by ORDER_STEAL_PCT AND by at least
   --    ORDER_STEAL_MIN_TILES of travel, and only after the holder has had

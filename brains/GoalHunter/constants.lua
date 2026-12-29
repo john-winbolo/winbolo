@@ -12759,6 +12759,28 @@ M.ORDER_GOAL_KIND_FIX = true         -- keel false
 -- 2026-10-14 (Andrew, PR #510 review item 3): the spot-to-human distance
 -- above is a PROJECTED distance (HUMAN_DECOY_PROJECTED).  The spot and the
 -- human are both pushed out from the pill centre onto the circle of radius
+-- ORDER_NO_TANK_FIGHT (Andrew 2026-12-29): a bot on a person's order does not
+-- leave it to fight a tank.  Before this the attack_tank row (cost 5 for a
+-- close tank) beat the ordered goal (ORDER_INJECT_COST 20) every time: Phoenix
+-- was sent to a pillbox, fought two tanks beside its road instead, and died.
+--   * attack_tank rows are turned down while the order is held.  Not for an
+--     attack_tank or defend order, a "go there" hold, or a kill-me request.
+--   * RETREAT: a hit in the last ORDER_RETREAT_HIT_TICKS with an enemy tank
+--     within ORDER_RETREAT_TILES, while the order would take the bot closer to
+--     that tank, makes take_cover win at ORDER_RETREAT_COST.  The order is kept.
+--     It runs again when no hit came for ORDER_RETREAT_HIT_TICKS, when the
+--     tank is gone, or after ORDER_RETREAT_MAX_TICKS (then no new retreat for
+--     the same time).
+--   * The retreat, or a refuel stop for armour, also breaks off the ordered
+--     pill take, but not while its shots are going out (shoot_pill).
+-- A scenario hint is not a person's order.  Logs: ORDER_TANK_RETREAT.
+-- KEEL / MAST: false.
+M.ORDER_NO_TANK_FIGHT     = true
+M.ORDER_RETREAT_TILES     = 8     -- gun range is 7
+M.ORDER_RETREAT_HIT_TICKS = 100   -- 2 s
+M.ORDER_RETREAT_MAX_TICKS = 500   -- 10 s
+M.ORDER_RETREAT_COST      = 10    -- the take_cover row
+M.ORDER_RETREAT_HOLD_COST = 1000  -- added to the ordered row meanwhile
 -- PILL_FIRE_RANGE, and the distance is the chord between the two points
 -- (2 R sin(dtheta / 2)).  Only the angle round the pill counts: a spot
 -- straight behind the human or in front of him is distance 0.  So
@@ -13105,6 +13127,12 @@ M.ORDER_REACTIVE_KINDS = {
 }
 -- "A stuck escape in progress" for busy().  The old test read
 -- state._stuck_escape_count, which counts CONSECUTIVE stuck recoveries at one
+-- ORDER_COST_REFRESH_TICKS (Andrew 2026-12-29): the holder of an order sends
+-- its cost again this often.  0 = only when it takes the order.  Before this a
+-- steal compared the thief's cost now with the holder's cost at the start:
+-- Iceman, 30 squares away, took an attack order from Phoenix, 11 squares away.
+-- Log: ORDER_COST.  KEEL / MAST: 0.
+M.ORDER_COST_REFRESH_TICKS = 50  -- brain ticks (1 s)
 -- tile and is only ever zeroed when it reaches its own hard-escape threshold
 -- or on respawn -- so one stuck moment early in a game left the bot "busy"
 -- for the rest of it and it could never take an order.  state.stuck_for is
@@ -13608,6 +13636,8 @@ M.PRESETS = {
     BOAT_HOLD_FIRE_OUT_OF_RANGE   = false,
     TANK_COMBAT_AIM_GATE_BRADS    = 3,
     -- 2026-12-18: engage aimed from the snapshot's gun, keys in flight unseen.
+    ORDER_NO_TANK_FIGHT = false,
+    ORDER_COST_REFRESH_TICKS = 0,
     TANK_COMBAT_AIM_KEY_DELAY     = false,
     WALL_SHOOT_LIFE_MAX           = 0,
     BOAT_SHELL_DODGE              = false,
@@ -15424,6 +15454,8 @@ M.PRESETS.mast = {
   -- pill's range at any armour (ATTACK_TANK_PILL_LETHAL comment).
   ATTACK_TANK_PILL_LETHAL           = false,
   ATTACK_TANK_PILL_LETHAL_SEEN_RATE = false,
+  ORDER_NO_TANK_FIGHT               = false,
+  ORDER_COST_REFRESH_TICKS          = 0,
   -- Added after 2.2.1 (2026-12-07): 2.2.1 had no forward bias on farm rows
   -- or the slow-terrain road (BUILDER_FORWARD_BIAS comment).
   BUILDER_FORWARD_BIAS              = false,

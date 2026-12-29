@@ -4425,6 +4425,7 @@ function Brain.think(info)
   -- that is due, expire a finished order, and publish the live slot on
   -- state._order. Runs BEFORE goal selection so the pool sees it this tick.
   ORD.update(state, world, info, now)
+  ORD.tank_retreat(state, world, info, now)   -- C.ORDER_NO_TANK_FIGHT
   W.collect_kw_changes(world, now)
 
   -- Paused: accept commands but do nothing else

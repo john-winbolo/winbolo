@@ -1393,6 +1393,8 @@ local R221 = {
   WU = 256,
   BLITZ_WAITERS_NOT_CREW = false,
   BLITZ_HOLD_GIVE_UP = false,
+  ORDER_NO_TANK_FIGHT = false,
+  ORDER_COST_REFRESH_TICKS = 0,
 }
 
 local MAST = C.PRESETS and C.PRESETS.mast

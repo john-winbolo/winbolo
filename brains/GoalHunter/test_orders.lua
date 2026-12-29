@@ -3759,6 +3759,53 @@ do
   C.ORDER_CLAIM_TIEBREAK = true
 end
 do
+  -- C.ORDER_COST_REFRESH_TICKS: the holder sends its cost again each second,
+  -- so a steal compares two costs of the same moment.  The holder starts far
+  -- away and drives close; the third bot stands at `thief`.
+  local saved = C.ORDER_COST_REFRESH_TICKS
+  local function run(every, holder, thief, sub)
+    C.ORDER_COST_REFRESH_TICKS = every
+    local b, c = BOT(2, 60, 60), BOT(4, 90, 90)
+    gping(b, 100, 35, 35); gping(c, 100, 35, 35)
+    b.st.orders.out, c.st.orders.out = {}, {}
+    upd({ b }, 101)
+    pumpn({ b, c }, 101)
+    upd({ b, c }, 103)
+    local h = b.st.orders.held
+    local first = h.claim_cost
+    b.inf = BOT(2, holder, holder).inf
+    c.inf = BOT(4, thief, thief).inf
+    if sub then sub(b.st, h) end
+    local moved = false
+    for t = 104, 103 + 3 * C.ORDER_STEAL_HOLD_TICKS do
+      upd({ b, c }, t); pumpn({ b, c }, t)
+      moved = moved or c.st.orders.held ~= nil
+    end
+    C.ORDER_COST_REFRESH_TICKS = saved
+    local hb = b.st.orders.held and b.st.orders.held.oid == h.oid
+    local hc = c.st.orders.held and c.st.orders.held.oid == h.oid
+    return (hb and "b" or "") .. (hc and "c" or ""), first, h.claim_cost, moved
+  end
+  -- Holder 7 squares from the target, thief 21: cheaper than the start cost.
+  -- The first holder then takes it back: the order goes to and fro.
+  local _, _, _, moved = run(0, 40, 50)
+  check("old rule: a farther bot takes the order", moved)
+  local w2, first, cost, m2 = run(50, 40, 50)
+  check("the holder's cost goes down on the way", cost < first, tostring(cost) .. " " .. tostring(first))
+  check("fresh cost: the closer holder keeps the order", w2 == "b" and not m2, w2)
+  w2 = run(50, 60, 38)
+  check("fresh cost: a closer bot still takes the order", w2 == "c", w2)
+  check("off in presets", C.PRESETS.keel.ORDER_COST_REFRESH_TICKS == 0
+        and C.PRESETS.mast.ORDER_COST_REFRESH_TICKS == 0)
+  -- A holder that shoots the ordered pill says 0.
+  local real = ORD.shooting_pill
+  w2, first, cost = run(50, 60, 38, function(st)
+    ORD.shooting_pill = function(s) return s == st end
+  end)
+  ORD.shooting_pill = real
+  check("a holder that shoots its pill keeps the order", w2 == "b" and cost == 0, w2 .. " " .. tostring(cost))
+end
+do
   -- AN EARLY BID.  A hears the ping first and bids; the bid reaches B before
   -- B has heard the ping.  B keeps it for its own auction.
   local a, b = BOT(1, 30, 30), BOT(2, 38, 38)

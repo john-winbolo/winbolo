@@ -25575,6 +25575,28 @@ local function goal_selection(state, world, info, quiet)
           local rej = not rk[ck]
           -- An order that needs no shells (sweeping a dead pill, retreating,
           -- taking a neutral base) sends the bot STRAIGHT there: the refuel
+    -- C.ORDER_NO_TANK_FIGHT: no tank fight on a person's order, also while low
+    -- armour pauses it.  A retreat prices take_cover under the ordered goal.
+    if require("orders").no_tank_fight(state) then
+      for _, c in ipairs(pool) do
+        if c.goal and c.goal.kind == "attack_tank" and not c.goal.km_ally_pn then
+          c.cost = C.POOL_REJECT_COST or 1e30
+          c._order_reject = state._order
+          local ce = (state.cost_cache and c._pool_idx and c.goal.target_id)
+                     and state.cost_cache[c._pool_idx .. ":" .. c.goal.target_id]
+          if ce then
+            ce._reject, ce._reject_remaining, ce.formula = "order", 0, nil
+            ce._order_by, ce._order_kind, ce._order_tid =
+              state._order.sender_name, state._order.kind, state._order.tid
+          end
+        elseif c.goal and c.goal.kind == "take_cover" and state._order_retreat
+               and (c.cost or 1e30) < 1e8 then
+          c.cost = math.min(c.cost, C.ORDER_RETREAT_COST)
+          c._order_free = true
+          state._order_retreat.row = now
+        end
+      end
+    end
           -- row is rejected too, as long as armour is not the reason to go.
           if not rej and ck == "refuel_at_base" and not ordr.needs_shells
              and C.ORDER_REFUEL_SKIP_NO_SHELLS
@@ -25661,6 +25683,11 @@ local function goal_selection(state, world, info, quiet)
     if C.PILL_PICKUP_OFF then
       for _, c in ipairs(pool) do
         if c.goal and c.goal.kind == "capture_pill" then
+          -- C.ORDER_NO_TANK_FIGHT: cover first, the order after it.
+          local rt = state._order_retreat
+          if rt and rt.row == now then
+            held.cost = (held.cost or 0) + C.ORDER_RETREAT_HOLD_COST
+          end
           c.cost = C.POOL_REJECT_COST or 1e30
           c.desc = (c.desc or "") .. " REJECT pickup_off"
         end
