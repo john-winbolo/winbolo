@@ -4709,6 +4709,7 @@
 #define STR_HINT_BUILD_WALL                      4854
 #define STR_HINT_BUILD_TWO_WALLS                 4855
 #define STR_HINT_STAND                           4856
+#define STR_HINT_BUILD_NEED_TREES                4857
 
 /* The 3D view's keys and controls */
 /* Key Setup's rows for the 3D view's keys and the controller's rows for

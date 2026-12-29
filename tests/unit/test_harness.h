@@ -3418,10 +3418,13 @@ int run_hints_shot_matches_engine(void);
 int run_hints_wall_cover_matches_engine(void);
 int run_hints_pill_shots_match_engine(void);
 int run_hints_rings(void);
+int run_hints_rings_in_sight(void);
+int run_hints_shot_and_blocker_in_sight(void);
 int run_hints_shot_shows_near_pill(void);
 int run_hints_blocker_pill(void);
 int run_hints_blocker_walls(void);
 int run_hints_blocker_none(void);
+int run_hints_blocker_tight(void);
 int run_hints_blocker_standing_cover(void);
 /* pill_aim_iterations through pillsTargetTankMove (test_pill_aim_budget.c). */
 int run_pill_aim_budget_past_a_byte_ends(void);

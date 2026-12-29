@@ -1304,7 +1304,7 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
             HintDrawView    hv = { r, overviewHintProject, &ohv, 0.0f, 0.0f,
                                    (float)OVERVIEW_TILE_PX *
                                        overviewCameraZoomScale(&v->cam),
-                                   sdl3DrawGetMessageFont() };
+                                   sdl3DrawGetMessageFont(), NULL };
             hintDrawRender(&hv, hintDrawCurrent(nowMs), HINT_DRAW_GROUND, nowMs);
         }
 
@@ -1321,7 +1321,7 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
             HintDrawView    hv = { r, overviewHintProject, &ohv, 0.0f, 0.0f,
                                    (float)OVERVIEW_TILE_PX *
                                        overviewCameraZoomScale(&v->cam),
-                                   sdl3DrawGetMessageFont() };
+                                   sdl3DrawGetMessageFont(), NULL };
             hintDrawRender(&hv, hintDrawCurrent(nowMs), HINT_DRAW_WORDS, nowMs);
         }
     }

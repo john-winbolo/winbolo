@@ -37,6 +37,7 @@
 #include "tank.h"
 #include "util.h"
 #include "client_sim.h"
+#include "overview_types.h"
 #include "client_sim_internal.h"
 
 #define HINT_WORLD_PER_SQUARE 256.0f
@@ -55,7 +56,14 @@
 #define HINT_STAND_SPAN 9
 
 /* The most squares to shoot from that are tried for one blocker. */
-#define HINT_STAND_TRIES 48
+#define HINT_STAND_TRIES 64
+
+/* How far off the middle of a square the other points tried in it are, in
+ * world units, and how many squares further from the tank a square's middle
+ * may be and still be offered before one of them: a middle is the easier
+ * place to stop on. */
+#define HINT_STAND_OFFSET    64
+#define HINT_STAND_OFF_COST  2.0f
 
 static WORLD hintSquareMiddle(int m) {
     return (WORLD) ((m << TANK_SHIFT_MAPSIZE) + MAP_SQUARE_MIDDLE);
@@ -100,10 +108,25 @@ static BYTE hintTerrain(struct GameSim *gs, int mx, int my) {
     return pos;
 }
 
-void hintsWalkShot(struct GameSim *gs, WORLD x, WORLD y, TURNTYPE angle,
-                   float len, bool onBoat, BYTE shooter, BYTE viewer,
-                   BYTE firingPill, const BYTE *planned, int plannedCount,
-                   HintShot *out) {
+/* Whether the player can see pillbox i's square now: in a live block, and not
+ * hidden by what stops sight. The map sets the bit for exactly those. A NULL
+ * seen is everything in sight. */
+static bool hintPillInSight(struct GameSim *gs, const OverviewMap *seen, BYTE i) {
+    if (seen == NULL) return true;
+    return (seen->flags[(*gs->pb).item[i].x][(*gs->pb).item[i].y] &
+            OVERVIEW_F_SIGHT) != 0;
+}
+
+/* hintsWalkShot, with a pillbox out of the player's sight not stopping the
+ * shell, so the end of the line does not give away where one stands. With pastTrees
+ * trees do not stop it either: one shell turns a tree to grass, so they are
+ * only in the way of the first shots. */
+static void hintWalkShotSeen(struct GameSim *gs, WORLD x, WORLD y,
+                             TURNTYPE angle, float len, bool onBoat,
+                             BYTE shooter, BYTE viewer, BYTE firingPill,
+                             const BYTE *planned, int plannedCount,
+                             const OverviewMap *seen, bool pastTrees,
+                             HintShot *out) {
     int32_t xStep = 0, yStep = 0, xAcc = 0, yAcc = 0;
     WORLD   wx, wy;
     int     ticks, t, i;
@@ -142,7 +165,7 @@ void hintsWalkShot(struct GameSim *gs, WORLD x, WORLD y, TURNTYPE angle,
          * (shellsCalcCollision). */
         pill = hintPillAt(&gs->pb, mx, my);
         if (out->stop == HINT_STOP_RANGE && pill != MAX_PILLS &&
-            pill != firingPill) {
+            pill != firingPill && hintPillInSight(gs, seen, pill)) {
             out->stop = hintPillHostile(gs, pill, viewer) ? HINT_STOP_ENEMY_PILL
                                                           : HINT_STOP_OWN_PILL;
         }
@@ -156,6 +179,7 @@ void hintsWalkShot(struct GameSim *gs, WORLD x, WORLD y, TURNTYPE angle,
             }
         }
         if (out->stop == HINT_STOP_RANGE && !base &&
+            !(pastTrees && hintTerrain(gs, mx, my) == FOREST) &&
             mapIsPassable(&gs->mp, (BYTE) mx, (BYTE) my, onBoat) == FALSE) {
             switch (hintTerrain(gs, mx, my)) {
                 case BUILDING:
@@ -173,6 +197,14 @@ void hintsWalkShot(struct GameSim *gs, WORLD x, WORLD y, TURNTYPE angle,
     }
     out->toX = hintToSquares(wx);
     out->toY = hintToSquares(wy);
+}
+
+void hintsWalkShot(struct GameSim *gs, WORLD x, WORLD y, TURNTYPE angle,
+                   float len, bool onBoat, BYTE shooter, BYTE viewer,
+                   BYTE firingPill, const BYTE *planned, int plannedCount,
+                   HintShot *out) {
+    hintWalkShotSeen(gs, x, y, angle, len, onBoat, shooter, viewer, firingPill,
+                     planned, plannedCount, NULL, false, out);
 }
 
 int hintsWallCover(const struct GameSim *gs) {
@@ -237,6 +269,7 @@ static void hintsRings(struct GameSim *gs, const HintSelf *self, HintSet *set) {
         HintRing *r;
         float     dx, dy;
         if (!hintPillStands(&gs->pb, i)) continue;
+        if (!hintPillInSight(gs, self->seen, i)) continue;
         r = &set->rings[set->ringCount++];
         r->own    = !hintPillHostile(gs, i, self->player);
         r->mapX   = (float) (*gs->pb).item[i].x + 0.5f;
@@ -302,17 +335,15 @@ static bool hintCoverStands(struct GameSim *gs, const HintSelf *self, int mx,
     return pos == BUILDING || pos == HALFBUILDING;
 }
 
-/* The pillbox's shot at a tank standing still on a square, with the planned
+/* The pillbox's shot at a tank standing still at a point, with the planned
  * squares built on: true when it stops on (bx, by). The aim is the engine's
  * own for a tank that is not moving (pillsTargetTank). */
 static bool hintPillShotStopsOn(struct GameSim *gs, const HintSelf *self,
-                                BYTE target, int sx, int sy, int bx, int by,
+                                BYTE target, WORLD tx, WORLD ty, int bx, int by,
                                 const BYTE *planned, int plannedCount) {
     HintShot shot;
     WORLD    px = hintSquareMiddle((*gs->pb).item[target].x);
     WORLD    py = hintSquareMiddle((*gs->pb).item[target].y);
-    WORLD    tx = hintSquareMiddle(sx);
-    WORLD    ty = hintSquareMiddle(sy);
     TURNTYPE dir = pillsTargetTank(gs, &gs->mp, &gs->pb, &gs->bs, px, py, tx,
                                    ty, 0, 0, FALSE, 0, FALSE);
     hintsWalkShot(gs, px, py, dir, gs->rules.pill_fire_length, false, NEUTRAL,
@@ -320,15 +351,13 @@ static bool hintPillShotStopsOn(struct GameSim *gs, const HintSelf *self,
     return shot.stop != HINT_STOP_RANGE && shot.stopMX == bx && shot.stopMY == by;
 }
 
-/* The gun angles from the middle of a square that land a shell on the target
+/* The gun angles from a point that land a shell on the target
  * pillbox with the planned squares built on. True when a run of them at
  * least HINT_AIM_RUN_MIN bradians wide does; aim is the middle of the widest
- * run. The shell is given the longest gunsight. */
+ * run. The shell is given the longest gunsight, and trees do not stop it. */
 static bool hintTankCanHit(struct GameSim *gs, const HintSelf *self, BYTE target,
-                           int sx, int sy, const BYTE *planned,
+                           WORLD tx, WORLD ty, const BYTE *planned,
                            int plannedCount, TURNTYPE *aim) {
-    WORLD    tx = hintSquareMiddle(sx);
-    WORLD    ty = hintSquareMiddle(sy);
     WORLD    px = hintSquareMiddle((*gs->pb).item[target].x);
     WORLD    py = hintSquareMiddle((*gs->pb).item[target].y);
     TURNTYPE mid = shellAngleFromTarget(tx, ty, px, py);
@@ -338,8 +367,8 @@ static bool hintTankCanHit(struct GameSim *gs, const HintSelf *self, BYTE target
     for (d = -HINT_AIM_SWEEP; d <= HINT_AIM_SWEEP; d++) {
         HintShot shot;
         TURNTYPE a = (TURNTYPE) fmodf(mid + (float) d + 256.0f, 256.0f);
-        hintsWalkShot(gs, tx, ty, a, len, false, self->player, self->player,
-                      MAX_PILLS, planned, plannedCount, &shot);
+        hintWalkShotSeen(gs, tx, ty, a, len, false, self->player, self->player,
+                         MAX_PILLS, planned, plannedCount, NULL, true, &shot);
         if (shot.stop == HINT_STOP_ENEMY_PILL &&
             shot.stopMX == (*gs->pb).item[target].x &&
             shot.stopMY == (*gs->pb).item[target].y) {
@@ -361,36 +390,53 @@ static bool hintTankCanHit(struct GameSim *gs, const HintSelf *self, BYTE target
 }
 
 typedef struct HintStand {
-    int   mx, my;
-    float tankDistSq;
+    WORLD x, y;
+    float cost;   /* squares from the tank, and more off a middle */
 } HintStand;
 
 static int hintStandCmp(const void *a, const void *b) {
     const HintStand *sa = (const HintStand *) a;
     const HintStand *sb = (const HintStand *) b;
-    if (sa->tankDistSq < sb->tankDistSq) return -1;
-    if (sa->tankDistSq > sb->tankDistSq) return 1;
+    if (sa->cost < sb->cost) return -1;
+    if (sa->cost > sb->cost) return 1;
     /* A fixed order for squares equally near, so the hint does not flicker. */
-    if (sa->my != sb->my) return sa->my - sb->my;
-    return sa->mx - sb->mx;
+    if (sa->y != sb->y) return (int) sa->y - (int) sb->y;
+    return (int) sa->x - (int) sb->x;
 }
 
-/* A square to stop on and shoot from for one blocker square: the nearest to
- * the tank, among the open squares behind the blocker at the full reach of
+/* Whether a tank can sit off the middle of a square towards (ox, oy) without
+ * something solid in the squares on that side. */
+static bool hintRoomBeside(struct GameSim *gs, int mx, int my, int ox, int oy) {
+    int side[3][2] = { { mx + ox, my }, { mx, my + oy }, { mx + ox, my + oy } };
+    int i;
+    for (i = 0; i < 3; i++) {
+        if (!hintOnMap(side[i][0], side[i][1])) return false;
+        if (hintPillAt(&gs->pb, side[i][0], side[i][1]) != MAX_PILLS) return false;
+        if (mapIsPassable(&gs->mp, (BYTE) side[i][0], (BYTE) side[i][1],
+                          FALSE) == FALSE) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A point to stop on and shoot from for one blocker square: the nearest to
+ * the tank, a square's middle for choice, among the open squares behind the blocker at the full reach of
  * the gun, where the pillbox's shot stops on the blocker and the tank's
  * still reaches the pillbox. */
 static bool hintFindStand(struct GameSim *gs, const HintSelf *self, BYTE target,
                           int bx, int by, const BYTE *planned, int plannedCount,
-                          int *outMX, int *outMY, TURNTYPE *aim) {
-    HintStand cand[(2 * HINT_STAND_SPAN + 1) * (2 * HINT_STAND_SPAN + 1)];
-    int       count = 0, i, dx, dy;
+                          WORLD *outX, WORLD *outY, TURNTYPE *aim) {
+    /* The middle of a square, and four points round it. */
+    static const int at[5][2] = { { 0, 0 }, { -1, -1 }, { 1, -1 }, { -1, 1 },
+                                  { 1, 1 } };
+    HintStand cand[(2 * HINT_STAND_SPAN + 1) * (2 * HINT_STAND_SPAN + 1) * 5];
+    int       count = 0, i, k, dx, dy;
     int       pmx = (*gs->pb).item[target].x;
     int       pmy = (*gs->pb).item[target].y;
     float     ux = (float) (bx - pmx), uy = (float) (by - pmy);
     float     ulen = sqrtf(ux * ux + uy * uy);
     float     full = (float) gs->rules.gunsight_max / 2.0f;
-    float     tankMX = hintToSquares(self->x) - 0.5f;
-    float     tankMY = hintToSquares(self->y) - 0.5f;
 
     if (ulen <= 0.0f) return false;
     ux /= ulen;
@@ -410,26 +456,44 @@ static bool hintFindStand(struct GameSim *gs, const HintSelf *self, BYTE target,
             if (sx == bx && sy == by) continue;
             if (!hintOpenGround(gs, sx, sy)) continue;
             if (hintSquareInOtherRing(gs, self, sx, sy, target)) continue;
-            cand[count].mx = sx;
-            cand[count].my = sy;
-            cand[count].tankDistSq = ((float) sx - tankMX) * ((float) sx - tankMX) +
-                                     ((float) sy - tankMY) * ((float) sy - tankMY);
-            count++;
+            for (k = 0; k < 5; k++) {
+                WORLD x = (WORLD) (hintSquareMiddle(sx) + at[k][0] * HINT_STAND_OFFSET);
+                WORLD y = (WORLD) (hintSquareMiddle(sy) + at[k][1] * HINT_STAND_OFFSET);
+                float tx = hintToSquares(x) - hintToSquares(self->x);
+                float ty = hintToSquares(y) - hintToSquares(self->y);
+                if (k > 0) {
+                    float px = hintToSquares(x) - (float) pmx - 0.5f;
+                    float py = hintToSquares(y) - (float) pmy - 0.5f;
+                    float reach = sqrtf(px * px + py * py);
+                    if (reach < full - HINT_STAND_RANGE_BAND ||
+                        reach > full + HINT_STAND_RANGE_BAND) {
+                        continue;
+                    }
+                    if (!hintRoomBeside(gs, sx, sy, at[k][0], at[k][1])) continue;
+                }
+                cand[count].x    = x;
+                cand[count].y    = y;
+                cand[count].cost = sqrtf(tx * tx + ty * ty) +
+                                   (k > 0 ? HINT_STAND_OFF_COST : 0.0f);
+                count++;
+            }
         }
     }
     qsort(cand, (size_t) count, sizeof(cand[0]), hintStandCmp);
-    if (count > HINT_STAND_TRIES) count = HINT_STAND_TRIES;
-    for (i = 0; i < count; i++) {
-        if (!hintPillShotStopsOn(gs, self, target, cand[i].mx, cand[i].my, bx,
+    /* The pillbox's shot is one walk and settles most of them; the sweep of
+     * the gun is the costly test, and only so many of those are made. */
+    for (i = 0, k = 0; i < count && k < HINT_STAND_TRIES; i++) {
+        if (!hintPillShotStopsOn(gs, self, target, cand[i].x, cand[i].y, bx,
                                  by, planned, plannedCount)) {
             continue;
         }
-        if (!hintTankCanHit(gs, self, target, cand[i].mx, cand[i].my, planned,
+        k++;
+        if (!hintTankCanHit(gs, self, target, cand[i].x, cand[i].y, planned,
                             plannedCount, aim)) {
             continue;
         }
-        *outMX = cand[i].mx;
-        *outMY = cand[i].my;
+        *outX = cand[i].x;
+        *outY = cand[i].y;
         return true;
     }
     return false;
@@ -443,20 +507,22 @@ static void hintsBlockers(struct GameSim *gs, const HintSelf *self, HintSet *set
     float bestDist = 0.0f;
     float reach = (float) gs->rules.pill_range + (float) HINT_BLOCKER_REACH_EXTRA;
     bool  hasPill, hasWall, hasTwoWalls;
-    int   order[8], n, k, pmx, pmy;
+    int   order[8], n, k, pmx, pmy, pass;
     float score[8];
     float tdx, tdy, tlen;
 
     set->blockerCount = 0;
+    set->wallTrees    = gs->rules.lgm_cost_building;
     /* A boat's shell stops on the shore, so there is nothing to line up. */
     if (self->onBoat) return;
 
-    /* The nearest pillbox that would shoot the player, if it is within
-     * reach. */
+    /* The nearest pillbox in sight that would shoot the player, if it is
+     * within reach. */
     for (i = 0; i < (*gs->pb).numPills && i < MAX_PILLS; i++) {
         float dx, dy, dist;
         if (!hintPillStands(&gs->pb, i)) continue;
         if (!hintPillHostile(gs, i, self->player)) continue;
+        if (!hintPillInSight(gs, self->seen, i)) continue;
         dx = (float) self->x - (float) hintSquareMiddle((*gs->pb).item[i].x);
         dy = (float) self->y - (float) hintSquareMiddle((*gs->pb).item[i].y);
         dist = sqrtf(dx * dx + dy * dy);
@@ -493,76 +559,87 @@ static void hintsBlockers(struct GameSim *gs, const HintSelf *self, HintSet *set
         order[j + 1] = o;
     }
 
-    /* The three nearest the tank's side are looked at; two are offered. */
-    for (n = 0; n < 3 && set->blockerCount < HINT_MAX_BLOCKERS; n++) {
-        HintBlocker *b = &set->blockers[set->blockerCount];
-        int          bx = pmx + ring[order[n]][0];
-        int          by = pmy + ring[order[n]][1];
-        BYTE         planned[2] = { 0, 0 };
-        int          plannedCount = 0;
-        int          sx = 0, sy = 0;
-        TURNTYPE     aim = 0;
-        bool         standing = hintCoverStands(gs, self, bx, by);
+    /* The three nearest the tank's side are looked at; two are offered. With
+     * nothing to build with, cover already standing is looked for first, and
+     * only when there is none is a wall shown that the tank has not the trees
+     * for. */
+    for (pass = 0; pass < 2; pass++) {
+        if (pass == 1 && (hasPill || hasWall || set->blockerCount > 0)) break;
+        for (n = 0; n < 3 && set->blockerCount < HINT_MAX_BLOCKERS; n++) {
+            HintBlocker *b = &set->blockers[set->blockerCount];
+            int          bx = pmx + ring[order[n]][0];
+            int          by = pmy + ring[order[n]][1];
+            BYTE         planned[2] = { 0, 0 };
+            int          plannedCount = 0;
+            WORLD        sx = 0, sy = 0;
+            TURNTYPE     aim = 0;
+            bool         standing = hintCoverStands(gs, self, bx, by);
 
-        memset(b, 0, sizeof(*b));
-        if (!standing) {
-            if (!hasPill && !hasWall) continue;
-            if (!hintOpenGround(gs, bx, by)) continue;
-            if (hintSquareInOtherRing(gs, self, bx, by, target)) continue;
-            /* The tank's own square cannot be built on. */
-            if (bx == (self->x >> TANK_SHIFT_MAPSIZE) &&
-                by == (self->y >> TANK_SHIFT_MAPSIZE)) {
+            memset(b, 0, sizeof(*b));
+            if (!standing) {
+                if (!hasPill && !hasWall && pass == 0) continue;
+                if (!hintOpenGround(gs, bx, by)) continue;
+                if (hintSquareInOtherRing(gs, self, bx, by, target)) continue;
+                /* The tank's own square cannot be built on. */
+                if (bx == (self->x >> TANK_SHIFT_MAPSIZE) &&
+                    by == (self->y >> TANK_SHIFT_MAPSIZE)) {
+                    continue;
+                }
+                planned[0]   = (BYTE) bx;
+                planned[1]   = (BYTE) by;
+                plannedCount = 1;
+            }
+            if (!hintFindStand(gs, self, target, bx, by, planned, plannedCount, &sx,
+                               &sy, &aim)) {
                 continue;
             }
-            planned[0]   = (BYTE) bx;
-            planned[1]   = (BYTE) by;
-            plannedCount = 1;
+            b->targetMX = (BYTE) pmx;
+            b->targetMY = (BYTE) pmy;
+            b->blockMX  = (BYTE) bx;
+            b->blockMY  = (BYTE) by;
+            b->standMX  = (BYTE) (sx >> TANK_SHIFT_MAPSIZE);
+            b->standMY  = (BYTE) (sy >> TANK_SHIFT_MAPSIZE);
+            b->standX   = hintToSquares(sx);
+            b->standY   = hintToSquares(sy);
+            if (standing) {
+                b->build = HINT_BUILD_NONE;
+            } else if (hasPill) {
+                b->build = HINT_BUILD_PILL;
+            } else if (!hasWall) {
+                b->build = HINT_BUILD_NEED_TREES;
+            } else {
+                /* A wall takes hintsWallCover shells and is then rubble. When
+                 * the pillbox gets more than that off before it dies, and there
+                 * are the trees for it, the hint asks for two: the same square
+                 * built on again once the first is down. A second wall further
+                 * along the pillbox's line was tried and dropped: it also stands
+                 * in the tank's own line to the pillbox. */
+                int need = hintsPillShotsBeforeDeath(gs, (*gs->pb).item[target].armour,
+                                                     self->reloadTicks);
+                b->build = (need > hintsWallCover(gs) && hasTwoWalls)
+                               ? HINT_BUILD_TWO_WALLS
+                               : HINT_BUILD_WALL;
+            }
+            /* Where on the pillbox the aimed shot lands, for the view's line. */
+            {
+                HintShot shot;
+                hintWalkShotSeen(gs, sx, sy, aim,
+                                 (float) gs->rules.gunsight_max / 2.0f, false,
+                                 self->player, self->player, MAX_PILLS, planned,
+                                 plannedCount, NULL, true, &shot);
+                b->aimX = shot.toX;
+                b->aimY = shot.toY;
+            }
+            set->blockerCount++;
         }
-        if (!hintFindStand(gs, self, target, bx, by, planned, plannedCount, &sx,
-                           &sy, &aim)) {
-            continue;
-        }
-        b->targetMX = (BYTE) pmx;
-        b->targetMY = (BYTE) pmy;
-        b->blockMX  = (BYTE) bx;
-        b->blockMY  = (BYTE) by;
-        b->standMX  = (BYTE) sx;
-        b->standMY  = (BYTE) sy;
-        if (standing) {
-            b->build = HINT_BUILD_NONE;
-        } else if (hasPill) {
-            b->build = HINT_BUILD_PILL;
-        } else {
-            /* A wall takes hintsWallCover shells and is then rubble. When
-             * the pillbox gets more than that off before it dies, and there
-             * are the trees for it, the hint asks for two: the same square
-             * built on again once the first is down. A second wall further
-             * along the pillbox's line was tried and dropped: it also stands
-             * in the tank's own line to the pillbox. */
-            int need = hintsPillShotsBeforeDeath(gs, (*gs->pb).item[target].armour,
-                                                 self->reloadTicks);
-            b->build = (need > hintsWallCover(gs) && hasTwoWalls)
-                           ? HINT_BUILD_TWO_WALLS
-                           : HINT_BUILD_WALL;
-        }
-        /* Where on the pillbox the aimed shot lands, for the view's line. */
-        {
-            HintShot shot;
-            hintsWalkShot(gs, hintSquareMiddle(sx), hintSquareMiddle(sy), aim,
-                          (float) gs->rules.gunsight_max / 2.0f, false,
-                          self->player, self->player, MAX_PILLS, planned,
-                          plannedCount, &shot);
-            b->aimX = shot.toX;
-            b->aimY = shot.toY;
-        }
-        set->blockerCount++;
     }
 }
 
 /* ------------------------------------------------------------------ */
 
 /* Whether the gun points near a pillbox a shell could reach: the test for
- * drawing the shot line at all. Every standing pillbox counts, whoever's. */
+ * drawing the shot line at all. Every standing pillbox in sight counts,
+ * whoever's. */
 static bool hintGunNearPill(struct GameSim *gs, const HintSelf *self) {
     BYTE  i;
     float reach = (float) gs->rules.gunsight_max / 2.0f * HINT_WORLD_PER_SQUARE +
@@ -571,6 +648,7 @@ static bool hintGunNearPill(struct GameSim *gs, const HintSelf *self) {
         WORLD px, py;
         float dx, dy, off;
         if (!hintPillStands(&gs->pb, i)) continue;
+        if (!hintPillInSight(gs, self->seen, i)) continue;
         px = hintSquareMiddle((*gs->pb).item[i].x);
         py = hintSquareMiddle((*gs->pb).item[i].y);
         dx = (float) px - (float) self->x;
@@ -596,10 +674,10 @@ void hintsBuild(struct GameSim *gs, const HintSelf *self, unsigned parts,
     if (parts & HINT_PART_RINGS) hintsRings(gs, self, set);
     if (parts & HINT_PART_SHOT) {
         if (hintGunNearPill(gs, self)) {
-            hintsWalkShot(gs, self->x, self->y, self->angle,
-                          (float) self->sightLen / 2.0f, self->onBoat,
-                          self->player, self->player, MAX_PILLS, NULL, 0,
-                          &set->shot);
+            hintWalkShotSeen(gs, self->x, self->y, self->angle,
+                             (float) self->sightLen / 2.0f, self->onBoat,
+                             self->player, self->player, MAX_PILLS, NULL, 0,
+                             self->seen, false, &set->shot);
         } else {
             memset(&set->shot, 0, sizeof(set->shot));
         }
@@ -645,6 +723,7 @@ bool clientHintsBuild(struct ClientSim *cs, unsigned parts, HintSet *set) {
     }
     self.trees        = tankGetTrees(tnk);
     self.reloadTicks  = tankReloadTicks(gs, *tnk);
+    self.seen         = clientSimGetOverviewMap(cs);
     hintsBuild(gs, &self, parts, set);
     return true;
 }

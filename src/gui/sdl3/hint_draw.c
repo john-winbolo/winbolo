@@ -23,6 +23,7 @@
  *********************************************************/
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "hint_draw.h"
@@ -41,6 +42,10 @@
 /* How tall the words are, as a part of a square, and the least in pixels. */
 #define HINT_WORDS_SQUARE_PART 0.47f
 #define HINT_WORDS_MIN_PX      13.0f
+
+/* The same for the row along the bottom of a small view. */
+#define HINT_STRIP_SQUARE_PART 0.36f
+#define HINT_STRIP_MIN_PX      12.0f
 
 /* The smallest square, in pixels, a view may have and still be given the
  * words. */
@@ -332,6 +337,59 @@ static void hintWords(const HintDrawView *v, float mapX, float mapY, float lift,
     SDL_RenderTexture(v->r, label->tex, NULL, &dst);
 }
 
+/* The words in one row along the bottom of the picture, each in the colour of
+ * its square. Either may be NULL. */
+static void hintStrip(const HintDrawView *v, const char *build,
+                      const char *stand) {
+    char             buildText[96], standText[96];
+    const HintLabel *label[2];
+    HintColour       col[2] = { kBlock, kStand };
+    SDL_FRect        plate, dst;
+    float            th, gap, padX, padY, total = 0.0f, tw[2] = { 0.0f, 0.0f };
+    int              i, shown = 0;
+
+    SDL_strlcpy(buildText, build != NULL ? build : "", sizeof(buildText));
+    SDL_strlcpy(standText, stand != NULL ? stand : "", sizeof(standText));
+    label[0] = hintLabelFor(v, buildText);
+    label[1] = hintLabelFor(v, standText);
+    th = v->unitPx * HINT_STRIP_SQUARE_PART;
+    if (th < HINT_STRIP_MIN_PX) th = HINT_STRIP_MIN_PX;
+    for (i = 0; i < 2; i++) {
+        if (label[i] == NULL) continue;
+        tw[i] = label[i]->w * th / label[i]->h;
+        total += tw[i];
+        shown++;
+    }
+    if (shown == 0) return;
+    gap  = shown > 1 ? th * 1.2f : 0.0f;
+    padX = th * 0.5f;
+    padY = th * 0.12f;
+    /* A long translation is shrunk to the picture's width. */
+    if (total + gap + padX * 2.0f > v->strip->w) {
+        float k = v->strip->w / (total + gap + padX * 2.0f);
+        th *= k; gap *= k; padX *= k; padY *= k; total *= k;
+        tw[0] *= k;
+        tw[1] *= k;
+    }
+    plate.w = total + gap + padX * 2.0f;
+    plate.h = th + padY * 2.0f;
+    plate.x = floorf(v->strip->x + (v->strip->w - plate.w) * 0.5f);
+    plate.y = floorf(v->strip->y + v->strip->h - plate.h - th * 0.25f);
+    SDL_SetRenderDrawBlendMode(v->r, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(v->r, 12, 14, 18, 170);
+    SDL_RenderFillRect(v->r, &plate);
+    dst.x = plate.x + padX;
+    dst.y = plate.y + padY;
+    dst.h = th;
+    for (i = 0; i < 2; i++) {
+        if (label[i] == NULL) continue;
+        dst.w = tw[i];
+        SDL_SetTextureColorMod(label[i]->tex, col[i].r, col[i].g, col[i].b);
+        SDL_RenderTexture(v->r, label[i]->tex, NULL, &dst);
+        dst.x += tw[i] + gap;
+    }
+}
+
 static HintColour hintShotColour(HintStop stop) {
     switch (stop) {
         case HINT_STOP_ENEMY_PILL:
@@ -341,8 +399,14 @@ static HintColour hintShotColour(HintStop stop) {
     }
 }
 
-static const char *hintBuildWords(HintBuild build) {
+static const char *hintBuildWords(HintBuild build, int wallTrees) {
     switch (build) {
+        case HINT_BUILD_NEED_TREES: {
+            MessageArgs args;
+            memset(&args, 0, sizeof(args));
+            args.number = wallTrees;
+            return langGetTextFmt(STR_HINT_BUILD_NEED_TREES, &args);
+        }
         case HINT_BUILD_PILL:      return langGetText(STR_HINT_BUILD_PILL);
         case HINT_BUILD_WALL:      return langGetText(STR_HINT_BUILD_WALL);
         case HINT_BUILD_TWO_WALLS: return langGetText(STR_HINT_BUILD_TWO_WALLS);
@@ -381,9 +445,18 @@ void hintDrawRender(const HintDrawView *view, const HintSet *set,
             hintSquare(view, b->standMX, b->standMY, hintDim(kStand, dim),
                        dim ? 30 : 70);
             if (!dim) {
-                hintDashes(view, (float) b->standMX + 0.5f,
-                           (float) b->standMY + 0.5f, b->aimX, b->aimY, kStand,
+                hintDashes(view, b->standX, b->standY, b->aimX, b->aimY, kStand,
                            false, nowMs);
+                /* A cross where to stop, when it is not the middle. */
+                if (fabsf(b->standX - (float) b->standMX - 0.5f) > 0.01f ||
+                    fabsf(b->standY - (float) b->standMY - 0.5f) > 0.01f) {
+                    float arm = 0.14f;
+                    float w = hintLineWidth(view);
+                    hintSegment(view, b->standX - arm, b->standY - arm,
+                                b->standX + arm, b->standY + arm, w, kStand);
+                    hintSegment(view, b->standX - arm, b->standY + arm,
+                                b->standX + arm, b->standY - arm, w, kStand);
+                }
             }
         }
         if (set->shot.valid) {
@@ -412,7 +485,12 @@ void hintDrawRender(const HintDrawView *view, const HintSet *set,
 
     /* No words on a view whose squares are smaller than the words would
      * be, as the 3D view's corner map: the marks alone are drawn there. */
-    if ((layers & HINT_DRAW_WORDS) && view->unitPx >= HINT_WORDS_MIN_UNIT_PX) {
+    if ((layers & HINT_DRAW_WORDS) && view->strip != NULL) {
+        if (set->blockerCount > 0) {
+            hintStrip(view, hintBuildWords(set->blockers[0].build, set->wallTrees),
+                      langGetText(STR_HINT_STAND));
+        }
+    } else if ((layers & HINT_DRAW_WORDS) && view->unitPx >= HINT_WORDS_MIN_UNIT_PX) {
         /* The first blocker offered is the one named. */
         if (set->blockerCount > 0) {
             const HintBlocker *b = &set->blockers[0];
@@ -421,7 +499,7 @@ void hintDrawRender(const HintDrawView *view, const HintSet *set,
              * are not covered. */
             hintWords(view, (float) b->blockMX + 0.5f, (float) b->blockMY + 0.5f,
                       b->blockMY < b->targetMY ? 0.85f : -0.85f,
-                      hintBuildWords(b->build), kBlock);
+                      hintBuildWords(b->build, set->wallTrees), kBlock);
             hintWords(view, (float) b->standMX + 0.5f, (float) b->standMY + 0.5f,
                       -0.85f, langGetText(STR_HINT_STAND), kStand);
         }

@@ -57,6 +57,7 @@ extern "C" {
 
 struct GameSim;
 struct ClientSim;
+struct OverviewMap;
 
 /* Which hints a build call works out. The rest of the set is left as the
  * caller had it, so a caller may refresh the costly one less often. */
@@ -76,9 +77,15 @@ typedef struct HintSelf {
     BYTE     carriedPills; /* pillboxes in the tank */
     BYTE     trees;        /* trees in the tank */
     BYTE     reloadTicks;  /* ticks between this tank's shots */
+    const struct OverviewMap *seen; /* what the player can see now; a pillbox
+                                       on a square out of sight has no ring,
+                                       brings up no shot line, does not stop
+                                       the line, and is given no blocker.
+                                       NULL is everything in sight */
 } HintSelf;
 
-/* The ground one pillbox reaches. */
+/* The ground one pillbox reaches. Only a pillbox the player can see now has
+ * one. */
 typedef struct HintRing {
     float mapX, mapY;   /* the pillbox's middle, in map squares */
     float radius;       /* its reach, in map squares */
@@ -117,7 +124,8 @@ typedef enum HintBuild {
     HINT_BUILD_NONE = 0,   /* cover is already standing there */
     HINT_BUILD_PILL,
     HINT_BUILD_WALL,
-    HINT_BUILD_TWO_WALLS   /* a wall, and the same square built on again when it is down */
+    HINT_BUILD_TWO_WALLS,  /* a wall, and the same square built on again when it is down */
+    HINT_BUILD_NEED_TREES  /* a wall, once the tank has the trees for one */
 } HintBuild;
 
 /* One way to take a pillbox from behind cover. */
@@ -125,7 +133,10 @@ typedef struct HintBlocker {
     BYTE      targetMX, targetMY;  /* the pillbox to take */
     BYTE      blockMX, blockMY;    /* the square next to it to build on */
     BYTE      standMX, standMY;    /* the square to stop on and shoot from */
-    float     aimX, aimY;          /* a point on the pillbox a shot from there reaches */
+    float     standX, standY;      /* where in that square, in map squares: its middle
+                                      unless only another point of it will do */
+    float     aimX, aimY;          /* a point on the pillbox a shot from there reaches,
+                                      once any trees on the way are shot down */
     HintBuild build;
 } HintBlocker;
 
@@ -137,10 +148,12 @@ typedef struct HintSet {
     HintShot    shot;
     int         blockerCount;
     HintBlocker blockers[HINT_MAX_BLOCKERS];
+    int         wallTrees;     /* what one wall costs, for HINT_BUILD_NEED_TREES;
+                                  worked out with the blockers */
 } HintSet;
 
 /* The shot line is drawn only while the gun points near a pillbox that a
- * shell could reach: any standing pillbox, the player's own side's too,
+ * shell could reach: any standing pillbox in sight, the player's own side's too,
  * since a shell stops on those as well.
  *
  * The angle is how far, in bradians, the pillbox's middle may lie to either

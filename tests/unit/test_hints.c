@@ -23,14 +23,20 @@
  *      range test. hints_shot_shows_near_pill: the shot line is there only
  *      while the gun points within HINT_SHOT_SHOW_BRADIANS of a pillbox in
  *      reach.
+ *      hints_rings_in_sight: a pillbox behind a wall or outside the block
+ *      the player sees has no ring, and has one again once it is in sight.
+ *      hints_shot_and_blocker_in_sight: nor does it bring up the shot line,
+ *      stop it, or get a blocker.
  *   5. hints_blocker_pill: with a pillbox carried, the pillbox's real shot
  *      stops on the square offered and the tank's real shot from the square
  *      to stand on lands on the pillbox.
  *   6. hints_blocker_walls: with trees and no pillbox, one wall against a
  *      pillbox that dies before the wall does and two against a whole one,
  *      both checked the same way.
- *   7. hints_blocker_none: nothing to build with, a boat, a pillbox out of
+ *   7. hints_blocker_none: nothing to build with asks for trees; a boat, a pillbox out of
  *      reach, and squares inside a second pillbox's reach offer nothing.
+ *      hints_blocker_tight: a lake shore with one tree on the line of fire
+ *      still gets a square, checked with real shells.
  *   8. hints_blocker_standing_cover: cover already built is still given a
  *      square to shoot from.
  */
@@ -52,6 +58,7 @@
 #include "tank.h"
 #include "util.h"
 #include "hints.h"
+#include "overview_map.h"
 #include "test_harness.h"
 
 #define HT_HALF 12      /* the arena reaches this many squares each way */
@@ -512,12 +519,102 @@ int run_hints_rings(void) {
     return 0;
 }
 
+/* The rings against the client's own map of what is in sight, with the line of
+ * sight setting on and off. */
+int run_hints_rings_in_sight(void) {
+    static OverviewMap om;
+    HtFixture          f;
+    HintSelf           self;
+    HintSet            set;
+    OverviewViewInputs in;
+    int                dy;
+
+    UT_ASSERT(ht_setup(&f) == 0);
+    memset(&set, 0, sizeof(set));
+    ht_pill(&f, 0, f.cx + 6, f.cy, NEUTRAL, 15);    /* behind the wall */
+    ht_pill(&f, 1, f.cx - 6, f.cy, NEUTRAL, 15);    /* in the open */
+    ht_pill(&f, 2, f.cx + 6, f.cy + 1, HT_ME, 15);  /* the player's, behind it */
+    ht_pill(&f, 3, f.cx, f.cy < 128 ? f.cy + 40 : f.cy - 40, NEUTRAL,
+            15);                                    /* outside the block */
+    for (dy = -3; dy <= 3; dy++) {
+        mapSetPos(f.gs, &f.gs->mp, (BYTE) (f.cx + 2), (BYTE) (f.cy + dy),
+                  BUILDING, FALSE, TRUE);
+    }
+    ht_self(&f, &self, ht_mid(f.cx), ht_mid(f.cy));
+    self.seen = &om;
+    overviewViewInputsDefaults(&in);
+
+    /* Line of sight on: only the one in the open. */
+    in.lineOfSight = lineOfSightBuildingsAndTrees;
+    overviewMapReset(&om);
+    overviewMapUpdate(&om, f.gs, HT_ME, &in, true, 0, (BYTE) f.cx, (BYTE) f.cy);
+    hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
+    UT_ASSERT_MSG(set.ringCount == 1, "%d rings", set.ringCount);
+    UT_ASSERT(set.rings[0].pill == 1);
+
+    /* The wall down: all but the one outside the block. */
+    ht_grass(&f);
+    overviewMapUpdate(&om, f.gs, HT_ME, &in, true, 0, (BYTE) f.cx, (BYTE) f.cy);
+    hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
+    UT_ASSERT_MSG(set.ringCount == 3, "%d rings", set.ringCount);
+
+    /* The wall back up with the setting off: a wall hides nothing. */
+    for (dy = -3; dy <= 3; dy++) {
+        mapSetPos(f.gs, &f.gs->mp, (BYTE) (f.cx + 2), (BYTE) (f.cy + dy),
+                  BUILDING, FALSE, TRUE);
+    }
+    in.lineOfSight = lineOfSightOff;
+    overviewMapUpdate(&om, f.gs, HT_ME, &in, true, 0, (BYTE) f.cx, (BYTE) f.cy);
+    hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
+    UT_ASSERT_MSG(set.ringCount == 3, "%d rings", set.ringCount);
+    serverSimDestroy(f.sim);
+    return 0;
+}
+
+/* The shot line and the blockers for a pillbox marked in and out of sight. */
+int run_hints_shot_and_blocker_in_sight(void) {
+    static OverviewMap om;
+    HtFixture          f;
+    HintSelf           self;
+    HintSet            set;
+    int                px, py;
+
+    UT_ASSERT(ht_setup(&f) == 0);
+    memset(&set, 0, sizeof(set));
+    px = f.cx;
+    py = f.cy - 5;
+    ht_pill(&f, 0, px, py, NEUTRAL, 15);
+    ht_self(&f, &self, ht_mid(f.cx), ht_mid(f.cy));   /* the gun points north */
+    self.carriedPills = 1;
+    self.seen         = &om;
+
+    overviewMapReset(&om);
+    hintsBuild(f.gs, &self, HINT_PART_ALL, &set);
+    UT_ASSERT(set.ringCount == 0 && !set.shot.valid && set.blockerCount == 0);
+
+    om.flags[px][py] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+    hintsBuild(f.gs, &self, HINT_PART_ALL, &set);
+    UT_ASSERT(set.ringCount == 1 && set.blockerCount > 0);
+    UT_ASSERT(set.shot.valid && set.shot.stop == HINT_STOP_ENEMY_PILL);
+    UT_ASSERT(set.shot.stopMX == px && set.shot.stopMY == py);
+
+    /* A second one, in sight and off to the side of the gun, brings the line
+     * up; it runs on over the one out of sight. */
+    om.flags[px][py] = OVERVIEW_F_HIDDEN;
+    ht_pill(&f, 1, px + 1, py - 1, NEUTRAL, 15);
+    om.flags[px + 1][py - 1] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+    hintsBuild(f.gs, &self, HINT_PART_SHOT, &set);
+    UT_ASSERT(set.shot.valid && set.shot.stop == HINT_STOP_RANGE);
+    serverSimDestroy(f.sim);
+    return 0;
+}
+
 /* Build what a blocker hint asks for, stand the tank on its square, and
  * check with real shells: the pillbox's stop on the cover for as many shots
  * as the cover is good for, and the tank's lands on the pillbox. */
 static int ht_check_blocker(HtFixture *f, const HintBlocker *b, BYTE targetSlot) {
     HtEngine eng;
-    WORLD    sx = ht_mid(b->standMX), sy = ht_mid(b->standMY);
+    WORLD    sx = (WORLD) (b->standX * 256.0f), sy = (WORLD) (b->standY * 256.0f);
     TURNTYPE aim;
     BYTE     before;
     int      i, cover = 1;
@@ -527,8 +624,8 @@ static int ht_check_blocker(HtFixture *f, const HintBlocker *b, BYTE targetSlot)
     UT_ASSERT(!(b->blockMX == b->targetMX && b->blockMY == b->targetMY));
     /* The square to shoot from is at the full reach of the gun. */
     {
-        float dx = (float) ((int) b->standMX - (int) b->targetMX);
-        float dy = (float) ((int) b->standMY - (int) b->targetMY);
+        float dx = b->standX - (float) b->targetMX - 0.5f;
+        float dy = b->standY - (float) b->targetMY - 0.5f;
         float dist = sqrtf(dx * dx + dy * dy);
         float full = (float) f->gs->rules.gunsight_max / 2.0f;
         UT_ASSERT_MSG(dist >= full - HINT_STAND_RANGE_BAND &&
@@ -537,6 +634,7 @@ static int ht_check_blocker(HtFixture *f, const HintBlocker *b, BYTE targetSlot)
                       "pillbox, not at the gun's full %.1f",
                       (double) dist, (double) full);
     }
+    UT_ASSERT((int) b->standX == b->standMX && (int) b->standY == b->standMY);
     if (b->build == HINT_BUILD_PILL) {
         ht_pill(f, 1, b->blockMX, b->blockMY, HT_ME, 15);
     } else if (b->build == HINT_BUILD_WALL || b->build == HINT_BUILD_TWO_WALLS) {
@@ -546,9 +644,18 @@ static int ht_check_blocker(HtFixture *f, const HintBlocker *b, BYTE targetSlot)
     ht_tank_at(f, sx, sy);
     f->gs->tanks[HT_ME]->armour = 40;
 
-    /* The tank's own shot first, while the cover is whole. */
+    /* The tank's own shot first, while the cover is whole. Trees in the way
+     * go down one a shell. */
     aim = shellAngleFromTarget(sx, sy, (WORLD) (b->aimX * 256.0f),
                                (WORLD) (b->aimY * 256.0f));
+    for (i = 0; i < 8; i++) {
+        HintShot shot;
+        hintsWalkShot(f->gs, sx, sy, aim, (float) f->gs->rules.gunsight_max / 2.0f,
+                      false, HT_ME, HT_ME, MAX_PILLS, NULL, 0, &shot);
+        if (shot.stop != HINT_STOP_TREES) break;
+        UT_ASSERT(ht_tank_shot(f, sx, sy, aim, (BYTE) f->gs->rules.gunsight_max,
+                               &eng) == 0);
+    }
     before = f->gs->pb->item[targetSlot].armour;
     UT_ASSERT(ht_tank_shot(f, sx, sy, aim, (BYTE) f->gs->rules.gunsight_max,
                            &eng) == 0);
@@ -676,6 +783,50 @@ int run_hints_blocker_walls(void) {
     return 0;
 }
 
+int run_hints_blocker_tight(void) {
+    int pass;
+
+    /* The shore with the tree, then with a wall over the square that suits
+     * best, so only a point off a square's middle may be left. */
+    for (pass = 0; pass < 2; pass++) {
+        HtFixture f;
+        HintSelf  self;
+        HintSet   set;
+        int       x, y, k, px, py;
+
+        UT_ASSERT(ht_setup(&f) == 0);
+        px = f.cx - 4;
+        py = f.cy - 2;
+        for (y = -9; y <= 13; y++) {
+            for (x = 6; x <= 12; x++) {
+                mapSetPos(f.gs, &f.gs->mp, (BYTE) (px + x), (BYTE) (py + y),
+                          RIVER, FALSE, TRUE);
+            }
+        }
+        mapSetPos(f.gs, &f.gs->mp, (BYTE) (px + 3), (BYTE) (py + 4), FOREST,
+                  FALSE, TRUE);
+        if (pass == 1) {
+            mapSetPos(f.gs, &f.gs->mp, (BYTE) (px + 4), (BYTE) (py + 6),
+                      BUILDING, FALSE, TRUE);
+        }
+        ht_pill(&f, 0, px, py, NEUTRAL, 15);
+        ht_self(&f, &self, (WORLD) (px * 256 + 1275), (WORLD) (py * 256 + 2184));
+        self.trees = 4;
+        memset(&set, 0, sizeof(set));
+        hintsBuild(f.gs, &self, HINT_PART_BLOCKERS, &set);
+        for (k = 0; k < set.blockerCount; k++) {
+            printf("tight %d: build %d,%d stop %.2f,%.2f\n", pass,
+                   set.blockers[k].blockMX - px, set.blockers[k].blockMY - py,
+                   (double) set.blockers[k].standX - px,
+                   (double) set.blockers[k].standY - py);
+        }
+        UT_ASSERT_MSG(set.blockerCount >= 1, "pass %d: nothing offered", pass);
+        UT_ASSERT(ht_check_blocker(&f, &set.blockers[0], 0) == 0);
+        serverSimDestroy(f.sim);
+    }
+    return 0;
+}
+
 int run_hints_blocker_none(void) {
     HtFixture f;
     HintSelf  self;
@@ -688,7 +839,8 @@ int run_hints_blocker_none(void) {
     /* Nothing to build with. */
     ht_self(&f, &self, ht_mid(f.cx + 4), ht_mid(f.cy + 5));
     hintsBuild(f.gs, &self, HINT_PART_BLOCKERS, &set);
-    UT_ASSERT(set.blockerCount == 0);
+    UT_ASSERT(set.blockerCount >= 1 && set.wallTrees == f.gs->rules.lgm_cost_building);
+    UT_ASSERT(set.blockers[0].build == HINT_BUILD_NEED_TREES);
 
     /* With a pillbox aboard there is one; on a boat there is not. */
     self.carriedPills = 1;

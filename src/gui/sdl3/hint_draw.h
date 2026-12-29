@@ -58,6 +58,10 @@ typedef struct HintDrawView {
     float         unitPx;     /* the size the lines are drawn for: a square
                                  of the classic view at this window's zoom */
     TTF_Font     *font;       /* the words' face; NULL draws none */
+    const SDL_FRect *strip;   /* the picture's place, to have the words in one
+                                 row along its bottom edge, off the ground
+                                 being played on; NULL puts them on the
+                                 squares they name */
 } HintDrawView;
 
 /* The marks on the ground, and the words that go over everything else. A

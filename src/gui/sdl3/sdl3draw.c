@@ -4014,7 +4014,11 @@ static void scene3dDrawHints(const SDL_FRect *dest) {
   const HintSet *set = hintDrawCurrent(nowMs);
   float classicPx = (float)(TILE_SIZE_X * (gZoomFactor > 0 ? gZoomFactor : 1));
   HintDrawView hv = { gRenderer, scene3dProjectGround, gScene3dView, dest->x,
-                      dest->y, classicPx, sdl3DrawGetMessageFont() };
+                      dest->y, classicPx, sdl3DrawGetMessageFont(),
+                      /* In the window the words go along the bottom; the
+                         full screen view has room for them on the squares. */
+                      gOverviewPrepInClassic || gOverviewPrepInTablet ? dest
+                                                                      : NULL };
   SDL_Rect clip, oldClip;
   bool hadClip;
   if (set == NULL || gScene3dView == NULL) return;
@@ -6489,7 +6493,7 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                                 (float)(clientSimGetXOffset(cs) + 1),
                                 (float)(clientSimGetYOffset(cs) + 1) };
         HintDrawView hv = { gRenderer, classicHintProject, &chv, 0.0f, 0.0f,
-                            (float)tileW, sdl3DrawGetMessageFont() };
+                            (float)tileW, sdl3DrawGetMessageFont(), NULL };
         hintDrawRender(&hv, hintDrawCurrent(nowMs), HINT_DRAW_GROUND, nowMs);
       }
 
@@ -6606,15 +6610,17 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                          (float)tileW, (float)tileH,
                          (float)edgeX, (float)edgeY);
 
-      /* The hints' words, over the sprites. */
+      /* The hints' words, over the sprites, along the bottom of the view. */
       {
+        SDL_FRect strip = { (float)originX, (float)originY, (float)gameW,
+                            (float)gameH };
         Uint32 nowMs = (Uint32)SDL_GetTicks();
         ClassicHintView chv = { (float)originX, (float)originY, (float)tileW,
                                 (float)tileH, (float)edgeX, (float)edgeY,
                                 (float)(clientSimGetXOffset(cs) + 1),
                                 (float)(clientSimGetYOffset(cs) + 1) };
         HintDrawView hv = { gRenderer, classicHintProject, &chv, 0.0f, 0.0f,
-                            (float)tileW, sdl3DrawGetMessageFont() };
+                            (float)tileW, sdl3DrawGetMessageFont(), &strip };
         hintDrawRender(&hv, hintDrawCurrent(nowMs), HINT_DRAW_WORDS, nowMs);
       }
 

@@ -8619,10 +8619,13 @@ set(_unit_test_names
     hints_wall_cover_matches_engine
     hints_pill_shots_match_engine
     hints_rings
+    hints_rings_in_sight
+    hints_shot_and_blocker_in_sight
     hints_shot_shows_near_pill
     hints_blocker_pill
     hints_blocker_walls
     hints_blocker_none
+    hints_blocker_tight
     hints_blocker_standing_cover
     pill_aim_budget_past_a_byte_ends
     pill_aim_budget_one_aims_at_tank
