@@ -86,7 +86,8 @@ function M.capture_add_shells_in_air(r, info)
   if add > 0 then
     r.damage = (r.damage or 0) + add
     r.armour = (r.armour or info.armour or 40) - add
-    if r.armour <= 0 then r.killed = true end
+    -- WSIM_ZERO_ARMOUR_LIVES: a tank at 0 armour is alive.
+    if r.armour < (C.WSIM_ZERO_ARMOUR_LIVES and 0 or 1) then r.killed = true end
   end
   return add, hits
 end
@@ -192,6 +193,12 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
   -- the pills that shot at it, so the sim drives that exit leg too.
   -- WSIM_CAPTURE_EXIT_MULT (2026-12-16): no exit leg; the trip in, onto
   -- the pill square, is priced x the mult below.
+  -- WSIM_CAPTURE_TRIM_BEHIND: the trace can start behind the tank; the sim
+  -- must not drive back to that square first.
+  if C.WSIM_CAPTURE_TRIM_BEHIND and (goal.kind == "capture_pill"
+     or (M._wsim_in_range_now and M._wsim_for_goal(goal.kind))) then
+    path = wsim.trim_behind(path, tmx, tmy)
+  end
   local exit_start, exit_n = 0, 0
   local cap_mult = (goal.kind == "capture_pill") and (C.WSIM_CAPTURE_EXIT_MULT or 0) or 0
   if cap_mult > 0 then
@@ -214,6 +221,9 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
   local cap_engaged = (goal.kind == "capture_pill" or in_range_sim) and C.WSIM_CAPTURE_ENGAGED_PILLS
 
   local _tw0 = clock_us()
+  -- WSIM_ZERO_ARMOUR_LIVES: a tank at 0 armour is alive, for every goal kind.
+  local cap_zero = C.WSIM_ZERO_ARMOUR_LIVES
+  if cap_zero then wsim.set_zero_armour_lives(true) end
   if cap_engaged then wsim.set_capture_engaged(true, state and state.tick or 0) end
   wsim.snapshot(world, info, path, nil)
   if cap_engaged then wsim.set_capture_engaged(false) end
@@ -254,6 +264,7 @@ local function wsim_evaluate_goal(goal, world, info, attack_pill_idx, spot_mx, s
   end
 
   local r = wsim.run(max_ticks)
+  if cap_zero then wsim.set_zero_armour_lives(false) end
   if cap_motion then wsim.set_capture_motion(false) end
   local cap_eng_n = cap_engaged and (wsim.last_engaged or 0) or 0
   local shell_add, shell_hits = 0, 0
@@ -12868,6 +12879,7 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
     end
     -- WSIM_CAPTURE_ENGAGED_PILLS (2026-12-16): pills in range of our tank
     -- that shot at us lately start engaged.
+    if C.WSIM_ZERO_ARMOUR_LIVES then wsim.set_zero_armour_lives(true) end
     if C.WSIM_CAPTURE_ENGAGED_PILLS then wsim.set_capture_engaged(true, now or 0) end
     wsim.snapshot(world, info, sim_path, nil)
     if C.WSIM_CAPTURE_ENGAGED_PILLS then wsim.set_capture_engaged(false) end
@@ -12875,6 +12887,7 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
     -- WSIM_CAPTURE_REAL_MOTION (2026-12-16): real speed and turn.
     if C.WSIM_CAPTURE_REAL_MOTION then wsim.set_capture_motion(true, info) end
     local r = wsim.run(M.capture_probe_ticks(state, world, pill))
+    if C.WSIM_ZERO_ARMOUR_LIVES then wsim.set_zero_armour_lives(false) end
     if C.WSIM_CAPTURE_REAL_MOTION then wsim.set_capture_motion(false) end
     -- WSIM_CAPTURE_SHELLS_IN_AIR (2026-12-16): shells already flying at us.
     local _sa, _sh = M.capture_add_shells_in_air(r, info)

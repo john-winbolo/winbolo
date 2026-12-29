@@ -40,6 +40,10 @@
 --     hits #12 (a wasted shell), and p1 does not pick up both #5 and #9.
 --   fix (refit_inflight_g45_on): no p1 shell hits #12 after p3's builder
 --     dies, p1 picks up #5 and #9, and p1 does not die.
+--     The run ends 200 ticks after the second pickup. Run longer (2026-12-28),
+--     p1 also places #5, then #12 kills it 230 ticks after that pickup. The
+--     shell that kills p3's builder on #12's square also angers #12. Andrew
+--     saw the video and accepts this trade.
 --
 -- Clock: game.tick() counts 100 a second (engine tick, 6,000 = 1 min).
 -- Brain t is half the game tick (3,000 = 1 min).

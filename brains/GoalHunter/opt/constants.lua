@@ -9042,6 +9042,20 @@ M.WSIM_CAPTURE_SEEN_RELOAD = true
 -- as the engine does, not one full reload after the sim starts. The a2 run
 -- forecast 0 for a sweep that cost 10 (#6 hit at t=302). false = old rule.
 M.WSIM_CAPTURE_SIGHT_RELOAD = true
+-- WSIM_ZERO_ARMOUR_LIVES (2026-12-28, REFIT inflight): the engine
+-- kills a tank only when a hit is bigger than its armour, so a tank at 0 is
+-- alive. The world sims called 0 dead: p1 with 5 armour, one square from
+-- two dead pills, saw "5 damage" as a lethal trip, left them and died. At 0
+-- armour every sim ended on tick 1 with "0 damage", so standing next to a
+-- pill looked cheaper than fleeing.
+-- true = lethal only below 0. false = old rule (KEEL / MAST).
+M.WSIM_ZERO_ARMOUR_LIVES = true
+-- WSIM_CAPTURE_TRIM_BEHIND (2026-12-28, REFIT inflight): the route a capture
+-- sim drives starts at the square the Dijkstra flood ran from, which can be
+-- behind the tank. The sim drove back to it first: a pickup one square away
+-- took 74 sim ticks, not about 12, and a second pill shot "killed" us.
+-- true = drop the squares already passed. false = old rule (KEEL / MAST).
+M.WSIM_CAPTURE_TRIM_BEHIND = true
 -- WSIM_FOR_<GOAL> (2026-12-22, one switch per goal): while our tank is in
 -- range of a live hostile or neutral pill, that goal's pool row gets a world
 -- sim too (the capture sim rules), so its price includes the fire it drives
@@ -11629,6 +11643,18 @@ M.BUILDER_SEND_NAV_LOCK_GUARD = true
 -- No new numbers. false = the lock steers during a swerve. KEEL / MAST:
 -- false.
 M.SEND_STEER_YIELD_SWERVE = true
+-- SEND_STEER_LETHAL_DROP (Andrew 2026-12-28, refit_inflight_g45). The send
+-- check asks only if the builder lives. p1 had 0 armour and stood in range of
+-- a live pill; its goal was one tick old, so the check had no route and
+-- assumed the tank stands. The send was safe for the builder, and the lock
+-- held the tank there for his 146 tick trip. The pill killed it. true =>
+-- while the next pill hit kills the tank, no send-steer lock may end in range
+-- of a live hostile or neutral pill: it is not made, and one that runs ends
+-- (SEND_STEER_DROP why=lethal). The send still goes, the goal steers. A
+-- place_pill_strategic goal also ends while its builder is out and the tank
+-- stands in such range (PLACE_SENT_LETHAL): the pool picks the way out.
+-- No new numbers. false = the lock holds. KEEL / MAST: false.
+M.SEND_STEER_LETHAL_DROP = true
 -- SEND_STEER_YIELD_ATTACK_TARGET (2026-12-14, Andrew: "Fix them all";
 -- hvm11 g02 bot0 brain 44155 and 44904). The tank was in attack_pill
 -- shoot_pill on enemy pill #4. A quick repair of our pill beside it sent the
@@ -14617,6 +14643,8 @@ M.PRESETS = {
     WSIM_CAPTURE_ENGAGED_PILLS = false,
     WSIM_CAPTURE_SEEN_RELOAD = false,
     WSIM_CAPTURE_SIGHT_RELOAD = false,  -- 2026-12-21: sims started each pill's reload at the sim's first tick
+    WSIM_ZERO_ARMOUR_LIVES = false,  -- 2026-12-28: sims called a tank at 0 armour dead
+    WSIM_CAPTURE_TRIM_BEHIND = false,  -- 2026-12-28: sims drove back to a square behind the tank first
     WSIM_FOR_FLEE = false,  -- 2026-12-22: flee_to_base rows not simmed
     WSIM_FOR_REFUEL = false,  -- 2026-12-22: refuel_at_base rows not simmed
     WSIM_FOR_REPAIR_PILL = false,  -- 2026-12-22: repair_pill rows not simmed
@@ -14698,6 +14726,7 @@ M.PRESETS = {
     PLACE_PICK_HOLD = false,
     -- 2026-12-12: a send-steer lock steers during a swerve (old rule).
     SEND_STEER_YIELD_SWERVE = false,
+    SEND_STEER_LETHAL_DROP = false,
     -- 2026-12-12: the send-steer lock follows the first nearest track square (old rule).
     SEND_STEER_FOLLOW_AHEAD = false,
     -- 2026-12-14: a send steer can take the tank off its attack target (old rule).
@@ -15311,6 +15340,7 @@ M.PRESETS.mast = {
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no send-steer lock
   -- (SEND_STEER_YIELD_SWERVE comment).
   SEND_STEER_YIELD_SWERVE           = false,
+  SEND_STEER_LETHAL_DROP            = false,
   -- Added after 2.2.1 (2026-12-12): 2.2.1 had no send-steer lock
   -- (SEND_STEER_FOLLOW_AHEAD comment).
   SEND_STEER_FOLLOW_AHEAD           = false,
@@ -15803,6 +15833,8 @@ M.PRESETS.mast = {
   WSIM_CAPTURE_ENGAGED_PILLS        = false,  -- 2026-12-16: 2.2.1 sim pills always waited a first-sight tick + full reload
   WSIM_CAPTURE_SEEN_RELOAD          = false,  -- 2026-12-21: 2.2.1 capture sims fired every pill at the anger proxy's rate
   WSIM_CAPTURE_SIGHT_RELOAD = false,  -- 2026-12-21: sims started each pill's reload at the sim's first tick
+  WSIM_ZERO_ARMOUR_LIVES = false,  -- 2026-12-28: sims called a tank at 0 armour dead
+  WSIM_CAPTURE_TRIM_BEHIND = false,  -- 2026-12-28: sims drove back to a square behind the tank first
   WSIM_FOR_FLEE = false,  -- 2026-12-22: flee_to_base rows not simmed
   WSIM_FOR_REFUEL = false,  -- 2026-12-22: refuel_at_base rows not simmed
   WSIM_FOR_REPAIR_PILL = false,  -- 2026-12-22: repair_pill rows not simmed

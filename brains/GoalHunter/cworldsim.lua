@@ -203,6 +203,28 @@ function M.capture_in_path(path, smx, smy, pmx, pmy, cap)
   return out, 0, 0
 end
 
+--- WSIM_CAPTURE_TRIM_BEHIND: the route without the squares we already
+--- passed. A Dijkstra trace starts at the square the flood ran from, which
+--- can be one or two squares behind the tank. When our square is not on the
+--- route, the first squares go while a later one is next to the tank. Only
+--- the first `look` squares count, so a route that loops back near us is
+--- not cut short.
+--- @return table path (the same table when nothing goes)
+function M.trim_behind(path, tmx, tmy, look)
+  local n = math.floor(#path / 2)
+  local first = 1
+  for i = 1, math.min(n, look or 4) do
+    if path[2 * i - 1] == tmx and path[2 * i] == tmy then return path end
+    if math.max(math.abs(path[2 * i - 1] - tmx), math.abs(path[2 * i] - tmy)) <= 1 then
+      first = i
+    end
+  end
+  if first == 1 then return path end
+  local out = {}
+  for k = 2 * first - 1, 2 * n do out[#out + 1] = path[k] end
+  return out
+end
+
 --- WSIM_CAPTURE_REAL_MOTION: real speed and turn for the next capture
 --- sim run (after M.snapshot), or both off again (on = false).
 function M.set_capture_motion(on, info)
@@ -446,7 +468,8 @@ function M.snapshot(world, info, path, attack_pill_idx)
 
   -- Add our tank
   wsim_add_tank(info.tankx, info.tanky, info.direction, info.speed,
-                true, info.player_number, info.armour)
+                true, info.player_number,
+                (info.armour or 0) + (M.zero_armour_lives and 1 or 0))
 
   -- Add visible enemy tanks (hostile only)
   if info.objects then
@@ -474,7 +497,26 @@ end
 ---                a natural end. That means UNKNOWN, not safe: a low
 ---                `damage` on a truncated run proves nothing.
 function M.run(max_ticks)
-  return wsim_run(max_ticks or 300)
+  local r = wsim_run(max_ticks or 300)
+  if M.zero_armour_lives and r then
+    -- Take the extra point from M.snapshot off again: 0 = alive, -1 = dead.
+    if r.armour then r.armour = r.armour - 1 end
+    for _, h in ipairs(r.hits or {}) do
+      if h.armour then h.armour = h.armour - 1 end
+    end
+  end
+  return r
+end
+
+--- C.WSIM_ZERO_ARMOUR_LIVES: the engine kills a tank only when a hit
+--- is bigger than its armour (tank.c tankApplyDamage), so a tank at 0 is
+--- alive. The C sim stops at armour <= 0. While this is on, M.snapshot gives
+--- our tank one more point and M.run takes it off the result, so the sim
+--- calls a run lethal exactly when the engine does. Set it before
+--- M.snapshot and clear it after M.run.
+--- @param on boolean
+function M.set_zero_armour_lives(on)
+  M.zero_armour_lives = on and true or nil
 end
 
 --- Our tank's track from the last run (C.LGM_SHELL_HULL_TRACK): out[2t-1],

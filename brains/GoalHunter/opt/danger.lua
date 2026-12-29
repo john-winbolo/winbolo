@@ -2949,9 +2949,32 @@ function M.send_steer_follow(ss, p, tmx, tmy)
   return j
 end
 
-function M.send_steer_end(state, info, t)
+local bod_pill_live   -- below (the builder-out dodge)
+
+-- C.SEND_STEER_LETHAL_DROP: would a tank at square (mx, my) be in range of a
+-- live hostile or neutral pill whose next hit kills it? The engine kills a
+-- tank when a hit is bigger than its armour. Returns the pill, or nil.
+function M.lethal_pill_at(world, info, mx, my)
+  if not world or (info.armour or 0) >= (C.TANK_SHELL_DAMAGE or 5) then return nil end
+  local r2 = C.PILL_FIRE_RANGE * C.PILL_FIRE_RANGE
+  for _, p in pairs(world.pills or {}) do
+    if p.owner ~= "friendly" and p.owner ~= "allied" and bod_pill_live(p) then
+      local dx, dy = p.mx - mx, p.my - my
+      if dx * dx + dy * dy <= r2 then return p end
+    end
+  end
+  return nil
+end
+
+function M.send_steer_end(state, info, t, world)
   local ss = state._send_steer
   if not ss then return "none" end
+  if C.SEND_STEER_LETHAL_DROP then
+    local p = M.lethal_pill_at(world, info, ss.mx, ss.my)
+    if p then
+      return "lethal"
+    end
+  end
   if C.SEND_STEER_YIELD_SWERVE and swerving(state) then
     return "swerve"
   end
@@ -3049,6 +3072,9 @@ function M.pill_send_check(state, world, info, now, site, job, mx, my)
                             goal = { kind = "goto_tile", mx = tmx, my = tmy,
                                      wx = U.m2w(tmx), wy = U.m2w(tmy), target_id = -1,
                                      _send_steer = true } }
+      if C.SEND_STEER_LETHAL_DROP and M.lethal_pill_at(world, info, tmx, tmy) then
+        state._send_steer = nil
+      end
       res.nav_lock = state._send_steer
     end
   end
@@ -4030,7 +4056,7 @@ local function bod_clear(t)
   return t
 end
 
-local function bod_pill_live(p)
+function bod_pill_live(p)
   return (p.health or 0) > 0 and not p.in_tank and not p.carrier and p.mx ~= nil
 end
 

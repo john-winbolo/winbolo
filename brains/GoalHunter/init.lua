@@ -6955,6 +6955,15 @@ function Brain.think(info)
         print2(string.format("FOCUS_SPIKE_PLACE_SENT t=%d spot=(%d,%d) tank=(%d,%d) man=%d -> builder out, drop the drive-in, replan",
           now, gmx, gmy, bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8),
           info.man_status or -1))
+      elseif C.SEND_STEER_LETHAL_DROP and info.man_status == C.LGM_MOVING
+             and require("danger").lethal_pill_at(world, info, bit.rshift(info.tankx, 8),
+                                                  bit.rshift(info.tanky, 8)) then
+        -- The builder is out with the pill and the next pill hit kills the
+        -- tank: do not drive on to the spot. The place row has no bid while
+        -- he is out, so the pool picks how the tank saves itself.
+        goal_valid = false
+        print2(string.format("PLACE_SENT_LETHAL t=%d spot=(%d,%d) tank=(%d,%d) armour=%d -> replan",
+          now, gmx, gmy, bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), info.armour or -1))
       else
         local p = W.pill_at(world, gmx, gmy)
         if p and p.owner == "friendly" and p.health > 0 then goal_valid = false end

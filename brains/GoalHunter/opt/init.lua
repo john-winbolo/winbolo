@@ -5559,6 +5559,13 @@ function Brain.think(info)
         -- pool picks what the tank does while it waits. (A harvest trip
         -- keeps the goal: the follow-through row holds the tank.)
         goal_valid = false
+      elseif C.SEND_STEER_LETHAL_DROP and info.man_status == C.LGM_MOVING
+             and require("danger").lethal_pill_at(world, info, bit.rshift(info.tankx, 8),
+                                                  bit.rshift(info.tanky, 8)) then
+        -- The builder is out with the pill and the next pill hit kills the
+        -- tank: do not drive on to the spot. The place row has no bid while
+        -- he is out, so the pool picks how the tank saves itself.
+        goal_valid = false
       else
         local p = W.pill_at(world, gmx, gmy)
         if p and p.owner == "friendly" and p.health > 0 then goal_valid = false end

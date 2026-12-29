@@ -7970,7 +7970,7 @@ function M.steer(state, world, info, goal)
   -- on a goal change) keeps the old path when the new one kills him
   -- (danger.builder_move_veto).
   local ss = state._send_steer
-  local ss_why = ss and require("danger").send_steer_end(state, info, state.tick or 0) or nil
+  local ss_why = ss and require("danger").send_steer_end(state, info, state.tick or 0, world) or nil
   if C.BUILDER_SIM_TANK_MOVE then
     if require("danger").builder_move_veto(state, world, info, goal, state.tick or 0, ss_why) then
       ss_why = nil
