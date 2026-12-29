@@ -1379,30 +1379,17 @@ void tankGetGunsightAt(GameSim *sim, tank *value, WORLD posX, WORLD posY, TURNTY
   WORLD conv;
 
   if (!(*value)->destroyed) {
-    /* Use the same HP fixed-point accumulator as shellsUpdate so the crosshair
-     * lands on the exact WORLD position the real shell reaches.
-     * Total ticks = shell_life * (sightLen/2) covers the shell_start_add
-     * advance plus the live travel distance.
-     * TANK_SUBTRACT is kept so the rendering formula stays unchanged. */
+    /* Match an unobstructed shell. The launch offset uses whole world
+     * units and only the subsequent flight accumulates fractional steps.
+     * Rounding them together can put the sight across a tile boundary. */
     int32_t xStepHP, yStepHP, xAccHP = 0, yAccHP = 0;
+    int ticks = shellLifeTicks((*value)->sightLen / 2.0f, sim->rules.shell_life,
+                               sim->rules.shell_start_add);
+    shellSpawnPos(posX, posY, angle, sim->rules.shell_speed,
+                  sim->rules.shell_start_add, &x, &y);
     utilCalcDistanceHP(&xStepHP, &yStepHP, angle, sim->rules.shell_speed);
-    int totalTicks = (sim->rules.shell_life * (int)(*value)->sightLen) / 2;
-    x = posX;
-    y = posY;
-    for (int i = 0; i < totalTicks; i++) {
-      xAccHP += xStepHP;  yAccHP += yStepHP;
-      x = (WORLD)(x + (xAccHP >> 8));  xAccHP &= 0xFF;
-      y = (WORLD)(y + (yAccHP >> 8));  yAccHP &= 0xFF;
-    }
-    /* Live shells travel one shell_speed tick further than the point
-     * computed above (~2 game units at the classic 32 WORLD units), so the
-     * crosshair sat short of where shells actually land. Nudge it out
-     * along the aim direction to compensate. */
-    {
-      int leadX, leadY;
-      utilCalcDistance(&leadX, &leadY, angle, sim->rules.shell_speed);
-      x = (WORLD)(x + leadX);
-      y = (WORLD)(y + leadY);
+    for (int i = 0; i < ticks; i++) {
+      shellAdvance1Tick(&x, &y, &xAccHP, &yAccHP, xStepHP, yStepHP);
     }
 
     x = (WORLD)(x - TANK_SUBTRACT);
