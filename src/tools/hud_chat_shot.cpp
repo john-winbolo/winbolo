@@ -45,6 +45,7 @@
 #include <string.h>
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
@@ -63,6 +64,9 @@ static SDL_Texture  *s_back;
 static HudChatLineIn s_in;
 static HudChatLineState s_line;
 static char s_text[128];
+/* Frames that ended with the caret in the text and ImGui's focus cursor on,
+   when the game draws its focus outline round the text. */
+static int s_outlined;
 
 /* One frame, as the game's loop does it, less SDL's events: the caller gives
    ImGui its keys and mouse. */
@@ -71,6 +75,7 @@ static HudChatLineOut frame(void) {
     ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
     ImGui::NewFrame();
     const HudChatLineOut out = hudChatLineDraw(&s_in, &s_line, s_text, sizeof(s_text));
+    if (s_line.caret && ImGui::GetCurrentContext()->NavCursorVisible) s_outlined++;
     ImGui::Render();
     SDL_SetRenderDrawColor(s_renderer, 0, 0, 0, 255);
     SDL_RenderClear(s_renderer);
@@ -226,6 +231,9 @@ static int check(void) {
     CHECK(out.enter);
     s_in.limitMs = 0;
     for (int i = 0; i < 6; i++) frame();
+
+    /* The caret came and went above, and no frame drew the focus outline. */
+    CHECK(s_outlined == 0);
 
     /* Closed with its list open, the list goes too. */
     click(r.x + 10, r.y + r.h * 0.5f, &press, &release);

@@ -225,6 +225,9 @@ HudChatLineOut hudChatLineDraw(const HudChatLineIn *in, HudChatLineState *state,
     if (out.enter && enterRepeats()) out.enter = false;
     ImGui::PopStyleColor(6);
     ImGui::PopStyleVar(2);
+    /* Taking the caret turns the focus outline back on, which showed it for
+       the one frame. */
+    if (lineFocused && !in->controller) g.NavCursorVisible = false;
 
     const ImGuiID textId = ImGui::GetItemID();
     state->caret = ImGui::IsItemActive();
