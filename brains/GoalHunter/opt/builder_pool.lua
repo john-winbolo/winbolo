@@ -1497,6 +1497,7 @@ local function friendly_fire_hold(state, world, info, p, fs_tick, walk)
 end
 
 local function pill_blocked(state, p, skip_take, info, walk, world)
+  if C.PILL_REPAIR_OFF then return "repair_off" end
   if state.blocked then
     local bk = U.mkey(p.mx, p.my)
     if state.blocked[bk] and (state.tick or 0) < state.blocked[bk] then return "blocked" end

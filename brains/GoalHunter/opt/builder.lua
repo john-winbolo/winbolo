@@ -3367,6 +3367,16 @@ function M.decide(state, world, info, now)
                                    mode = state.builder and state.builder.mode }
     return nil
   end
+  -- C.PILL_REPAIR_OFF: no order of any kind on a pillbox's square.
+  if cmd and C.PILL_REPAIR_OFF then
+    for id, p in pairs(world.pills or {}) do
+      if p.mx == cmd.x and p.my == cmd.y and not p.in_tank then
+        state._builder_no_dispatch = { tick = now, why = "repair_off pill #" .. tostring(id),
+                                       mode = state.builder and state.builder.mode }
+        return nil
+      end
+    end
+  end
   return cmd
 end
 

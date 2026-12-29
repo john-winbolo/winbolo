@@ -1,7 +1,7 @@
 -- =========================================================================
 -- test_pill_pickup_off.lua -- standalone unit tests (2026-12-28) for
--- C.PILL_PICKUP_OFF: a script (Build and Defend) tells the bot to leave dead
--- pills on the ground. Run from this directory with the LuaJIT built beside
+-- C.PILL_PICKUP_OFF and C.PILL_REPAIR_OFF: a script (Build and Defend) tells the bot to leave dead
+-- pills on the ground and to repair none. Run from this directory with the LuaJIT built beside
 -- the game.
 -- =========================================================================
 package.path = "./?.lua;" .. package.path
@@ -49,6 +49,19 @@ check("on: another goal passes through",
 C.PILL_PICKUP_OFF = false
 check("lifted: a dead pill can be taken again", why(dead()) == nil)
 goals._pick_goal_inner = inner
+
+-- The build guard: no order on a pillbox's square while repairs are off.
+local builder = require("builder")
+builder._decide_inner = function() return { action = "pill", x = 20, y = 21 } end
+C.CAPTURE_FREE_NO_BUILDER_TRIPS, C.CAPTURE_KEEP_BUILDER, C.BASE_SHIELD_V2_PLAN = false, false, false
+local world = { pills = { [4] = { mx = 20, my = 21, health = 5, owner = "friendly" } } }
+check("repair off by default", C.PILL_REPAIR_OFF == false)
+check("default: the repair order stands", builder.decide(state, world, info, 100) ~= nil)
+C.PILL_REPAIR_OFF = true
+check("on: no order on a pillbox's square", builder.decide(state, world, info, 100) == nil)
+world.pills[4].mx = 30
+check("on: an order on another square stands", builder.decide(state, world, info, 100) ~= nil)
+C.PILL_REPAIR_OFF = false
 
 print(string.format("%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

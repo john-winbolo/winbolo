@@ -12612,6 +12612,7 @@ function M.repair_give_way_reason(state, gmx, gmy, now)
 end
 
 local function filter_repair_pill(obj, state, info)
+  if C.PILL_REPAIR_OFF then return false end
   -- health < MAX includes 0-HP (dead) friendly pills: those rebuild IN PLACE
   -- (the LGM walks out with wood). 0-HP is the 4× wood tier, so we additionally
   -- require enough trees for a meaningful rebuild — else the engine only

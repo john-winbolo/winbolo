@@ -3956,6 +3956,10 @@ M.STAY_AREA = ""  -- keel ""
 -- it). Build and Defend sets it while the players build their fort, so the
 -- pillboxes stay for them to place. false = off, everywhere else.
 M.PILL_PICKUP_OFF = false
+-- PILL_REPAIR_OFF: the bot repairs no pillbox, dead or damaged: no repair_pill
+-- goal, no builder-pool row, and no build order on a pillbox's square. The
+-- same kind of knob, and Build and Defend sets the two together.
+M.PILL_REPAIR_OFF = false
 M.SHIELD_SCAN_BLACKLIST_TRIES = 2    -- a shield.scan that starts but never completes (per-tick budget kill unwinds the whole think) leaves its attempt marker behind; after this many incomplete attempts on the SAME scan key, skip the scan and attack with the no-shield plan instead of livelocking on a scan that can't fit the budget
 M.SHIELD_SCAN_BLACKLIST_TICKS = 250  -- blacklist expiry (~5 s): after this long the marker is dropped and the scan may be retried (the key changing ??? pill hp, our armour, standoff ??? also resets it immediately)
 M.WALL_SHIELD_LGM_STUCK_TICKS = 150  -- same-tile timeout for LGM simulation (~3 seconds)
@@ -14121,6 +14125,7 @@ M.PRESETS = {
     BLOCKER_ORTHOGONAL_ONLY       = false,
     STAY_AREA                     = "",
     PILL_PICKUP_OFF               = false,
+    PILL_REPAIR_OFF               = false,
     --   2026-10-14: the "release" scenario hint ends a held order. KEEL
     --   had no such verb: an unknown verb, ignored.
     ORDER_RELEASE_HINT            = false,
