@@ -2908,6 +2908,16 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
         bool bl = (bool)showBaseLabels;
         if (settingsRowCheckbox(langGetText(STR_MENU_BASE_LABELS), &bl)) windowShowBaseLabels_toggle(roundCs);
     }
+    /* The on-screen hints, beside the other marks drawn over the game. The
+       views read the setting every frame, so the tick shows at once. */
+    {
+        bool hints = gfxGetHints();
+        if (settingsRowCheckbox(langGetText(STR_DLGSETTINGS_HINTS), &hints,
+                                langGetText(STR_DLGSETTINGS_HINTS_TIP))) {
+            gfxSetHints(hints);
+            gameFrontSaveCurrentPrefs();
+        }
+    }
 
     /* ---- Messages ---- */
     settingsRowHeading(langGetText(STR_DLGSETTINGS_MESSAGES));

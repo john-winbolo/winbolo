@@ -1332,6 +1332,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/dialogs/imgui_report_player.cpp
     src/gui/sdl3/scenario_panel_draw.cpp
     src/gui/sdl3/scenario_marker.c
+    src/gui/sdl3/hint_draw.c
     src/gui/sdl3/imgui_steam_nav.cpp
     src/gui/sdl3/sdl3imgui_tablet.cpp
     src/gui/sdl3/sdl3draw.c
@@ -2399,6 +2400,7 @@ set(CLIENT_SOURCES
     # ping's. Its colours come out of the drawer above rather than a second
     # copy of the palette.
     src/gui/sdl3/scenario_marker.c
+    src/gui/sdl3/hint_draw.c
     src/gui/sdl3/cursor.c src/gui/sdl3/flags.c src/gui/sdl3/dns_lookups.c
     src/gui/sdl3/winbolo.c src/gui/sdl3/gamefront.c
     # The System Info window's graphics card figures from the operating
@@ -5756,6 +5758,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_pill_aim_start_add.c
     # pill_shell_cap and pill_max_shells_at_tank, driven through pillsUpdate.
     tests/unit/test_pill_shell_cap.c
+    # The on-screen hints: the shot line, the pillbox rings and the blocker
+    # squares, each checked against real shells.
+    tests/unit/test_hints.c
     # pill_aim_iterations: a budget past 255 ends, and a budget of 1 aims at
     # the tank.
     tests/unit/test_pill_aim_budget.c
@@ -8610,6 +8615,15 @@ set(_unit_test_names
     pill_shell_cap_out_of_range_clears_just_seen
     pill_shell_cap_counts_same_update_shots
     pill_shell_cap_ignores_tank_shells
+    hints_shot_matches_engine
+    hints_wall_cover_matches_engine
+    hints_pill_shots_match_engine
+    hints_rings
+    hints_shot_shows_near_pill
+    hints_blocker_pill
+    hints_blocker_walls
+    hints_blocker_none
+    hints_blocker_standing_cover
     pill_aim_budget_past_a_byte_ends
     pill_aim_budget_one_aims_at_tank
     sim_rules_tank_explosion_follows

@@ -69,6 +69,7 @@ add_library(bolo_static STATIC
     global.c
     grass.c
     gui_message.c
+    hints.c
     interpolation.c
     labels.c
     lgm.c

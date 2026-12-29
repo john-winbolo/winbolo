@@ -262,6 +262,7 @@ set(GUI_SOURCES
     # panel in yet.
     ${SRC_ROOT}/gui/sdl3/scenario_panel_draw.cpp
     ${SRC_ROOT}/gui/sdl3/scenario_marker.c
+    ${SRC_ROOT}/gui/sdl3/hint_draw.c
     ${SRC_ROOT}/gui/sdl3/luabrainshandler.c
     ${SRC_ROOT}/gui/sdl3/minimap_render.c
     ${SRC_ROOT}/gui/sdl3/cursor.c

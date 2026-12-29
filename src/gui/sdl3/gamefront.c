@@ -5650,6 +5650,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
      log viewer reads these same two keys out of the same prefs document. */
   prefsGetString("SETTINGS", "SimplifiedZoomOut", "Yes", buff, FILENAME_MAX);
   gfxSetSimplifiedZoomOut(YESNO_TO_TRUEFALSE(buff[0]));
+  prefsGetString("SETTINGS", "OnScreenHints", "No", buff, FILENAME_MAX);
+  gfxSetHints(YESNO_TO_TRUEFALSE(buff[0]));
   prefsGetString("SETTINGS", "SimplifiedOverviewOnly", "No", buff, FILENAME_MAX);
   gfxSetSimplifiedOverviewOnly(YESNO_TO_TRUEFALSE(buff[0]));
 
@@ -6536,6 +6538,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("SETTINGS", "TextureFilter", buff);
   prefsSetString("SETTINGS", "SimplifiedZoomOut",
                  TRUEFALSE_TO_STR(gfxGetSimplifiedZoomOut()));
+  prefsSetString("SETTINGS", "OnScreenHints", TRUEFALSE_TO_STR(gfxGetHints()));
   prefsSetString("SETTINGS", "SimplifiedOverviewOnly",
                  TRUEFALSE_TO_STR(gfxGetSimplifiedOverviewOnly()));
   intToStr((int)gfxGetFogStyle(), buff, sizeof(buff));

@@ -3413,6 +3413,16 @@ int run_pill_shell_cap_loses_shot_and_reloads(void);
 int run_pill_shell_cap_out_of_range_clears_just_seen(void);
 int run_pill_shell_cap_counts_same_update_shots(void);
 int run_pill_shell_cap_ignores_tank_shells(void);
+/* The on-screen hints, checked against real shells (test_hints.c). */
+int run_hints_shot_matches_engine(void);
+int run_hints_wall_cover_matches_engine(void);
+int run_hints_pill_shots_match_engine(void);
+int run_hints_rings(void);
+int run_hints_shot_shows_near_pill(void);
+int run_hints_blocker_pill(void);
+int run_hints_blocker_walls(void);
+int run_hints_blocker_none(void);
+int run_hints_blocker_standing_cover(void);
 /* pill_aim_iterations through pillsTargetTankMove (test_pill_aim_budget.c). */
 int run_pill_aim_budget_past_a_byte_ends(void);
 int run_pill_aim_budget_one_aims_at_tank(void);

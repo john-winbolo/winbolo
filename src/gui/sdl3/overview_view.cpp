@@ -80,6 +80,7 @@ extern "C" {
 #include "map_terrain.h"    /* mapTerrainDraw — the ground, the mines and the markers */
 #include "ping_marker.h"     /* pingMarkerDraw — the on-map ping pass */
 #include "scenario_marker.h" /* scnMarkerDraw — a scenario's marks, beside it */
+#include "hint_draw.h"       /* the on-screen hints, on this view's squares */
 #include "ping_overlay.h"    /* pingOverlayIsMenuOpen — the wheel's gate */
 #include "ring_band.h"       /* the respawn ring's band, sides and curve */
 #include "overview_marks.h"  /* the respawn ring's and the item border's numbers */
@@ -982,6 +983,20 @@ extern "C" bool overviewViewTakeZoomPast(OverviewView *v) {
     return true;
 }
 
+
+/* This view's camera in the form the on-screen hints draw through. */
+struct OverviewHintView {
+    const OverviewCamera *cam;
+    int                   w, h;
+};
+
+static bool overviewHintProject(const void *ctx, float mapX, float mapY,
+                                float *sx, float *sy) {
+    const OverviewHintView *v = (const OverviewHintView *)ctx;
+    overviewCameraWorldToScreen(v->cam, v->w, v->h, mapX, mapY, sx, sy);
+    return true;
+}
+
 /* A zoom of `steps` rungs asked of the view, held at the stop: one in from
  * there is counted for the host and leaves the camera where it is. */
 static void overviewZoomAsked(OverviewView *v, int viewW, int viewH,
@@ -1281,11 +1296,34 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
             }
         }
 
+        /* The on-screen hints' marks on the ground, beside the markers and
+         * under the sprites, through this view's camera. */
+        {
+            Uint32          nowMs = (Uint32)SDL_GetTicks();
+            OverviewHintView ohv = { &v->cam, w, h };
+            HintDrawView    hv = { r, overviewHintProject, &ohv, 0.0f, 0.0f,
+                                   (float)OVERVIEW_TILE_PX *
+                                       overviewCameraZoomScale(&v->cam),
+                                   sdl3DrawGetMessageFont() };
+            hintDrawRender(&hv, hintDrawCurrent(nowMs), HINT_DRAW_GROUND, nowMs);
+        }
+
         /* Sprites on top of the fog: a tank only stands on a live square, and
          * the build cursor and the gunsight are the player's own marks, so
          * neither wants dimming. */
         overviewViewDrawEntities(v, r, tiles, sheetScale, sprites, atlas,
                                  crosshair, &v->cam, w, h, snap, simple);
+
+        /* The hints' words, over the sprites. */
+        {
+            Uint32          nowMs = (Uint32)SDL_GetTicks();
+            OverviewHintView ohv = { &v->cam, w, h };
+            HintDrawView    hv = { r, overviewHintProject, &ohv, 0.0f, 0.0f,
+                                   (float)OVERVIEW_TILE_PX *
+                                       overviewCameraZoomScale(&v->cam),
+                                   sdl3DrawGetMessageFont() };
+            hintDrawRender(&hv, hintDrawCurrent(nowMs), HINT_DRAW_WORDS, nowMs);
+        }
     }
 
     /* Only where this view has replaced the classic one: beside the pop-out

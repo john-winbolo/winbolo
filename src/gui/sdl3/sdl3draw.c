@@ -94,6 +94,7 @@
 #include "ping_marker.h"    /* pingMarkerDraw — the on-map ping pass */
 #include "scenario_marker.h" /* scnMarkerDraw — a scenario's marks, beside it */
 #include "scenario_marker_ground.h" /* the same marks over the 3D view */
+#include "hint_draw.h"       /* the on-screen hints, over every view */
 #include "../ping_kinds.h"  /* pingDisplayAlpha */
 #include "global.h"
 #include "client_sim.h"
@@ -4004,6 +4005,31 @@ static void scene3dDrawScnMarkers(const SDL_FRect *dest) {
   SDL_SetRenderClipRect(gRenderer, hadClip ? &oldClip : NULL);
 }
 
+/* The on-screen hints over the 3D picture, beside the scenario's markers
+   and on their terms: the same marks the classic view draws, laid on the
+   ground through the 3D view's own projection, clipped to the picture, and
+   not while the player waits to come back. */
+static void scene3dDrawHints(const SDL_FRect *dest) {
+  Uint32 nowMs = (Uint32)SDL_GetTicks();
+  const HintSet *set = hintDrawCurrent(nowMs);
+  float classicPx = (float)(TILE_SIZE_X * (gZoomFactor > 0 ? gZoomFactor : 1));
+  HintDrawView hv = { gRenderer, scene3dProjectGround, gScene3dView, dest->x,
+                      dest->y, classicPx, sdl3DrawGetMessageFont() };
+  SDL_Rect clip, oldClip;
+  bool hadClip;
+  if (set == NULL || gScene3dView == NULL) return;
+  if (scene3dDeathSceneOff()) return;
+  hadClip = SDL_RenderClipEnabled(gRenderer);
+  SDL_GetRenderClipRect(gRenderer, &oldClip);
+  clip.x = (int)dest->x;
+  clip.y = (int)dest->y;
+  clip.w = (int)dest->w;
+  clip.h = (int)dest->h;
+  SDL_SetRenderClipRect(gRenderer, &clip);
+  hintDrawRender(&hv, set, HINT_DRAW_ALL, nowMs);
+  SDL_SetRenderClipRect(gRenderer, hadClip ? &oldClip : NULL);
+}
+
 /* The 3D scene is not drawn in the last part of a death, which leaves its
    picture the bare colour of the sky. The full screen map goes to black
    there, and so does this: over the same 700 ms, held until the tank is
@@ -4881,6 +4907,8 @@ void sdl3DrawCleanup(void) {
   scene3dSkinShareForgetKept();
 #endif
   if (gRenderer) {
+    /* The hints' words are textures of this renderer. */
+    hintDrawFlush();
     SDL_DestroyRenderer(gRenderer);
     gRenderer = NULL;
     gGpuDevice = NULL;
@@ -5605,6 +5633,25 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   gOverviewPrepPending = TRUE;
 }
 
+
+/* The classic view's way of turning a point of the map into a point of the
+   window, for the on-screen hints: the offset and edge arithmetic the pings
+   and the scenario's markers use. */
+typedef struct ClassicHintView {
+  float originX, originY;
+  float tileW, tileH;
+  float edgeX, edgeY;
+  float leftSquare, topSquare; /* the map square at the view's corner */
+} ClassicHintView;
+
+static bool classicHintProject(const void *ctx, float mapX, float mapY,
+                               float *sx, float *sy) {
+  const ClassicHintView *v = (const ClassicHintView *)ctx;
+  *sx = v->originX + (mapX - v->leftSquare) * v->tileW - v->edgeX;
+  *sy = v->originY + (mapY - v->topSquare) * v->tileH - v->edgeY;
+  return true;
+}
+
 /* The second half of the in-window frame: the map render, the window blit and
    the HUD panels over it, from what the first half prepared. Runs after the
    frame lock is released, so the render's target switches and the flushes
@@ -5766,6 +5813,7 @@ void sdl3DrawFlushOverviewInWindow(void) {
       if (!gScene3dPhoto.on) {
         scene3dDrawPings(&dest);
         scene3dDrawScnMarkers(&dest);
+        scene3dDrawHints(&dest);
         /* Before the blackout, so a death takes it down with the rest of
            the picture, as on the full screen map. */
         if (overviewSnapshotInItemView(gOverviewSnapshot)) {
@@ -6113,6 +6161,11 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
   gLastPillLabels = showPillLabels;
   gLastBaseLabels = showBaseLabels;
 
+  /* The on-screen hints, worked out once here for whichever view draws
+     this frame: the classic view below, the full screen map or the 3D
+     view. */
+  hintDrawRefresh(cs, (Uint32)SDL_GetTicks());
+
   /* The touch layout's full screen draws no game view either, but still lays
      the square out for the controls and the touch input placed from it. */
   bool tabletMapFull = sdl3DrawIsTabletMapFullScreen();
@@ -6426,6 +6479,20 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
         }
       }
 
+      /* The on-screen hints' marks on the ground, with the pings and the
+         scenario's markers: under every sprite. Their words go on after
+         the sprites, below. */
+      {
+        Uint32 nowMs = (Uint32)SDL_GetTicks();
+        ClassicHintView chv = { (float)originX, (float)originY, (float)tileW,
+                                (float)tileH, (float)edgeX, (float)edgeY,
+                                (float)(clientSimGetXOffset(cs) + 1),
+                                (float)(clientSimGetYOffset(cs) + 1) };
+        HintDrawView hv = { gRenderer, classicHintProject, &chv, 0.0f, 0.0f,
+                            (float)tileW, sdl3DrawGetMessageFont() };
+        hintDrawRender(&hv, hintDrawCurrent(nowMs), HINT_DRAW_GROUND, nowMs);
+      }
+
       /* The pill and base numbers, from the 17x17 screen buffer: a square
          showing a pill or base tile asks the sim which one it is. The
          shared pass below draws them, in the Log Viewer's small digits, so
@@ -6538,6 +6605,18 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                          (float)originX, (float)originY,
                          (float)tileW, (float)tileH,
                          (float)edgeX, (float)edgeY);
+
+      /* The hints' words, over the sprites. */
+      {
+        Uint32 nowMs = (Uint32)SDL_GetTicks();
+        ClassicHintView chv = { (float)originX, (float)originY, (float)tileW,
+                                (float)tileH, (float)edgeX, (float)edgeY,
+                                (float)(clientSimGetXOffset(cs) + 1),
+                                (float)(clientSimGetYOffset(cs) + 1) };
+        HintDrawView hv = { gRenderer, classicHintProject, &chv, 0.0f, 0.0f,
+                            (float)tileW, sdl3DrawGetMessageFont() };
+        hintDrawRender(&hv, hintDrawCurrent(nowMs), HINT_DRAW_WORDS, nowMs);
+      }
 
       /* Overlays (inside clip rect so they stay within the game area) */
       if (isItemView) {

@@ -4701,6 +4701,15 @@
 /* The Camera heading tip on the web, which does not offer Manual. */
 #define STR_DLG3D_HEADING_TIP_WEB                4850
 
+/* The on-screen hints for new players (src/bolo/hints.c): the setting's name
+ * and tooltip, and the words on the squares the blocker hint marks. */
+#define STR_DLGSETTINGS_HINTS                    4851
+#define STR_DLGSETTINGS_HINTS_TIP                4852
+#define STR_HINT_BUILD_PILL                      4853
+#define STR_HINT_BUILD_WALL                      4854
+#define STR_HINT_BUILD_TWO_WALLS                 4855
+#define STR_HINT_STAND                           4856
+
 /* The 3D view's keys and controls */
 /* Key Setup's rows for the 3D view's keys and the controller's rows for
  * its actions, and the note over the lobby's replay when a GIF of it is

@@ -57,6 +57,7 @@ static GfxAnimSmoothness s_animSmoothness = GFX_ANIM_CLASSIC;
 static bool              s_smoothShells   = false;
 static GfxTextureFilter  s_textureFilter  = GFX_FILTER_NEAREST;
 static bool              s_simplifiedZoomOut     = true;
+static bool              s_hints                 = false;
 static bool              s_simplifiedOverviewOnly = false;
 static FogStyle          s_fogStyle       = FOG_STYLE_DEFAULT;
 
@@ -101,6 +102,10 @@ bool gfxGetSimplifiedZoomOut(void) { return s_simplifiedZoomOut; }
 
 void gfxSetSimplifiedZoomOut(bool v) { s_simplifiedZoomOut = v; }
 
+bool gfxGetHints(void) { return s_hints; }
+
+void gfxSetHints(bool v) { s_hints = v; }
+
 bool gfxGetSimplifiedOverviewOnly(void) { return s_simplifiedOverviewOnly; }
 
 void gfxSetSimplifiedOverviewOnly(bool v) { s_simplifiedOverviewOnly = v; }
@@ -111,6 +116,7 @@ void gfxSettingsResetDefaults(void) {
     s_smoothShells           = false;
     s_textureFilter          = GFX_FILTER_NEAREST;
     s_simplifiedZoomOut      = true;
+    s_hints                  = false;
     s_simplifiedOverviewOnly = false;
     s_fogStyle               = FOG_STYLE_DEFAULT;
 }

@@ -95,6 +95,11 @@ void              gfxSetTextureFilter(GfxTextureFilter v);
    colours - a whole map in a thumbnail has no sprite to keep. */
 bool              gfxGetSimplifiedZoomOut(void);
 void              gfxSetSimplifiedZoomOut(bool v);
+
+/* The on-screen hints for new players (src/bolo/hints.h): pillbox ranges,
+   what the next shot stops on, and where to build cover. Off by default. */
+bool              gfxGetHints(void);
+void              gfxSetHints(bool v);
 bool              gfxGetSimplifiedOverviewOnly(void);
 void              gfxSetSimplifiedOverviewOnly(bool v);
 

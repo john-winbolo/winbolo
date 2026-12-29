@@ -65,6 +65,7 @@ extern "C" {
 #include "client_sim.h" /* labelLen, lblNone/lblShort/lblLong via client_enums.h */
 #include "wire_limits.h" /* PACKET_MAX_CHAT_MESSAGE */
 #include "../gamefront.h"
+#include "gfx_settings.h"    /* gfxGetHints — the Edit menu's hints item */
 #include "../lang.h"
 #include "../sound.h"  /* soundPlayEffect — lobby game-start jingle (wasm seam) */
 #if defined(WINBOLO_VOICE)
@@ -12749,6 +12750,10 @@ static void renderMenuBar(ClientSim *cs) {
 
         if (ImGui::MenuItem(langGetText(STR_MENU_PILLBOX_LABELS), KMOD_PRIMARY_LABEL "P", (bool)showPillLabels)) windowShowPillLabels_toggle(cs);
         if (ImGui::MenuItem(langGetText(STR_MENU_BASE_LABELS),    KMOD_PRIMARY_LABEL "B", (bool)showBaseLabels)) windowShowBaseLabels_toggle(cs);
+        if (ImGui::MenuItem(langGetText(STR_DLGSETTINGS_HINTS), nullptr, gfxGetHints())) {
+            gfxSetHints(!gfxGetHints());
+            gameFrontSaveCurrentPrefs();
+        }
 
         ImGui::EndMenu();
     }
