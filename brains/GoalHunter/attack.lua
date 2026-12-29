@@ -9903,6 +9903,10 @@ local function update_attack_substate_body(goal, state, world, info)
             -- plan_position (keep the standoff fresh, let squad negotiation run);
             -- don't approach uninvited. Flips to approach on accept, or re-plans
             -- when the call closes / we're rejected.
+            if M.blitz_hold_expired(state, goal, now) then
+              clear_attack_goal(state, "blitz hold: no invite")
+              return
+            end
             if BRAIN_DEBUG_MODE then print2(string.format("BLITZ_HOLD_PP t=%d pill=%s — ally blitz, awaiting accept; negotiate before approach", state.tick or 0, tostring(goal.target_id))) end
           else
             -- C.SETUP_NO_WATER: a setup leg that can never be used is
@@ -9910,10 +9914,6 @@ local function update_attack_substate_body(goal, state, world, info)
             local _swr = C.SETUP_NO_WATER and SW.plan_reject(goal)
             if _swr then
               setup_water_replan(state, goal, pmx, pmy, now, "plan", _swr)
-              return
-            end
-            if M.blitz_hold_expired(state, goal, now) then
-              clear_attack_goal(state, "blitz hold: no invite")
               return
             end
             goal.substate = "approach"
