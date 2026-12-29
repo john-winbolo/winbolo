@@ -924,6 +924,22 @@ function M.human_ally_count(info)
   return n
 end
 
+-- C.REPOS_HUMAN_PLACED_HOLD_TICKS: true while pill record p was placed by a
+-- human team-mate less than that many ticks ago (world.lua stamps placed_tick
+-- and placed_by). The bots leave such a pill where the human put it. Second
+-- result: its age in ticks.
+function M.repos_human_hold(info, p, now)
+  local lim = C.REPOS_HUMAN_PLACED_HOLD_TICKS or 0
+  local pn  = p and p.placed_by
+  if lim <= 0 or not pn or not p.placed_tick or not info then return false end
+  if pn < 0 or pn > 31 or pn == info.player_number then return false end
+  local b = bit.lshift(1, pn)
+  if bit.band(info.allies or 0, b) == 0
+     or bit.band(info.player_bots or 0, b) ~= 0 then return false end
+  local age = (now or 0) - p.placed_tick
+  return age < lim, age
+end
+
 -- THE HUMAN-ALLY GATE for the factors that exist only to help a human
 -- team-mate (REPAIR_BOOST, REPAIR_SMALL_TOPUP, DEFEND_BOOST; Andrew Nov 19:
 -- "all these are just for bots that are allies to humans"). true when the

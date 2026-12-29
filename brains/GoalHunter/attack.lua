@@ -796,6 +796,7 @@ function M.gpb_cands(state, world, info, tid, now)
   for pid, p in pairs(world.pills) do
     if p.owner == "friendly" and (p.health or 0) > 0 and not p.in_tank
        and pid ~= tid and not p._in_use and not p._take_pend
+       and not U.repos_human_hold(info, p, now)
        and not (ally_dem and ally_dem[p.my * C.MAP_W + p.mx]) then
       local dx, dy = p.mx - tmx, p.my - tmy
       local d = math.sqrt(dx * dx + dy * dy)

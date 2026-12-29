@@ -21,6 +21,8 @@
 --     any FAILED vote additionally holds all proposals ~30s (FAIL_COOLDOWN)
 --   * the pill was PLACED less than PILL_JUST_BUILT_TICKS ago (just_built) —
 --     a pill built a minute ago doesn't get moved again
+--   * a HUMAN team-mate placed the pill less than REPOS_HUMAN_PLACED_HOLD_TICKS
+--     ago (human_placed)
 --   * ANY enemy tank is within 15 tiles AND nothing else covers the pill
 --   * the pill IS covered by >=1 pill but ANY enemy tank is within 10 tiles
 --   * they have a strictly better (lower-cost) reposition candidate of their own
@@ -855,8 +857,9 @@ local function evaluate_vote(state, world, info, now, prop)
   local mx = (p and p.mx) or prop.mx
   local my = (p and p.my) or prop.my
 
-  -- Policy NO, ahead of everything else: with a human on our team we don't
-  -- reposition at all (REPOSITION_DISABLE_WITH_HUMAN_ALLIES). Every bot runs
+  -- Policy NO, ahead of everything else: a human is on our team and
+  -- repositioning is turned off for that case ("reposition off" in chat, or
+  -- REPOSITION_DISABLE_WITH_HUMAN_ALLIES; default false). Every bot runs
   -- this check independently, so even if the proposer somehow opened a vote —
   -- stale info, a slot flagged late, the flag toggled mid-game — the ballots
   -- kill it. Belt-and-braces with the OPEN gate and eval_reposition_pill.
@@ -887,6 +890,12 @@ local function evaluate_vote(state, world, info, now, prop)
     if age < lim then
       return true, "just_built", { age = age, limit = lim }
     end
+  end
+
+  -- A pill a human team-mate just placed stays where they put it.
+  local hh, hage = U.repos_human_hold(info, p, now)
+  if hh then
+    return true, "human_placed", { age = hage, limit = C.REPOS_HUMAN_PLACED_HOLD_TICKS }
   end
 
   -- Pacing NO — but never against an URGENT proposal: a negative score means
@@ -1383,7 +1392,7 @@ function M.update(state, world, info, now)
                                now - (state._repo_last_seen_tick or now))
         elseif _rb == "human_allies" and gate then
           _why = string.format(" humans=%d", gate.humans)
-        elseif _rb == "just_built" and gate then
+        elseif (_rb == "just_built" or _rb == "human_placed") and gate then
           _why = string.format(" placed_age=%d limit=%d", gate.age, gate.limit)
         elseif gate then
           -- The proximity gates ran: show the census that decided them AND

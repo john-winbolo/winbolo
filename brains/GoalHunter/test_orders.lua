@@ -19,6 +19,12 @@ end
 
 local ORD = require("orders")
 local C   = require("constants")
+-- 2026-12-28: these two are off by default; the cases below test the rules
+-- with them on.
+local HUMAN_RUSH_OFF = C.ORDER_HUMAN_NEAR_SUICIDE_RUN == false
+  and C.HUMAN_SHOOTING_CHARGE_NOW == false and C.SUICIDE_PACE_AHEAD_OF_HUMAN == false
+C.ORDER_HUMAN_NEAR_SUICIDE_RUN = true
+C.HUMAN_SHOOTING_CHARGE_NOW = true
 
 -- THE SHIPPED DEFAULTS of the two team settings, kept before the pin below.
 -- A game starts with the bots quiet ("bot chat" off) and the ATTACK markers
@@ -2869,7 +2875,7 @@ end
 -- at (10,10), so no human-near suicide run can start.  The steps are the
 -- order init.lua runs them in.
 do
-  check("human-shooting charge is on live", C.HUMAN_SHOOTING_CHARGE_NOW == true, "?")
+  check("the human rush rules are off by default", HUMAN_RUSH_OFF, "?")
   check("keel turns the human-shooting charge off",
         C.PRESETS.keel.HUMAN_SHOOTING_CHARGE_NOW == false, "?")
   local function think(r, t)
@@ -7123,6 +7129,10 @@ do
   -- land at (10,10) at tick STARTED; COST holds the squares it reached.  The
   -- tank stands on (30,30), which the slate reaches unless a test says not.
   print("orders.lua -- bot order bids: an unreachable square is swapped for the nearest reachable one")
+  -- The search reads the terrain (ORDER_GOTO_DRY_LAND): grass everywhere.
+  local sv_gt1, sv_tm1 = _G.get_terrain, _G.TERRAIN_MASK
+  _G.get_terrain = function() return C.T_GRASS end
+  _G.TERRAIN_MASK = _G.TERRAIN_MASK or 0x0f
   local sv_st, sv_ca = cpf.dijkstra_status, cpf.dijkstra_cost_at
   local COST, SRC, SB, DONE, STARTED = {}, { 10, 10 }, 0, true, 150
   cpf.dijkstra_status = function(sl)
@@ -7216,6 +7226,7 @@ do
   check("knob off: the order keeps its square", tgt(b) == "22,24", tgt(b))
   C.ORDER_GOTO_RETARGET_UNREACHABLE = true
   cpf.dijkstra_status, cpf.dijkstra_cost_at = sv_st, sv_ca
+  _G.get_terrain, _G.TERRAIN_MASK = sv_gt1, sv_tm1
   end
 
   -- ── 2. THE BID COUNTS A REFUEL STOP AND A FIGHT ─────────────────────────

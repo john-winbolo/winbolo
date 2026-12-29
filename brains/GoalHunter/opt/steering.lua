@@ -3239,7 +3239,8 @@ local function attack_pill_steer(state, world, info, goal)
       local hd
       local allies, bots, me = info.allies or 0, info.player_bots or 0, info.player_number
       local OT, OH = _G.OBJECT_TANK, _G.OBJECT_HOSTILE or 0
-      for _, ob in ipairs(info.objects or {}) do
+      -- SUICIDE_PACE_AHEAD_OF_HUMAN off: no human is looked for (no lead).
+      for _, ob in ipairs(C.SUICIDE_PACE_AHEAD_OF_HUMAN and info.objects or {}) do
         local pn = ob.idnum or -1
         if ob.type == OT and pn >= 0 and pn ~= me
            and bit.band(ob.info or 0, OH) == 0

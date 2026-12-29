@@ -599,6 +599,7 @@ function M.update(world, info, tick)
         -- the first minute of the game.
         if new_health > 0 and (old_in_tank or _moved) then
           p.placed_tick = tick
+          p.placed_by   = p.owner_player   -- the carrier (nil = not known)
         end
         p.health    = new_health
         p.owner     = owner_str
@@ -910,6 +911,7 @@ function M.process_events(world, info, state)
           -- now, and either freshly un-carried or standing on a new tile.
           if not in_tank and new_health > 0 and (old_in_tank or _moved) then
             p.placed_tick = tick
+            p.placed_by   = owner_val
           end
           p.health       = new_health
           p.owner        = owner_str

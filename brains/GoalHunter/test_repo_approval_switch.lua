@@ -53,7 +53,7 @@ local function pill(x, y) return { owner = "friendly", mx = x, my = y, health = 
 local function world() return { tick = NOW, pills = { [2] = pill(120, 110), [10] = pill(128, 118) } } end
 local function info()
   return { player_number = 0, man_status = C.LGM_INTANK, inboat = false,
-           shells = 40, carried_pills = 0, players = {} }
+           shells = 40, trees = 40, carried_pills = 0, players = {} }
 end
 -- Held approval for #2 (passed at 87402); the bid for #10 holds the pool.
 local function state_held()

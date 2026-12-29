@@ -52,10 +52,10 @@ Both take "off". Pings start ON, chat starts OFF. "bot chat off" silences
 the goal lines only; an answer you are owed still comes back.
 
 NOTE: Bots <= 7 tiles from a human build no wall blockers when attacking a
-pill. They make a suicide run only when that human is shooting at the pill.
+pill. They do not make a suicide run because a human is attacking the pill.
 
-NOTE: Pillbox repositioning is off when human allies are present. Say
-"repositioning on" to turn it back on.
+NOTE: Bots move their own pillboxes to better spots. Say "reposition off" to
+turn it off. They leave a pillbox a human placed alone for 60 seconds.
 
 ~~~~~~~~~~~~~~~
 
@@ -154,8 +154,9 @@ TEAM SETTINGS
   focus bases    every PILLBOX goal costs the team more, so bases win.
   focus pills    every BASE goal costs more, so pillboxes win.
   focus off      clear it. "take bases" and "take pills" say the same thing.
-  reposition on  let the bots move their own pillboxes. It is OFF while a
-                 human is on the team. "repositioning on" says the same.
+  reposition on  let the bots move their own pillboxes. This is how a game
+                 starts. "repositioning on" says the same. A pillbox that a
+                 human placed is left alone for 60 seconds.
   reposition off stop them moving pillboxes again. "repositioning off" too.
   bot pings on   a bot puts an ATTACK marker on the map every time it starts
                  attacking a pillbox or a tank, so you can see what the bots

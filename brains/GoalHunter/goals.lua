@@ -9902,10 +9902,9 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
   -- so the flag defaults ON in constants.lua. Flip it off to A/B.
   if not C.PILL_REPOSITION_ENABLED then return nil end
 
-  -- Human teammate on the roster: repositioning is off entirely
-  -- (REPOSITION_DISABLE_WITH_HUMAN_ALLIES, a user-tunable flag). A human hasn't
-  -- opted into the bots' consensus, can't vote in it, and is reading a back
-  -- line we'd be rearranging under them. Bailing here means no candidate, so no
+  -- Human teammate on the roster and repositioning turned off for that case
+  -- (the chat order "reposition off", or REPOSITION_DISABLE_WITH_HUMAN_ALLIES,
+  -- which is false by default). Bailing here means no candidate, so no
   -- vote is ever opened; reposition_vote's OPEN gate and every ally's ballot
   -- re-check it independently. Detection is engine-authoritative
   -- (info.allies & ~info.player_bots) — see util.human_ally_count.
@@ -10021,6 +10020,7 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
       local eligible = (cat == "back")
                        and PP.role_of(p, state.tick, true) == "back"
                        and not _fresh
+                       and not U.repos_human_hold(info, p, state.tick)
                        and not (ally_repos and (ally_repos[pid]
                                 or ally_repos["t:" .. p.mx .. "," .. p.my]))
 
@@ -10034,6 +10034,7 @@ local function eval_reposition_pill(state, world, info, tmx, tmy, boat, ammo, sc
       local front_iso = false
       if not eligible and C.REPOSITION_FRONT_ISOLATED == true and cat == "front"
          and not _fresh
+         and not U.repos_human_hold(info, p, state.tick)
          and not (ally_repos and (ally_repos[pid] or ally_repos["t:" .. p.mx .. "," .. p.my])) then
         local why = (PP.role_of(p, state.tick, true) == "front")
                     and M.repo_front_iso_why(world, pid, p, act_pen, tank_pen) or "not_front"

@@ -1,3 +1,3 @@
 GoalHunter loaded. Bot commands are available, click this message to read more.
 
-Bot pillbox repositioning is disabled with human allies but can be turned on by saying "reposition on" in game.
+Bots move their own pillboxes to better spots. Say "reposition off" in game to turn it off. Bots leave a pillbox a human placed alone for 60 seconds.

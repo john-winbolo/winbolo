@@ -8146,17 +8146,22 @@ M.REPOSITION_VOTE_TANK_COVER_TILES      = 10   -- BASE range: vote NO if the pil
 -- one 0.8 application even when both hold (never 0.64).
 M.REPOSITION_STALE_TICKS                = 3000 -- ~2 minutes of brain ticks (brains think 25/s) with no team reposition = stale
 M.REPOSITION_STALE_RANGE_SCALE          = 0.8  -- range multiplier when stale AND/OR our side outnumbers theirs nearby (never squared; 2:1 skips the gates outright)
--- USER-TUNABLE FLAG: with any HUMAN player on our team, don't reposition at
--- all, ever. Repositioning takes a pill offline for a while and rearranges a
--- back line a human teammate is reading and relying on; a human hasn't opted
--- into the bots' consensus and can't vote in it. Set this to FALSE to re-enable
--- repositioning in mixed human/bot teams.
--- Detection is engine-authoritative, not a broadcast heuristic ??? see
--- util.human_ally_count (info.allies & ~info.player_bots). Enforced in three
--- places so one bot mis-detecting can't carry a move: eval_reposition_pill
--- produces no candidate, the vote never OPENs, and any voter that does see a
--- human vetoes with reason "human_allies".
-M.REPOSITION_DISABLE_WITH_HUMAN_ALLIES  = true
+-- USER-TUNABLE FLAG: true = with any HUMAN player on our team the bots do not
+-- reposition at all. 2026-12-28 (Andrew): false, so repositioning is ON with a
+-- human on the team. A player turns it off for the game with the chat order
+-- "reposition off". A pill a human placed is left alone for
+-- REPOS_HUMAN_PLACED_HOLD_TICKS (below).
+-- Detection is engine-authoritative: see util.human_ally_count (info.allies &
+-- ~info.player_bots). When the block is on it is enforced in three places:
+-- eval_reposition_pill produces no candidate, the vote never OPENs, and any
+-- voter that sees a human vetoes with reason "human_allies".
+M.REPOSITION_DISABLE_WITH_HUMAN_ALLIES  = false
+-- 2026-12-28 (Andrew): no bot proposes or approves moving a pill that a human
+-- team-mate placed less than this many brain ticks ago (3000 = 60 s at 50/s;
+-- 0 = no rule). world.lua stamps the placing player on the pill
+-- (placed_by); goals.repos_human_hold is the one test, read by the candidate
+-- scan and by every ballot (reason "human_placed").
+M.REPOS_HUMAN_PLACED_HOLD_TICKS         = 3000
 M.PILL_JUST_BUILT_TICKS                 = 1500 -- 1 minute ??? freshly placed pills settle before anyone may propose moving them. Voters NO with reason "just_built" and eval_reposition_pill won't even offer such a pill as a candidate. Age comes from world.pills[].placed_tick, stamped in world.lua on a REAL placement (carried->deployed, or alive at a tile it wasn't at before) ??? never on a plain re-sighting
 M.REPOSITION_VOTE_APPROVAL_TTL          = 1500 -- ~30s @ 50Hz of ACTIONABLE time: the TTL burns only on ticks the initiator can actually act (can_carry_now ??? LGM in tank, hands free, shells); busy stretches pause it, with a hard wall-clock cap at 3?? TTL. While an approval is held, luxury LGM dispatches (opportunistic farm / road_ahead / trepair) are suppressed so the window isn't wasted
 M.REPOSITION_APPROVED_COST              = 80   -- fixed reposition cost for the initiator on the pill its team vote APPROVED; beats routine goals (capture/base/place) so the move actually wins the pool, while sub-80 survival/refuel goals can still preempt
@@ -9387,7 +9392,9 @@ M.ORDER_HUMAN_NEAR_SUICIDE_TILES = 7   -- keel 0 (off)
 -- attack_pill goal the bot chose for itself gets only the wall skip above.
 -- Needs PING_SUICIDE_ENABLED and ORDER_HUMAN_NEAR_SUICIDE_TILES > 0.  The
 -- human is the run's sender, so a bare "cancel" from them ends it.
-M.ORDER_HUMAN_NEAR_SUICIDE_RUN = true   -- keel false
+-- 2026-12-28 (Andrew): OFF. A bot does not start a suicide run because a
+-- human is attacking the same pill.
+M.ORDER_HUMAN_NEAR_SUICIDE_RUN = false
 -- 2026-10-02 (Andrew): being near is not enough for the RUN.  The suicide
 -- run above starts only for a human team-mate within the same tiles who is
 -- SHOOTING AT THE PILL.  The 7-tile check itself is unchanged, and a human
@@ -13249,6 +13256,11 @@ M.HARDLINE_AIM_NEAR_DEAD = true
 -- in only to keep the lead.  Not yet aiming: the old cruise speed.
 -- 0 = off (old behaviour: always cruise speed).
 M.SUICIDE_PACE_AHEAD_TILES    = 1     -- keel 0 (off)
+-- 2026-12-28 (Andrew): false = the bot does not try to stay closer to the pill
+-- than a human. A run a person ordered (suicide or CHARGE NOW ping) then paces
+-- as if no human is in view: it holds at max shell reach and keeps firing.
+-- true = the lead over the nearest human, as before.
+M.SUICIDE_PACE_AHEAD_OF_HUMAN = false
 -- A suicide run holds at max shell range; when pill hits shove it past
 -- (range - SUICIDE_HOLD_MARGIN_TILES) it accelerates back in at top speed.
 -- A CHARGE NOW rush paces the same way (one shared pace block, steering.lua).
@@ -13323,7 +13335,10 @@ M.SHOOT_PILL_ABORT_FIX = true
 -- needed.  The human-near suicide run is checked first and wins.  A charge
 -- the human cancelled with a CAUTION ping does not restart on the same pill
 -- until the bot has had some other goal.
-M.HUMAN_SHOOTING_CHARGE_NOW   = true  -- keel false
+-- 2026-12-28 (Andrew): OFF, with ORDER_HUMAN_NEAR_SUICIDE_RUN. The bot takes
+-- the pill its normal way when a human shoots at it too. A person's own ATTACK
+-- ping still starts the charge.
+M.HUMAN_SHOOTING_CHARGE_NOW   = false
 -- A charge whose straight rush found no tile beside the pill (it fell back
 -- to the careful way) does not restart from human shooting on that pill for
 -- this many brain ticks (50 = 1 s), or until the bot has had some other
@@ -13705,6 +13720,10 @@ M.PRESETS = {
     --   2026-12-05: a won reposition bid replaces a held approval.
     REPO_APPROVAL_SWITCH          = false,
     --   2026-12-05: one vote moves two close back pills. KEEL: none.
+    -- 2026-12-28: repositioning is on with a human on the team, and a pill a
+    -- human placed is left alone for 60 s. KEEL had it off with a human.
+    REPOSITION_DISABLE_WITH_HUMAN_ALLIES = true,
+    REPOS_HUMAN_PLACED_HOLD_TICKS = 0,
     REPOSITION_DOUBLE             = false,
     --   2026-12-04: long regular builds score enm/fcov/sea. KEEL: no such terms.
     LONG_BUILD_TERMS              = false,
@@ -15589,6 +15608,13 @@ M.PRESETS.mast = {
   PILL_WAR_NEAR_TANK                = false,  -- 2.2.1: the war zone pick ignored the distance to our tank
   PILL_WAR_SUPPORT_RADIUS           = 8,      -- 2.2.1: war zone support counted friendly pills within PILL_FIRE_RANGE 8
   REPO_APPROVAL_SWITCH              = false,  -- 2.2.1: a held approval blocked the vote for a newly won bid
+  -- 2026-12-28 (Andrew): 2.2.1 did not reposition with a human on the team,
+  -- and its bots rushed a pill a human was attacking, closer than the human.
+  REPOSITION_DISABLE_WITH_HUMAN_ALLIES = true,
+  REPOS_HUMAN_PLACED_HOLD_TICKS = 0,
+  ORDER_HUMAN_NEAR_SUICIDE_RUN = true,
+  HUMAN_SHOOTING_CHARGE_NOW = true,
+  SUICIDE_PACE_AHEAD_OF_HUMAN = true,
   REPOSITION_DOUBLE                 = false,  -- 2.2.1 moved one pill per vote
   LONG_BUILD_TERMS                  = false,  -- 2.2.1 had no enm/fcov/sea placement terms
   PLACE_SUPPORT_TERMS               = false,  -- 2.2.1 had no dead-cover/forest-pocket placement terms
