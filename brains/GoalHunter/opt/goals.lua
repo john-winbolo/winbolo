@@ -24156,7 +24156,7 @@ local function goal_selection(state, world, info, quiet)
       local ordr = state._order_reject
       local rk   = C.ORDER_REACTIVE_KINDS or {}
       local secs = math.max(0, math.floor(((ordr.expiry or 0) - now) / 50))
-      local held = nil
+      local held, refuel_row = nil, nil
       for _, c in ipairs(pool) do
         if c.goal and c.goal.kind == ordr.kind
            and (ordr.tid == nil or c.goal.target_id == ordr.tid) then
@@ -24199,6 +24199,14 @@ local function goal_selection(state, world, info, quiet)
              and (info.armour or 0) > C.ARMOUR_LOW then
             rej = true
           end
+          -- C.ORDER_OBEY_NOW: a person's order refuels first only when the
+          -- stock cannot do the job (orders.stock_check).  Topping up past
+          -- the bare need is for the base we stand on: no second base.
+          if ck == "refuel_at_base" and require("orders").obeys_now(ordr) then
+            rej = not ordr.refuel_first
+                  or (not ordr.short_now and (c.goal.mx ~= tmx or c.goal.my ~= tmy))
+            if not rej then refuel_row = c end
+          end
           -- A dead pill within ORDER_NEAR_DEAD_PILL_RADIUS squares of the
           -- tank is picked up at its normal cost: one or two squares of
           -- driving, and nobody else's pill to take for the asking.
@@ -24219,6 +24227,17 @@ local function goal_selection(state, world, info, quiet)
               ce.formula           = nil
             end
           end
+        end
+      end
+      -- C.ORDER_OBEY_NOW: the ordered row pays no switch fee, commitment or
+      -- history below (c._order_free).  While the bot must refuel first it
+      -- is priced behind the refuel row instead, whatever the shaping does.
+      if held and require("orders").obeys_now(ordr) then
+        if refuel_row and (refuel_row.cost or 0) < 1e29 then
+          held.cost = math.max(held.cost or 0, refuel_row.cost * 5 + 1000)
+          refuel_row._order_free = true
+        else
+          held._order_free = true
         end
       end
       if held then
@@ -24678,6 +24697,13 @@ local function goal_selection(state, world, info, quiet)
         c._low_trees_no_hyst = true
         goto continue_hyst
       end
+      -- C.ORDER_OBEY_NOW: a person's order, or the refuel it needs first.
+      if c._order_free then
+        c.hysteresis  = "none:order"
+        c.switch_flat = 0
+        c.commit_val  = 0
+        goto continue_hyst
+      end
       -- C.HAUL_NO_TREES (c): the seek_trees row enters free (switch 0,
       -- commitment 0; history still applies) so the bot can go for trees.
       if M.haul_nt_trees_row(state, c.goal) then
@@ -24944,7 +24970,7 @@ local function goal_selection(state, world, info, quiet)
           and c.goal.kind == state.goal.kind
           and c.goal.mx   == state.goal.mx
           and c.goal.my   == state.goal.my
-        if is_current then goto continue_hist end
+        if is_current or c._order_free then goto continue_hist end
         -- capture_pill is exempt from history thrash penalty too —
         -- same rationale as the HYST_EXEMPT block above: pills die in
         -- finite time and the capture window is short.

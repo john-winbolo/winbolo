@@ -1598,6 +1598,7 @@ check("and the knob starts them ON", ORD.bot_pings_on(st) == true,
       tostring(ORD.bot_pings_on(st)))
 ORD.ping(st, 3, 1, 1)                 -- makes state.orders exist
 ORD.out_ping(st, {})
+st.tick = (st.tick or 0) + (C.BOT_PING_GAP_THINKS or 13)   -- the engine's ping gap
 ORD.attack_ping(st, { kind = "attack_pill", target_id = 5, mx = 20, my = 20 }, 100)
 check("with nobody saying anything an attack marker is placed",
       ORD.out_ping(st, {}).ping_kind == 3, "?")
@@ -1605,6 +1606,7 @@ st = ST()
 ORD.ping(st, 3, 1, 1)
 ORD.out_ping(st, {})
 st.orders.bot_pings = false
+st.tick = (st.tick or 0) + (C.BOT_PING_GAP_THINKS or 13)   -- the engine's ping gap
 ORD.attack_ping(st, { kind = "attack_pill", target_id = 5, mx = 20, my = 20 }, 100)
 check("with bot pings off no attack marker is placed",
       ORD.out_ping(st, {}).ping_kind == nil, "?")
@@ -1615,18 +1617,22 @@ st = ST()
 ORD.ping(st, 3, 1, 1)                 -- makes state.orders exist
 ORD.out_ping(st, {})
 st.orders.bot_pings = true
+st.tick = (st.tick or 0) + (C.BOT_PING_GAP_THINKS or 13)   -- the engine's ping gap
 ORD.attack_ping(st, { kind = "attack_pill", target_id = 5, mx = 20, my = 20 }, 100)
 out = ORD.out_ping(st, {})
 check("with bot pings on an attack marker goes on the target",
       out.ping_kind == 3 and out.ping_x == 20 * 256 + 128, tostring(out.ping_kind))
+st.tick = (st.tick or 0) + (C.BOT_PING_GAP_THINKS or 13)   -- the engine's ping gap
 ORD.attack_ping(st, { kind = "attack_pill", target_id = 5, mx = 20, my = 20 },
                 100 + (C.ORDER_PING_REPEAT_TICKS or 1500) - 1)
 check("the same target is not marked again inside the gap",
       ORD.out_ping(st, {}).ping_kind == nil, "?")
+st.tick = (st.tick or 0) + (C.BOT_PING_GAP_THINKS or 13)   -- the engine's ping gap
 ORD.attack_ping(st, { kind = "attack_pill", target_id = 5, mx = 20, my = 20 },
                 100 + (C.ORDER_PING_REPEAT_TICKS or 1500))
 check("the same target is marked again once the gap is served",
       ORD.out_ping(st, {}).ping_kind == 3, "?")
+st.tick = (st.tick or 0) + (C.BOT_PING_GAP_THINKS or 13)   -- the engine's ping gap
 ORD.attack_ping(st, { kind = "attack_tank", target_id = 9, mx = 60, my = 60 },
                 100 + (C.ORDER_PING_REPEAT_TICKS or 1500))
 check("a different target is marked straight away",
@@ -2324,6 +2330,119 @@ local function said(b, pat)
     if l:match(pat) then return true end
   end
   return false
+end
+
+-- =========================================================================
+-- C.ORDER_OBEY_NOW: a person's order runs at once (Andrew 2026-12-28)
+-- =========================================================================
+do
+  local function rig(sh, arm)
+    local b = sbot()
+    b.w.pills[5].health = 10
+    b.inf.shells, b.inf.armour = sh, arm or 40
+    b.st.goal = { kind = "explore", mx = 1, my = 1 }
+    settle(b, 101, 115)
+    return b, b.st._order
+  end
+  local b, o = rig(10)
+  check("obey: the order asks for a goal check at once", b.st._force_replan_reason == "order_taken",
+        tostring(b.st._force_replan_reason))
+  check("obey: 10 shells for a 10-armour pill is enough", o and o.refuel_first == nil,
+        tostring(o and o.refuel_first))
+  b, o = rig(9)
+  check("obey: 9 shells for a 10-armour pill refuels first", o.refuel_first == "shells", tostring(o.refuel_first))
+  b.inf.shells = 12; settle(b, 116, 116)
+  check("obey: a needed stop fills past the bare need", o.refuel_first == "shells" and not o.short_now,
+        tostring(o.refuel_first))
+  b.inf.shells = C.SHELLS_LOW; settle(b, 117, 117)
+  check("obey: and ends at SHELLS_LOW", o.refuel_first == nil, tostring(o.refuel_first))
+  b, o = rig(40, C.ARMOUR_LOW - 3)
+  check("obey: low armour alone does not refuel first", o.refuel_first == nil, tostring(o.refuel_first))
+  b, o = rig(40, C.ARMOUR_CRITICAL)
+  check("obey: critical armour does", o.refuel_first == "armour", tostring(o.refuel_first))
+  b, o = rig(12)
+  b.st._order = o
+  ORD.note_short_take(b.st, { kind = "attack_pill", target_id = 5 }, 14, 10)
+  settle(b, 116, 116)
+  check("obey: shells for walls in the way count too", o.refuel_first == "shells", tostring(o.refuel_first))
+
+  b, o = rig(12)
+  b.st.goal = { kind = "attack_pill", target_id = 5, mx = 20, my = 20 }
+  b.inf.shells = 9; settle(b, 116, 116 + C.ORDER_SHORT_HOLD_THINKS - 1)
+  check("obey: a short dip during the take is a shell in the air", o.refuel_first == nil, tostring(o.refuel_first))
+  settle(b, 116 + C.ORDER_SHORT_HOLD_THINKS, 118 + C.ORDER_SHORT_HOLD_THINKS)
+  check("obey: a shortage that lasts is real", o.refuel_first == "shells", tostring(o.refuel_first))
+
+  -- the last shells are in the air and the bot took another goal
+  b, o = rig(12)
+  b.st.goal = { kind = "attack_pill", target_id = 5, mx = 20, my = 20, _on_target_in_flight = 4 }
+  b.w.pills[5].health = 4; b.inf.shells = 0; settle(b, 116, 116)
+  b.st.goal = { kind = "take_cover" }
+  b.w.pills[5].health = 2; settle(b, 117, 140)
+  check("obey: shells in the air count after the take goal ends", o.refuel_first == nil, tostring(o.refuel_first))
+  settle(b, 118 + C.ORDER_AIR_HOLD_THINKS, 118 + C.ORDER_AIR_HOLD_THINKS)
+  check("obey: and stop counting once they must have landed", o.refuel_first == "shells", tostring(o.refuel_first))
+
+  -- the two markers: base, then target, one engine gap apart
+  b, o = rig(3)
+  b.st.goal = { kind = "refuel_at_base", mx = 30, my = 31 }
+  local got = {}
+  for t = 116, 190 do
+    settle(b, t, t)
+    local out = ORD.out_ping(b.st, {})
+    if out.ping_kind then got[#got + 1] = { t, out.ping_x, out.ping_y } end
+  end
+  check("obey: refuel first places two markers, no more", #got == 2, tostring(#got))
+  check("obey: the base first, then the target",
+        got[2] ~= nil and got[1][2] == 30 * 256 + 128 and got[1][3] == 31 * 256 + 128
+        and got[2][2] == 20 * 256 + 128 and got[2][3] == 20 * 256 + 128, "?")
+  check("obey: the second waits out the engine's gap",
+        got[2] ~= nil and got[2][1] - got[1][1] == C.BOT_PING_GAP_THINKS,
+        got[2] and tostring(got[2][1] - got[1][1]) or "nil")
+
+  -- pill #9 up for a reposition, goal attack_base #9: not busy
+  b = BOT(1, 10, 10)
+  b.st._repo_approved_pid = 9
+  b.st.goal = { kind = "attack_base", target_id = 9, mx = 9, my = 9 }
+  check("obey: a base with the reposition pill's number is not busy", not ORD.busy(b.st, b.inf), "?")
+  b.st.goal = { kind = "capture_pill", target_id = 9, mx = 9, my = 9 }
+  check("obey: the reposition itself is", select(2, ORD.busy(b.st, b.inf)) == "repositioning", "?")
+
+  -- a handoff with no other allied bot does not wait for relief
+  for _, alone in ipairs({ true, false }) do
+    b = BOT(1, 10, 10)
+    if alone then b.inf.player_bots = 0 end
+    ORD.on_chat(b.st, b.w, b.inf, 0, "attack 5", 100, true, false)
+    for t = 101, 130 do b.st.tick = t; ORD.update(b.st, b.w, b.inf, t) end
+    local first = b.st.orders.held and b.st.orders.held.oid
+    ORD.on_chat(b.st, b.w, b.inf, 0, "capture base 3", 130, true, false)
+    for t = 131, 155 do b.st.tick = t; ORD.update(b.st, b.w, b.inf, t) end
+    local h = b.st.orders.held
+    check("obey: handoff alone=" .. tostring(alone), first ~= nil and h ~= nil
+          and (h.oid ~= first) == alone, first, h and h.oid)
+  end
+
+  -- locks of the old goal
+  b, o = rig(20)
+  b.st.goal = { kind = "attack_base", target_id = 5, mx = 9, my = 9 }
+  local take = { kind = "attack_pill", target_id = 5, mx = 20, my = 20 }
+  check("obey: the ordered take breaks an old base lock (same id, other class)", ORD.breaks_lock(b.st, take), "?")
+  check("obey: another goal does not",
+        not ORD.breaks_lock(b.st, { kind = "attack_pill", target_id = 6, mx = 2, my = 2 }), "?")
+  check("obey: a refuel the order does not need does not",
+        not ORD.breaks_lock(b.st, { kind = "refuel_at_base", target_id = 1, mx = 2, my = 2 }), "?")
+  b.st.goal = take
+  check("obey: the ordered goal keeps its own locks",
+        not ORD.breaks_lock(b.st, { kind = "capture_base", target_id = 6, mx = 2, my = 2 }), "?")
+  o.sender = 255
+  b.st.goal = { kind = "attack_base", target_id = 1, mx = 9, my = 9 }
+  check("obey: a scenario hint breaks no lock", not ORD.breaks_lock(b.st, take), "?")
+
+  C.ORDER_OBEY_NOW = false
+  b, o = rig(9)
+  check("obey off: no forced goal check, no stock latch",
+        b.st._force_replan_reason ~= "order_taken" and o.refuel_first == nil, "?")
+  C.ORDER_OBEY_NOW = true
 end
 
 -- 1. INSIDE THE WINDOW: attack ping 25 thinks (0.5 s) after the bot command.
@@ -7283,6 +7402,8 @@ do
   c, t = bid({ shells = 5 }, nil, nosh)
   check("low shells, order needs none (ORDER_REFUEL_SKIP_NO_SHELLS): no stop",
         c == 280 and t.stop == nil, ORD.bid_terms_str(t))
+  -- The bare-need rule (ORDER_OBEY_NOW) is tested in its own block below.
+  C.ORDER_OBEY_NOW = false
   C.ORDER_REFUEL_SKIP_NO_SHELLS = false
   c, t = bid({ shells = 5 }, nil, nosh)
   check("SKIP_NO_SHELLS off: low shells always stop", t.stop == "shells", ORD.bid_terms_str(t))
@@ -7292,6 +7413,11 @@ do
         t.stop == "armour" and t.base == 4 and c > 280, ORD.bid_terms_str(t))
   c, t = bid({ armour = C.ARMOUR_LOW + 1 }, nil, nosh)
   check("armour above ARMOUR_LOW: no stop", t.stop == nil and c == 280, ORD.bid_terms_str(t))
+  C.ORDER_OBEY_NOW = true
+  c, t = bid({ armour = C.ARMOUR_LOW }, nil, nosh)
+  check("OBEY_NOW: armour at ARMOUR_LOW is no reason to stop", t.stop == nil and c == 280, ORD.bid_terms_str(t))
+  c, t = bid({ armour = C.ARMOUR_CRITICAL }, nil, nosh)
+  check("OBEY_NOW: armour at ARMOUR_CRITICAL stops", t.stop == "armour", ORD.bid_terms_str(t))
   do
     local st, w, inf = ST(), W(), I({ shells = 5 })
     w.bases[4].owner = "neutral"
@@ -7320,7 +7446,7 @@ do
     c, t = seen(1000, 0, 40)
     check("shells stop: 0 shells is skipped even when the sighting is old",
           t.stop == "shells,nobase", ORD.bid_terms_str(t))
-    c, t = seen(100, 0, 40, nil, { armour = C.ARMOUR_LOW }, nosh)
+    c, t = seen(100, 0, 40, nil, { armour = C.ARMOUR_CRITICAL }, nosh)
     check("armour stop: a base with armour but 0 shells is used, no markup",
           t.stop == "armour" and t.base == 4 and t.to_base == 320, ORD.bid_terms_str(t))
     c, t = seen(100, 1, 40)
@@ -7338,7 +7464,7 @@ do
     c, t = seen(100, 40, 1)
     check("shells stop: low armour at the base does not matter (no skip, no markup)",
           t.stop == "shells" and t.base == 4 and t.to_base == 320, ORD.bid_terms_str(t))
-    c, t = seen(100, 40, 1, nil, { armour = C.ARMOUR_LOW }, nosh)
+    c, t = seen(100, 40, 1, nil, { armour = C.ARMOUR_CRITICAL }, nosh)
     check("armour stop: a fresh 1-armour base is skipped (low_stock)",
           t.stop == "armour,nobase", ORD.bid_terms_str(t))
     c, t = seen(50 + C.REFUEL_OBS_STALE, 1, 40)

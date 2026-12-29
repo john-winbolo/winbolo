@@ -762,7 +762,135 @@ end
 -- order that needs no shells turns the refuel row down while armour is above
 -- ARMOUR_LOW (ORDER_REFUEL_SKIP_NO_SHELLS), so low shells only mean a stop
 -- on an order that needs them, and low armour always does.
-function M.refuel_stop(info, spec)
+--
+-- C.ORDER_OBEY_NOW: a person's order stops at a base only when the stock
+-- cannot do the job (M.need_shells) or armour is at ARMOUR_CRITICAL.
+function M.obeys_now(ord)
+  return (C.ORDER_OBEY_NOW and ord ~= nil and ord.sender ~= 255) and true or false
+end
+
+-- The fewest shells that can do the order's job, from what we know of the
+-- target now.  extra_shells is what an attempt found in its line of fire
+-- (M.note_short_take), on top of the pill's own armour.
+function M.need_shells(world, ord)
+  if not ord.needs_shells then return 0 end
+  local n
+  if ord.tkind == "pill" then
+    if ord.kind == "defend_pill" then
+      n = C.ORDER_NEED_SHELLS_DEFEND or 1
+    else
+      local p = world and world.pills and world.pills[ord.tid]
+      n = ((p and p.health) or 1) + (ord.extra_shells or 0)
+    end
+  elseif ord.tkind == "base" then
+    local b = world and world.bases and world.bases[ord.tid]
+    -- a neutral base is driven over: no shot needed
+    n = (b and b.owner == "neutral" and 0) or (b and b.health) or C.ORDER_NEED_SHELLS_BASE or 10
+  else
+    n = C.ORDER_NEED_SHELLS_TANK or 9
+  end
+  return math.min(n, C.TANK_FULL_SHELLS or 40)
+end
+
+-- Is this goal the work the order asks for?  Pill and base ids overlap, so
+-- the goal's class is compared as well as the id.
+local GOAL_CLASS = { attack_pill = "pill", capture_pill = "pill", defend_pill = "pill",
+                     attack_base = "base", capture_base = "base", attack_tank = "tank" }
+function M.goal_is_order(goal, ord)
+  if not goal or not ord then return false end
+  if goal.kind == "take_cover" then return ord.kind == "take_cover" end
+  return GOAL_CLASS[goal.kind] ~= nil and GOAL_CLASS[goal.kind] == ord.tkind
+         and goal.target_id == ord.tid
+end
+
+-- Does the bot refuel BEFORE it works on this order?  Kept on ord.refuel_first
+-- ("shells" / "armour" / nil).  Once a stop is needed it lasts to the usual
+-- line, so the bot does not leave the base one shell over the bare need.
+-- Shells of ours already flying at the ordered pill count as stock.
+function M.stock_check(state, world, info, ord)
+  if not M.obeys_now(ord) then return nil end
+  local arm, sh = info.armour or 0, info.shells or 0
+  local need = M.need_shells(world, ord)
+  local g = state.goal
+  local on_it = g and M.goal_is_order(g, ord)
+  local now = state.tick or 0
+  if on_it then
+    local air = g._on_target_in_flight or 0
+    sh = sh + air
+    ord.air, ord.air_need, ord.air_t = air, need, now
+  elseif (ord.air or 0) > 0 and now - ord.air_t <= (C.ORDER_AIR_HOLD_THINKS or 75) then
+    -- The last shell left the gun and the bot took another goal: the shells
+    -- in the air still land.  Each one that landed is off `need` already.
+    -- +1: the shell that left the gun on that last think was not counted yet.
+    sh = sh + math.max(0, ord.air + 1 - (ord.air_need - need))
+  end
+  if arm <= (C.ARMOUR_CRITICAL or 5) then ord.top_arm = true
+  elseif arm > (C.ARMOUR_LOW or 15) then ord.top_arm = nil end
+  -- A shell that just left the gun, or just landed, is for a think or two in
+  -- neither count: during the take the shortage has to last to be believed.
+  ord.short_n = sh < need and (ord.short_n or 0) + 1 or 0
+  if ord.short_n > (on_it and (C.ORDER_SHORT_HOLD_THINKS or 25) or 0) then ord.top_sh = true
+  elseif sh >= math.max(need, C.SHELLS_LOW or 19) then ord.top_sh = nil end
+  -- need_now: the stock cannot do the job this think (not just topping up)
+  ord.short_now = sh < need or arm <= (C.ARMOUR_CRITICAL or 5)
+  local first = (ord.top_arm and "armour") or (ord.top_sh and "shells") or nil
+  if first ~= ord.refuel_first then
+    ord.refuel_first = first
+    if not first then ord.refuel_pinged = nil end
+  end
+  return first
+end
+
+-- attack.lua gave the ordered take up at the line of fire: `needed` shells
+-- with `hp` of them for the pill itself.  The rest is what stands in the way.
+function M.note_short_take(state, goal, needed, hp)
+  local ord = state and state._order
+  if not M.obeys_now(ord) or not M.goal_is_order(goal, ord) then return end
+  local extra = needed - hp
+  if extra > 0 and extra < 1000 then ord.extra_shells = math.max(ord.extra_shells or 0, extra) end
+end
+
+-- init.lua's goal locks (engage, blitz, base commit) hold the goal the bot
+-- was on.  They do not hold it against a person's order, nor against the
+-- refuel that order needs first.  The ordered goal keeps its own locks.
+function M.breaks_lock(state, new_goal)
+  local ord = state._order
+  if not M.obeys_now(ord) or state._suicide or not new_goal then return false end
+  if M.goal_is_order(state.goal, ord) then return false end
+  local yes = M.goal_is_order(new_goal, ord)
+              or (new_goal.kind == "refuel_at_base" and ord.refuel_first ~= nil)
+  if yes then
+  end
+  return yes
+end
+
+-- REFUEL FIRST: mark the base, then the target, so the person sees "there
+-- first, then there".  Once per stop.  An "on my way" marker still waiting
+-- out the claim window is that second marker already: the base goes in front
+-- of it, and a bot that loses the slot in that window still shows neither.
+local function refuel_ping(state, world, ord, now)
+  local g = state.goal
+  if not (ord.refuel_first and g and g.kind == "refuel_at_base" and g.mx)
+     or ord.refuel_pinged then return end
+  local o = state.orders
+  ord.refuel_pinged = true
+  local ad = o.ack_due
+  if ad and ad.oid == ord.oid and ad.mx then
+    ad.bmx, ad.bmy = g.mx, g.my
+    return
+  end
+  local mx, my = M.target_tile(world, state, ord)
+  local kind = _G.PING_KIND_ON_MY_WAY or 4
+  M.ping(state, kind, g.mx, g.my)
+  if mx then M.ping(state, kind, mx, my) end
+end
+
+function M.refuel_stop(info, spec, world)
+  if M.obeys_now(spec) then
+    if (info.shells or 0) < M.need_shells(world, spec) then return true, "shells" end
+    if (info.armour or 0) <= (C.ARMOUR_CRITICAL or 5) then return true, "armour" end
+    return false, nil
+  end
   local shells_low = (info.shells or 0) < (C.SHELLS_LOW or 19)
                      and (spec.needs_shells or not C.ORDER_REFUEL_SKIP_NO_SHELLS)
   local armour_low = (info.armour or 0) <= (C.ARMOUR_LOW or 15)
@@ -842,7 +970,7 @@ function M.bid_cost(state, world, info, spec)
   local t = { path = path, detour = 0, fill = 0, engaged = 0, stop = nil,
               base = nil, to_base = nil, from_base = nil, est = nil }
   if C.ORDER_BID_STOP_AWARE and path < 1e29 then
-    local stop, why = M.refuel_stop(info, spec)
+    local stop, why = M.refuel_stop(info, spec, world)
     if stop then
       local mx, my = M.target_tile(world, state, spec)
       local b, bid, to_base = nearest_friendly_base(world, info, why, state.tick or 0)
@@ -1104,10 +1232,17 @@ end
 -- Drain ONE queued ping into the think output table and hand the table back.
 -- Written as a fill-in-the-table call so init.lua's think needs no new local
 -- and no new upvalue for it (think sits at Lua's 60-upvalue cap).
+-- The engine drops a ping too close behind the last one, so a queued ping
+-- waits here for the gap (C.BOT_PING_GAP_THINKS) instead of being lost.
 function M.out_ping(state, out)
   local o = state and state.orders
-  local p = o and o.pings and table.remove(o.pings, 1)
+  if not (o and o.pings and o.pings[1]) then return out end
+  local now = state.tick or 0
+  if C.ORDER_OBEY_NOW and o.ping_last and now >= o.ping_last
+     and now - o.ping_last < (C.BOT_PING_GAP_THINKS or 13) then return out end
+  local p = table.remove(o.pings, 1)
   if p then
+    o.ping_last = now
     out.ping_kind = p.kind
     out.ping_x    = p.wx
     out.ping_y    = p.wy
@@ -2489,6 +2624,10 @@ local function take_order(state, world, info, spec, cost, now, group, stolen, sw
     cost = cost or 0,
   }
   state._order = o.held
+  -- C.ORDER_OBEY_NOW: goal selection runs this think, not at the next timer.
+  if M.obeys_now(o.held) then
+    state._force_replan_reason = state._force_replan_reason or "order_taken"
+  end
   -- A place order takes hold on the tick it is taken, not on the next think.
   goto_lock(state)
   -- THE PING REPAIR BONUS (Andrew, 2026-09-24).  A bot that takes a human's
@@ -3866,7 +4005,10 @@ function M.busy(state, info, retreat)
     if (info.man_status or 0) ~= C.LGM_INTANK then return true, "man_out" end
     if g.kind == "capture_pill" and state._lgm_dispatch then return true, "capturing" end
   end
-  if state._repo_approved_pid ~= nil and state._repo_approved_pid == g.target_id then
+  -- Pill and base ids overlap: attack_base #9 is not a reposition of pill #9
+  -- (2026-12-28: that answered "All bots busy" to an order).
+  if state._repo_approved_pid ~= nil and state._repo_approved_pid == g.target_id
+     and not (C.ORDER_OBEY_NOW and GOAL_CLASS[g.kind] ~= "pill") then
     return true, "repositioning"
   end
   if state.km and state.km.executing then return true, "kill_me" end
@@ -4547,7 +4689,10 @@ function M.handoff_step(state, world, info, now)
     take_order(state, world, info, k.spec, hf.cost, now, hf.group, nil, nil, nil, hf.terms, "")
     return
   end
-  if now - hf.since >= (C.ORDER_HANDOFF_WAIT_TICKS or 0) then
+  -- ORDER_OBEY_NOW: no other allied bot = nobody can answer the relief, so
+  -- the wait only delays the new order (2 s).  Go now.
+  local alone = M.obeys_now(k.spec) and #M.bot_roster(state, info) <= 1
+  if alone or now - hf.since >= (C.ORDER_HANDOFF_WAIT_TICKS or 0) then
     if M.busy(state, info) then
       -- NEW still has a free slot here (a full NEW ended the handoff
       -- above), so it is offered on (obo) for a free bot.  offered = true:
@@ -5040,6 +5185,8 @@ function M.update(state, world, info, now)
     if o.held and o.held.oid == ad.oid then
       if ad.line then sayg(state, ad.line) end
       if ad.mx and ad.my then
+        -- C.ORDER_OBEY_NOW: it refuels first, so the base is marked before it.
+        if ad.bmx then M.ping(state, _G.PING_KIND_ON_MY_WAY or 4, ad.bmx, ad.bmy) end
         M.ping(state, _G.PING_KIND_ON_MY_WAY or 4, ad.mx, ad.my)
       end
     end
@@ -5384,12 +5531,20 @@ function M.update(state, world, info, now)
      and not (state._charge_now and C.CHARGE_NOW_IGNORE_SAFETY) then
     -- A pause, not an exit: the timer keeps running while the tank tops up.
     local low = (info.shells or 0) < (C.SHELLS_LOW or 20)
+    if M.obeys_now(h) then low = h.refuel_first ~= nil end
     if low and not h.refuel_said then
       h.refuel_said = true
       sayg(state, "Refuelling, coming back")
     elseif not low then
       h.refuel_said = nil
     end
+  end
+
+  -- C.ORDER_OBEY_NOW: the stock test runs every think the order is held (goal
+  -- selection reads h.refuel_first), also while low armour pauses the order.
+  if h and M.obeys_now(h) and not state._suicide then
+    M.stock_check(state, world, info, h)
+    refuel_ping(state, world, h, now)
   end
 
   -- 5. Prune.

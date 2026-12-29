@@ -1909,7 +1909,7 @@ local function armour_unsafe_for_pill_take(info, pill_hp, blitz_2plus, goal)
   if goal and goal._charge_now and C.CHARGE_NOW_IGNORE_SAFETY then return nil end
   -- A FORCED scenario order (M.order_forced): armour is not a reason to
   -- drop the take either, or the bot picks it, drops it and picks it again.
-  if goal and goal._order_forced then return nil end
+  if goal and (goal._order_forced or goal._order_person) then return nil end
   if not pill_hp or pill_hp < C.ATTACK_PILL_UNSAFE_HP_THRESHOLD then return nil end
   local arm = info and info.armour or 0
   if arm >= C.ATTACK_PILL_UNSAFE_ARMOUR_FLOOR then return nil end
@@ -3921,6 +3921,14 @@ function M.order_beats_abandon(state, pid)
   local o = state and state._order
   return (o ~= nil and o.kind == "attack_pill" and o.tid == pid
           and o.sender ~= 255) and true or false
+end
+
+-- C.ORDER_OBEY_NOW: a person ordered this take, so the armour floors do not
+-- drop it.  ARMOUR_CRITICAL still pauses the order (goals.order_usable).
+function M.order_waives_floor(state, goal)
+  local o = state and state._order
+  return (C.ORDER_OBEY_NOW and o ~= nil and goal ~= nil and o.kind == "attack_pill"
+          and o.tid ~= nil and o.tid == goal.target_id and o.sender ~= 255) and true or false
 end
 
 function M.pp_blacklisted(state, pid, now)
@@ -8092,6 +8100,7 @@ local function update_attack_substate_body(goal, state, world, info)
   -- FORCED SCENARIO ORDER (C.ORDER_HINT_FORCE): read afresh every think, so
   -- it ends the moment the order does.
   goal._order_forced = M.order_forced(state, goal) or nil
+  goal._order_person = M.order_waives_floor(state, goal) or nil
   do
     local cn = state._charge_now
     if cn and cn.tid == goal.target_id and not goal._charge_now then
@@ -10760,6 +10769,7 @@ local function update_attack_substate_body(goal, state, world, info)
       or  (C.CARRY_APPROACH_MIN_ARMOUR_ONE or C.SQUAD_COMMANDER_MIN_ARMOUR or 30)
     if _carried >= 1
        and (info.armour or 0) < _carry_floor
+       and not goal._order_person
        and not (goal._charge_now and C.CHARGE_NOW_IGNORE_SAFETY) then
       clear_attack_goal(state, string.format("approach abort: carrying %d pill(s), armour %d < %d",
         _carried, info.armour or 0, _carry_floor))
@@ -12140,6 +12150,7 @@ local function update_attack_substate_body(goal, state, world, info)
             obstacle_shots, pill_hp_live, total_needed, info.shells, in_flight, avail_shots))
           print2(string.format("CHARGE_ABORT_SHELLS obstacles=%d hp=%d needed=%d have=%d inflight=%d avail=%d pill=(%d,%d)",
             obstacle_shots, pill_hp_live, total_needed, info.shells, in_flight, avail_shots, pmx, pmy))
+          require("orders").note_short_take(state, goal, total_needed, pill_hp_live)
           clear_attack_goal(state, "not enough shells to finish take")
           return
         end
@@ -12922,6 +12933,7 @@ local function update_attack_substate_body(goal, state, world, info)
           obstacle_shots, pill_hp, total_needed, info.shells, in_flight, avail_shots))
         print2(string.format("SHOOT_PILL_ABORT_SHELLS obstacles=%d hp=%d needed=%d have=%d inflight=%d avail=%d pill=(%d,%d)",
           obstacle_shots, pill_hp, total_needed, info.shells, in_flight, avail_shots, pmx, pmy))
+        require("orders").note_short_take(state, goal, total_needed, pill_hp)
         clear_attack_goal(state, "not enough shells to finish take")
         return
       end

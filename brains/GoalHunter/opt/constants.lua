@@ -12682,6 +12682,30 @@ M.ORDER_HANDOFF_MAX_HOPS = 3         -- keel 0
 -- A scenario hint is not a person's order. Log: ORDER_BEATS_ABANDON.
 -- KEEL / MAST: false.
 M.ORDER_BEATS_SELF_ABANDON = true    -- Andrew 2026-12-18
+-- ORDER_OBEY_NOW (Andrew 2026-12-28): a person's order runs at once.  Before
+-- this a bot with under 19 shells or 15 armour refuelled first even when it had
+-- enough for the job (424 ticks at a base before the order in one 2v2 game),
+-- and its attack_base commit held the old goal for up to 500 ticks.
+--   * The refuel row is turned down unless the stock cannot do the job:
+--     shells under the target's need (orders.need_shells), or the armour hit
+--     ARMOUR_CRITICAL.  A bot that does have to stop fills up to the usual
+--     line (SHELLS_LOW / ARMOUR_LOW) and then goes.
+--   * Goal selection runs on the think the order is taken; the ordered goal
+--     pays no switch fee, commitment or history penalty, and the engage,
+--     blitz and base commit locks of the OLD goal do not hold it off.
+--   * The approach armour floors do not drop an ordered pill take.
+--   * A bot that refuels first marks the base and then the target on the map.
+-- A scenario hint is not a person's order.  Logs: ORDER_STOCK, ORDER_REFUEL_PING,
+-- ORDER_BREAKS_LOCK.  KEEL / MAST: false.
+M.ORDER_OBEY_NOW          = true
+M.ORDER_NEED_SHELLS_TANK   = 9     -- a full tank: 40 armour, 5 a shell, dies past 0
+M.ORDER_NEED_SHELLS_DEFEND = 1     -- any shell at all
+M.ORDER_NEED_SHELLS_BASE   = 10    -- a base whose armour we have not seen
+M.ORDER_AIR_HOLD_THINKS    = 75    -- 1.5 s: shells in the air still count after the bot drops the take goal
+M.ORDER_SHORT_HOLD_THINKS  = 25    -- 0.5 s: a shortage seen during the take lasts this long to count
+-- Thinks between two pings of one bot.  The engine drops a ping inside 25
+-- engine ticks of the last one (BOT_PING_MIN_GAP_TICKS); a think is 2 ticks.
+M.BOT_PING_GAP_THINKS      = 13
 -- 2026-10-16: A HELD ORDER SKIPS THE WARM-UP.  pick_goal (goals.lua) runs
 -- goal selection from the first think a bot holds a usable order, and skips
 -- special_mode_goal (harasser / circle reinforce) while it holds one.
@@ -14999,6 +15023,8 @@ M.PRESETS = {
     TRIP_RACE_PROJECT_NAV         = false,
     -- 2026-12-18: the bot's own give-up on a pill blocked a person's order.
     ORDER_BEATS_SELF_ABANDON      = false,
+    -- 2026-12-28: a person's order waited for a refuel and for the old goal.
+    ORDER_OBEY_NOW                = false,
     -- 2026-12-17: a take short of trees stood in gather_trees for wood.
     FARM_EN_ROUTE_ONLY            = false,
     -- 2026-12-15: a diagonal boarding tile across a river corner (old pick).
@@ -15828,6 +15854,7 @@ M.PRESETS.mast = {
   CAPTURE_CARRY_ENEMY               = false,  -- 2026-12-18: 2.2.1 priced a capture the same with pills on board and an enemy near
   TRIP_RACE_PROJECT_NAV             = false,  -- 2026-12-16: 2.2.1 had no trip race
   ORDER_BEATS_SELF_ABANDON          = false,  -- 2026-12-18: 2.2.1 let a self-abandon block a person's order
+  ORDER_OBEY_NOW                    = false,  -- 2026-12-28: 2.2.1 refuelled and finished its old goal before a person's order
   FARM_EN_ROUTE_ONLY                = false,  -- 2026-12-17: 2.2.1 stood in gather_trees for wood
   BUILDER_SEND_KILL_FROM_RULES      = false,  -- 2026-12-12: 2.2.1 had no send steer; the old fixed 128 kill radius
   SEND_STEER_YIELD_ATTACK_TARGET    = false,  -- 2026-12-14: 2.2.1 had no send steer (no yield to the attack target)

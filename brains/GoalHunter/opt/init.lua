@@ -7001,6 +7001,8 @@ function Brain.think(info)
         -- pops the moment the mine is cleared (timeout + out-of-shells
         -- backstops). Only survival preempts.
         new_goal = state.goal
+      elseif ORD.breaks_lock(state, new_goal) then
+        -- C.ORDER_OBEY_NOW: a person's order; no lock of the old goal holds.
       elseif engage_locked and new_goal.kind ~= "flee_to_base"
                              and new_goal.kind ~= "attack_tank"
                              and new_goal.kind ~= "kill_lgm"
