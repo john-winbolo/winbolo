@@ -33,11 +33,13 @@
 #
 # open_default (above the first section) names the mode a new bot starts in
 # when the game type is Open. Tournament, Strict and scripted games start
-# in mode 0.
+# in mode 0. Without the line, as here, Open starts in mode 0 too.
 # A mode picked by hand in the lobby, and a scenario's own mode, still win.
 
-open_default = turtle
-
+# Default picks its goals with the learned network (ML_GOAL_MODE in
+# constants.lua), and so do the modes below, which are built from it. The old
+# fixed weights stay in constants.lua as M.MODE_LEVELS.fixed and are left out
+# of this file on purpose, so the lobby does not offer them.
 [default]
 label = Default
 levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
@@ -51,16 +53,6 @@ default = hard
 [turtle]
 label = Turtle
 about = Builds its pillboxes close together in one cluster at home instead of spreading them out. Otherwise it plays like Default.
-levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
-default = hard
-standard_levels = yes
-
-# Learned goals. The same three levels as default, plus the learned goal-cost
-# multiplier (ML_GOAL_MODE): a small network trained on replays makes each
-# goal cheaper or dearer. constants.lua builds its bundles from default's.
-[learned]
-label = Learned goals
-about = Plays like Default, but a small network trained on recorded games helps it choose its next goal.
 levels = easy:Easy:1, medium:Medium:2, hard:Hard:3
 default = hard
 standard_levels = yes

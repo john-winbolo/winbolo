@@ -34,16 +34,15 @@ end
 local function near(a, b) return math.abs(a - b) < 1e-12 end
 
 print("knobs")
-check("mode off by default", C.ML_GOAL_MODE == "off", C.ML_GOAL_MODE)
+check("mode on by default", C.ML_GOAL_MODE == "term", C.ML_GOAL_MODE)
 check("lambda default 0.5", C.ML_GOAL_LAMBDA == 0.5, C.ML_GOAL_LAMBDA)
 check("term logging off by default", C.ML_GOAL_LOG == false, C.ML_GOAL_LOG)
 check("slim log line off by default", C.ML_GOAL_LOG_SLIM == false, C.ML_GOAL_LOG_SLIM)
-local on_in, on_n = nil, 0
+local off_in = {}
 local function scan(name, t, depth)
   if type(t) ~= "table" or depth > 4 then return end
-  if t.ML_GOAL_MODE ~= nil and t.ML_GOAL_MODE ~= "off" then
-    on_n = on_n + 1
-    if not name:find("^MODE_LEVELS%.learned%.") then on_in = name end
+  if t.ML_GOAL_MODE ~= nil then
+    off_in[#off_in + 1] = name .. "=" .. tostring(t.ML_GOAL_MODE)
   end
   for k, v in pairs(t) do
     if type(v) == "table" then scan(name .. "." .. tostring(k), v, depth + 1) end
@@ -51,13 +50,25 @@ local function scan(name, t, depth)
 end
 scan("PRESETS", C.PRESETS, 0)
 scan("MODE_LEVELS", C.MODE_LEVELS, 0)
-scan("SIDE_PRESETS", rawget(C, "SIDE_PRESETS"), 0)
-check("only the learned mode turns it on", on_in == nil, on_in)
-check("the learned mode turns it on at all 3 levels", on_n == 3, on_n)
+scan("SIDE_SETTINGS", C.SIDE_SETTINGS, 0)
+table.sort(off_in)
+local want = "MODE_LEVELS.fixed.easy=off MODE_LEVELS.fixed.hard=off MODE_LEVELS.fixed.medium=off "
+  .. "PRESETS.joust=off PRESETS.keel=off PRESETS.keel_focus=off PRESETS.keel_focus_bench=off "
+  .. "PRESETS.keel_focus_loose=off PRESETS.keel_focus_raw=off PRESETS.mast=off "
+  .. "SIDE_SETTINGS.horde=off SIDE_SETTINGS.survivor=off"
+check("only the fixed mode and the released and scenario presets turn it off",
+      table.concat(off_in, " ") == want, table.concat(off_in, " "))
 for level, bundle in pairs(C.MODE_LEVELS.default) do
   local same = true
-  for k, v in pairs(bundle) do same = same and C.MODE_LEVELS.learned[level][k] == v end
-  check("learned " .. level .. " keeps the default level's values", same)
+  for k, v in pairs(bundle) do same = same and C.MODE_LEVELS.fixed[level][k] == v end
+  check("fixed " .. level .. " keeps the default level's values", same)
+end
+do
+  local f = io.open("modes.txt", "r")
+  local s = f and f:read("*a") or ""
+  if f then f:close() end
+  check("the lobby does not offer the fixed mode", s:find("[default]", 1, true) ~= nil
+        and s:find("\n[fixed]", 1, true) == nil)
 end
 
 print("hooks")

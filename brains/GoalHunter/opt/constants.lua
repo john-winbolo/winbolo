@@ -8990,10 +8990,12 @@ M.PHASE_WEIGHTS = {
 --           ml_goal_log/<ML_GOAL_LOG_NAME>_p<player>.jsonl in the brain folder.
 --   "term"  the multiplier is applied. Needs ml_weights.lua; without it
 --           every multiplier is 1.
--- Off by default. To turn it on: the lobby mode "Learned goals" (modes.txt,
--- M.MODE_LEVELS.learned), or per bot -bot-init "0-3=<init.lua>[cfg=ML_GOAL_MODE=term]".
--- PRESETS.mast and PRESETS.keel need no entry while the default is "off".
-M.ML_GOAL_MODE     = "off"
+-- On by default (2026-12-28), in every lobby mode. The old fixed, hand-set
+-- weights alone are M.MODE_LEVELS.fixed ("Fixed goals"), or per bot
+-- -bot-init "0-3=<init.lua>[cfg=ML_GOAL_MODE=off]". PRESETS.mast and
+-- PRESETS.keel are released brains, and joust, survivor and horde are tuned
+-- on the fixed weights, so all of these say "off".
+M.ML_GOAL_MODE     = "term"
 -- How hard a score moves a cost: mult = (1 + a*max(-d,0)) / (1 + a*max(d,0))
 -- with d = score - mean score and a = this. 0 = every multiplier is 1.
 M.ML_GOAL_LAMBDA   = 0.5
@@ -14963,6 +14965,7 @@ M.PRESETS = {
     HUMAN_YIELD_NOT_OWN_REPOS = false,
     HUMAN_NEAR_KEEP_FREE_DBL = false,
     HUMAN_NEAR_WALL_SKIP = true,
+    ML_GOAL_MODE = "off",
     HUMAN_REPAIR_HOLD = false,
     SEA_NOGO_LAND_EXIT = false,
     SEA_NOGO_REFRESH = false,
@@ -15224,6 +15227,7 @@ M.PRESETS = {
   -- joust: the Joust scenario's bots (2026-10-01). Joust hands every bot
   -- this preset with game.bot_init, so the knobs touch no other game.
   joust = {
+    ML_GOAL_MODE = "off",   -- tuned on the fixed goal weights
     COMBAT_CLIFF_AIM_KEEP         = true,
     TANK_COMBAT_TURN_FIRST_BRADS  = 24,
     LEAD_CAP_USE_MEASURED         = true,
@@ -15744,6 +15748,7 @@ M.PRESETS.mast = {
   HUMAN_YIELD_KILL_GRAB             = false,  -- 2.2.1 had no human pill claim
   HUMAN_YIELD_NEED_BUILDER          = false,  -- 2.2.1 had no human pill claim
   HUMAN_YIELD_NOT_OWN_REPOS         = false,  -- 2.2.1 had no human pill claim
+  ML_GOAL_MODE                      = "off",  -- 2.2.1 had no learned goals
   HUMAN_REPAIR_HOLD                 = false,  -- 2.2.1 had no repair hold
   HUMAN_NEAR_KEEP_FREE_DBL          = false,  -- 2.2.1 had no pill take v2
   HUMAN_NEAR_WALL_SKIP              = true,   -- 2.2.1 built no walls near a human
@@ -16099,6 +16104,7 @@ M.PRESETS.mast = {
 -- CROSSFIRE_MULT) turn those off for the horde.
 M.SIDE_SETTINGS = {
   survivor = {
+    ML_GOAL_MODE = "off",   -- tuned on the fixed goal weights
     ATTACK_TANK_PILL_HEAT_ONLY = true,
     PILL_PLACE_TURTLE          = true,
     ATTACK_CLAIM_SHARE         = false,
@@ -16108,6 +16114,7 @@ M.SIDE_SETTINGS = {
     CROSSFIRE_MULT             = 1.0,
   },
   horde = {
+    ML_GOAL_MODE = "off",   -- tuned on the fixed goal weights
     ATTACK_TANK_PILL_HEAT_ONLY = false,
     PILL_PLACE_TURTLE          = false,
     ATTACK_CLAIM_SHARE         = true,
@@ -16250,17 +16257,23 @@ do
   M.MODE_LEVELS.turtle = turtle
 end
 
--- Learned goals mode: each level is the matching default level plus the
--- learned goal-cost multiplier (ML_GOAL_MODE, above).
+-- Fixed goals mode: each level is the matching default level with the learned
+-- goal-cost multiplier (ML_GOAL_MODE, above) off, so goals are picked with
+-- the fixed, hand-set weights alone, as before the learned network.
+-- KEPT ON PURPOSE (Andrew, 2026-12-28), although nothing in the game offers
+-- it: it is not in modes.txt, so no lobby shows it. It is the legacy
+-- behaviour to compare the network with and to go back to. Do not remove it
+-- as dead code. To offer it, add a [fixed] section to modes.txt with
+-- "label = Fixed goals".
 do
-  local learned = {}
+  local fixed = {}
   for level, bundle in pairs(M.MODE_LEVELS.default) do
     local t = {}
     for k, v in pairs(bundle) do t[k] = v end
-    t.ML_GOAL_MODE = "term"
-    learned[level] = t
+    t.ML_GOAL_MODE = "off"
+    fixed[level] = t
   end
-  M.MODE_LEVELS.learned = learned
+  M.MODE_LEVELS.fixed = fixed
 end
 
 -- Joust Easy plays on the general Medium bundle (2026-10-01). For every
