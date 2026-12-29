@@ -9073,6 +9073,7 @@ set(_unit_test_names
     input_gate_taxonomy
     input_source_autoslow
     key_claims
+    key_message_default
     addrparse_host_only
     addrparse_host_port
     addrparse_scheme

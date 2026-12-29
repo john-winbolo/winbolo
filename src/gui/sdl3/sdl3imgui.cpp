@@ -5247,6 +5247,21 @@ static void view3dMapInputAfter(OverviewView *map, int zoomBefore) {
     }
 }
 
+/* Whether a key press is one of the player's chords for opening the chat
+   line. Cmd (the Windows key elsewhere) is in no chord, so a press with it
+   held is not one of them. */
+static bool messageKeyMatches(const SDL_KeyboardEvent &key) {
+    if (key.mod & SDL_KMOD_GUI) return false;
+    int mods = 0;
+    if (key.mod & SDL_KMOD_CTRL)  mods |= PING_BIND_MOD_CTRL;
+    if (key.mod & SDL_KMOD_ALT)   mods |= PING_BIND_MOD_ALT;
+    if (key.mod & SDL_KMOD_SHIFT) mods |= PING_BIND_MOD_SHIFT;
+    keyItems ki;
+    windowGetKeys(&ki);
+    return pingBindingMatchAny(ki.kiMessage, MESSAGE_BIND_SLOTS,
+                               (int)key.scancode, mods) >= 0;
+}
+
 /* Whether a press of the mouse button (SDL_BUTTON_*) with the modifiers
    held now is one of the player's ping chords, which the pie has and not
    the camera. */
@@ -12781,8 +12796,21 @@ static void renderMenuBar(ClientSim *cs) {
     }
     if (ImGui::BeginMenu(langGetText(STR_MENU_PLAYERS))) {
         /* Checked while the HUD's chat line is open. Picking it then puts the
-           caret back in the line, as Ctrl+M does; Escape is what closes it. */
-        if (ImGui::MenuItem(langGetText(STR_MENU_SEND_MESSAGE), KMOD_PRIMARY_LABEL "M",
+           caret back in the line, as its key does; Escape is what closes it. */
+#if defined(__APPLE__)
+        const char *chatKey = KMOD_PRIMARY_LABEL "M";
+#else
+        /* The player's key for it, or the alternate one if only that is set. */
+        char chatKey[96] = "";
+        keyItems chatKeys;
+        windowGetKeys(&chatKeys);
+        for (int binding : chatKeys.kiMessage) {
+            if (!pingBindingIsSet(binding)) continue;
+            imguiKeySetupChordLabel(binding, chatKey, sizeof(chatKey));
+            break;
+        }
+#endif
+        if (ImGui::MenuItem(langGetText(STR_MENU_SEND_MESSAGE), chatKey,
                             s_hudChatOpen)) {
             sdl3ImguiSendMsgShortcut();
         }
@@ -14128,7 +14156,15 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
             bool shortcutTook = true;
             switch (ev.key.scancode) {
             case SDL_SCANCODE_M:
+#if defined(__APPLE__)
                 sdl3ImguiSendMsgShortcut();
+#else
+                /* Ctrl+M is the player's to change in Key Setup. It is read
+                   here while it is bound, as it works with the caret in a
+                   text box; any other chord is read below. */
+                if (messageKeyMatches(ev.key)) sdl3ImguiSendMsgShortcut();
+                else                           shortcutTook = false;
+#endif
                 break;
             case SDL_SCANCODE_K:
                 sdl3ImguiShowKeySetup();
@@ -14594,6 +14630,19 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
          * not handled by the polling-based inputGetKeys(). */
         if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
             ev.key.windowID == SDL_GetWindowID(s_window)) {
+            /* The keys that open the chat line. The key is still down while
+               the line opens, so the game reads it as up until it is let go,
+               in case it is bound to something in the game as well. The press
+               that opens the line cannot also send from it: the text has no
+               caret until a later frame, and the line ignores the repeats of
+               a held Enter. The Enter that sends does not come here, as ImGui
+               has the keyboard then. */
+            if (cs && clientSimIsRunning(cs) && messageKeyMatches(ev.key)) {
+                sdl3ImguiSendMsgShortcut();
+                inputSwallowKeyUntilRelease((int)ev.key.scancode);
+                continue;
+            }
+
             windowKeyPressed(cs, (int)ev.key.scancode);
 
             /* The pause key, read from the event rather than from the game
@@ -16150,7 +16199,7 @@ void sdl3ImguiShowSendMsg(bool open) {
 #endif
 }
 
-/* What Ctrl/Cmd+M and the Players menus' Send Message item do. It opens the
+/* What the chat line's keys, Cmd+M and the Players menus' Send Message item do. It opens the
  * chat line and never closes it: a click on the map leaves the line on screen
  * without the caret, and a player asking for it again means "let me type".
  * Escape, or Enter, closes it. */

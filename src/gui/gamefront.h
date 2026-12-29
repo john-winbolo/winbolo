@@ -103,6 +103,13 @@
 #define DEFAULT_PING2  (0x00020000 | (512 + 3))  /* Alt + Right Mouse  */
 #define DEFAULT_PING3  0
 
+/* Open the chat line: Ctrl+M (0x10000 is Ctrl, 16 is SDL_SCANCODE_M), and
+   the main keyboard's Enter, not the keypad's. Enter is also Decrease
+   Range's default, so it opens the chat line only for a player who uses it
+   for nothing else (keyDefaultGiveWay); no binding is moved for it. */
+#define DEFAULT_MESSAGE1  (0x00010000 | 16)
+#define DEFAULT_MESSAGE2  40   /* SDL_SCANCODE_RETURN */
+
 /* Gunsight range — KP+ / Enter */
 #define DEFAULT_SCROLL_GUNINCREASE  87   /* SDL_SCANCODE_KP_PLUS */
 #define DEFAULT_SCROLL_GUNDECREASE  40   /* SDL_SCANCODE_RETURN */

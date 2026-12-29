@@ -421,6 +421,18 @@ static void wasmView3dLocalSave(void) {
   cJSON_Delete(root);
 }
 
+/* ---- The chat line's second key giving way to the player's ----
+   As on the desktop (gamefront.c): left unbound when the player uses its
+   default for something else, and not written back while it stays so. */
+static bool s_messageAltHeld;
+
+void gameFrontWasmMessageKeyGivesWay(keyItems *keys, const cJSON *kSection) {
+  bool named = kSection != NULL &&
+               cJSON_GetObjectItemCaseSensitive(kSection, "Message Alternate") != NULL;
+  if (named || keys->kiMessage[1] != DEFAULT_MESSAGE2) return;
+  if (keyDefaultGiveWay(keys, &keys->kiMessage[1], false)) s_messageAltHeld = true;
+}
+
 /* ---- The 3D view's keys giving way to the player's ----
    As on the desktop (gamefront.c): the 3D view's keys came after the
    others, so a player's preferences may already give one of their defaults
@@ -639,6 +651,8 @@ static void gameFrontSetDefaultKeys(keyItems *keys) {
   keys->kiPing[0]      = DEFAULT_PING1;
   keys->kiPing[1]      = DEFAULT_PING2;
   keys->kiPing[2]      = DEFAULT_PING3;
+  keys->kiMessage[0]   = DEFAULT_MESSAGE1;
+  keys->kiMessage[1]   = DEFAULT_MESSAGE2;
   /* The direct pings are all unbound out of the box, on the desktop and
      here alike. */
   {
@@ -1977,6 +1991,10 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetInt("KEYS", "Ping 1",         keys->kiPing[0]);
   wasmPrefsSetInt("KEYS", "Ping 2",         keys->kiPing[1]);
   wasmPrefsSetInt("KEYS", "Ping 3",         keys->kiPing[2]);
+  wasmPrefsSetInt("KEYS", "Message",        keys->kiMessage[0]);
+  if (keys->kiMessage[1] != 0) s_messageAltHeld = false;
+  if (!s_messageAltHeld)
+    wasmPrefsSetInt("KEYS", "Message Alternate", keys->kiMessage[1]);
   for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) {
     char name[32];
     snprintf(name, sizeof(name), "Ping Direct %d", i + 1);

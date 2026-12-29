@@ -141,7 +141,7 @@ int run_prefs_keys_roundtrip(void) {
         "Tank View", "Pill View", "Ally View", "Base View",
         "Scroll Up", "Scroll Down", "Scroll Left", "Scroll Right",
         "Quick Tree", "Quick Road", "Quick Wall", "Quick Pillbox",
-        "Quick Mine",
+        "Quick Mine", "Message", "Message Alternate",
     };
     int n = (int)(sizeof(keys) / sizeof(keys[0]));
 

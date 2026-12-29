@@ -24,6 +24,8 @@
 #ifndef IMGUI_KEYSETUP_H
 #define IMGUI_KEYSETUP_H
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -81,6 +83,10 @@ void imguiKeySetupHandleInGameScancode(int scancode);
  * leave it alone rather than bind it. */
 bool imguiKeySetupIsCapturingInGamePing(void);
 bool imguiKeySetupHandleInGamePingMouse(int sdlMouseButton);
+
+/* A packed chord (ping_binding.h) as display text in the player's language,
+ * for example "Ctrl+M". */
+void imguiKeySetupChordLabel(int binding, char *out, size_t outLen);
 
 /* Same idea for the Controller tab: while a controller row is armed,
  * the event pump routes a gamepad button-down (SDL_GamepadButton) or a

@@ -2511,6 +2511,10 @@ STR_PAUSE_NOTE_AI=YZ oyuncuları duraklatıldı
 STR_PAUSE_NOTE_WAITING=Bir oyuncu bekleniyor
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=Oyunu Duraklat
+
+# Key setup — the second key that opens the chat line; the first has
+# STR_MENU_SEND_MESSAGE
+STR_DLGKEYSETUP_MESSAGE_ALT=Mesaj Gönder – Alternatif Tuş
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Oyunu Duraklat
 STR_MENU_RESUME_GAME=Oyunu Sürdür

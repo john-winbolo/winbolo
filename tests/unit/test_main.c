@@ -2421,6 +2421,7 @@ static const UnitTestEntry s_tests[] = {
     { "input_gate_taxonomy",                     run_input_gate_taxonomy                     },
     { "input_source_autoslow",                   run_input_source_autoslow                   },
     { "key_claims",                              run_key_claims                              },
+    { "key_message_default",                     run_key_message_default                     },
     { "addrparse_host_only",                     run_addrparse_host_only                     },
     { "addrparse_host_port",                     run_addrparse_host_port                     },
     { "addrparse_scheme",                        run_addrparse_scheme                        },

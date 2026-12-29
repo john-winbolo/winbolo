@@ -175,7 +175,7 @@ void sdl3ImguiShowSysInfo(bool open);
 void sdl3ImguiShowNetInfo(bool open);
 void sdl3ImguiShowGameInfo(bool open);
 void sdl3ImguiShowSendMsg(bool open);
-/* What Ctrl/Cmd+M and the Players menus' Send Message item do: opens the chat
+/* What the chat line's keys, Cmd+M and the Players menus' Send Message item do: opens the chat
  * line on the game screen's HUD with the caret in it. In a line already open
  * it puts the caret back and keeps the text; it never closes the line. */
 void sdl3ImguiSendMsgShortcut(void);

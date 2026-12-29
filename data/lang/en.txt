@@ -2108,6 +2108,7 @@ STR_DLGKEYSETUP_MUTEMIC=Mute microphone
 
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=Pause Game
+STR_DLGKEYSETUP_MESSAGE_ALT=Send Message Alternate Key
 
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Pause Game

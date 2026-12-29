@@ -2511,6 +2511,10 @@ STR_PAUSE_NOTE_AI=Joueurs IA en pause
 STR_PAUSE_NOTE_WAITING=En attente d'un joueur
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=Mettre la partie en pause
+
+# Key setup — the second key that opens the chat line; the first has
+# STR_MENU_SEND_MESSAGE
+STR_DLGKEYSETUP_MESSAGE_ALT=Envoyer un message – touche alternative
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Mettre la partie en pause
 STR_MENU_RESUME_GAME=Reprendre la partie

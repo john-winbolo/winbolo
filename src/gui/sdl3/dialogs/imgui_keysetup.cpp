@@ -203,8 +203,11 @@ static void keyRow(const char *label, KeySetupField field) {
  *   0 .. PING_BIND_SLOTS-1   the chords that open the pie menu
  *   then one per ping kind   the direct pings, which send that kind with no
  *                            menu at all
+ *   then the chat line's     the keys that open it, which are chords of the
+ *                            same form but take no mouse button
  * ------------------------------------------------------- */
-#define PING_CHORD_ROWS (PING_BIND_SLOTS + PING_BIND_DIRECT_SLOTS)
+#define MESSAGE_CHORD_ROW (PING_BIND_SLOTS + PING_BIND_DIRECT_SLOTS)
+#define PING_CHORD_ROWS (MESSAGE_CHORD_ROW + MESSAGE_BIND_SLOTS)
 
 static int s_pingWaitSlot = -1;      /* index into the row list above, or -1 */
 
@@ -213,7 +216,8 @@ static int s_pingWaitSlot = -1;      /* index into the row list above, or -1 */
 static int *pingChordPtr(int row) {
     if (row < 0 || row >= PING_CHORD_ROWS) return nullptr;
     if (row < PING_BIND_SLOTS) return &s_keys.kiPing[row];
-    return &s_keys.kiPingDirect[row - PING_BIND_SLOTS];
+    if (row < MESSAGE_CHORD_ROW) return &s_keys.kiPingDirect[row - PING_BIND_SLOTS];
+    return &s_keys.kiMessage[row - MESSAGE_CHORD_ROW];
 }
 
 /* True while the capture is looking for a chord, so the mouse path in the
@@ -280,10 +284,10 @@ static void pingAssignCaptured(int code) {
 }
 
 /* A mouse press offered to the armed row. True when it became the chord;
- * false when the pointer was on a widget, in which case the caller has to let
- * the click through to that widget instead of swallowing it. */
+ * false when the pointer was on a widget or the row takes keys only, in which
+ * case the caller has to let the click through instead of swallowing it. */
 static bool pingCaptureFromMouse(int sdlMouseButton) {
-    if (pingPointerOnWidget()) return false;
+    if (pingPointerOnWidget() || s_pingWaitSlot >= MESSAGE_CHORD_ROW) return false;
     pingAssignCaptured(pingBindingMouseCode(sdlMouseButton));
     return true;
 }
@@ -316,6 +320,10 @@ static void pingBindingLabel(int binding, char *out, size_t outLen) {
                       out, outLen);
 }
 
+extern "C" void imguiKeySetupChordLabel(int binding, char *out, size_t outLen) {
+    pingBindingLabel(binding, out, outLen);
+}
+
 /* One chord row. Same three columns as keyRow — label, current value,
  * Change/X — but no keycap glyph: a chord has no single cap to draw. `row`
  * indexes the combined list above, so the same renderer serves the menu
@@ -334,7 +342,9 @@ static void pingRow(int row, langid label) {
     ImGui::TableSetColumnIndex(1);
     if (waiting) {
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.0f, 1.0f), "%s",
-                           langGetText(STR_DLGKEYSETUP_PRESSACHORD));
+                           langGetText(row >= MESSAGE_CHORD_ROW
+                                           ? STR_DLGKEYSETUP_PRESSAKEY
+                                           : STR_DLGKEYSETUP_PRESSACHORD));
     } else {
         pingBindingLabel(*slot, value, sizeof(value));
         ImGui::TextUnformatted(value);
@@ -646,10 +656,12 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
             keyRow(langGetText(STR_DLGKEYSETUP_QUICKMINE),    ksQuickMine);
             endSection();
 
-            /* Pauses and resumes a single player game; does nothing in a
-               network game. */
+            /* Pause pauses and resumes a single player game; it does nothing
+               in a network game. */
             section(langGetText(STR_DLGSETTINGS_GAME));
             keyRow(langGetText(STR_DLGKEYSETUP_PAUSE), ksPause);
+            pingRow(MESSAGE_CHORD_ROW,     STR_MENU_SEND_MESSAGE);
+            pingRow(MESSAGE_CHORD_ROW + 1, STR_DLGKEYSETUP_MESSAGE_ALT);
 #if defined(WINBOLO_FRAME_GRAPH)
             keyRow(langGetText(STR_FRAMEGRAPH_KEY), ksFrameGraph);
 #endif

@@ -60,6 +60,11 @@ extern "C" {
  * tests/unit/test_ping.c pins it to PING_KIND_COUNT. */
 #define PING_BIND_DIRECT_SLOTS 6
 
+/* The keys that open the chat line: a key and an alternate one. They are not
+ * pings, but they are chords of the same packed form. Key Setup binds them to
+ * keys only, not to mouse buttons. */
+#define MESSAGE_BIND_SLOTS 2
+
 #define PING_BIND_CODE_MASK   0xFFFF
 #define PING_BIND_MOUSE_BASE  512      /* one past SDL_SCANCODE_COUNT */
 #define PING_BIND_MOUSE_MAX   8        /* SDL reports buttons 1..5; leave room */

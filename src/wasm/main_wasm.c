@@ -1400,8 +1400,11 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
         keys.kiPingDirect[pi] = prefInt(k, name, keys.kiPingDirect[pi]);
       }
     }
+    keys.kiMessage[0]   = prefInt(k, "Message",        keys.kiMessage[0]);
+    keys.kiMessage[1]   = prefInt(k, "Message Alternate", keys.kiMessage[1]);
   }
-  /* The 3D view's defaults give way to the player's own keys. */
+  /* Newer defaults give way to the player's own keys. */
+  gameFrontWasmMessageKeyGivesWay(&keys, cJSON_IsObject(k) ? k : NULL);
   gameFrontWasmView3dKeysGiveWay(&keys, cJSON_IsObject(k) ? k : NULL);
 
   cJSON *m = cJSON_GetObjectItemCaseSensitive(root, "MENU");

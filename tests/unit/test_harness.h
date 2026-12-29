@@ -4285,6 +4285,8 @@ int run_input_source_autoslow(void);
  * the game — the Map Overview pop-out — never shadows a bound key, and must
  * leave scancode 0 and unbound keys free. */
 int run_key_claims(void);
+/* The chat line's second key gives way to a player's own use of Enter. */
+int run_key_message_default(void);
 
 /* Pasted server-address splitting for the manual join dialog
  * (test_server_address_parse.c). */

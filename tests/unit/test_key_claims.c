@@ -61,6 +61,7 @@ int run_key_claims(void) {
         k.kiView3dStraightDown = KC_FIRST_SENTINEL + 31;
         for (i = 0; i < PING_BIND_SLOTS; i++) k.kiPing[i] = 0;
         for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) k.kiPingDirect[i] = 0;
+        for (i = 0; i < MESSAGE_BIND_SLOTS; i++) k.kiMessage[i] = 0;
 
         for (i = 0; i < KC_FIELD_COUNT; i++) {
             UT_ASSERT_MSG(keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + i),
@@ -145,6 +146,7 @@ int run_key_claims(void) {
         k.kiView3dStraightDown = 61;  /* SDL_SCANCODE_F4 */
         for (i = 0; i < PING_BIND_SLOTS; i++) k.kiPing[i] = 0;
         for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) k.kiPingDirect[i] = 0;
+        for (i = 0; i < MESSAGE_BIND_SLOTS; i++) k.kiMessage[i] = 0;
 
         /* The Pause key pauses a single player game, so the overview must
          * leave it alone. */
@@ -269,5 +271,43 @@ int run_key_claims(void) {
         UT_ASSERT_MSG(k.kiView3dSlideDown == 0, "kiView3dSlideDown is %d, not 0", k.kiView3dSlideDown);
     }
 
+    return 0;
+}
+
+/* The chat line's second key defaults to the main Enter, which a player may
+ * already use, as Decrease Range does by default. */
+int run_key_message_default(void) {
+    const int enter = 40, keypadEnter = 88;
+    keyItems k;
+
+    /* Enter is free: it opens the chat line. The keypad's Enter is another
+     * key, so Decrease Range on it is no conflict. */
+    memset(&k, 0, sizeof(k));
+    k.kiGunDecrease = keypadEnter;
+    k.kiMessage[1]  = enter;
+    UT_ASSERT(!keyDefaultGiveWay(&k, &k.kiMessage[1], false));
+    UT_ASSERT(k.kiMessage[1] == enter);
+    UT_ASSERT(k.kiGunDecrease == keypadEnter);
+
+    /* Enter is Decrease Range: that binding stays, and the chat line's
+     * second key is unbound. */
+    memset(&k, 0, sizeof(k));
+    k.kiGunDecrease = enter;
+    k.kiMessage[1]  = enter;
+    UT_ASSERT(keyDefaultGiveWay(&k, &k.kiMessage[1], false));
+    UT_ASSERT(k.kiMessage[1] == 0);
+    UT_ASSERT(k.kiGunDecrease == enter);
+
+    /* A second key the player set is kept, whatever else is on it. */
+    k.kiMessage[1] = enter;
+    UT_ASSERT(!keyDefaultGiveWay(&k, &k.kiMessage[1], true));
+    UT_ASSERT(k.kiMessage[1] == enter);
+
+    /* The second window leaves the chat line's keys to the game. */
+    memset(&k, 0, sizeof(k));
+    k.kiMessage[0] = pingBindingEncode(PING_BIND_MOD_CTRL, 16);
+    k.kiMessage[1] = enter;
+    UT_ASSERT(keyIsClaimedByGame(&k, 16) && keyIsClaimedByGame(&k, enter));
+    UT_ASSERT(!keyIsClaimedByGame(&k, keypadEnter));
     return 0;
 }

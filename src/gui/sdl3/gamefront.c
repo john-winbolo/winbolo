@@ -5047,6 +5047,12 @@ bool gameFrontSetupServer(void) {
   return TRUE;
 }
 
+/* The chat line's second key was left unbound on loading, because the player
+   uses its default, the main Enter, for something else. It is then not
+   written while it stays unbound, so the default is offered again once that
+   key is free. */
+static bool gameFrontMessageAltHeld = false;
+
 #if defined(WINBOLO_SCENE3D)
 /* The 3D view's keys came after the others, so a player's preferences may
    already give one of their defaults to another action. Such a key, when the
@@ -5572,6 +5578,15 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
       keys->kiPingDirect[pi] = atoi(buff);
     }
   }
+
+  /* The chat line's two keys, packed like the pings. */
+  intToStr(DEFAULT_MESSAGE1, def, sizeof(def));
+  prefsGetString("KEYS", "Message", def, buff, FILENAME_MAX);
+  keys->kiMessage[0] = atoi(buff);
+  prefsGetString("KEYS", "Message Alternate", "", buff, FILENAME_MAX);
+  keys->kiMessage[1] = buff[0] != '\0' ? atoi(buff) : DEFAULT_MESSAGE2;
+  gameFrontMessageAltHeld =
+      keyDefaultGiveWay(keys, &keys->kiMessage[1], buff[0] != '\0');
 #if defined(WINBOLO_SCENE3D)
   gameFrontView3dKeysGiveWay(keys);
 #endif
@@ -6501,6 +6516,13 @@ void gameFrontPutPrefs(keyItems *keys) {
       intToStr(keys->kiPingDirect[pi], buff, sizeof(buff));
       prefsSetString("KEYS", name, buff);
     }
+  }
+  intToStr(keys->kiMessage[0], buff, sizeof(buff));
+  prefsSetString("KEYS", "Message", buff);
+  if (keys->kiMessage[1] != 0) gameFrontMessageAltHeld = false;
+  if (!gameFrontMessageAltHeld) {
+    intToStr(keys->kiMessage[1], buff, sizeof(buff));
+    prefsSetString("KEYS", "Message Alternate", buff);
   }
 
   /* Gamepad — right-stick scroll sensitivity multiplier. */

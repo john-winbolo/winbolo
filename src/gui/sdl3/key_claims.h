@@ -36,6 +36,10 @@ static inline bool keyIsClaimedByGame(const keyItems *k, int scancode) {
     for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) {
         if (pingBindingScancode(k->kiPingDirect[i]) == scancode) return true;
     }
+    /* The chat line's keys are chords as well. */
+    for (i = 0; i < MESSAGE_BIND_SLOTS; i++) {
+        if (pingBindingScancode(k->kiMessage[i]) == scancode) return true;
+    }
     return scancode == k->kiForward      || scancode == k->kiBackward     ||
            scancode == k->kiLeft         || scancode == k->kiRight        ||
            scancode == k->kiShoot        || scancode == k->kiLayMine      ||
