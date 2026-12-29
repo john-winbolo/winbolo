@@ -43,7 +43,8 @@
 -- Clock: game.tick() counts 100 a second (engine tick, 6,000 = 1 min).
 -- Brain t is half the game tick (3,000 = 1 min).
 
-local TOKENS = "cfg=REPOS_TREE_SCARCE=false"
+-- ML_GOAL_MODE=off: the run was staged on the fixed goal weights.
+local TOKENS = "cfg=REPOS_TREE_SCARCE=false;cfg=ML_GOAL_MODE=off"
 local WANT   = "bug"          -- "bug", "fix", "urgent" or "forest"
 local TAG    = "REPOSSCARCE"
 local p0     = 0

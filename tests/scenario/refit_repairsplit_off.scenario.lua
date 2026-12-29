@@ -61,7 +61,8 @@
 --
 -- GATE: ticks=5000 bots=0 ai=yesfull gametype=tournament seed=42
 
-local TOKENS = "cfg=REPAIR_SPLIT_FALLBACK=false"
+-- ML_GOAL_MODE=off: the run was staged on the fixed goal weights.
+local TOKENS = "cfg=REPAIR_SPLIT_FALLBACK=false;cfg=ML_GOAL_MODE=off"
 local ENEMY  = "preset=mast"
 local P1GOAL = "cfg=TEST_FORCE_GOAL=attack_pill:137:138"   -- p1's g19 role: busy east/south, away from #15
 local WANT   = "bug"          -- "bug" or "fix"

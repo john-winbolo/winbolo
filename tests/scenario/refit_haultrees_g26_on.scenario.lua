@@ -53,7 +53,8 @@
 --
 -- GATE: ticks=6000 bots=0 ai=yesfull gametype=tournament seed=42
 
-local TOKENS = ""
+-- ML_GOAL_MODE=off: the run was staged on the fixed goal weights.
+local TOKENS = "cfg=ML_GOAL_MODE=off"
 local ENEMY  = "preset=mast"
 local WANT   = "fix"          -- "bug" or "fix"
 local TAG    = "HAULTREES"

@@ -54,7 +54,8 @@
 -- GATE: ticks=8000 bots=0 ai=yesfull gametype=open seed=12149145
 -- GATE: print2=PP_TO_APPROACH
 
-local TOKENS = "cfg=PILL_REPOSITION_ENABLED=false;cfg=SETUP_NO_WATER=false"
+-- ML_GOAL_MODE=off: the run was staged on the fixed goal weights.
+local TOKENS = "cfg=PILL_REPOSITION_ENABLED=false;cfg=SETUP_NO_WATER=false;cfg=ML_GOAL_MODE=off"
 local WANT   = "bug"          -- "bug" or "fix"
 local TAG    = "RSETUP"
 
