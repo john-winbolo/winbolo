@@ -96,7 +96,7 @@ static inline bool keyDefaultGiveWay(keyItems *k, int *field, bool playerSet) {
 /* The same decision for a default chord in one of the chord slots (kiPing,
    kiPingDirect, kiMessage). The game reads its plain keys whatever modifiers
    are held, so a plain key on the chord's scancode takes it. Another chord
-   takes it only when it is the same chord: Enter and Shift+Enter are two. */
+   takes it only when it is the same chord: Enter and Ctrl+Enter are two. */
 static inline bool keyChordDefaultGiveWay(keyItems *k, int *field, bool playerSet) {
     keyItems plain;
     int chord, i;

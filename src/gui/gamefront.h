@@ -105,14 +105,14 @@
 
 /* Open the chat line, by MESSAGE_BIND_* slot: Ctrl+M (0x10000 is Ctrl, 16 is
    SDL_SCANCODE_M) for whoever the player chose last, Enter for the allies and
-   Shift+Enter (0x40000 is Shift) for everybody. Enter is the main keyboard's,
+   Ctrl+Enter for everybody. Enter is the main keyboard's,
    not the keypad's. Preferences written before Enter was a default here can
    have it on another action, as Decrease Range had it by default. That
    binding stays, and both Enter chords are then unbound
    (keyChordDefaultGiveWay). */
 #define DEFAULT_MESSAGE         (0x00010000 | 16)
 #define DEFAULT_MESSAGE_ALLIES  40   /* SDL_SCANCODE_RETURN */
-#define DEFAULT_MESSAGE_ALL     (0x00040000 | 40)
+#define DEFAULT_MESSAGE_ALL     (0x00010000 | 40)
 
 /* Gunsight range — KP+ / KP Enter. Decrease was the main Enter until Enter
    opened the chat line. The preferences save every key, so the new default
