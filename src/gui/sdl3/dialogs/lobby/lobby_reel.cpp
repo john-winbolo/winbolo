@@ -50,7 +50,7 @@
  * points; and through imgui_dialog_utils.h imguiHelpTooltip and
  * imguiPush/PopNearestSampling. */
 #include "lobby_internal.h"
-#include "lobby_gameplan.h"   /* the plan is fed the bytes the reel opens */
+#include "lobby_post_game_coach.h"   /* the coach is fed the bytes the reel opens */
 #include "../../../../common/debug_switches.h"  /* WINBOLO_DEBUG_RECAP_LOG */
 #if BOLO_RECAP_CLIP_GIF
 /* The recording mode controls the Log Viewer draws too: the camera toggle,
@@ -89,7 +89,7 @@ extern "C" {
 
 static LobbyReelState s_reel = {};
 
-/* Set while the Game plan's popup draws the reel: the picture, play, the view
+/* Set while the Post-Game Coach's popup draws the reel: the picture, play, the view
  * buttons and the seek bar, without the GIF and Log Viewer buttons, whose
  * windows belong to the recap under the popup. */
 static bool s_reelPlain = false;
@@ -410,8 +410,8 @@ void lobbyReelEnd(void) {
     if (s_reel.active) {
         lvEmbedEnd();
     }
-    /* The Game plan is worked out from this round's recording and goes with it. */
-    lobbyGamePlanReset();
+    /* The Post-Game Coach is worked out from this round's recording and goes with it. */
+    lobbyCoachReset();
     /* The picture the 3D reel fades through is made again when next wanted. */
     lobbyReelDropFade();
 #if BOLO_REEL_SPAWN_VIEWER
@@ -1450,7 +1450,7 @@ void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
                          replayPath[0] != '\0' &&
                          SDL_GetPathInfo(replayPath, &replayInfo);
     /* A check for machines with nobody at them: WINBOLO_DEBUG_RECAP_LOG is a
-     * recording the recap plays, and works its Game plan out from, in place
+     * recording the recap plays, and works its Post-Game Coach out from, in place
      * of the round just finished. The scoreboard is still that round's. */
     const char *debugLog = debugSwitchGet("WINBOLO_DEBUG_RECAP_LOG");
     if (debugLog != nullptr && debugLog[0] != '\0' &&
@@ -1585,7 +1585,7 @@ void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
                         lobbyReelKeepSpawnCopy(buf, (size_t)len);
 #endif
                         lobbyReelNoteGame(buf, (size_t)len);
-                        lobbyGamePlanFeed(buf, (size_t)len,
+                        lobbyCoachFeed(buf, (size_t)len,
                                           lobbyReelWatcherName(cs));
                         s_reel.active = lvEmbedBegin(sdl3DrawGetWindow(),
                                                     sdl3DrawGetRenderer(),
@@ -1622,7 +1622,7 @@ void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
                 lobbyReelKeepSpawnCopy(buf, len);
 #endif
                 lobbyReelNoteGame(buf, len);
-                lobbyGamePlanFeed(buf, len, lobbyReelWatcherName(cs));
+                lobbyCoachFeed(buf, len, lobbyReelWatcherName(cs));
                 s_reel.active = lvEmbedBegin(sdl3DrawGetWindow(),
                                             sdl3DrawGetRenderer(),
                                             buf, len,
@@ -1654,10 +1654,10 @@ void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
     }
     if (!s_reel.active) return;
 
-    /* While the Game plan's popup is up the one reel there is plays in it, so
+    /* While the Post-Game Coach's popup is up the one reel there is plays in it, so
      * its Watch buttons have a picture beside them. The recap keeps the room
      * and has the reel back, at this size, the frame the popup closes. */
-    if (lobbyGamePlanPopupOpen()) {
+    if (lobbyCoachPopupOpen()) {
         ImGui::Dummy(rect);
         ImGui::Dummy(ImVec2(rect.x, ImGui::GetFrameHeight()));
         return;
@@ -1666,10 +1666,10 @@ void lobbyRenderReel(ClientSim *cs, const RoundStatsSummary *st,
     lobbyReelRenderPlayer(cs, rect, true, true);
 }
 
-/* The recap's reel inside the Game plan's popup, sized to rect: the picture
+/* The recap's reel inside the Post-Game Coach's popup, sized to rect: the picture
  * and a transport row with play, the view buttons and the seek bar. False,
  * with nothing drawn, when there is no reel up. */
-bool lobbyReelRenderForGamePlan(ImVec2 rect) {
+bool lobbyReelRenderForCoach(ImVec2 rect) {
     if (!s_reel.active) return false;
     s_reelPlain = true;
     lobbyReelRenderPlayer(NULL, rect, false, true);

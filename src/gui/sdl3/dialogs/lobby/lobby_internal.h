@@ -866,9 +866,9 @@ void lobbyRenderMapSkipVote(ClientSim *cs, bool spectator, bool hasTransport,
 #if BOLO_LOBBY_REEL
 /* lobbyReelEnd and the reels outside the lobby are in lobby_reel.h. */
 void lobbyReelDropRoundLog(ClientSim *cs);
-/* The recap's reel drawn inside the Game plan's popup instead, sized to rect.
+/* The recap's reel drawn inside the Post-Game Coach's popup instead, sized to rect.
  * False when there is no reel up. */
-bool lobbyReelRenderForGamePlan(ImVec2 rect);
+bool lobbyReelRenderForCoach(ImVec2 rect);
 /* Where map point (mapX, mapY), in squares, was drawn in the reel's last
  * picture, in screen points; false when it was not drawn (behind the 3D
  * camera, or no picture). The picture's rect, for clipping marks to it. */

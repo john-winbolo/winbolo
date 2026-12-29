@@ -42,7 +42,7 @@
 #include "../glyphs.h"   /* glyphForActionAuto — controller footer legend */
 
 #include "lobby/lobby_internal.h"
-#include "lobby/lobby_gameplan.h"  /* lobbyGamePlanRenderModal */
+#include "lobby/lobby_post_game_coach.h"  /* lobbyCoachRenderModal */
 #include "imgui_report_player.h"  /* reportPlayerCloseIfNotDrawn */
 #include "../wbn_map_source.h"  /* wbnMapSourceResetDownload — drops a WinBolo.net map fetch left in flight */
 extern "C" {
@@ -1168,10 +1168,10 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                the pointer and the keyboard on its own, but a shoulder button
                is read here as a raw key and would cycle the tabs behind it. */
             /* And while Settings is up, whose own tabs they step. */
-            /* And while the Game plan is up, a modal as the details dialog is. */
+            /* And while the Post-Game Coach is up, a modal as the details dialog is. */
             if (!lobbyChooser()->open && !lobbyScenarioChooserIsOpen() &&
                 !lobbyScenarioDetailsIsOpen() && !lobbySettingsPanelIsOpen() &&
-                !lobbyGamePlanPopupOpen()) {
+                !lobbyCoachPopupOpen()) {
                 const ClientLobbySlot *myTabSlot =
                     clientSimGetLobbySlot(cs, myPlayerNum);
                 bool onTeam = !spectator && myTabSlot && myTabSlot->teamNumber != 0;
@@ -2671,9 +2671,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
            turns it into a popup. --- */
         lobbyScenarioDetailsRenderModal(cs, s);
 
-        /* --- The last round's Game plan, opened from the recap. Here for the
+        /* --- The last round's Post-Game Coach, opened from the recap. Here for the
            same reason: its button is drawn inside the recap's container. --- */
-        lobbyGamePlanRenderModal(s);
+        lobbyCoachRenderModal(s);
 
         /* --- Leave confirmation popup --- */
         char leavePopupModalId[64];

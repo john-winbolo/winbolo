@@ -38,9 +38,9 @@ add_library(bolo_static STATIC
     bot_host_pool.c
     bot_pool_resolver.c
     bot_host_guard.c
-    game_plan.c
-    game_plan_coach.c
-    game_plan_zip.c
+    post_game_coach.c
+    post_game_coach_pages.c
+    post_game_coach_zip.c
     machine_cpu_free.c
     machine_id.c
     bot_host_machine.c

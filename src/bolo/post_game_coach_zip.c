@@ -4,10 +4,10 @@
  */
 
 /*********************************************************
-*Name:          Game Plan, from a .wbv
-*Filename:      game_plan_zip.c
+*Name:          Post-Game Coach, from a .wbv
+*Filename:      post_game_coach_zip.c
 *Purpose:
-*  Inflates the members gamePlanDerive reads out of the
+*  Inflates the members coachRoundDerive reads out of the
 *  bytes of a .wbv and hands them over. Reads the zip's
 *  central directory itself and inflates with zlib, with no
 *  state of its own, so it shares nothing with the viewer's
@@ -23,12 +23,12 @@
 
 #include <zlib.h>
 
-#include "game_plan.h"
+#include "post_game_coach.h"
 #include "attribution_track.h"   /* ATTRIBUTION_TRACK_MEMBER */
 
 /* A recording's members are far smaller than this; a directory that claims
  * more is not one to allocate for. */
-#define GP_ZIP_MEMBER_MAX (256u * 1024u * 1024u)
+#define COACH_ZIP_MEMBER_MAX (256u * 1024u * 1024u)
 
 static uint32_t le16(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }
 static uint32_t le32(const uint8_t *p) {
@@ -68,7 +68,7 @@ static uint8_t *zipMember(const uint8_t *z, size_t len, const char *name, size_t
             uint8_t *out;
             if ((size_t)local + 30 > len || le32(z + local) != 0x04034b50u) return NULL;
             data = (size_t)local + 30 + le16(z + local + 26) + le16(z + local + 28);
-            if (data + csize > len || usize > GP_ZIP_MEMBER_MAX) return NULL;
+            if (data + csize > len || usize > COACH_ZIP_MEMBER_MAX) return NULL;
             out = (uint8_t *)malloc((size_t)usize + 1);
             if (out == NULL) return NULL;
             if (method == 0) {
@@ -108,13 +108,13 @@ static uint8_t *zipMember(const uint8_t *z, size_t len, const char *name, size_t
     return NULL;
 }
 
-bool gamePlanFromWbv(const uint8_t *wbv, size_t wbvLen,
-                     const GamePlanOptions *opt, GamePlan *out) {
+bool coachRoundFromWbv(const uint8_t *wbv, size_t wbvLen,
+                     const CoachOptions *opt, CoachRound *out) {
     size_t logLen = 0, trkLen = 0, rulesLen = 0;
     uint8_t *log = zipMember(wbv, wbvLen, "log.dat", &logLen);
     uint8_t *trk = zipMember(wbv, wbvLen, ATTRIBUTION_TRACK_MEMBER, &trkLen);
     uint8_t *rules = zipMember(wbv, wbvLen, "scripts.json", &rulesLen);
-    bool ok = gamePlanDerive(log, logLen, trk, trkLen, (const char *)rules, opt, out);
+    bool ok = coachRoundDerive(log, logLen, trk, trkLen, (const char *)rules, opt, out);
     free(log);
     free(trk);
     free(rules);

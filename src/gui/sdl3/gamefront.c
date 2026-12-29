@@ -65,7 +65,7 @@
 #include "global.h"
 #include "util.h"
 #include "word_filter.h"
-#include "dialogs/lobby/lobby_gameplan.h"  /* the Game plan switch */
+#include "dialogs/lobby/lobby_post_game_coach.h"  /* the Post-Game Coach switch */
 #include "../scn_panel_prefs.h"
 #include "gui_message.h"
 #include "frontend.h"
@@ -6018,9 +6018,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   /* The offensive word filter: on unless the player turned it off. */
   prefsGetString("MENU", "Filter Offensive Words", "Yes", buff, FILENAME_MAX);
   wordFilterSetEnabled(YESNO_TO_TRUEFALSE(buff[0]));
-  /* The lobby recap's Game plan: on unless the player turned it off. */
-  prefsGetString("MENU", "Game Plan", "Yes", buff, FILENAME_MAX);
-  lobbyGamePlanSetEnabled(YESNO_TO_TRUEFALSE(buff[0]));
+  /* The lobby recap's Post-Game Coach: on unless the player turned it off. */
+  prefsGetString("MENU", "Post-Game Coach", "Yes", buff, FILENAME_MAX);
+  lobbyCoachSetEnabled(YESNO_TO_TRUEFALSE(buff[0]));
   prefsGetString("MENU", "Show Assistant Messages", "Yes", buff, FILENAME_MAX);
   showAssistantMessages = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("MENU", "Show AI Messages", "Yes", buff, FILENAME_MAX);
@@ -6635,7 +6635,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("MENU", "Master Volume", buff);
   prefsSetString("MENU", "Show Newswire Messages", TRUEFALSE_TO_STR(showNewswireMessages));
   prefsSetString("MENU", "Filter Offensive Words", wordFilterIsEnabled() ? "Yes" : "No");
-  prefsSetString("MENU", "Game Plan", lobbyGamePlanEnabled() ? "Yes" : "No");
+  prefsSetString("MENU", "Post-Game Coach", lobbyCoachEnabled() ? "Yes" : "No");
   prefsSetString("MENU", "Show Assistant Messages", TRUEFALSE_TO_STR(showAssistantMessages));
   prefsSetString("MENU", "Show AI Messages", TRUEFALSE_TO_STR(showAIMessages));
   prefsSetString("MENU", "Show Network Status Messages", TRUEFALSE_TO_STR(showNetworkStatusMessages));

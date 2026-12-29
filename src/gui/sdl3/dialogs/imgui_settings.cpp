@@ -63,7 +63,7 @@ extern "C" {
 #include "playername_validate.h"
 #include "frame_pacing.h"  /* FrameLimit — the Frame rate choices */
 #include "word_filter.h"   /* the Hide Offensive Words checkbox */
-#include "lobby/lobby_gameplan.h"  /* the Game plan switch */
+#include "lobby/lobby_post_game_coach.h"  /* the Post-Game Coach switch */
 #include "../bg_game.h"
 #include "../view3d_switch.h"
 #include "../skin_source.h"
@@ -2922,13 +2922,13 @@ extern "C" void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx) {
      * MENU preferences. */
     { bool fw = wordFilterIsEnabled() != 0;      if (settingsRowCheckbox(langGetText(STR_MENU_FILTER_WORDS),   &fw)) wordFilterSetEnabled(fw ? 1 : 0); }
 
-    /* The lobby recap's Game plan (lobby_gameplan.h holds the switch;
+    /* The lobby recap's Post-Game Coach (lobby_post_game_coach.h holds the switch;
      * gamefront.c reads and saves it with the rest of the MENU preferences). */
     {
-        bool gp = lobbyGamePlanEnabled();
-        if (settingsRowCheckbox(langGetText(STR_GAMEPLAN_SETTING), &gp,
-                                langGetText(STR_GAMEPLAN_SETTING_TIP))) {
-            lobbyGamePlanSetEnabled(gp);
+        bool gp = lobbyCoachEnabled();
+        if (settingsRowCheckbox(langGetText(STR_COACH_SETTING), &gp,
+                                langGetText(STR_COACH_SETTING_TIP))) {
+            lobbyCoachSetEnabled(gp);
             gameFrontSaveCurrentPrefs();
         }
     }

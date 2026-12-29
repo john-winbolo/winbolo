@@ -4,7 +4,7 @@
  */
 
 /*
- * test_game_plan.c — the recap's Game plan numbers (src/bolo/game_plan.c),
+ * test_post_game_coach.c — the recap's Post-Game Coach numbers (src/bolo/post_game_coach.c),
  * checked against recordings written by hand here, byte by byte, in the
  * layout docs/replay-format.md gives.
  *
@@ -18,7 +18,7 @@
  * The east side breaks the west's line a little after minute three, spikes
  * two of the west's bases after minute five, and the west's one spike lasts
  * twenty seconds. Each test changes one thing about that round or reads one
- * part of the plan.
+ * part of the coaching.
  */
 
 #include <stdbool.h>
@@ -29,7 +29,7 @@
 #include <zlib.h>
 
 #include "attribution_track.h"
-#include "game_plan.h"
+#include "post_game_coach.h"
 #include "global.h"
 #include "log.h"
 #include "sim_rules_names.h"
@@ -526,9 +526,9 @@ static void buildRound(Rec *r, const RoundOpt *o) {
     recQuit(r, base + end);
 }
 
-static bool planFor(const RoundOpt *o, const char *viewer, GamePlan *g) {
+static bool planFor(const RoundOpt *o, const char *viewer, CoachRound *g) {
     Rec r;
-    GamePlanOptions opt;
+    CoachOptions opt;
     uint8_t *trk;
     size_t trkLen;
     bool ok;
@@ -536,27 +536,27 @@ static bool planFor(const RoundOpt *o, const char *viewer, GamePlan *g) {
     trk = trkBuild(&r, kTeams, kNames, &trkLen);
     memset(&opt, 0, sizeof(opt));
     opt.viewerName = viewer;
-    ok = gamePlanDerive(r.d, r.n, trk, trkLen, NULL, &opt, g);
+    ok = coachRoundDerive(r.d, r.n, trk, trkLen, NULL, &opt, g);
     free(trk);
     recFree(&r);
     return ok;
 }
 
-/* GamePlan is a few kilobytes of arrays; the tests keep theirs off the stack. */
-static GamePlan *newPlan(void) {
-    return (GamePlan *)calloc(1, sizeof(GamePlan));
+/* CoachRound is a few kilobytes of arrays; the tests keep theirs off the stack. */
+static CoachRound *newPlan(void) {
+    return (CoachRound *)calloc(1, sizeof(CoachRound));
 }
 
 /* ── the tests ──────────────────────────────────────────────────── */
 
 /* Sides, the length, what each side holds over time and who won. */
-int run_game_plan_sides_and_series(void) {
+int run_post_game_coach_sides_and_series(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
+    CoachRound *g = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", g));
-    UT_CHECK(g->fail == GP_OK);
+    UT_CHECK(g->fail == COACH_OK);
     UT_CHECK(g->sideSize[0] == 2 && g->sideSize[1] == 2);
     UT_CHECK(g->equalSides == 2);
     UT_CHECK(g->logVersion == 3);
@@ -595,9 +595,9 @@ done:
 }
 
 /* The same round seen from the other side: every side-indexed number swaps. */
-int run_game_plan_viewer_side(void) {
+int run_post_game_coach_viewer_side(void) {
     RoundOpt o;
-    GamePlan *a = newPlan(), *b = newPlan();
+    CoachRound *a = newPlan(), *b = newPlan();
     int rc = 0, k;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", a));
@@ -625,9 +625,9 @@ done:
 
 /* The opening ends at the first pillbox taken from the other side; steals
  * are counted by minute and by side. */
-int run_game_plan_opening_and_steals(void) {
+int run_post_game_coach_opening_and_steals(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
+    CoachRound *g = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", g));
@@ -651,17 +651,17 @@ done:
 }
 
 /* A round nobody takes a pillbox in is all opening and has no break. */
-int run_game_plan_quiet_round(void) {
+int run_post_game_coach_quiet_round(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
+    CoachRound *g = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     o.endMs = 140000;
     UT_CHECK(planFor(&o, "Alpha", g));
     UT_CHECK(g->openEndMs == g->durMs);
     UT_CHECK(g->lineFormedMs[0] == 0 && g->lineFormedMs[1] == 0);
-    UT_CHECK(g->lineBrokenMs[0] == GP_NONE_MS && g->lineBrokenMs[1] == GP_NONE_MS);
-    UT_CHECK(g->closedMs[0] == GP_NONE_MS && g->closedMs[1] == GP_NONE_MS);
+    UT_CHECK(g->lineBrokenMs[0] == COACH_NONE_MS && g->lineBrokenMs[1] == COACH_NONE_MS);
+    UT_CHECK(g->closedMs[0] == COACH_NONE_MS && g->closedMs[1] == COACH_NONE_MS);
     UT_CHECK(g->nSpikes[0] == 0 && g->nSpikes[1] == 0);
     UT_CHECK(!g->why.present);
     UT_CHECK(g->winner == -1);
@@ -673,27 +673,27 @@ done:
 
 /* Each side's line forms at the start; the west's is broken when the east
  * ends up with its pillboxes. */
-int run_game_plan_line_broken(void) {
+int run_post_game_coach_line_broken(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
+    CoachRound *g = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", g));
     UT_CHECK(g->lineFormedMs[0] == 0 && g->lineFormedMs[1] == 0);
     UT_CHECK_MSG(g->nLineEvents[0] == 2, "west line events %d", g->nLineEvents[0]);
-    UT_CHECK(g->lineEvents[0][0].kind == GP_LINE_FORMED && g->lineEvents[0][0].ms == 0);
+    UT_CHECK(g->lineEvents[0][0].kind == COACH_LINE_FORMED && g->lineEvents[0][0].ms == 0);
     /* Three pillboxes from y=100 to y=106 cover seven squares. */
     UT_CHECK_MSG(g->lineEvents[0][0].span == 7, "formed span %d", g->lineEvents[0][0].span);
-    UT_CHECK(g->lineEvents[0][1].kind == GP_LINE_BROKEN);
+    UT_CHECK(g->lineEvents[0][1].kind == COACH_LINE_BROKEN);
     UT_CHECK_MSG(g->lineEvents[0][1].ms == 215000u, "broken at %u", g->lineEvents[0][1].ms);
     UT_CHECK(g->lineBrokenMs[0] == 215000u);
     UT_CHECK(g->lineMax[0] == 3);
     /* The east's line is never broken. With the west's line gone the front
        moves away from it, so it ends as a line with its pillboxes still the
        east's. */
-    UT_CHECK(g->lineBrokenMs[1] == GP_NONE_MS);
+    UT_CHECK(g->lineBrokenMs[1] == COACH_NONE_MS);
     UT_CHECK_MSG(g->nLineEvents[1] == 2, "east line events %d", g->nLineEvents[1]);
-    UT_CHECK(g->lineEvents[1][1].kind == GP_LINE_ENDED);
+    UT_CHECK(g->lineEvents[1][1].kind == COACH_LINE_ENDED);
     UT_CHECK(g->pills[1][80] == 6);
 done:
     free(g);
@@ -702,18 +702,18 @@ done:
 
 /* A side that lifts its own line has not had it broken, and gets a
  * "re-formed" event when it puts the line back. */
-int run_game_plan_line_taken_apart(void) {
+int run_post_game_coach_line_taken_apart(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
+    CoachRound *g = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     o.westTakesOwnLine = true;
     UT_CHECK(planFor(&o, "Alpha", g));
     UT_CHECK_MSG(g->nLineEvents[0] == 3, "west line events %d", g->nLineEvents[0]);
-    UT_CHECK(g->lineEvents[0][1].kind == GP_LINE_ENDED);
+    UT_CHECK(g->lineEvents[0][1].kind == COACH_LINE_ENDED);
     UT_CHECK_MSG(g->lineEvents[0][1].ms == 205000u, "apart at %u", g->lineEvents[0][1].ms);
-    UT_CHECK(g->lineEvents[0][2].kind == GP_LINE_REFORMED && g->lineEvents[0][2].ms == 280000u);
-    UT_CHECK(g->lineBrokenMs[0] == GP_NONE_MS);
+    UT_CHECK(g->lineEvents[0][2].kind == COACH_LINE_REFORMED && g->lineEvents[0][2].ms == 280000u);
+    UT_CHECK(g->lineBrokenMs[0] == COACH_NONE_MS);
     UT_CHECK(!g->why.present);
 done:
     free(g);
@@ -722,10 +722,10 @@ done:
 
 /* The minute before the west's line broke: nobody there to defend it, the
  * east there in numbers, a thin line, no safe base near. */
-int run_game_plan_why_line_broke(void) {
+int run_post_game_coach_why_line_broke(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
-    const GamePlanWhy *y = &g->why;
+    CoachRound *g = newPlan();
+    const CoachWhy *y = &g->why;
     int rc = 0;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", g));
@@ -745,10 +745,10 @@ int run_game_plan_why_line_broke(void) {
     UT_CHECK(y->tanksLost == 1 && y->tanksLostToPills == 1);
     UT_CHECK(y->buildersLost == 2);
     UT_CHECK(y->safeBasesNear == 0);
-    UT_CHECK(y->tagTanks == GP_CAUSE_COST);
-    UT_CHECK(y->tagThin == GP_CAUSE_COST);
-    UT_CHECK(y->tagLosses == GP_CAUSE_SMALL);
-    UT_CHECK(y->tagBases == GP_CAUSE_COST);
+    UT_CHECK(y->tagTanks == COACH_CAUSE_COST);
+    UT_CHECK(y->tagThin == COACH_CAUSE_COST);
+    UT_CHECK(y->tagLosses == COACH_CAUSE_SMALL);
+    UT_CHECK(y->tagBases == COACH_CAUSE_COST);
 done:
     free(g);
     return rc;
@@ -756,10 +756,10 @@ done:
 
 /* Where the coach's replay markers go: the weak line pillboxes, the dead
  * pillboxes the enemy kept, and the enemy pillboxes over the bases. */
-int run_game_plan_marks(void) {
+int run_post_game_coach_marks(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
-    const GamePlanWhy *y = &g->why;
+    CoachRound *g = newPlan();
+    const CoachWhy *y = &g->why;
     int rc = 0;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", g));
@@ -787,10 +787,10 @@ done:
 }
 
 /* Pillboxes put down in reach of an enemy base. */
-int run_game_plan_spikes(void) {
+int run_post_game_coach_spikes(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
-    const GamePlanSpike *s;
+    CoachRound *g = newPlan();
+    const CoachSpike *s;
     int rc = 0;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", g));
@@ -801,13 +801,13 @@ int run_game_plan_spikes(void) {
     UT_CHECK(s->ms == 320000u && s->x == 159 && s->y == 110);
     UT_CHECK(s->beside == 1 && s->alone == 1 && s->enemyPills == 1);
     UT_CHECK_MSG(s->lifeMs == 20000u, "life %u", s->lifeMs);
-    UT_CHECK(s->taker == GP_TAKER_ENEMY);
+    UT_CHECK(s->taker == COACH_TAKER_ENEMY);
     UT_CHECK(g->spikesDown[0].num == 1 && g->spikesDown[0].den == 1);
     UT_CHECK(g->lonePlaced[0].num == 1 && g->lonePlaced[0].den == 1);
     /* The east's two stand to the end; only the first is right beside. */
     UT_CHECK_MSG(g->nSpikes[1] == 2, "east spikes %d", g->nSpikes[1]);
     UT_CHECK(g->spikes[1][0].beside == 1 && g->spikes[1][1].beside == 0);
-    UT_CHECK(g->spikes[1][0].taker == GP_TAKER_STANDING);
+    UT_CHECK(g->spikes[1][0].taker == COACH_TAKER_STANDING);
     UT_CHECK(g->spikes[1][0].lifeMs == 99000u && g->spikes[1][1].lifeMs == 89000u);
     UT_CHECK(g->spikes[1][0].enemyPills == 0);
     UT_CHECK(g->spikesDown[1].num == 0 && g->spikesDown[1].den == 2);
@@ -820,9 +820,9 @@ done:
 }
 
 /* A side is closed off once it has had two safe bases or fewer for a minute. */
-int run_game_plan_bases_closed_off(void) {
+int run_post_game_coach_bases_closed_off(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
+    CoachRound *g = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", g));
@@ -833,7 +833,7 @@ int run_game_plan_bases_closed_off(void) {
     UT_CHECK(g->basesAtClosed[0] == 3 && g->safeAtClosed[0] == 2);
     /* The base the first spike sits beside. */
     UT_CHECK(g->closedX[0] == 40 && g->closedY[0] == 100);
-    UT_CHECK(g->closedMs[1] == GP_NONE_MS);
+    UT_CHECK(g->closedMs[1] == COACH_NONE_MS);
     /* Samples from minute two on: 57 of them, the last 20 with few safe. */
     UT_CHECK_MSG(g->fewSafe[0].num == 20 && g->fewSafe[0].den == 57, "few safe %d/%d",
                  g->fewSafe[0].num, g->fewSafe[0].den);
@@ -846,10 +846,10 @@ done:
 }
 
 /* A side that owns only two bases, both safe, is small and not closed off. */
-int run_game_plan_small_side_not_closed(void) {
+int run_post_game_coach_small_side_not_closed(void) {
     Rec r;
-    GamePlan *g = newPlan();
-    GamePlanOptions opt;
+    CoachRound *g = newPlan();
+    CoachOptions opt;
     RecBase bases[6];
     uint8_t *trk = NULL;
     size_t trkLen = 0;
@@ -862,9 +862,9 @@ int run_game_plan_small_side_not_closed(void) {
     trk = trkBuild(&r, kTeams, kNames, &trkLen);
     memset(&opt, 0, sizeof(opt));
     opt.viewerName = "Alpha";
-    UT_CHECK(gamePlanDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
+    UT_CHECK(coachRoundDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
     UT_CHECK(g->bases[0][30] == 2 && g->safeBases[0][30] == 2);
-    UT_CHECK(g->closedMs[0] == GP_NONE_MS);
+    UT_CHECK(g->closedMs[0] == COACH_NONE_MS);
     UT_CHECK(g->fewSafe[0].num == 0 && g->fewSafe[0].den == 37);
 done:
     free(trk);
@@ -874,9 +874,9 @@ done:
 }
 
 /* A side that ends with every base has won, whatever the pillboxes say. */
-int run_game_plan_winner_all_bases(void) {
+int run_post_game_coach_winner_all_bases(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
+    CoachRound *g = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     o.eastTakesBases = true;
@@ -890,9 +890,9 @@ done:
 }
 
 /* A side that gives up has lost. */
-int run_game_plan_winner_surrender(void) {
+int run_post_game_coach_winner_surrender(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
+    CoachRound *g = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     o.endMs = 140000;
@@ -911,9 +911,9 @@ done:
 }
 
 /* A side's shots at its own pillbox count as heating unless it is low. */
-int run_game_plan_heating(void) {
+int run_post_game_coach_heating(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
+    CoachRound *g = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     o.endMs = 140000;
@@ -931,11 +931,11 @@ done:
 
 /* The reach of a pillbox comes from the recording: a rule change in the log,
  * or the opening rules in scripts.json. */
-int run_game_plan_pill_range_rule(void) {
+int run_post_game_coach_pill_range_rule(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
+    CoachRound *g = newPlan();
     Rec r;
-    GamePlanOptions opt;
+    CoachOptions opt;
     uint8_t *trk = NULL;
     size_t trkLen = 0;
     int rc = 0;
@@ -955,11 +955,11 @@ int run_game_plan_pill_range_rule(void) {
     trk = trkBuild(&r, kTeams, kNames, &trkLen);
     memset(&opt, 0, sizeof(opt));
     opt.viewerName = "Alpha";
-    UT_CHECK(gamePlanDerive(r.d, r.n, trk, trkLen, "{\"rules\":{\"pill_range\": 1024,\"x\":1}}", &opt, g));
+    UT_CHECK(coachRoundDerive(r.d, r.n, trk, trkLen, "{\"rules\":{\"pill_range\": 1024,\"x\":1}}", &opt, g));
     UT_CHECK(g->pillRange == 4);
     /* The caller's own value is used only when the recording gives none. */
     opt.pillRange = 6;
-    UT_CHECK(gamePlanDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
+    UT_CHECK(coachRoundDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
     UT_CHECK(g->pillRange == 6);
 done:
     free(trk);
@@ -969,9 +969,9 @@ done:
 }
 
 /* An older recording packs a pillbox's index and armour into one byte. */
-int run_game_plan_version_two_log(void) {
+int run_post_game_coach_version_two_log(void) {
     RoundOpt o;
-    GamePlan *a = newPlan(), *b = newPlan();
+    CoachRound *a = newPlan(), *b = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", a));
@@ -987,9 +987,9 @@ done:
 }
 
 /* A recording that opens in the lobby: times count from the round's start. */
-int run_game_plan_lobby_first(void) {
+int run_post_game_coach_lobby_first(void) {
     RoundOpt o;
-    GamePlan *a = newPlan(), *b = newPlan();
+    CoachRound *a = newPlan(), *b = newPlan();
     int rc = 0;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", a));
@@ -1007,11 +1007,11 @@ done:
 }
 
 /* Track ticks are the server's; the log's tick anchors place them. */
-int run_game_plan_tick_anchors(void) {
+int run_post_game_coach_tick_anchors(void) {
     Rec r;
     RoundOpt o;
-    GamePlan *g = newPlan();
-    GamePlanOptions opt;
+    CoachRound *g = newPlan();
+    CoachOptions opt;
     uint8_t *trk = NULL;
     size_t trkLen = 0;
     int rc = 0;
@@ -1025,7 +1025,7 @@ int run_game_plan_tick_anchors(void) {
     trk = trkBuild(&r, kTeams, kNames, &trkLen);
     memset(&opt, 0, sizeof(opt));
     opt.viewerName = "Alpha";
-    UT_CHECK(gamePlanDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
+    UT_CHECK(coachRoundDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
     UT_CHECK_MSG(g->openEndMs == 90000u, "openEndMs %u", g->openEndMs);
     UT_CHECK(g->steals[1][1] == 1);
 done:
@@ -1035,12 +1035,12 @@ done:
     return rc;
 }
 
-/* Recordings there is no plan for, and why. */
-int run_game_plan_no_plan(void) {
+/* Recordings there is no coaching for, and why. */
+int run_post_game_coach_none(void) {
     Rec r;
     RoundOpt o;
-    GamePlan *g = newPlan();
-    GamePlanOptions opt;
+    CoachRound *g = newPlan();
+    CoachOptions opt;
     uint8_t *trk = NULL;
     size_t trkLen = 0;
     uint8_t teams[MAX_TANKS];
@@ -1052,12 +1052,12 @@ int run_game_plan_no_plan(void) {
     memset(&o, 0, sizeof(o));
     o.gameType = 4;
     UT_CHECK(!planFor(&o, "Alpha", g));
-    UT_CHECK(g->fail == GP_FAIL_NOT_CLASSIC && g->nSamples == 0);
+    UT_CHECK(g->fail == COACH_FAIL_NOT_CLASSIC && g->nSamples == 0);
 
     /* An open game, and a strict tournament, which is a classic one. */
     o.gameType = 1;
     UT_CHECK(!planFor(&o, "Alpha", g));
-    UT_CHECK(g->fail == GP_FAIL_NOT_CLASSIC);
+    UT_CHECK(g->fail == COACH_FAIL_NOT_CLASSIC);
     o.gameType = 3;
     UT_CHECK(planFor(&o, "Alpha", g));
 
@@ -1067,65 +1067,65 @@ int run_game_plan_no_plan(void) {
     o.settings = 1;
     o.settingsType = 1;
     UT_CHECK(!planFor(&o, "Alpha", g));
-    UT_CHECK(g->fail == GP_FAIL_NOT_CLASSIC);
+    UT_CHECK(g->fail == COACH_FAIL_NOT_CLASSIC);
     o.gameType = 1;
     o.settingsType = 2;
     UT_CHECK(planFor(&o, "Alpha", g));
 
     memset(&o, 0, sizeof(o));
     UT_CHECK(!planFor(&o, "Echo", g));
-    UT_CHECK(g->fail == GP_FAIL_VIEWER);
+    UT_CHECK(g->fail == COACH_FAIL_VIEWER);
     UT_CHECK(!planFor(&o, NULL, g));
-    UT_CHECK(g->fail == GP_FAIL_VIEWER);
+    UT_CHECK(g->fail == COACH_FAIL_VIEWER);
 
     o.endMs = 40000;
     UT_CHECK(!planFor(&o, "Alpha", g));
-    UT_CHECK(g->fail == GP_FAIL_SHORT);
+    UT_CHECK(g->fail == COACH_FAIL_SHORT);
 
     memset(&o, 0, sizeof(o));
     buildRound(&r, &o);
-    UT_CHECK(!gamePlanDerive(r.d, r.n, NULL, 0, NULL, &opt, g));
-    UT_CHECK(g->fail == GP_FAIL_NO_TRACK);
+    UT_CHECK(!coachRoundDerive(r.d, r.n, NULL, 0, NULL, &opt, g));
+    UT_CHECK(g->fail == COACH_FAIL_NO_TRACK);
 
     /* Three teams, then one. */
     memcpy(teams, kTeams, sizeof(teams));
     teams[SEAT_DELTA] = 3;
     trk = trkBuild(&r, teams, kNames, &trkLen);
-    UT_CHECK(!gamePlanDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
-    UT_CHECK(g->fail == GP_FAIL_SIDES);
+    UT_CHECK(!coachRoundDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
+    UT_CHECK(g->fail == COACH_FAIL_SIDES);
     free(trk);
     memset(teams, 0, sizeof(teams));
     teams[0] = teams[1] = teams[2] = teams[3] = 1;
     trk = trkBuild(&r, teams, kNames, &trkLen);
-    UT_CHECK(!gamePlanDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
-    UT_CHECK(g->fail == GP_FAIL_SIDES);
+    UT_CHECK(!coachRoundDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
+    UT_CHECK(g->fail == COACH_FAIL_SIDES);
     free(trk);
     trk = trkBuild(&r, kTeams, kNames, &trkLen);
 
     /* Not a recording, an unframed one, and one cut off at every length:
        none may read past the end, and a cut one either fails or gives a
        shorter round. */
-    UT_CHECK(!gamePlanDerive((const uint8_t *)"nonsense", 8, trk, trkLen, NULL, &opt, g));
-    UT_CHECK(g->fail == GP_FAIL_FORMAT);
+    UT_CHECK(!coachRoundDerive((const uint8_t *)"nonsense", 8, trk, trkLen, NULL, &opt, g));
+    UT_CHECK(g->fail == COACH_FAIL_FORMAT);
     r.d[8] = 1;
-    UT_CHECK(!gamePlanDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
-    UT_CHECK(g->fail == GP_FAIL_FORMAT);
+    UT_CHECK(!coachRoundDerive(r.d, r.n, trk, trkLen, NULL, &opt, g));
+    UT_CHECK(g->fail == COACH_FAIL_FORMAT);
     r.d[8] = 3;
     {
         size_t cut;
         for (cut = 0; cut < r.n; cut += 7) {
             uint8_t *copy = (uint8_t *)malloc(cut ? cut : 1);
             memcpy(copy, r.d, cut);
-            if (gamePlanDerive(copy, cut, trk, trkLen, NULL, &opt, g)) {
+            if (coachRoundDerive(copy, cut, trk, trkLen, NULL, &opt, g)) {
                 UT_CHECK(g->durMs <= 400000u && g->durMs >= 60000u);
             } else {
-                UT_CHECK(g->fail == GP_FAIL_FORMAT || g->fail == GP_FAIL_SHORT ||
-                         g->fail == GP_FAIL_SIDES || g->fail == GP_FAIL_VIEWER);
+                UT_CHECK(g->fail == COACH_FAIL_FORMAT || g->fail == COACH_FAIL_SHORT ||
+                         g->fail == COACH_FAIL_SIDES || g->fail == COACH_FAIL_VIEWER);
             }
             free(copy);
         }
         for (cut = sizeof(AttrTrackHeader); cut < trkLen; cut += 5) {
-            UT_CHECK(gamePlanDerive(r.d, r.n, trk, cut, NULL, &opt, g));
+            UT_CHECK(coachRoundDerive(r.d, r.n, trk, cut, NULL, &opt, g));
         }
     }
 done:
@@ -1219,15 +1219,15 @@ static void zipEnd(Zip *z) {
     zipRaw(z, eocd, 22);
 }
 
-/* The plan from a .wbv's bytes is the plan from its members, stored or
+/* The round from a .wbv's bytes is the round from its members, stored or
  * deflated, and its scripts.json rules are read. */
-int run_game_plan_from_wbv(void) {
+int run_post_game_coach_from_wbv(void) {
     static const char rules[] = "{\"rules\":{\"pill_range\":1536}}";
     Rec r;
     RoundOpt o;
     Zip z, z2;
-    GamePlan *a = newPlan(), *b = newPlan();
-    GamePlanOptions opt;
+    CoachRound *a = newPlan(), *b = newPlan();
+    CoachOptions opt;
     uint8_t *trk = NULL;
     size_t trkLen = 0;
     int rc = 0;
@@ -1238,26 +1238,26 @@ int run_game_plan_from_wbv(void) {
     opt.viewerName = "Alpha";
     buildRound(&r, &o);
     trk = trkBuild(&r, kTeams, kNames, &trkLen);
-    UT_CHECK(gamePlanDerive(r.d, r.n, trk, trkLen, NULL, &opt, a));
+    UT_CHECK(coachRoundDerive(r.d, r.n, trk, trkLen, NULL, &opt, a));
 
     zipAdd(&z, "log.dat", r.d, r.n, true);
     zipAdd(&z, ATTRIBUTION_TRACK_MEMBER, trk, trkLen, false);
     zipEnd(&z);
-    UT_CHECK(gamePlanFromWbv(z.d, z.n, &opt, b));
+    UT_CHECK(coachRoundFromWbv(z.d, z.n, &opt, b));
     UT_CHECK(memcmp(a, b, sizeof(*a)) == 0);
 
     zipAdd(&z2, "scripts.json", (const uint8_t *)rules, sizeof(rules) - 1, true);
     zipAdd(&z2, ATTRIBUTION_TRACK_MEMBER, trk, trkLen, true);
     zipAdd(&z2, "log.dat", r.d, r.n, false);
     zipEnd(&z2);
-    UT_CHECK(gamePlanFromWbv(z2.d, z2.n, &opt, b));
+    UT_CHECK(coachRoundFromWbv(z2.d, z2.n, &opt, b));
     UT_CHECK(b->pillRange == 6);
 
     /* Not an archive, and an archive cut short. */
-    UT_CHECK(!gamePlanFromWbv(r.d, r.n, &opt, b));
-    UT_CHECK(b->fail == GP_FAIL_FORMAT);
-    UT_CHECK(!gamePlanFromWbv(z.d, z.n - 30, &opt, b));
-    UT_CHECK(!gamePlanFromWbv(NULL, 0, &opt, b));
+    UT_CHECK(!coachRoundFromWbv(r.d, r.n, &opt, b));
+    UT_CHECK(b->fail == COACH_FAIL_FORMAT);
+    UT_CHECK(!coachRoundFromWbv(z.d, z.n - 30, &opt, b));
+    UT_CHECK(!coachRoundFromWbv(NULL, 0, &opt, b));
 done:
     free(trk);
     free(z.d);
@@ -1269,7 +1269,7 @@ done:
 }
 
 /* The bands file. */
-int run_game_plan_bands_parse(void) {
+int run_post_game_coach_bands_parse(void) {
     static const char text[] =
         "# winning sides, lower quartile, median, upper quartile\n"
         "shape1.games=120\r\n"
@@ -1280,38 +1280,38 @@ int run_game_plan_bands_parse(void) {
         "shape3.steal_share=70,60,80\n"      /* out of order: skipped */
         "shape4.steal_share=1,2,3\n"         /* no such shape: skipped */
         "shape3.games=9";
-    GamePlanBands b;
-    UT_ASSERT(gamePlanBandsParse(text, sizeof(text) - 1, &b));
+    CoachBands b;
+    UT_ASSERT(coachBandsParse(text, sizeof(text) - 1, &b));
     UT_ASSERT(b.loaded == 1);
     UT_ASSERT(b.games[1] == 120 && b.games[2] == 0 && b.games[3] == 9);
-    UT_ASSERT(b.band[1][GP_BAND_STEAL_SHARE].have == 1);
-    UT_ASSERT(b.band[1][GP_BAND_STEAL_SHARE].lowPct == 52);
-    UT_ASSERT(b.band[1][GP_BAND_STEAL_SHARE].midPct == 61);
-    UT_ASSERT(b.band[1][GP_BAND_STEAL_SHARE].highPct == 74);
-    UT_ASSERT(b.band[1][GP_BAND_DEAD_LOST].have == 0);
-    UT_ASSERT(b.band[2][GP_BAND_DEAD_LOST].midPct == 35);
-    UT_ASSERT(b.band[2][GP_BAND_FEW_SAFE].lowPct == 0 && b.band[2][GP_BAND_FEW_SAFE].highPct == 19);
-    UT_ASSERT(b.band[3][GP_BAND_STEAL_SHARE].have == 0);
-    UT_ASSERT(!gamePlanBandsParse("nothing here\n", 13, &b));
+    UT_ASSERT(b.band[1][COACH_BAND_STEAL_SHARE].have == 1);
+    UT_ASSERT(b.band[1][COACH_BAND_STEAL_SHARE].lowPct == 52);
+    UT_ASSERT(b.band[1][COACH_BAND_STEAL_SHARE].midPct == 61);
+    UT_ASSERT(b.band[1][COACH_BAND_STEAL_SHARE].highPct == 74);
+    UT_ASSERT(b.band[1][COACH_BAND_DEAD_LOST].have == 0);
+    UT_ASSERT(b.band[2][COACH_BAND_DEAD_LOST].midPct == 35);
+    UT_ASSERT(b.band[2][COACH_BAND_FEW_SAFE].lowPct == 0 && b.band[2][COACH_BAND_FEW_SAFE].highPct == 19);
+    UT_ASSERT(b.band[3][COACH_BAND_STEAL_SHARE].have == 0);
+    UT_ASSERT(!coachBandsParse("nothing here\n", 13, &b));
     UT_ASSERT(b.loaded == 0);
-    UT_ASSERT(!gamePlanBandsParse(NULL, 0, &b));
+    UT_ASSERT(!coachBandsParse(NULL, 0, &b));
     return 0;
 }
 
 /* ── the coach ──────────────────────────────────────────────────── */
 
-/* A plan with nothing in it but a result, for the coach's ranking. */
-static GamePlan *coachPlan(int winner) {
-    GamePlan *g = newPlan();
+/* A round with nothing in it but a result, for the coach's ranking. */
+static CoachRound *coachPlan(int winner) {
+    CoachRound *g = newPlan();
     int s;
     if (g == NULL) return NULL;
-    g->fail = GP_OK;
+    g->fail = COACH_OK;
     g->winner = (int8_t)winner;
     g->durMs = 600000u;
     g->openEndMs = 60000u;
     g->basesAtOpen[0] = g->basesAtOpen[1] = 4;
     for (s = 0; s < 2; s++) {
-        g->lineFormedMs[s] = g->lineBrokenMs[s] = g->closedMs[s] = g->deadLostMs[s] = GP_NONE_MS;
+        g->lineFormedMs[s] = g->lineBrokenMs[s] = g->closedMs[s] = g->deadLostMs[s] = COACH_NONE_MS;
     }
     /* Level at the opening is something that went well; most tests want a
        clean slate, so the viewer starts one base behind. */
@@ -1319,8 +1319,8 @@ static GamePlan *coachPlan(int winner) {
     return g;
 }
 
-static void coachOwnLine(GamePlan *g, uint8_t thin, uint8_t tanks, uint8_t bases, uint8_t builders) {
-    GamePlanWhy *y = &g->ownLine;
+static void coachOwnLine(CoachRound *g, uint8_t thin, uint8_t tanks, uint8_t bases, uint8_t builders) {
+    CoachWhy *y = &g->ownLine;
     g->lineFormedMs[0] = 100000u;
     g->lineBrokenMs[0] = 300000u;
     y->present = 1;
@@ -1340,12 +1340,12 @@ static void coachOwnLine(GamePlan *g, uint8_t thin, uint8_t tanks, uint8_t bases
 }
 
 /* The biggest cost first, and never more than three pages of fixes. */
-int run_game_plan_coach_order(void) {
-    GamePlan *g = coachPlan(1);
-    GamePlanCoach c;
+int run_post_game_coach_pages_order(void) {
+    CoachRound *g = coachPlan(1);
+    CoachPages c;
     int rc = 0;
     UT_CHECK(g != NULL);
-    coachOwnLine(g, GP_CAUSE_COST, GP_CAUSE_COST, GP_CAUSE_FINE, 0);
+    coachOwnLine(g, COACH_CAUSE_COST, COACH_CAUSE_COST, COACH_CAUSE_FINE, 0);
     g->closedMs[0] = 400000u;
     g->closedX[0] = 40;
     g->closedY[0] = 41;
@@ -1357,16 +1357,16 @@ int run_game_plan_coach_order(void) {
     g->deadLost[0].den = 3;
     g->deadLostMs[0] = 250000u;
     g->basesAtOpen[0] = 2;      /* two behind at the opening */
-    gamePlanCoach(g, &c);
-    UT_CHECK_MSG(c.nFix == GP_COACH_FIX_MAX, "fixes %d", c.nFix);
+    coachPagesBuild(g, &c);
+    UT_CHECK_MSG(c.nFix == COACH_FIX_MAX, "fixes %d", c.nFix);
     /* Closed off for 80% of the time: 43 x 80. Every dead pillbox kept:
        30 x 100. A thin line: 26 x 100. Tanks away from the line for 80% of
        the minute, 23 x 80, and the opening, 21 x 60, do not make the three. */
-    UT_CHECK_MSG(c.fix[0].kind == GP_FIX_CLOSED && c.fix[0].score == 3440, "first %d %d", c.fix[0].kind,
+    UT_CHECK_MSG(c.fix[0].kind == COACH_FIX_CLOSED && c.fix[0].score == 3440, "first %d %d", c.fix[0].kind,
                  c.fix[0].score);
-    UT_CHECK_MSG(c.fix[1].kind == GP_FIX_DEAD_PILLS && c.fix[1].score == 3000, "second %d %d",
+    UT_CHECK_MSG(c.fix[1].kind == COACH_FIX_DEAD_PILLS && c.fix[1].score == 3000, "second %d %d",
                  c.fix[1].kind, c.fix[1].score);
-    UT_CHECK_MSG(c.fix[2].kind == GP_FIX_LINE_THIN && c.fix[2].score == 2600, "third %d %d", c.fix[2].kind,
+    UT_CHECK_MSG(c.fix[2].kind == COACH_FIX_LINE_THIN && c.fix[2].score == 2600, "third %d %d", c.fix[2].kind,
                  c.fix[2].score);
     /* What each page shows and where the replay goes. */
     UT_CHECK(c.fix[0].ms == 400000u && c.fix[0].x == 40 && c.fix[0].y == 41);
@@ -1375,10 +1375,10 @@ int run_game_plan_coach_order(void) {
     UT_CHECK(c.fix[2].ms == 240000u && c.fix[2].atMs == 300000u && c.fix[2].x == 90 && c.fix[2].y == 91);
     /* A thin line's page starts where the line stood at its fullest. */
     g->ownLine.lineMs = 270000u;
-    gamePlanCoach(g, &c);
-    UT_CHECK(c.fix[2].kind == GP_FIX_LINE_THIN && c.fix[2].ms == 270000u);
+    coachPagesBuild(g, &c);
+    UT_CHECK(c.fix[2].kind == COACH_FIX_LINE_THIN && c.fix[2].ms == 270000u);
     g->ownLine.lineMs = 0;
-    gamePlanCoach(g, &c);
+    coachPagesBuild(g, &c);
     UT_CHECK(c.fix[2].span == 9 && c.fix[0].span == 0);
     UT_CHECK(c.fix[2].a == 3 && c.fix[2].b == 2);
     UT_CHECK(c.nWell == 0);
@@ -1388,78 +1388,78 @@ done:
 }
 
 /* Fewer than three things wrong gives fewer than three pages. */
-int run_game_plan_coach_fewer(void) {
-    GamePlan *g = coachPlan(1);
-    GamePlanCoach c;
-    GamePlanCoachItem fx[GP_FIX_COUNT], wl[GP_WELL_COUNT];
+int run_post_game_coach_pages_fewer(void) {
+    CoachRound *g = coachPlan(1);
+    CoachPages c;
+    CoachItem fx[COACH_FIX_COUNT], wl[COACH_WELL_COUNT];
     int rc = 0;
     UT_CHECK(g != NULL);
-    coachOwnLine(g, GP_CAUSE_SMALL, GP_CAUSE_COST, GP_CAUSE_FINE, 0);
-    gamePlanCoach(g, &c);
-    UT_CHECK_MSG(c.nFix == 1 && c.fix[0].kind == GP_FIX_LINE_TANKS, "fixes %d first %d", c.nFix,
+    coachOwnLine(g, COACH_CAUSE_SMALL, COACH_CAUSE_COST, COACH_CAUSE_FINE, 0);
+    coachPagesBuild(g, &c);
+    UT_CHECK_MSG(c.nFix == 1 && c.fix[0].kind == COACH_FIX_LINE_TANKS, "fixes %d first %d", c.nFix,
                  c.fix[0].kind);
     /* Nobody at the line for more of the minute than they were outnumbered. */
     UT_CHECK(c.fix[0].variant == 1 && c.fix[0].score == 23 * 80);
     UT_CHECK(c.fix[1].kind == 0 && c.fix[2].kind == 0);
-    /* A round with nothing to say has no page, and no plan has none either. */
+    /* A round with nothing to say has no page, and no coaching has none either. */
     g->ownLine.present = 0;
-    gamePlanCoach(g, &c);
+    coachPagesBuild(g, &c);
     UT_CHECK(c.nFix == 0 && c.nWell == 0);
-    g->fail = GP_FAIL_SIDES;
-    coachOwnLine(g, GP_CAUSE_COST, GP_CAUSE_COST, GP_CAUSE_COST, 3);
-    gamePlanCoach(g, &c);
+    g->fail = COACH_FAIL_SIDES;
+    coachOwnLine(g, COACH_CAUSE_COST, COACH_CAUSE_COST, COACH_CAUSE_COST, 3);
+    coachPagesBuild(g, &c);
     UT_CHECK(c.nFix == 0 && c.nWell == 0);
-    gamePlanCoachCandidates(g, fx, wl);
-    UT_CHECK(fx[GP_FIX_LINE_THIN].kind == 0);
+    coachPagesCandidates(g, fx, wl);
+    UT_CHECK(fx[COACH_FIX_LINE_THIN].kind == 0);
 done:
     free(g);
     return rc;
 }
 
 /* What the recorded games say makes no difference is never a page. */
-int run_game_plan_coach_no_difference(void) {
-    GamePlan *g = coachPlan(1);
-    GamePlanCoach c;
-    GamePlanCoachItem fx[GP_FIX_COUNT], wl[GP_WELL_COUNT];
+int run_post_game_coach_pages_no_difference(void) {
+    CoachRound *g = coachPlan(1);
+    CoachPages c;
+    CoachItem fx[COACH_FIX_COUNT], wl[COACH_WELL_COUNT];
     int rc = 0, i;
     UT_CHECK(g != NULL);
     /* Three builders lost before the line broke, and three spikes put down
        alone and gone in twenty seconds: both happened, neither is shown. */
-    coachOwnLine(g, GP_CAUSE_FINE, GP_CAUSE_FINE, GP_CAUSE_FINE, 3);
+    coachOwnLine(g, COACH_CAUSE_FINE, COACH_CAUSE_FINE, COACH_CAUSE_FINE, 3);
     g->nSpikes[0] = 3;
     for (i = 0; i < 3; i++) {
         g->spikes[0][i].ms = 200000u + 10000u * (uint32_t)i;
         g->spikes[0][i].lifeMs = 20000u;
         g->spikes[0][i].alone = 1;
-        g->spikes[0][i].taker = GP_TAKER_ENEMY;
+        g->spikes[0][i].taker = COACH_TAKER_ENEMY;
     }
-    UT_CHECK(gamePlanCoachFixWeight(GP_FIX_LINE_BUILDERS) == 0);
-    UT_CHECK(gamePlanCoachFixWeight(GP_FIX_LONE_SPIKES) == 0);
-    gamePlanCoachCandidates(g, fx, wl);
-    UT_CHECK(fx[GP_FIX_LINE_BUILDERS].kind == 0 && fx[GP_FIX_LONE_SPIKES].kind == 0);
-    gamePlanCoach(g, &c);
+    UT_CHECK(coachFixWeight(COACH_FIX_LINE_BUILDERS) == 0);
+    UT_CHECK(coachFixWeight(COACH_FIX_LONE_SPIKES) == 0);
+    coachPagesCandidates(g, fx, wl);
+    UT_CHECK(fx[COACH_FIX_LINE_BUILDERS].kind == 0 && fx[COACH_FIX_LONE_SPIKES].kind == 0);
+    coachPagesBuild(g, &c);
     UT_CHECK_MSG(c.nFix == 0, "fixes %d first %d", c.nFix, c.fix[0].kind);
     /* Every candidate that can be shown has a weight, and a fix has the
        comparison its page gives. */
-    for (i = 1; i < GP_FIX_COUNT; i++) {
-        if (i == GP_FIX_LINE_BUILDERS || i == GP_FIX_LONE_SPIKES) continue;
-        UT_CHECK_MSG(gamePlanCoachFixWeight(i) >= 5, "fix %d weight %d", i, gamePlanCoachFixWeight(i));
+    for (i = 1; i < COACH_FIX_COUNT; i++) {
+        if (i == COACH_FIX_LINE_BUILDERS || i == COACH_FIX_LONE_SPIKES) continue;
+        UT_CHECK_MSG(coachFixWeight(i) >= 5, "fix %d weight %d", i, coachFixWeight(i));
     }
-    for (i = 1; i < GP_WELL_COUNT; i++) UT_CHECK(gamePlanCoachWellWeight(i) >= 5);
-    UT_CHECK(gamePlanCoachFixWeight(0) == 0 && gamePlanCoachFixWeight(GP_FIX_COUNT) == 0);
+    for (i = 1; i < COACH_WELL_COUNT; i++) UT_CHECK(coachWellWeight(i) >= 5);
+    UT_CHECK(coachFixWeight(0) == 0 && coachFixWeight(COACH_FIX_COUNT) == 0);
 done:
     free(g);
     return rc;
 }
 
 /* A side that won: what went well, strongest first, and one thing to work on. */
-int run_game_plan_coach_winner(void) {
-    GamePlan *g = coachPlan(0);
-    GamePlanCoach c;
+int run_post_game_coach_pages_winner(void) {
+    CoachRound *g = coachPlan(0);
+    CoachPages c;
     int rc = 0;
     UT_CHECK(g != NULL);
     /* Things to fix: three of them, of which a winner is shown the biggest. */
-    coachOwnLine(g, GP_CAUSE_COST, GP_CAUSE_COST, GP_CAUSE_COST, 0);
+    coachOwnLine(g, COACH_CAUSE_COST, COACH_CAUSE_COST, COACH_CAUSE_COST, 0);
     g->ownLine.safeBasesNear = 0;
     /* Things that went well: broke their line, took 9 pillboxes and lost 3,
        closed their bases off, a spike that stood four minutes. */
@@ -1467,9 +1467,9 @@ int run_game_plan_coach_winner(void) {
     g->lineBrokenMs[1] = 350000u;
     g->nLineEvents[1] = 2;
     g->lineEvents[1][0].ms = 120000u;
-    g->lineEvents[1][0].kind = GP_LINE_FORMED;
+    g->lineEvents[1][0].kind = COACH_LINE_FORMED;
     g->lineEvents[1][1].ms = 350000u;
-    g->lineEvents[1][1].kind = GP_LINE_BROKEN;
+    g->lineEvents[1][1].kind = COACH_LINE_BROKEN;
     g->lineEvents[1][1].x = 120;
     g->lineEvents[1][1].y = 121;
     g->stealShare[0].num = 9;
@@ -1478,23 +1478,23 @@ int run_game_plan_coach_winner(void) {
     g->nSpikes[0] = 1;
     g->spikes[0][0].ms = 200000u;
     g->spikes[0][0].lifeMs = 240000u;
-    gamePlanCoach(g, &c);
-    UT_CHECK_MSG(c.nFix == 1 && c.fix[0].kind == GP_FIX_LINE_BASES, "fixes %d first %d", c.nFix,
+    coachPagesBuild(g, &c);
+    UT_CHECK_MSG(c.nFix == 1 && c.fix[0].kind == COACH_FIX_LINE_BASES, "fixes %d first %d", c.nFix,
                  c.fix[0].kind);
-    UT_CHECK_MSG(c.nWell == GP_COACH_WELL_MAX, "wells %d", c.nWell);
-    UT_CHECK_MSG(c.well[0].kind == GP_WELL_STEALS && c.well[1].kind == GP_WELL_CLOSED, "wells %d %d",
+    UT_CHECK_MSG(c.nWell == COACH_WELL_MAX, "wells %d", c.nWell);
+    UT_CHECK_MSG(c.well[0].kind == COACH_WELL_STEALS && c.well[1].kind == COACH_WELL_CLOSED, "wells %d %d",
                  c.well[0].kind, c.well[1].kind);
     UT_CHECK(c.well[0].a == 9 && c.well[0].b == 3);
     UT_CHECK(c.well[1].ms == 450000u);
     /* The same round for the side that lost it has all three fixes. */
     g->winner = 1;
-    gamePlanCoach(g, &c);
+    coachPagesBuild(g, &c);
     UT_CHECK(c.nFix == 3);
-    UT_CHECK(c.fix[0].kind == GP_FIX_LINE_BASES && c.fix[1].kind == GP_FIX_LINE_THIN &&
-             c.fix[2].kind == GP_FIX_LINE_TANKS);
+    UT_CHECK(c.fix[0].kind == COACH_FIX_LINE_BASES && c.fix[1].kind == COACH_FIX_LINE_THIN &&
+             c.fix[2].kind == COACH_FIX_LINE_TANKS);
     /* A draw is coached as a loss is. */
     g->winner = -1;
-    gamePlanCoach(g, &c);
+    coachPagesBuild(g, &c);
     UT_CHECK(c.nFix == 3);
 done:
     free(g);
@@ -1503,34 +1503,34 @@ done:
 
 /* From a recording: the side whose line broke is told why, and the side that
  * broke it is told it did well; each has the other line's block to hand. */
-int run_game_plan_coach_from_round(void) {
+int run_post_game_coach_pages_from_round(void) {
     RoundOpt o;
-    GamePlan *g = newPlan();
-    GamePlanCoach c;
+    CoachRound *g = newPlan();
+    CoachPages c;
     int rc = 0, i, found = 0;
     memset(&o, 0, sizeof(o));
     UT_CHECK(planFor(&o, "Alpha", g));
     UT_CHECK(g->ownLine.present && g->ownLine.owner == 0 && g->ownLine.ms == 215000u);
-    gamePlanCoach(g, &c);
+    coachPagesBuild(g, &c);
     UT_CHECK_MSG(c.nFix == 3, "fixes %d", c.nFix);
     for (i = 0; i < c.nFix; i++) {
-        if (c.fix[i].kind == GP_FIX_LINE_BASES) {
+        if (c.fix[i].kind == COACH_FIX_LINE_BASES) {
             found = 1;
             UT_CHECK(c.fix[i].ms == 155000u && c.fix[i].atMs == 215000u);
             UT_CHECK(c.fix[i].x == 97 && c.fix[i].y == 103);
         }
         if (i > 0) UT_CHECK(c.fix[i].score <= c.fix[i - 1].score);
-        UT_CHECK(c.fix[i].kind != GP_FIX_LINE_BUILDERS && c.fix[i].kind != GP_FIX_LONE_SPIKES);
+        UT_CHECK(c.fix[i].kind != COACH_FIX_LINE_BUILDERS && c.fix[i].kind != COACH_FIX_LONE_SPIKES);
     }
     UT_CHECK(found);
     /* The east broke that line. Its own line was not broken. */
     UT_CHECK(planFor(&o, "Bravo", g));
     UT_CHECK(g->ownLine.present == 0);
-    gamePlanCoach(g, &c);
+    coachPagesBuild(g, &c);
     found = 0;
-    for (i = 0; i < c.nWell; i++) found |= c.well[i].kind == GP_WELL_BROKE_LINE || c.well[i].kind == GP_WELL_STEALS;
+    for (i = 0; i < c.nWell; i++) found |= c.well[i].kind == COACH_WELL_BROKE_LINE || c.well[i].kind == COACH_WELL_STEALS;
     UT_CHECK_MSG(found, "wells %d: %d %d", c.nWell, c.well[0].kind, c.well[1].kind);
-    for (i = 0; i < c.nFix; i++) UT_CHECK(c.fix[i].kind < GP_FIX_LINE_THIN || c.fix[i].kind > GP_FIX_LINE_BUILDERS);
+    for (i = 0; i < c.nFix; i++) UT_CHECK(c.fix[i].kind < COACH_FIX_LINE_THIN || c.fix[i].kind > COACH_FIX_LINE_BUILDERS);
 done:
     free(g);
     return rc;

@@ -965,7 +965,7 @@ else()
         src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp
         src/gui/sdl3/dialogs/lobby/lobby_commands.cpp
         src/gui/sdl3/dialogs/lobby/lobby_recap.cpp
-        src/gui/sdl3/dialogs/lobby/lobby_gameplan.cpp
+        src/gui/sdl3/dialogs/lobby/lobby_post_game_coach.cpp
         src/gui/sdl3/dialogs/lobby/lobby_rating.cpp
         src/gui/sdl3/dialogs/lobby/lobby_reel.cpp
         src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp
@@ -1247,8 +1247,8 @@ set(IOS_DATA_BMP
     # lobby's bot pools read; both are looked up as data/<name>.
     ${CMAKE_SOURCE_DIR}/data/crosshairs_17x17.png
     ${CMAKE_SOURCE_DIR}/data/bot_names.json
-    # The winning sides' ranges the recap's Game plan draws.
-    ${CMAKE_SOURCE_DIR}/data/gameplan_bands.txt
+    # The winning sides' ranges the recap's Post-Game Coach draws.
+    ${CMAKE_SOURCE_DIR}/data/post_game_coach_bands.txt
 )
 # The mods that ship with the build: scenario_host.c lists <base>/data/mods.
 file(GLOB IOS_DATA_MODS "${CMAKE_SOURCE_DIR}/data/mods/*.lua")
@@ -1401,7 +1401,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp
     src/gui/sdl3/dialogs/lobby/lobby_commands.cpp
     src/gui/sdl3/dialogs/lobby/lobby_recap.cpp
-    src/gui/sdl3/dialogs/lobby/lobby_gameplan.cpp
+    src/gui/sdl3/dialogs/lobby/lobby_post_game_coach.cpp
     src/gui/sdl3/dialogs/lobby/lobby_reel.cpp
     src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp
     src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp
@@ -2426,7 +2426,7 @@ set(CLIENT_SOURCES
     src/client_frontend/mute_session.c
     # The address of WinBolo.net's report form for a player.
     src/client_frontend/report_link.c
-    src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_gameplan.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp src/gui/sdl3/dialogs/imgui_connecting.cpp
+    src/gui/sdl3/dialog_backend.c src/gui/sdl3/dialogs/imgui_welcome.cpp src/gui/sdl3/dialogs/imgui_mapchooser.cpp src/gui/sdl3/dialogs/imgui_udpsetup.cpp src/gui/sdl3/dialogs/imgui_gamebrowser.cpp src/gui/sdl3/dialogs/imgui_setname.cpp src/gui/sdl3/dialogs/imgui_trackersetup.cpp src/gui/sdl3/dialogs/imgui_winbolonet.cpp src/gui/sdl3/dialogs/imgui_messagebox.cpp src/gui/sdl3/dialogs/imgui_keycap.cpp src/gui/sdl3/dialogs/imgui_lobby.cpp src/gui/sdl3/dialogs/lobby/lobby_assets.cpp src/gui/sdl3/dialogs/lobby/lobby_chat.cpp src/gui/sdl3/dialogs/lobby/lobby_chat_select.cpp src/gui/sdl3/dialogs/lobby/lobby_settings.cpp src/gui/sdl3/dialogs/lobby/lobby_settings_panel.cpp src/gui/sdl3/dialogs/lobby/lobby_status.cpp src/gui/sdl3/dialogs/lobby/lobby_players.cpp src/gui/sdl3/dialogs/lobby/lobby_map_preview.cpp src/gui/sdl3/dialogs/lobby/lobby_commands.cpp src/gui/sdl3/dialogs/lobby/lobby_recap.cpp src/gui/sdl3/dialogs/lobby/lobby_post_game_coach.cpp src/gui/sdl3/dialogs/lobby/lobby_rating.cpp src/gui/sdl3/dialogs/lobby/lobby_reel.cpp src/gui/sdl3/dialogs/lobby/lobby_clip_gif.cpp src/gui/sdl3/dialogs/clip_gif_capture.cpp src/gui/sdl3/dialogs/clip_gif_gallery.cpp src/gui/sdl3/dialogs/lobby/lobby_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_scenario_chooser.cpp src/gui/sdl3/dialogs/lobby/lobby_wbn_maps.cpp src/gui/sdl3/dialogs/imgui_settings.cpp src/gui/sdl3/dialogs/imgui_keysetup.cpp src/gui/sdl3/dialogs/imgui_deck_pause.cpp src/gui/sdl3/dialogs/imgui_tutorial_overlay.cpp src/gui/sdl3/dialogs/imgui_keyboard.cpp src/gui/sdl3/dialogs/imgui_quickchat.cpp src/gui/sdl3/dialogs/imgui_controller_prompt.cpp src/gui/sdl3/dialogs/imgui_controller_disconnect.cpp src/gui/sdl3/dialogs/imgui_onboarding.cpp src/gui/sdl3/dialogs/imgui_nav_outline.cpp src/gui/sdl3/dialogs/dialog_quit.cpp src/gui/sdl3/dialogs/imgui_wbn_browser.cpp src/gui/sdl3/dialogs/imgui_news.cpp src/gui/sdl3/dialogs/imgui_about.cpp src/gui/sdl3/dialogs/dialog_footer.cpp src/gui/sdl3/dialogs/imgui_connecting.cpp
     src/gui/sdl3/dialogs/imgui_star_rating.cpp
     src/gui/sdl3/map_preview_popup.cpp
     src/gui/sdl3/lobby_start_list.cpp
@@ -5066,8 +5066,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # stays public through both.
     tests/unit/test_vote_surrender_privacy.c
     tests/unit/test_round_stats.c
-    # The recap's Game plan numbers, from recordings written by hand.
-    tests/unit/test_game_plan.c
+    # The recap's Post-Game Coach numbers, from recordings written by hand.
+    tests/unit/test_post_game_coach.c
     tests/unit/test_mine_kill_event.c
     tests/unit/test_lv_stats_time.c
     tests/unit/test_attribution_track.c
@@ -7205,32 +7205,32 @@ set(_unit_test_names
     round_stats_track_records
     round_stats_track_cap
     round_stats_derive_equivalence
-    game_plan_sides_and_series
-    game_plan_viewer_side
-    game_plan_opening_and_steals
-    game_plan_quiet_round
-    game_plan_line_broken
-    game_plan_line_taken_apart
-    game_plan_why_line_broke
-    game_plan_marks
-    game_plan_spikes
-    game_plan_bases_closed_off
-    game_plan_small_side_not_closed
-    game_plan_winner_all_bases
-    game_plan_winner_surrender
-    game_plan_heating
-    game_plan_pill_range_rule
-    game_plan_version_two_log
-    game_plan_lobby_first
-    game_plan_tick_anchors
-    game_plan_no_plan
-    game_plan_from_wbv
-    game_plan_bands_parse
-    game_plan_coach_order
-    game_plan_coach_fewer
-    game_plan_coach_no_difference
-    game_plan_coach_winner
-    game_plan_coach_from_round
+    post_game_coach_sides_and_series
+    post_game_coach_viewer_side
+    post_game_coach_opening_and_steals
+    post_game_coach_quiet_round
+    post_game_coach_line_broken
+    post_game_coach_line_taken_apart
+    post_game_coach_why_line_broke
+    post_game_coach_marks
+    post_game_coach_spikes
+    post_game_coach_bases_closed_off
+    post_game_coach_small_side_not_closed
+    post_game_coach_winner_all_bases
+    post_game_coach_winner_surrender
+    post_game_coach_heating
+    post_game_coach_pill_range_rule
+    post_game_coach_version_two_log
+    post_game_coach_lobby_first
+    post_game_coach_tick_anchors
+    post_game_coach_none
+    post_game_coach_from_wbv
+    post_game_coach_bands_parse
+    post_game_coach_pages_order
+    post_game_coach_pages_fewer
+    post_game_coach_pages_no_difference
+    post_game_coach_pages_winner
+    post_game_coach_pages_from_round
     highlights_cluster_wipe
     highlights_wipe_team_bonus
     highlights_wipe_team_at_death

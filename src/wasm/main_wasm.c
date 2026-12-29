@@ -37,7 +37,7 @@
 #include "gui_message.h"
 #include "playername_validate.h"
 #include "word_filter.h"
-#include "../gui/sdl3/dialogs/lobby/lobby_gameplan.h"  /* the Game plan switch */
+#include "../gui/sdl3/dialogs/lobby/lobby_post_game_coach.h"  /* the Post-Game Coach switch */
 #include "../gui/brainsHandler.h"
 #include "../gui/clientmutex.h"
 #include "../gui/draw.h"
@@ -1411,7 +1411,7 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
     soundEffects              = prefBool(m, "Sound Effects",                 soundEffects);
     showNewswireMessages      = prefBool(m, "Show Newswire Messages",        showNewswireMessages);
     wordFilterSetEnabled(prefBool(m, "Filter Offensive Words", wordFilterIsEnabled() != 0) ? 1 : 0);
-    lobbyGamePlanSetEnabled(prefBool(m, "Game Plan", lobbyGamePlanEnabled()));
+    lobbyCoachSetEnabled(prefBool(m, "Post-Game Coach", lobbyCoachEnabled()));
     showAssistantMessages     = prefBool(m, "Show Assistant Messages",       showAssistantMessages);
     showAIMessages            = prefBool(m, "Show AI Messages",              showAIMessages);
     showNetworkStatusMessages = prefBool(m, "Show Network Status Messages",  showNetworkStatusMessages);

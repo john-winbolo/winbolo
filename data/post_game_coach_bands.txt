@@ -1,4 +1,4 @@
-# Game plan bands: where winning sides land, by players a side.
+# Post-Game Coach bands: where winning sides land, by players a side.
 # Each row is lower quartile, median, upper quartile, in percent.
 # Made by make_bands.py from recorded tournament and strict games.
 # steal_share: the side's share of the pillboxes that changed sides.
