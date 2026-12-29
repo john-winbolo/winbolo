@@ -541,8 +541,8 @@ set of intentional differences:
   (`hud_chat.h`), uses ⇧⌘M on the native bar (⌘M is reserved for
   Window > Minimize on macOS) and ⌘M in the in-window bar on iPad.
   Everywhere, Key Setup binds two keys to it as well (`kiMessage`), by
-  default Ctrl+M and the main Enter, the second only for a player who uses
-  Enter for nothing else.
+  default Ctrl+M and the main Enter. A player who already uses Enter for
+  something else keeps it, and the second key starts unbound.
 - The dynamic per-player roster row in the in-window Players menu is
   not replicated natively. The Players Panel window owns that
   surface; the native menu has only the static action items.

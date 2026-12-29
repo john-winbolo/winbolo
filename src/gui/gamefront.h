@@ -104,15 +104,18 @@
 #define DEFAULT_PING3  0
 
 /* Open the chat line: Ctrl+M (0x10000 is Ctrl, 16 is SDL_SCANCODE_M), and
-   the main keyboard's Enter, not the keypad's. Enter is also Decrease
-   Range's default, so it opens the chat line only for a player who uses it
-   for nothing else (keyDefaultGiveWay); no binding is moved for it. */
+   the main keyboard's Enter, not the keypad's. Preferences written before
+   Enter was a default here can have it on another action, as Decrease Range
+   had it by default. That binding stays, and the chat line's second key is
+   then unbound (keyDefaultGiveWay). */
 #define DEFAULT_MESSAGE1  (0x00010000 | 16)
 #define DEFAULT_MESSAGE2  40   /* SDL_SCANCODE_RETURN */
 
-/* Gunsight range — KP+ / Enter */
+/* Gunsight range — KP+ / KP Enter. Decrease was the main Enter until Enter
+   opened the chat line. The preferences save every key, so the new default
+   reaches new players only. */
 #define DEFAULT_SCROLL_GUNINCREASE  87   /* SDL_SCANCODE_KP_PLUS */
-#define DEFAULT_SCROLL_GUNDECREASE  40   /* SDL_SCANCODE_RETURN */
+#define DEFAULT_SCROLL_GUNDECREASE  88   /* SDL_SCANCODE_KP_ENTER */
 #define DEFAULT_SCROLL_PILLVIEW     10   /* SDL_SCANCODE_G */
 
 /* Voice — both bound to nothing else, and both under the left hand. Q sits

@@ -119,7 +119,7 @@ int run_key_claims(void) {
         k.kiShoot        = 44;   /* SDL_SCANCODE_SPACE  */
         k.kiLayMine      = 225;  /* SDL_SCANCODE_LSHIFT */
         k.kiGunIncrease  = 87;   /* SDL_SCANCODE_KP_PLUS */
-        k.kiGunDecrease  = 40;   /* SDL_SCANCODE_RETURN  */
+        k.kiGunDecrease  = 88;   /* SDL_SCANCODE_KP_ENTER */
         k.kiTankView     = 23;   /* SDL_SCANCODE_T      */
         k.kiPillView     = 10;   /* SDL_SCANCODE_G      */
         k.kiOverviewZoom = 224;  /* SDL_SCANCODE_LCTRL  */
@@ -275,7 +275,7 @@ int run_key_claims(void) {
 }
 
 /* The chat line's second key defaults to the main Enter, which a player may
- * already use, as Decrease Range does by default. */
+ * already use: it was Decrease Range's default. */
 int run_key_message_default(void) {
     const int enter = 40, keypadEnter = 88;
     keyItems k;
