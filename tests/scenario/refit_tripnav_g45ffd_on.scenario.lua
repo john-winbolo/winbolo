@@ -36,6 +36,9 @@
 --     their g45 square every tick and cannot die. Their builders are
 --     refused every order.
 --   * p3 runs the real MAST brain (preset=mast) from its g45 square.
+--   * both: cfg DOSSIER_SNIPER=false on p0, as in refit_ffdrop_g45. This
+--     pair tests the walk back at the plain trip-race values (danger limit
+--     0.50, land margin 40), not a new enemy's looser ones.
 --   * off only: cfg TRIP_RACE_PROJECT_NAV=false (the knob under test).
 --
 -- PASS (the script verdict, strict), at the end of the window (RUN_END
@@ -50,7 +53,7 @@
 -- GATE: ticks=9000 bots=0 ai=yesfull gametype=open seed=2
 -- GATE: print2=TRIP_PROJECT_NAV
 
-local TOKENS = ""
+local TOKENS = "cfg=DOSSIER_SNIPER=false"
 local ENEMY  = "preset=mast"
 local WANT   = "fix"          -- "bug", "fix" or "explore"
 local TAG    = "FFDROP"
