@@ -2080,13 +2080,15 @@ end
 -- true, cheapest first:
 --   1. the builder's square (mx, my) holds a live hostile pill;
 --   2. a dead pill (on the map) is within C.LGM_FIRE_INFLIGHT_DEAD_PILL_RADIUS
---      squares (Euclidean) of the builder's square;
+--      squares (Euclidean) of the builder's square, or our armour is at or
+--      below C.LGM_FIRE_INFLIGHT_LOW_ARMOUR;
 --   3. a shell is in the air: any shell on our screen (info.objects, ours,
 --      an ally's, an enemy's or a pill's), or one of ours in shot_tracker;
 --   4. one of them reaches his square, with nothing on the way, before he
 --      can walk off it (shell_lands_on).
 -- Returns nil, or the shell's source ("seen" / "own"), the moves to its
--- landing and the dead pill's distance in squares.
+-- landing and the dead pill's distance in squares (-1 = none near, the low
+-- armour let the hold in).
 -- The pill on his square stops every shell that reaches it, so a shell in
 -- the air with that square on its line has not landed yet.
 
@@ -2177,7 +2179,11 @@ function M.inflight_hold(world, info, man)
       if d2 <= R2 and (not dead_d2 or d2 < dead_d2) then dead_d2 = d2 end
     end
   end
-  if not dead_d2 then return nil end
+  if not dead_d2 then
+    local low = C.LGM_FIRE_INFLIGHT_LOW_ARMOUR or 0
+    if low <= 0 or not (info and info.armour) or info.armour > low then return nil end
+  end
+  local dead_d = dead_d2 and math.sqrt(dead_d2) or -1
   -- 3. a shell in the air (lazy require: shot_tracker requires this file).
   local ST = require("shot_tracker")
   local OS = rawget(_G, "OBJECT_SHOT") or 1
@@ -2201,7 +2207,7 @@ function M.inflight_hold(world, info, man)
       local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
       local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
       local k = shell_walk_hits(world, info, ob.x + 0.0, ob.y + 0.0, vx, vy, moves, mx, my, ob.owner)
-      if k and in_time(k) then return "seen", k, math.sqrt(dead_d2) end
+      if k and in_time(k) then return "seen", k, dead_d end
     end
   end
   if own > 0 then
@@ -2219,7 +2225,7 @@ function M.inflight_hold(world, info, man)
               local cx, cy = s.cur_fx or s.fire_fx, s.cur_fy or s.fire_fy
               local d = math.sqrt((q.mx * 256 + 128 - cx) ^ 2 + (q.my * 256 + 128 - cy) ^ 2)
               local k = math.max(0, math.floor(d / C.SHELL_SPEED))
-              if in_time(k) then return "own", k, math.sqrt(dead_d2) end
+              if in_time(k) then return "own", k, dead_d end
               break
             end
             if not (q.mx == o_mx and q.my == o_my) then

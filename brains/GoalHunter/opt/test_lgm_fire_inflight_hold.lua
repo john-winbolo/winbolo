@@ -110,6 +110,24 @@ do
         K.inflight_hold(world_g45({ dead_mx = MX, dead_my = MY + 6 }), info, man) == nil)
 end
 
+-- 3b. C.LGM_FIRE_INFLIGHT_LOW_ARMOUR: low armour lets the hold in with no
+-- dead pill near; the shot itself (no shell in the air) is never held.
+do
+  local w = world_g45({ no_dead = true })
+  local info = info_with({ shell(147, MY, 64) })
+  check("low armour knob is on by default", C.LGM_FIRE_INFLIGHT_LOW_ARMOUR == 15)
+  info.armour = 16
+  check("no dead pill, armour 16: no hold", K.inflight_hold(w, info, man) == nil)
+  info.armour = 15
+  local src, _, d = K.inflight_hold(w, info, man)
+  check("no dead pill, armour 15: hold", src == "seen" and d == -1, tostring(src) .. " " .. tostring(d))
+  local none = info_with({}); none.armour = 5
+  check("armour 5, no shell in the air: fire", K.inflight_hold(w, none, man) == nil)
+  C.LGM_FIRE_INFLIGHT_LOW_ARMOUR = 0
+  check("knob 0: no hold", K.inflight_hold(w, info, man) == nil)
+  C.LGM_FIRE_INFLIGHT_LOW_ARMOUR = 15
+end
+
 -- 4. Precondition 3: no shell in the air.
 check("no shell in the air: no hold", K.inflight_hold(world_g45(), info_with({}), man) == nil)
 
