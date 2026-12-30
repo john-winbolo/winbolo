@@ -9260,6 +9260,9 @@ local function update_attack_substate_body(goal, state, world, info)
                                          bit.rshift(info.tanky or 0, 8), human_tiles)
         end
         goal._human_near = human_near
+        -- C.HUMAN_NEAR_WALL_SKIP false (Andrew 2026-12-29): a human near no
+        -- longer stops the walls. goal._human_near stays for the blitz wait cap.
+        if not C.HUMAN_NEAR_WALL_SKIP then human_near = nil end
         -- PPT_NEVER (Virus horde: it can build and farm; this knob alone stops
         -- its protected take) does the same: the take goes straight in, with no
         -- shield scan and no tree gathering.
@@ -9308,7 +9311,7 @@ local function update_attack_substate_body(goal, state, world, info)
         -- planning, and the scan's tick budget goes unspent. So does
         -- PPT_NEVER, and so does a decoy pill (C.HUMAN_DECOY_NO_BLOCKERS).
         goal._shield_scan_pending =
-          (not (state.is_pill_suicider or (goal._human_near and not goal._hn_dbl) or C.PPT_NEVER
+          (not (state.is_pill_suicider or (human_near and not goal._hn_dbl) or C.PPT_NEVER
                 or M.hd_no_blockers(state, goal))) or nil
         -- PT2_AFTER_SCAN_SPLIT: a new plan starts a new v2 run
         goal._pt2_split = nil
@@ -11188,10 +11191,10 @@ local function update_attack_substate_body(goal, state, world, info)
           local hn = U.human_ally_near(info, bit.rshift(info.tankx or 0, 8),
                                        bit.rshift(info.tanky or 0, 8),
                                        C.ORDER_HUMAN_NEAR_SUICIDE_TILES)
-          if hn then
+          if hn then goal._human_near = hn end
+          if hn and C.HUMAN_NEAR_WALL_SKIP then
             needs_build = false
             goal._is_ppt = false
-            goal._human_near = hn
             why_no_build = string.format("human ally %d away — going straight in", hn)
           end
         end

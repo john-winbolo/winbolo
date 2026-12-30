@@ -9432,6 +9432,10 @@ M.PILL_SUICIDER_MAPS = { ["Survival"] = true }
 -- bot can SEE (util.human_ally_near). 0 turns off the wall skip and the run
 -- below.
 M.ORDER_HUMAN_NEAR_SUICIDE_TILES = 7   -- keel 0 (off)
+-- 2026-12-29 (Andrew): the wall skip above is OFF. A bot near a human plans
+-- and builds its wall blockers as it does anywhere else. The distance still
+-- caps the blitz wait (HUMAN_NEAR_BLITZ_CAP). KEEL / MAST: true (old way).
+M.HUMAN_NEAR_WALL_SKIP = false
 -- 2026-09-24: for an ORDERED attack only, the human-near rule also starts the
 -- FULL ping suicide run (orders.human_near_suicide): no refuel, no shell or
 -- armour checks, stay on the pill until the tank or the pill dies.  "Ordered"
@@ -14878,6 +14882,7 @@ M.PRESETS = {
     --   human, boat no-go brake that lets the boat land.
     HUMAN_YIELD_KILL_GRAB = false,
     HUMAN_NEAR_KEEP_FREE_DBL = false,
+    HUMAN_NEAR_WALL_SKIP = true,
     HUMAN_REPAIR_HOLD = false,
     SEA_NOGO_LAND_EXIT = false,
     SEA_NOGO_REFRESH = false,
@@ -15657,6 +15662,7 @@ M.PRESETS.mast = {
   HUMAN_YIELD_KILL_GRAB             = false,  -- 2.2.1 had no human pill claim
   HUMAN_REPAIR_HOLD                 = false,  -- 2.2.1 had no repair hold
   HUMAN_NEAR_KEEP_FREE_DBL          = false,  -- 2.2.1 had no pill take v2
+  HUMAN_NEAR_WALL_SKIP              = true,   -- 2.2.1 built no walls near a human
   SEA_NOGO_LAND_EXIT                = false,  -- 2.2.1: no throttle near no-go water
   SEA_NOGO_REFRESH                  = false,  -- 2.2.1: no-go water frozen at plan time
   REPAIR_BOOST                      = false,  -- 2.2.1 had no repair boost
