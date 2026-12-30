@@ -5656,6 +5656,12 @@ M.HUMAN_YIELD_ENEMY_RATIO       = 0.7   -- no yield: a seen enemy tank/LGM < 0.7
 -- "I killed it, I grab it" claim (state.kill_pickup). Without it the bot
 -- dropped the pill and picked it again on every tick. KEEL / MAST: false.
 M.HUMAN_YIELD_KILL_GRAB         = true
+-- 2026-12-29 (Andrew): two cases where the bot does not yield a dead pill.
+-- NEED_BUILDER: a human whose builder is dead or on his way back makes no
+-- claim. NOT_OWN_REPOS: a pill the bot shot down for its own reposition stays
+-- the bot's, so it finishes the move. KEEL / MAST: false.
+M.HUMAN_YIELD_NEED_BUILDER      = true
+M.HUMAN_YIELD_NOT_OWN_REPOS     = true
 -- HUMAN_REPAIR_HOLD (2026-12-28, play game, viewer tick 8038): do not repair
 -- a pill of ours that was just shot down while a human team-mate is close and
 -- no enemy is about; they may be shooting it to move it. Rules in
@@ -14891,6 +14897,8 @@ M.PRESETS = {
     --   2026-12-28: human claim over the kill claim, repair hold near a
     --   human, boat no-go brake that lets the boat land.
     HUMAN_YIELD_KILL_GRAB = false,
+    HUMAN_YIELD_NEED_BUILDER = false,
+    HUMAN_YIELD_NOT_OWN_REPOS = false,
     HUMAN_NEAR_KEEP_FREE_DBL = false,
     HUMAN_NEAR_WALL_SKIP = true,
     HUMAN_REPAIR_HOLD = false,
@@ -15670,6 +15678,8 @@ M.PRESETS.mast = {
   WARMUP_KEEP_QUEUE                 = false,  -- 2.2.1: every replan rebuilt the queue
   HUMAN_PILL_YIELD                  = false,  -- 2.2.1 had no human pill claim
   HUMAN_YIELD_KILL_GRAB             = false,  -- 2.2.1 had no human pill claim
+  HUMAN_YIELD_NEED_BUILDER          = false,  -- 2.2.1 had no human pill claim
+  HUMAN_YIELD_NOT_OWN_REPOS         = false,  -- 2.2.1 had no human pill claim
   HUMAN_REPAIR_HOLD                 = false,  -- 2.2.1 had no repair hold
   HUMAN_NEAR_KEEP_FREE_DBL          = false,  -- 2.2.1 had no pill take v2
   HUMAN_NEAR_WALL_SKIP              = true,   -- 2.2.1 built no walls near a human

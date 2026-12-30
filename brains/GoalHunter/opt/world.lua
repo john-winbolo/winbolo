@@ -1081,6 +1081,11 @@ function M.process_events(world, info, state)
       if _lgmreg then
         _lgmreg.note_death(d[1] or 0, d[2] or 0, tick or 0)
       end
+
+    elseif EVENT_LGM_LANDED and ev.type == EVENT_LGM_LANDED and d then
+      -- data: [player_pn, mx, my] — a teammate's builder is back.
+      local _lgmreg = package.loaded["lgm_registry"]
+      if _lgmreg then _lgmreg.note_back(d[1] or 0, tick or 0) end
     end
   end
 end

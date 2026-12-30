@@ -291,5 +291,56 @@ do
   C.HUMAN_REPAIR_HOLD = true
 end
 
+-- ── a human with no builder makes no claim ─────────────────────────────
+do
+  local LR = require("lgm_registry")
+  LR.init()
+  local function near(state, world, t) HI.update(state, world, new_info({ { HUM, 102.5, 100.5, 0 } }), t) end
+  local state, world = {}, new_world({ [7] = { 100, 100 } })
+  near(state, world, 10)
+  check("builder: claim while he has one", HI.yield_claim(state, 7, 10) ~= nil)
+  LR.note_death(HUM, FOE, 20)
+  near(state, world, 20)
+  check("builder: his death frees the pill at once", HI.yield_claim(state, 7, 20) == nil)
+  near(state, world, 21)
+  check("builder: no new claim while he is gone", HI.yield_claim(state, 7, 21) == nil)
+  LR.note_back(HUM, 30)
+  near(state, world, 30)
+  check("builder: claims again after the landing", HI.yield_claim(state, 7, 30) ~= nil)
+  LR.note_death(HUM, FOE, 40)
+  near(state, world, 40 + C.ENEMY_LGM_RETURN_TICKS)
+  check("builder: no landing seen, the time ends it",
+        HI.yield_claim(state, 7, 40 + C.ENEMY_LGM_RETURN_TICKS) ~= nil)
+  C.HUMAN_YIELD_NEED_BUILDER = false
+  LR.note_death(HUM, FOE, 5000)
+  near(state, world, 5000)
+  check("builder: knob off, still claims", HI.yield_claim(state, 7, 5000) ~= nil)
+  C.HUMAN_YIELD_NEED_BUILDER = true
+  LR.init()
+end
+
+-- ── our own reposition: finish it ──────────────────────────────────────
+do
+  local W0 = C.REPOSITION_DEMOLISH_GRACE_TICKS or 1500
+  local state, world = {}, new_world({ [7] = { 100, 100 }, [8] = { 104, 100 } })
+  local function near(t, x) HI.update(state, world, new_info({ { HUM, x or 102.5, 100.5, 0 } }), t) end
+  state.goal = { kind = "capture_pill", reposition = true, target_id = 7, substate = "reposition_shoot" }
+  near(10)
+  check("repos: no yield on the pill we move", HI.yield_claim(state, 7, 10) == nil)
+  check("repos: drop_goal keeps the goal", HI.drop_goal(state, 10) == false and state.goal.target_id == 7)
+  state.goal = { kind = "capture_pill", target_id = 7 }
+  near(11)
+  check("repos: the plain pickup after it is kept too", HI.drop_goal(state, 11) == false)
+  near(10 + W0)
+  check("repos: over after the grace time", HI.yield_claim(state, 7, 10 + W0) ~= nil)
+  state = { goal = { kind = "capture_pill", reposition = true, target_id = 7, substate = "reposition_shoot" } }
+  near(10, 104.5)
+  check("repos: another pill is still yielded", HI.yield_claim(state, 8, 10) ~= nil)
+  C.HUMAN_YIELD_NOT_OWN_REPOS = false
+  near(11, 100.5)
+  check("repos: knob off yields", HI.yield_claim(state, 7, 11) ~= nil)
+  C.HUMAN_YIELD_NOT_OWN_REPOS = true
+end
+
 print(string.format("\n%d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end

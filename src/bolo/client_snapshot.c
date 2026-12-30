@@ -544,6 +544,7 @@ static void clientApplyGameEventsInner(ClientSim *csPtr,
       case EVENT_EXPLOSION:
       case EVENT_PING:
       case EVENT_MINE_VISIBLE:
+      case EVENT_LGM_LANDED:
         if (csPtr->brainEventCount < MAX_BRAIN_EVENTS) {
           csPtr->brainEvents[csPtr->brainEventCount++] = events[i];
         }

@@ -40,13 +40,43 @@
 -- No yield (M.yield_claim returns nil):
 --   * a hostile tank or hostile LGM this bot sees is closer to the pill than
 --     HUMAN_YIELD_ENEMY_RATIO x the owner's distance;
---   * the bot holds a person's order (a bot command or a ping) on that pill.
+--   * the bot holds a person's order (a bot command or a ping) on that pill;
+--   * the bot shot that pill down for its own reposition and must finish the
+--     move (C.HUMAN_YIELD_NOT_OWN_REPOS, own_repos).
+-- No claim at all from a human whose builder is dead or on his way back
+-- (C.HUMAN_YIELD_NEED_BUILDER, builder_gone).
 -- =========================================================================
 local C  = require("constants")
 local U  = require("util")
 local print2 = require("print2")
+local LR = require("lgm_registry")
 
 local M = {}
+
+-- True while human pn has no builder: he was killed (EVENT_LGM_LOST) and has
+-- not landed again (EVENT_LGM_LANDED, sent to the brain for teammates only).
+-- Without a landing event the state ends after ENEMY_LGM_RETURN_TICKS.
+local function builder_gone(pn, now)
+  if not C.HUMAN_YIELD_NEED_BUILDER then return false end
+  local s = LR.get(pn)
+  return s ~= nil and s.status == "dead" and s.respawn_eta ~= nil
+         and now < s.respawn_eta
+end
+M._builder_gone = builder_gone   -- tests
+
+-- True when pill pid is the one this bot is moving: its goal is the
+-- reposition of pid, or it shot pid down for one in the last
+-- REPOSITION_DEMOLISH_GRACE_TICKS (the pickup can run as a plain
+-- capture_pill goal, with no reposition mark on it).
+local function own_repos(state, pid, now)
+  if not C.HUMAN_YIELD_NOT_OWN_REPOS then return false end
+  local g = state.goal
+  if g and g.kind == "capture_pill" and g.reposition and g.target_id == pid then return true end
+  local r = state._hi_repos
+  return r ~= nil and r.pid == pid
+         and now - r.t < (C.REPOSITION_DEMOLISH_GRACE_TICKS or 1500)
+end
+M._own_repos = own_repos   -- tests
 
 local function hi_state(state)
   local h = state._hi
@@ -104,6 +134,14 @@ function M.update(state, world, info, now)
   if humans == 0 then
     if state._hi then state._hi = nil end
     return
+  end
+  -- Remember the pill we shoot down for a reposition (own_repos).
+  local g = state.goal
+  if g and g.kind == "capture_pill" and g.reposition and g.target_id
+     and g.substate == "reposition_shoot" then
+    local r = state._hi_repos or {}
+    r.pid, r.t = g.target_id, now
+    state._hi_repos = r
   end
   local H = hi_state(state)
   local OT, OS = _G.OBJECT_TANK, _G.OBJECT_SHOT
@@ -185,6 +223,12 @@ function M.update(state, world, info, now)
           release(H, hs, pn, now, "died")
           hs.buf = {}
         end
+        local no_man = builder_gone(pn, now)
+        if no_man and hs.claim then
+          local pid = hs.claim.pid
+          release(H, hs, pn, now, "no_builder")
+          H.post[pid] = nil   -- free at once: no wait after this release
+        end
         if not ob then
           hs.unseen = hs.unseen or now
           hs.buf = {}
@@ -263,7 +307,9 @@ function M.update(state, world, info, now)
           -- tank can stay in view at its death spot on the kill tick.
           local just_died = dead_at and dead_at[pn]
                             and now - dead_at[pn] < (C.HUMAN_YIELD_POST_TICKS or 50)
-          if not hs.claim and not just_died then
+          if no_man then
+            hs.cand = nil
+          elseif not hs.claim and not just_died then
             local pid, why = nil, nil
             if inst then
               pid, why = inst, inst_why
@@ -330,6 +376,7 @@ function M.yield_claim(state, pid, now)
   if not cl then return nil end
   local ord = state._order
   if ord and ord.tkind == "pill" and ord.tid == pid then return nil end
+  if own_repos(state, pid, now) then return nil end
   local p = H.pills and H.pills[pid]
   if p and p.mx and H.foes and not cl.post then
     local hs = H.hum[cl.pn]

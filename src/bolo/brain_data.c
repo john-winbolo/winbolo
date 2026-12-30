@@ -524,6 +524,12 @@ void brainDataMakeInfo(ClientSim *csPtr, BrainInfo *value, bool first, aiType ai
                                   or to everyone for a tank's mine */
         buf[filtered++] = *e;
         break;
+      case EVENT_LGM_LANDED:
+        /* A teammate's builder is back. An enemy's is not told. */
+        if (playersIsAllie(&gs->plyrs, clientSimGetMyPlayerNum(csPtr), e->data[0]) == TRUE) {
+          buf[filtered++] = *e;
+        }
+        break;
       case EVENT_PILL_UPDATE:
         if (aiMode == aiYesAdvantage || aiMode == aiFull) {
           buf[filtered++] = *e;
