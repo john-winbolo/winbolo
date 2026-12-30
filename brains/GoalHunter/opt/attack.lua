@@ -7820,6 +7820,12 @@ local function update_attack_substate_body(goal, state, world, info)
   -- us again — we finish the take solo with the normal blocker/wall-shield plan.
   if M.blitz_adopt_ready(state, goal.target_id, goal._blitz_solo) then
     goal._blitz = true
+    -- C.BLITZ_COUNT_ON_COMMIT: blitz_2plus was read at the top of this think,
+    -- before the line above, so count the tanks again.
+    if C.BLITZ_COUNT_ON_COMMIT then
+      blitz_2plus = blitz_tank_count(goal, state, info) >= 2
+      goal._pt2_blitz2 = blitz_2plus or nil
+    end
     -- Latch commander-ness for this take. Reaching here with NO squad_cmdr can
     -- only mean we're the COMMANDER: a soldier's squad_blitz_target is always
     -- set alongside squad_cmdr (the accept/commit path), whereas a commander's

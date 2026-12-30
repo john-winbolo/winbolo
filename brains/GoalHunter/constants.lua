@@ -9722,6 +9722,13 @@ M.BLITZ_CANCEL_CLEARS_ACCEPT = true    -- Andrew 2026-12-08
 -- (attack.blitz_hold_expired). KEEL / MAST: both false.
 M.BLITZ_WAITERS_NOT_CREW = true
 M.BLITZ_HOLD_GIVE_UP     = true
+-- 2026-12-29 (Andrew: "Ibis just stands for a couple seconds"): a soldier
+-- with 5 armour was accepted into a blitz, and on that same think the solo
+-- armour floor dropped the take, because the tank count was read before the
+-- join. It joined and dropped 31 times in 3.5 s. true = count again on the
+-- join, so the "a partner shares the fire" exemption holds from the first
+-- think. KEEL / MAST: false.
+M.BLITZ_COUNT_ON_COMMIT  = true
 -- ── DIFFICULTY (Stage 3 Pass A) control-flow knobs ───────────────────────
 -- All default to the NO-OP value so Hard (MODE_LEVELS.default.hard = {}) stays
 -- bit-for-bit today's brain; Easy/Medium set them in MODE_LEVELS below. Read on
@@ -13608,6 +13615,7 @@ M.PRESETS = {
     ORDER_NO_TANK_FIGHT = false,
     ORDER_COST_REFRESH_TICKS = 0,
     BLITZ_HOLD_GIVE_UP = false,
+    BLITZ_COUNT_ON_COMMIT = false,
     DEFEND_DEAD_GUARD_CLOSE = false,
     -- 2026-12-07: no forward bias on farm rows and the slow-terrain road
     -- (BUILDER_FORWARD_BIAS comment).
@@ -15419,6 +15427,7 @@ M.PRESETS.mast = {
   ORDER_NO_TANK_FIGHT               = false,
   ORDER_COST_REFRESH_TICKS          = 0,
   BLITZ_HOLD_GIVE_UP                = false,
+  BLITZ_COUNT_ON_COMMIT             = false,
   DEFEND_DEAD_GUARD_CLOSE           = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
