@@ -183,4 +183,29 @@ static inline bool startSideDefaultIsEastWest(const BYTE *terrain, int width,
     return (maxX - minX) > (maxY - minY);
 }
 
+/* Whether the squares that are not deep sea are close enough to square that
+ * either axis keeps two teams as far apart: true when the column and row
+ * spans differ by no more than an eighth of the larger one. A grid that is
+ * all deep sea gives false. Same grid layout as startSideLandBounds. */
+static inline bool startSideLandIsNearSquare(const BYTE *terrain, int width,
+                                             int height, int stride) {
+    int minX;
+    int minY;
+    int maxX;
+    int maxY;
+    int spanX;
+    int spanY;
+    int diff;
+    int larger;
+    if (!startSideLandBounds(terrain, width, height, stride,
+                             &minX, &minY, &maxX, &maxY)) {
+        return false;
+    }
+    spanX = maxX - minX;
+    spanY = maxY - minY;
+    diff = (spanX > spanY) ? (spanX - spanY) : (spanY - spanX);
+    larger = (spanX > spanY) ? spanX : spanY;
+    return diff * 8 <= larger;
+}
+
 #endif /* START_SIDES_H */

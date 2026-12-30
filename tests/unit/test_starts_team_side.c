@@ -923,3 +923,84 @@ int run_starts_side_shared_side_anchor_stays_on_side(void) {
     serverSimDestroy(sim);
     return 0;
 }
+
+/* (19) With randomSideStarts the first member of a team with a side draws
+ *      its start from the starts on its side alone instead of taking the one
+ *      nearest the side's centre. On the ring layout team 1 (east) and team
+ *      2 (west), one player each, land on both of their side's two starts
+ *      over many seeds and never on a diagonal. Without it they land on the
+ *      same start every time. On the corner layout, where every start is a
+ *      diagonal, there is nothing to draw from and the team still lands on
+ *      its side. */
+int run_starts_side_random_first_start(void) {
+    ServerSim *sim = ut_make_running_sim("SideRandom");
+    UT_ASSERT(sim != NULL);
+    GameSim *gs = serverSimGetGameSim(sim);
+    UT_ASSERT(gs != NULL);
+
+    bool connected[MAX_TANKS];
+    BYTE team[MAX_TANKS];
+    BYTE reserved[MAX_TANKS];
+    BYTE side[MAX_TANKS + 1];
+    BYTE out[MAX_TANKS];
+    bool seen[16] = { false };
+    BYTE fixed1 = MAX_STARTS;
+    BYTE fixed2 = MAX_STARTS;
+    int round;
+
+    begin_layout(gs);
+    add_starts(gs, k_ring, 16, true);
+    reset_inputs(connected, team, reserved, side);
+    add_team(connected, team, 0, 1, 1);
+    add_team(connected, team, 1, 1, 2);
+    side[1] = START_SIDE_E;
+    side[2] = START_SIDE_W;
+
+    /* Without the switch: one answer whatever the seed. */
+    gs->randomSideStarts = false;
+    for (round = 0; round < 6; round++) {
+        bolo_srand((uint64_t)(700 + round));
+        startsAssignBatch(gs, &gs->ss, connected, team, out, NULL, side);
+        if (round == 0) {
+            fixed1 = out[0];
+            fixed2 = out[1];
+        }
+        UT_ASSERT_MSG(out[0] == fixed1 && out[1] == fixed2,
+                      "without random starts the picks must not change "
+                      "(had %u/%u, got %u/%u)", (unsigned)fixed1, (unsigned)fixed2,
+                      (unsigned)out[0], (unsigned)out[1]);
+    }
+
+    gs->randomSideStarts = true;
+    for (round = 0; round < 32; round++) {
+        bolo_srand((uint64_t)(800 + round));
+        startsAssignBatch(gs, &gs->ss, connected, team, out, NULL, side);
+        UT_ASSERT_MSG(is_placed(gs, out[0]) && mask_of(gs, out[0]) == START_SIDE_BIT_E,
+                      "round %d: team 1 (east) must take a start on the east alone "
+                      "(got %u)", round, (unsigned)out[0]);
+        UT_ASSERT_MSG(is_placed(gs, out[1]) && mask_of(gs, out[1]) == START_SIDE_BIT_W,
+                      "round %d: team 2 (west) must take a start on the west alone "
+                      "(got %u)", round, (unsigned)out[1]);
+        seen[out[0]] = true;
+        seen[out[1]] = true;
+    }
+    /* Ring indices: west 0 and 1, east 8 and 9. */
+    UT_ASSERT_MSG(seen[0] && seen[1], "team 2 must use both west starts");
+    UT_ASSERT_MSG(seen[8] && seen[9], "team 1 must use both east starts");
+
+    /* All diagonals: nothing to draw, the ranking still keeps the side. */
+    begin_layout(gs);
+    add_starts(gs, k_corners, 16, true);
+    side[1] = START_SIDE_N;
+    side[2] = START_SIDE_S;
+    for (round = 0; round < 8; round++) {
+        bolo_srand((uint64_t)(900 + round));
+        startsAssignBatch(gs, &gs->ss, connected, team, out, NULL, side);
+        UT_ASSERT_MSG(is_north(gs, out[0]) && is_south(gs, out[1]),
+                      "round %d: on diagonals only the teams must stay on their "
+                      "sides (got %u/%u)", round, (unsigned)out[0], (unsigned)out[1]);
+    }
+    gs->randomSideStarts = false;
+    serverSimDestroy(sim);
+    return 0;
+}
