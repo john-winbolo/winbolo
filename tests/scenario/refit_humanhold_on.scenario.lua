@@ -89,7 +89,7 @@ local TANKS = {
 local P0 = { armour = 40, shells = 27, mines = 0, trees = 23 }
 local P3 = { armour = 40, shells = 18, mines = 0, trees = 0 }
 local P0_BOAT = false
-local STEPS = { s1 = "fire:131.116:12 go:131.114 go:132.116 go:133.118", s2 = "wait:415 go:133.117 kill:131.116 go:131.116" }
+local STEPS = { s1 = "fire:131.116:12 go:131.114 go:132.116 go:133.118", s2 = "wait:200 go:133.117 kill:131.116 go:131.116" }
 
 -- The map loader puts road under a map pill on deep sea. Put the sea back.
 local SEA_PILLS = {  }

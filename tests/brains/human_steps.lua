@@ -15,6 +15,7 @@
 
 local brain = {}
 local steps, at, since, fired, last_sh = nil, 1, nil, 0, nil
+local last_x, last_y
 
 local function read_steps()
   steps = {}
@@ -98,7 +99,11 @@ function brain.think(info)
     if s.op == "fire" and fired >= (s.n or 1) then next_step(); return out end
     local d = heading_err(info, s.x * 256 + 128, s.y * 256 + 128)
     out.holdkeys = turn_keys(d, 2)
-    if info.speed > 0 then
+    -- A tank that pushes against a pillbox keeps a small speed and does not
+    -- move, so a tank on the same spot as last tick counts as stopped.
+    local still = last_x == info.tankx and last_y == info.tanky
+    last_x, last_y = info.tankx, info.tanky
+    if info.speed > 0 and not still then
       out.holdkeys = out.holdkeys + KEY_SLOWER
     elseif math.abs(d) <= 3 then
       out.holdkeys = out.holdkeys + KEY_SHOOT
