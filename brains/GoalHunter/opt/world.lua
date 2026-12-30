@@ -1024,6 +1024,10 @@ function M.process_events(world, info, state)
         if type(BBK) == "table" and BBK.rx_clear then BBK.rx_clear(pn) end
       end
 
+    elseif EVENT_MINE_VISIBLE and ev.type == EVENT_MINE_VISIBLE and d then
+      -- data: [mx, my, layer]. Kept so that kill_mine leaves our mines alone.
+      require("demine").note_mine_laid(state, d[1], d[2], d[3])
+
     elseif ev.type == EVENT_PLAYER_LEAVE and d then
       -- data: [playerNum]
       -- Player left; downstream systems will notice missing objects.

@@ -86,6 +86,53 @@ local function eligible(state, info, for_repair)
   return true
 end
 
+-- True when a teammate's builder stands within C.DEMINE_ALLY_LGM_TILES of the
+-- mine: the shell and the blast would kill it.
+local function ally_lgm_near(state, mx, my)
+  local r = C.DEMINE_ALLY_LGM_TILES or 0
+  local al = r > 0 and state.perc and state.perc.allied_lgm_positions
+  if not al then return false end
+  for _, a in ipairs(al) do
+    if math.abs(a.mx - mx) <= r and math.abs(a.my - my) <= r then return true end
+  end
+  return false
+end
+M._ally_lgm_near = ally_lgm_near   -- tests
+
+-- Who laid each mine we were told of: state._mine_layer[my*256+mx] =
+-- { pn = slot, t = tick }. Called for every EVENT_MINE_VISIBLE
+-- (world.process_events). The layer is the low 7 bits; 0x7F = not known.
+function M.note_mine_laid(state, mx, my, layer)
+  if not (mx and my and layer) then return end
+  state._mine_layer = state._mine_layer or {}
+  state._mine_layer[my * 256 + mx] = { pn = bit.band(layer, 0x7F), t = state.tick or 0 }
+end
+
+-- Forget mines that are gone, so that a later enemy mine on the same square
+-- is not taken for ours. A new note is kept 100 ticks: the map change that
+-- shows the mine can come after it.
+local function prune_mine_layers(state, now)
+  local ml = state._mine_layer
+  if not ml or now - (state._mine_layer_prune or -1e9) < 50 then return end
+  state._mine_layer_prune = now
+  for k, e in pairs(ml) do
+    if now - e.t > 100
+       and bit.band(U.traw(k % 256, math.floor(k / 256)), TERRAIN_MINE_FLAG) == 0 then
+      ml[k] = nil
+    end
+  end
+end
+
+-- True when this bot or a teammate laid the mine.
+local function team_mine(state, info, k)
+  if not C.DEMINE_SKIP_TEAM_MINES then return false end
+  local e = state._mine_layer and state._mine_layer[k]
+  if not e or e.pn > 15 then return false end
+  return e.pn == info.player_number
+      or bit.band(info.allies or 0, bit.lshift(1, e.pn)) ~= 0
+end
+M._team_mine, M._prune_mine_layers = team_mine, prune_mine_layers   -- tests
+
 -- Best mine in crosshair range, or nil. Raw-terrain box scan around the
 -- tank; runs on the DEMINE_SCAN_PERIOD cadence so the ~800 get_terrain
 -- reads amortize to noise.
@@ -119,11 +166,14 @@ local function find_target(state, world, info)
           local dist = math.sqrt(ddx * ddx + ddy * ddy)
           local rej, cost = nil, nil
           if infl <= 0 then rej = "not our ground"
+          elseif team_mine(state, info, k) then rej = "team mine"
           elseif cd and cd[k] and cd[k] > now then rej = "cooldown"
           elseif dist < min_wu then rej = "too close"
           elseif dist > max_wu then rej = "out of reach"
           elseif lgm_out and U.wdist(info.man_x, info.man_y, wx, wy) < 512 then
             rej = "our LGM near"
+          elseif ally_lgm_near(state, mx2, my2) then
+            rej = "ally LGM near"
           else
             local bearing = U.aim_at(info.tankx, info.tanky, wx, wy)
             local adiff   = math.abs(U.adiff(U.gun_angle(info), bearing))
@@ -380,6 +430,7 @@ M._find_repair_target = find_repair_target   -- tests
 function M.update(state, world, info)
   local now = state.tick or 0
   local g = state.goal
+  prune_mine_layers(state, now)
 
   -- ── Parallel terrain-repair job lifecycle (independent of the goal) ──
   -- The job is fire-and-forget: builder.lua dispatches the LGM from it
@@ -408,12 +459,15 @@ function M.update(state, world, info)
     local cleared = (bit.band(U.traw(g.mx, g.my), TERRAIN_MINE_FLAG)) == 0
     local timeout = (now - (g._push_tick or now)) > (C.DEMINE_MAX_TICKS or 150)
     local dry     = (info.shells or 0) <= 0
-    if cleared or timeout or dry then
+    -- A teammate's builder walked up to the mine: hold the shot, look again
+    -- in 1 s.
+    local ally    = not cleared and ally_lgm_near(state, g.mx, g.my)
+    if cleared or timeout or dry or ally then
       if not cleared then
         -- Give up on this tile for a while (blocked geometry / out of
         -- shells) so we don't immediately re-push the same mine.
         state._demine_cooldown = state._demine_cooldown or {}
-        state._demine_cooldown[g.my * 256 + g.mx] = now + 500
+        state._demine_cooldown[g.my * 256 + g.mx] = now + ((ally and not timeout and not dry) and 50 or 500)
       end
       local saved = state._demine_saved
       state._demine_saved = nil

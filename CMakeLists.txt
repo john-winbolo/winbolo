@@ -9674,6 +9674,7 @@ set(_unit_test_names
     game_event_channel_lgm_lost
     game_event_channel_control_only_subscriber
     game_event_channel_client_emits_nothing
+    game_event_channel_blown_mine_forgotten
     game_event_channel_neutralised
     game_event_channel_capture_index_base
     game_event_channel_capture_wire_bytes

@@ -259,7 +259,10 @@ void brainDataMakeViewData(ClientSim *cs, BYTE *buff, BYTE leftPos, BYTE rightPo
         } else if (buff[pos] >= MINE_START && buff[pos] <= MINE_END) {
           buff[pos] = buff[pos] - MINE_SUBTRACT;
         }
-        if (minesExistPos(&gs->mns, &gs->mp, (BYTE)count2, (BYTE)count1) == TRUE) {
+        /* As on a human's screen, a mine shows when it has been seen and the
+         * square is still mined. The seen list alone kept blown mines. */
+        if (mapIsMine(&gs->mp, (BYTE)count2, (BYTE)count1) == TRUE &&
+            minesExistPos(&gs->mns, &gs->mp, (BYTE)count2, (BYTE)count1) == TRUE) {
           buff[pos] |= TERRAIN_MINE;
         }
       }
@@ -517,6 +520,8 @@ void brainDataMakeInfo(ClientSim *csPtr, BrainInfo *value, bool first, aiType ai
       case EVENT_SOUND_TANK_HIT:
       case EVENT_ASSISTANT_MSG:
       case EVENT_PING:
+      case EVENT_MINE_VISIBLE: /* the server sent it to the layer's team only,
+                                  or to everyone for a tank's mine */
         buf[filtered++] = *e;
         break;
       case EVENT_PILL_UPDATE:

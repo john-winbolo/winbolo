@@ -1043,6 +1043,10 @@ function M.process_events(world, info, state)
         if BRAIN_DEBUG_MODE then print2(string.format("TANK_KILLED_EVENT t=%d killed_pn=%d killer=%s", tick or 0, pn, tostring(d[1]))) end
       end
 
+    elseif EVENT_MINE_VISIBLE and ev.type == EVENT_MINE_VISIBLE and d then
+      -- data: [mx, my, layer]. Kept so that kill_mine leaves our mines alone.
+      require("demine").note_mine_laid(state, d[1], d[2], d[3])
+
     elseif ev.type == EVENT_PLAYER_LEAVE and d then
       -- data: [playerNum]
       -- Player left; downstream systems will notice missing objects.

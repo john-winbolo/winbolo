@@ -376,6 +376,8 @@ void brainCoreRegisterConstants(lua_State *L) {
   lua_pushinteger(L, EVENT_SOUND_TANK_HIT);  lua_setglobal(L, "EVENT_SOUND_TANK_HIT");
   lua_pushinteger(L, EVENT_SOUND_SHOOT);     lua_setglobal(L, "EVENT_SOUND_SHOOT");
   lua_pushinteger(L, EVENT_PING);            lua_setglobal(L, "EVENT_PING");
+  /* data: [mx, my, layer]; bit 7 of layer = shown to everyone. */
+  lua_pushinteger(L, EVENT_MINE_VISIBLE);    lua_setglobal(L, "EVENT_MINE_VISIBLE");
 
   /* Smart-ping kinds. A brain reads them off an EVENT_PING's data[2] — the
      event carries [sender, kind, xHi, xLo, yHi, yLo] in WORLD units — so a

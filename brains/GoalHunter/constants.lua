@@ -7982,6 +7982,14 @@ M.SPIKE_DISCOUNT_FLOOR          = 0.5   -- combat multiplier never drops below t
 M.DEMINE_ENABLE       = true
 M.DEMINE_MIN_SHELLS   = 3     -- don't start a clear with fewer shells than this
 M.DEMINE_MIN_DIST_WU  = 512   -- >= 2 tiles: never detonate a mine at our own feet
+-- A mine with a teammate's builder this close (tiles, each way) is left alone:
+-- the shell that sets it off kills the builder too. 0 = no check. Bot Lee,
+-- Build and Defend East, 2026-12-29 (Andrew: "he killed my builder").
+M.DEMINE_ALLY_LGM_TILES = 2
+-- A mine this bot or a teammate laid is left alone (Andrew, 2026-12-29). Who
+-- laid it comes with EVENT_MINE_VISIBLE; a mine laid before the bot joined has
+-- no known layer and is shot as before.
+M.DEMINE_SKIP_TEAM_MINES = true
 M.DEMINE_BEHIND_MULT  = 2.0   -- directly-behind mine costs 3x its distance
 M.DEMINE_SCAN_PERIOD  = 5     -- ticks between eligibility scans
 M.DEMINE_MAX_TICKS    = 150   -- give up (pop + tile cooldown) after ~3s
@@ -14638,6 +14646,8 @@ M.PRESETS = {
     BUILDER_TRIP_RACE_MEMORY = false,
     -- 2026-12-28 (Andrew): one trip rule for every enemy, no sniper dossier.
     DOSSIER_SNIPER = false,
+    DEMINE_ALLY_LGM_TILES = 0,
+    DEMINE_SKIP_TEAM_MINES = false,
     -- 2026-12-28 (Andrew): the send rules did not depend on the team's size.
     LONG_SEND = false,
     -- 2026-12-13 (Andrew): FAST_APPROACH held KEY_FASTER while it turned (wide loop).
@@ -15841,6 +15851,8 @@ M.PRESETS.mast = {
   TRIP_RACE_OWNER_AGREE             = false,  -- 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_MEMORY          = false,  -- 2026-12-13 Andrew: 2.2.1 had no enemy race for a builder trip
   DOSSIER_SNIPER                    = false,  -- 2026-12-28 Andrew: 2.2.1 kept no record of an enemy's aim
+  DEMINE_ALLY_LGM_TILES             = 0,      -- 2026-12-29: 2.2.1 checked only its own builder
+  DEMINE_SKIP_TEAM_MINES            = false,  -- 2026-12-29: 2.2.1 shot its own team's mines
   LONG_SEND                         = false,  -- 2026-12-28 Andrew: 2.2.1's send rules did not depend on the team's size
   FAST_APPROACH_TURN_FIRST          = false,  -- 2026-12-13 Andrew: 2.2.1 held KEY_FASTER while the fast approach turned
   BUILDER_DEAD_REBUILD_NO_BASE_RESERVE = false,  -- 2.2.1: the base tree reserve blocked a dead-pill rebuild

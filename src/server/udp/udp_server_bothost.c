@@ -5246,7 +5246,12 @@ static void botSeatSeedMines(ServerSim *sim, int s) {
             ev.type = EVENT_MINE_VISIBLE;
             ev.data[0] = (BYTE)x;
             ev.data[1] = (BYTE)y;
-            ev.data[2] = 0x80;
+            /* Bit 7 as for a mine everyone sees, and who laid it: 0x7F when
+             * the server has no layer for it. */
+            {
+                BYTE layer = minesGetOwner(&gs->mns, (BYTE)x, (BYTE)y);
+                ev.data[2] = (BYTE)(0x80 | (layer < MAX_TANKS ? layer : 0x7F));
+            }
             evLen = packGameEvent(evBuf, &ev);
             if (!channelSend(&udpServer.channelMux[s], CHANNEL_GAME, evBuf,
                              (uint16_t)evLen)) {

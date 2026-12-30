@@ -5393,6 +5393,8 @@ int run_game_event_channel_pill_captured(void);
 int run_game_event_channel_lgm_lost(void);
 int run_game_event_channel_control_only_subscriber(void);
 int run_game_event_channel_client_emits_nothing(void);
+/* A seen mine leaves a client's list when its square loses the mine. */
+int run_game_event_channel_blown_mine_forgotten(void);
 /* The same two capture events after the payload grew: an objective handed to
  * nobody is published like a capture with no new owner and draws no client
  * line, the 0-based item index reaches the wire at both ends of the list, the
