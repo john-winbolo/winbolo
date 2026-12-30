@@ -70,6 +70,7 @@ extern "C" {
 #include "imgui_display_mode.h"  /* a kind of full screen the Display tab picked */
 #include "imgui_keysetup.h"  /* the Key Setup popup, drawn and fed from this loop */
 #include "imgui_messagebox.h"
+#include "imgui_sp_picker.h"  /* spPickerLobbyFrame, WB_SP_PICKER */
 #if defined(WINBOLO_VOICE)
 #include "../../voice.h"
 #include "../input.h"  /* inputPushToTalkPoll — the lobby reads the key itself */
@@ -504,6 +505,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
     /* A CPU speed test that has ended gives its result to the brains. */
     lobbyCpuSpeedPoll();
+
+    /* Bots a script's page asked for, one at a time. */
+    lobbyAddBotsPoll(cs);
     /* A game this client hosts: its server's bot capacity, which the
        Server max bots line shows (gameFrontPollHostedBotCapacity). */
     gameFrontPollHostedBotCapacity();
@@ -1573,6 +1577,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                             }
                         }
                     }
+                    lobbyRenderScenarioPages(cs, tabH * (mapTwoCol ? 0.6f : 0.35f), s);
                     ImGui::Spacing();
                     ImGui::Text("%s - %dP %dB %dS", clientSimGetMapName(cs), lobbyLivePillCount(cs), lobbyLiveBaseCount(cs), lobbyLiveStartCount(cs));
 
@@ -2509,6 +2514,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
 
             if (showMapPanel) {
                 ImGui::Spacing();
+                lobbyRenderScenarioPages(cs, ImGui::GetWindowHeight() * 0.35f, s);
                 ImGui::Separator();
                 ImGui::Spacing();
 
@@ -3218,6 +3224,11 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                 p = end != nullptr ? end + 1 : nullptr;
             }
         }
+#if WB_SP_PICKER
+        /* A game picked in the Single Player picker: its scripts, the bots
+           the start could not seat and, for Play, the start itself. */
+        spPickerLobbyFrame(cs);
+#endif
         /* WINBOLO_DEBUG_AUTOSTART (winbolo.c): a single-player lobby starts
            its game a moment after it opens, with nobody to click Start. */
         if (debugAutoStartFrames >= 0 && clientSimIsSinglePlayer(cs)) {
@@ -3458,6 +3469,9 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
     /* Release per-frame state (texture, popup buffers, transient flags). */
     imguiLobbyFrameReset();
+#if WB_SP_PICKER
+    spPickerLobbyClosed();
+#endif
 
     /* The usual way out of here is the game starting, which breaks the loop
      * before another frame is drawn, and the running game's event pump reads

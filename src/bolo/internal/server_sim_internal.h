@@ -39,6 +39,7 @@
 #include "scenario_defs.h"  /* ScenarioPolicy — the vtable pointer below */
 #include "scenario_details.h" /* SCN_DETAILS_MAX — the map script's details */
 #include "scenario_settings.h" /* SCN_SETTINGS_BLOB_MAX — its settings */
+#include "scenario_page.h"    /* SCN_PAGE_BLOB_MAX */
 #include "server_text.h"    /* SERVER_NAME_LEN / SERVER_DESC_LEN — the finder text below */
 
 /* PlayerRoundStats, NotableType, NotableEvent and NOTABLE_EVENTS_MAX are the
@@ -248,9 +249,10 @@ typedef struct {
  * the CTRL_SCN_MARKER that placed it carried, destination pair included. */
 typedef struct {
     bool    valid;
-    uint8_t kind;          /* SCN_MARKER_KIND_SQUARE or _FOLLOW */
-    uint8_t x, y;          /* the square, for SCN_MARKER_KIND_SQUARE */
-    uint8_t slot;          /* the 0-based slot, for SCN_MARKER_KIND_FOLLOW */
+    uint8_t kind;          /* SCN_MARKER_KIND_SQUARE, _FOLLOW or _CIRCLE */
+    uint8_t x, y;          /* the square, for _SQUARE and _CIRCLE */
+    uint8_t slot;          /* the 0-based slot, for _FOLLOW; the radius in
+                              half squares, for _CIRCLE */
     uint8_t colour;
     uint8_t destTeam;      /* 0 = everyone, else the team */
     uint8_t destPlayer;    /* 0xFF = everyone, else a 0-based slot */
@@ -1313,6 +1315,11 @@ struct ServerSim {
        forgotten by serverSimSetMapScript. */
     uint8_t      scenarioMapScriptSettings[SCN_SETTINGS_BLOB_MAX];
     uint16_t     scenarioMapScriptSettingsLen;
+    /* And its page (scenario_page.h), on the same terms again. */
+    uint8_t      scenarioMapScriptPage[SCN_PAGE_BLOB_MAX];
+    uint16_t     scenarioMapScriptPageLen;
+    /* The file it came from, read again for a page a function makes. */
+    char        *scenarioMapScriptPath;
 
     /* The scripts the operator named on the dedicated server's command line
        (-mod, -mod-required, -mod-locked), in the order they were named, each
@@ -1508,6 +1515,11 @@ struct ServerSim {
                                                    const char *file,
                                                    uint8_t *out, size_t cap);
     void                  *scenarioSettingsReaderCtx;
+    /* Reads one directory file's page for serverSimScenarioPage. */
+    int                  (*scenarioPageReader)(void *ctx, const char *dir,
+                                               const char *file, uint8_t *out,
+                                               size_t cap);
+    void                  *scenarioPageReaderCtx;
     /* What a lobby host's reload request runs. NULL means no scenario is
        attached and a request answers so. */
     bool                 (*scenarioReload)(void *ctx, char *err, size_t errLen);

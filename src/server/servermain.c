@@ -4479,6 +4479,18 @@ int main(int argc, char **argv) {
       serverSimStartBotTeams(numBots, allyTeam, teamSizes, numTeamSizes,
                              numTeams, botTeam);
       serverSimDrawStartBotNames(serverSim, numBots, botTeam, botNames);
+      /* The seat each bot takes: the first free ones, in order. They are
+       * 0..numBots-1 unless the scenario's lobby has seated its own by now.
+       * A seat it holds for a bot of its own is one an add would field, which
+       * takes the seat, its team and its brain away from the scenario. */
+      BYTE botSeat[MAX_TANKS];
+      const int askedBots = numBots;
+      numBots = serverSimStartBotSeats(serverSim, askedBots, botSeat);
+      if (numBots < askedBots) {
+        WB_CONSOLE_WARN(WB_LOG_CAT_SERVER,
+                        "Warning: -bots %d, but only %d seat(s) are free",
+                        askedBots, numBots);
+      }
       for (i = 0; i < numBots; i++) {
         /* This bot's init table and resolved brain path go down the create
          * call, so each bot gets its own. The name was pre-picked into
@@ -4494,14 +4506,14 @@ int main(int argc, char **argv) {
         /* Mode and difficulty have to be in the slot's config BEFORE the
          * brain is created: botManagerAddBot reads them from there to build
          * the mode= / difficulty= tokens it appends to the staged arg. */
-        serverSimSetBotConfig(serverSim, (BYTE)i, botMode, botDifficulty,
+        serverSimSetBotConfig(serverSim, botSeat[i], botMode, botDifficulty,
                               0 /* personality: normal */, NULL);
         /* The add gives each bot the join rule's team, so a bot with no
          * -teams or -allybots team (or one past the -teams total) is on a
          * team from the start, whether it runs here or waits for a Bot Host
          * slot. -allybots and -teams then place their bots through
          * serverSimSetTeamBatch below, once the whole set is in. */
-        if (!botManagerAddBot(serverSim, (BYTE)i, botInit[i].path, botNames[i], ai, game,
+        if (!botManagerAddBot(serverSim, botSeat[i], botInit[i].path, botNames[i], ai, game,
                               hiddenMines, SERVER_SIM_BOT_TEAM_DEFAULT,
                               &botInit[i].init)) {
           WB_CONSOLE_WARN(WB_LOG_CAT_SERVER, "Warning: failed to add bot %d", i);
@@ -4510,7 +4522,7 @@ int main(int argc, char **argv) {
            * pass converts matching teamNumber into alliances, and the lobby
            * protocol already broadcasts teamNumber to clients so the lobby
            * UI shows the bots on this team. */
-          serverSimSetTeamBatch(serverSim, (BYTE)i, (uint8_t)botTeam[i]);
+          serverSimSetTeamBatch(serverSim, botSeat[i], (uint8_t)botTeam[i]);
         }
       }
       if (numBots <= 0) {
@@ -4523,7 +4535,7 @@ int main(int argc, char **argv) {
          * for them. */
         for (i = 0; i < numBots; i++) {
           if (botTeam[i] > 0) {
-            serverSimSetTeamBatch(serverSim, (BYTE)i, (BYTE)botTeam[i]);
+            serverSimSetTeamBatch(serverSim, botSeat[i], (BYTE)botTeam[i]);
           }
         }
         serverSimReapplyTeamAlliances(serverSim);
@@ -4542,7 +4554,7 @@ int main(int argc, char **argv) {
         }
       } else if (numTeams >= 2) {
         for (i = 0; i < numBots; i++) {
-          serverSimSetTeamBatch(serverSim, (BYTE)i, (BYTE)botTeam[i]);
+          serverSimSetTeamBatch(serverSim, botSeat[i], (BYTE)botTeam[i]);
         }
         serverSimReapplyTeamAlliances(serverSim);
         WB_CONSOLE_INFO(WB_LOG_CAT_SERVER,

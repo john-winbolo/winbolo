@@ -491,7 +491,8 @@ function M.set_mode(state, world, info, goal)
   end
 
   -- Base shield: build a wall to block a calm hostile pill while refueling
-  if kind == "none" and goal.base_shield and goal.shield_wall_mx then
+  if kind == "none" and goal.base_shield and goal.shield_wall_mx
+     and C.BASE_SHIELD_ENABLED then
     b.mode = "base_shield"
     b.wall_target = { mx = goal.shield_wall_mx, my = goal.shield_wall_my }
   end
@@ -1220,7 +1221,8 @@ M._decide_inner = function(state, world, info, now)
             end
           end
         end
-        if best_wx and lgm_can_reach(info, best_wx, best_wy) then
+        if best_wx and C.BASE_SHIELD_ENABLED
+           and lgm_can_reach(info, best_wx, best_wy) then
           b.mode = "base_shield"
           b.wall_target = { mx = best_wx, my = best_wy }
           -- Store for persistent visualization

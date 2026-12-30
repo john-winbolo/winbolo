@@ -90,7 +90,9 @@ static int scnStubRow(lua_State *L) {
  * declares, because a top level that sizes its tables from a setting (a wave
  * count, a round length) must get a number here or it raises on arithmetic
  * the real load would never see. No host has chosen anything under a check,
- * so the default is the only answer there is. An id the block does not
+ * so the default is the only answer there is, except where the caller says
+ * what is chosen because it is after the page (scenarioValidateSourceWith).
+ * An id the block does not
  * declare raises, as it does in a round, so a misspelling is reported by the
  * check rather than found at the first round start. A file that has not
  * assigned its scenario table yet gets nothing back, like every other row. */
@@ -118,7 +120,21 @@ static int scnStubSetting(lua_State *L) {
     if (s == NULL) {
         return luaL_error(L, "no setting is named '%s'", id);
     }
-    scenarioLuaPushSetting(L, s, s->def);
+    scenarioLuaPushSetting(L, s,
+                           scenarioLuaAskValue(scenarioLuaAskGet(L), s));
+    return 1;
+}
+
+/* game.save_get on the stub: the default, since a check has no save to read
+ * and a top level that does sums on the answer has to get a number. When the
+ * page is what the check is for, the save itself. */
+static int scnStubSaveGet(lua_State *L) {
+    const char *key = luaL_checkstring(L, 1);
+
+    if (scenarioLuaAskSave(L, scenarioLuaAskGet(L), key)) {
+        return 1;
+    }
+    lua_settop(L, 2);
     return 1;
 }
 
@@ -146,6 +162,8 @@ static void scnInstallStubGame(lua_State *L, bool popup) {
         }
         lua_pushcclosure(L, strcmp(rows[i].name, "setting") == 0
                                 ? scnStubSetting
+                            : strcmp(rows[i].name, "save_get") == 0
+                                ? scnStubSaveGet
                                 : scnStubRow,
                          0);
         lua_setfield(L, -2, rows[i].name);
@@ -1210,6 +1228,7 @@ static unsigned scnParamLiterals(ScnLuaParamType type) {
             return SCN_LIT_NUM | SCN_LIT_STR;
 
         case SCN_PARAM_NONE:
+        case SCN_PARAM_VALUE:
         case SCN_PARAM_TABLE:
         case SCN_PARAM_FUNCTION:
         default:
@@ -1563,7 +1582,9 @@ static void scnCheckTriggers(const ScenarioManifest *m, bool popup,
 static bool scnValidateSource(const ServerSim *sim, const char *src,
                               size_t srcLen, const char *name,
                               const ScenarioManifest *push,
+                              const ScnPageAsk *ask,
                               ScnValidateResult *out) {
+    static const ScnPageAsk defaults = { NULL, NULL, 0, NULL };
     char           chunkName[SCN_SCRIPT_PATH_MAX + 2];
     char           err[SCN_VALIDATE_LINE_LEN];
     lua_State     *L;
@@ -1585,6 +1606,9 @@ static bool scnValidateSource(const ServerSim *sim, const char *src,
         return false;
     }
     scnInstallStubGame(L, popup);
+    /* Always something, so a page function runs and what is wrong with it is
+       reported by the check. */
+    scenarioLuaAskSet(L, ask != NULL ? ask : &defaults);
 
     /* The manifest the caller holds, before the chunk, exactly where the host
        puts it. A script that declares no table of its own then reads back this
@@ -1679,7 +1703,7 @@ static bool scnValidateFile(const ServerSim *sim, const char *script,
 
     /* Nothing is pushed: a script found on disk beside a map is a loose
        script, which declares its own table or is not a scenario. */
-    ok = scnValidateSource(sim, src, srcLen, script, NULL, out);
+    ok = scnValidateSource(sim, src, srcLen, script, NULL, NULL, out);
     free(src);
     return ok;
 }
@@ -1713,9 +1737,17 @@ bool scenarioValidateScript(const ServerSim *sim, const char *scriptPath,
 bool scenarioValidateSource(const ServerSim *sim, const char *text, size_t len,
                             const char *name, const ScenarioManifest *push,
                             ScnValidateResult *out) {
+    return scenarioValidateSourceWith(sim, text, len, name, push, NULL, out);
+}
+
+bool scenarioValidateSourceWith(const ServerSim *sim, const char *text,
+                                size_t len, const char *name,
+                                const ScenarioManifest *push,
+                                const ScnPageAsk *ask,
+                                ScnValidateResult *out) {
     if (out == NULL || text == NULL || name == NULL) {
         return false;
     }
     memset(out, 0, sizeof(*out));
-    return scnValidateSource(sim, text, len, name, push, out);
+    return scnValidateSource(sim, text, len, name, push, ask, out);
 }

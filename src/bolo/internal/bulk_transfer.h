@@ -47,6 +47,7 @@
 
 #include "channel_mux.h"   /* ChannelMux, CHANNEL_BULK, CHANNEL_STREAM_BUF */
 #include "scenario_details.h"  /* SCN_DETAILS_MAX */
+#include "scenario_page.h"
 #include "scenario_settings.h" /* SCN_SETTINGS_BLOB_MAX */
 #include "scenario_identity.h" /* SCN_IDENTITY_BLOB_MAX */
 #include "brain_list.h"        /* BRAIN_DOCS_Z_MAX */
@@ -158,16 +159,25 @@ enum {
  * with the details as scenario_details.h lays them out and the settings
  * block as scenario_settings.h does; either may be no bytes. The identity
  * blob is two zero lengths when the server's identity lookup does not find
- * the file, which reads as both unknown. Nothing follows the identity blob:
- * a client refuses a found answer with more bytes, the same as any other
- * broken one. */
+ * the file, which reads as both unknown.
+ *
+ * A request that sets BULK_SCN_DETAILS_WANT_PAGE gets one block more behind
+ * the identity blob,
+ *   [pageLen 2 BE][page]
+ * laid out as scenario_page.h says, or no bytes. A client that did not ask
+ * never sees it, because a client from before pages refuses a found answer
+ * with more bytes than it knows; a server from before pages reads past the
+ * flag and answers without the block. */
 #define BULK_SCN_DETAILS_FOUND     0
 #define BULK_SCN_DETAILS_NOT_FOUND 1
+
+/* The flags byte a request may carry behind the file name. */
+#define BULK_SCN_DETAILS_WANT_PAGE 0x01
 
 /* The largest BULK_KIND_SCENARIO_DETAILS blob. */
 #define BULK_SCN_DETAILS_BLOB_MAX \
     (1 + 2 + SCN_DETAILS_MAX + 2 + SCN_SETTINGS_BLOB_MAX + \
-     SCN_IDENTITY_BLOB_MAX)
+     SCN_IDENTITY_BLOB_MAX + 2 + SCN_PAGE_BLOB_MAX)
 
 /* The status byte that opens a BULK_KIND_SCRIPT_PACKAGE blob. */
 #define BULK_SCRIPT_FOUND     0   /* the file's bytes follow               */

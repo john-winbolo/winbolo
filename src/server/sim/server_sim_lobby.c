@@ -40,6 +40,7 @@
 #include "bolo_rand.h"              /* bolo_rand_save / restore around the -bots name draws */
 #include "brain_list.h"             /* BrainModes — the remembered mode/level keys */
 #include "start_sides.h"            /* START_SIDE_ANY / START_SIDE_COUNT — the team start-side range */
+#include "server_sim_scenario.h"  /* serverSimGetScript: a mod's bot modes are open while it is listed */
 
 void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cfg) {
   sim->sim.viewPlayer = cfg->viewPlayer;
@@ -240,6 +241,103 @@ static const ScnLobbyTeam *lobbyTemplateTeam(const ServerSim *sim, int team) {
     return NULL;
 }
 
+bool serverSimBrainModeOpen(const ServerSim *sim, const BrainMode *mode) {
+    int i;
+
+    if (sim == NULL || mode == NULL) return false;
+    if (brainModeOpenWith(mode, NULL)) return true;
+    for (i = 0; i < serverSimGetScriptCount(sim); i++) {
+        if (brainModeOpenWith(mode, serverSimGetScript(sim, i)->file)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool serverSimBrainModeKeyOpen(const ServerSim *sim, const char *brainPath,
+                               const char *modeKey) {
+    BrainModes modes;
+    int        mi;
+
+    if (brainPath == NULL || !brainListLoadModesForPath(brainPath, &modes)) {
+        return false;
+    }
+    mi = brainModesFindMode(&modes, modeKey);
+    return mi >= 0 && serverSimBrainModeOpen(sim, &modes.modes[mi]);
+}
+
+bool serverSimPutBotInMode(ServerSim *sim, BYTE slot, const char *modeKey) {
+    BrainModes            modes;
+    const LobbyBotConfig *bc;
+    const char           *path = slotBrainPath(sim, slot);
+    int                   from;
+    int                   mi;
+
+    if (path == NULL || !brainListLoadModesForPath(path, &modes)) return false;
+    mi = brainModesFindMode(&modes, modeKey);
+    if (mi < 0 || !serverSimBrainModeOpen(sim, &modes.modes[mi])) return false;
+    bc   = &sim->botConfigs[slot];
+    from = bc->mode < (uint8_t)modes.modeCount ? (int)bc->mode : 0;
+    serverSimSetBotConfigQuiet(
+        sim, slot, (uint8_t)mi,
+        (uint8_t)lobbyLevelAcrossModes(&modes, from, (int)bc->difficulty, mi));
+    serverSimMarkBotModeSetByHand(sim, slot);
+    return true;
+}
+
+void serverSimCloseBotModes(ServerSim *sim) {
+    BrainModesCache cache;
+    BYTE            slot;
+
+    if (sim == NULL || serverSimGetState(sim) != serverStateLobby) return;
+    memset(&cache, 0, sizeof(cache));
+    for (slot = 0; slot < MAX_TANKS; slot++) {
+        const LobbyBotConfig *bc = &sim->botConfigs[slot];
+        const BrainModes     *modes;
+        int                   to;
+
+        /* Mode 0 belongs to every game. */
+        if (bc->mode == 0 || !sim->playerConnected[slot] ||
+            !serverSimIsBot(sim, slot)) {
+            continue;
+        }
+        modes = serverSimBrainModesCached(&cache, slotBrainPath(sim, slot));
+        if (modes == NULL || bc->mode >= (uint8_t)modes->modeCount ||
+            serverSimBrainModeOpen(sim, &modes->modes[bc->mode])) {
+            continue;
+        }
+        to = brainModesStartMode(modes, serverSimGetGameType(sim) == gameOpen);
+        serverSimSetBotConfigQuiet(
+            sim, slot, (uint8_t)to,
+            (uint8_t)lobbyLevelAcrossModes(modes, (int)bc->mode,
+                                           (int)bc->difficulty, to));
+        sim->botModeSetByHand &= (uint16_t)~(1u << slot);
+    }
+}
+
+bool serverSimGetBotModeKeys(ServerSim *sim, BYTE slot, char *mode,
+                             char *level) {
+    BrainModes            modes;
+    const LobbyBotConfig *bc;
+    const BrainMode      *m;
+    const char           *path = slotBrainPath(sim, slot);
+
+    mode[0] = level[0] = '\0';
+    if (path == NULL || !serverSimIsBot(sim, slot)) return false;
+    if (!brainListLoadModesForPath(path, &modes)) return true;
+    bc = &sim->botConfigs[slot];
+    m  = &modes.modes[bc->mode < (uint8_t)modes.modeCount ? bc->mode : 0];
+    SDL_strlcpy(mode, m->key, BRAIN_MODE_KEY_LEN);
+    if (m->levelCount > 0) {
+        SDL_strlcpy(level,
+                    m->levels[bc->difficulty < (uint8_t)m->levelCount
+                                  ? bc->difficulty
+                                  : m->defaultLevel].key,
+                    BRAIN_MODE_KEY_LEN);
+    }
+    return true;
+}
+
 void serverSimMarkBotModeSetByHand(ServerSim *sim, BYTE slot) {
     if (sim == NULL || slot >= MAX_TANKS) return;
     sim->botModeSetByHand |= (uint16_t)(1u << slot);
@@ -318,6 +416,9 @@ void serverSimRememberManualBotPick(ServerSim *sim, BYTE slot) {
     bc = &sim->botConfigs[slot];
     if (bc->mode >= (uint8_t)modes.modeCount) return;
     m = &modes.modes[bc->mode];
+    /* A mod's mode is for the bot it was picked for. Remembered, it would
+     * make every later Add Bot one more of the same. */
+    if (m->mod[0] != '\0') return;
     if (bc->difficulty >= (uint8_t)m->levelCount) return;
 
     SDL_strlcpy(sim->lastBotModeKey, m->key, sizeof(sim->lastBotModeKey));
@@ -1085,6 +1186,16 @@ void serverSimStartBotTeams(int numBots, int allyTeam,
     for (i = 0; i < numBots; i++) {
         if (botTeam[i] >= MAX_TANKS) botTeam[i] = 1;
     }
+}
+
+int serverSimStartBotSeats(const ServerSim *sim, int numBots, BYTE *botSeat) {
+    int seat;
+    int found = 0;
+    if (sim == NULL || botSeat == NULL) return 0;
+    for (seat = 0; seat < MAX_TANKS && found < numBots; seat++) {
+        if (!sim->playerConnected[seat]) botSeat[found++] = (BYTE)seat;
+    }
+    return found;
 }
 
 bool serverSimStartWantsDefaultBrain(bool brainGiven, bool aiAllowed,

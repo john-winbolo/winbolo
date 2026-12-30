@@ -308,11 +308,15 @@ typedef struct {
 
 /* CMD_LOBBY_ADD_BOT — host-gated add. teamNumber == 0 → server picks;
  * name empty → "Bot N" fallback. Path byte from the wire is dropped
- * (server uses its own configured brain path). */
+ * (server uses its own configured brain path). modeKey is the brain mode the
+ * bot is to play in, by its key in modes.txt; empty → the mode every new bot
+ * gets. A server that does not know the mode refuses the add. */
+#define CMD_ADD_BOT_MODE_LEN 16  /* BRAIN_MODE_KEY_LEN */
 typedef struct {
     uint8_t teamNumber;
     uint8_t nameLen;
     char    name[PACKET_MAX_PLAYER_NAME];
+    char    modeKey[CMD_ADD_BOT_MODE_LEN];
 } CmdLobbyAddBot;
 
 /* CMD_LOBBY_SET_MAP — host-gated map reload. relPath is relative to

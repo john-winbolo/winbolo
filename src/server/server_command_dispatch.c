@@ -372,6 +372,17 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
             p->nameLen > 31 || !serverSimIsBot(sim, p->slot)) {
             return CMD_REJECT_INVALID;
         }
+        /* A mode of a mod that is not on the script list is not to be had.
+         * An index past the brain's list is left to bot_manager, as above. */
+        if (p->mode != sim->botConfigs[p->slot].mode) {
+            BrainModes modes;
+            if (brainListLoadModesForPath(sim->botMgr.bots[p->slot].brainPath,
+                                          &modes) &&
+                p->mode < (uint8_t)modes.modeCount &&
+                !serverSimBrainModeOpen(sim, &modes.modes[p->mode])) {
+                return CMD_REJECT_INVALID;
+            }
+        }
         char validatedName[PACKET_MAX_PLAYER_NAME];
         if (p->nameLen > 0) {
             char rawName[PACKET_MAX_PLAYER_NAME];
@@ -939,6 +950,13 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
                 return CMD_REJECT_INVALID;
             }
         }
+        if (p->modeKey[0] != '\0' &&
+            !serverSimBrainModeKeyOpen(sim, serverSimGetBotBrainPath(sim),
+                                       p->modeKey)) {
+            fprintf(stderr, "ADD_BOT reject INVALID: the brain has no open "
+                    "mode '%s'\n", p->modeKey);
+            return CMD_REJECT_INVALID;
+        }
         /* The same question the team-set arm asks, put before anything is
            made: a host's Add Bot onto a team the scenario does not allow (a
            new team while it says no extra teams) is refused whole, so no bot
@@ -1008,6 +1026,10 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
             serverSimApplyNewBotDefaults(sim, slot,
                                          lp ? (int)lp->teamNumber : 0,
                                          serverSimGetBotBrainPath(sim), TRUE);
+        }
+        /* The mode the add named, asked for above. */
+        if (p->modeKey[0] != '\0') {
+            serverSimPutBotInMode(sim, slot, p->modeKey);
         }
         serverSimPublishLobbySlot(sim, slot);
         serverSimPublishLobbyBotBrain(sim, slot);

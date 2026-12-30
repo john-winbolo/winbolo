@@ -257,6 +257,7 @@ int run_command_codec_roundtrip_variants(void) {
     in.u.lobbyAddBot.teamNumber = 2;
     in.u.lobbyAddBot.nameLen    = 5;
     memcpy(in.u.lobbyAddBot.name, "Botty", 5);
+    strcpy(in.u.lobbyAddBot.modeKey, "wally");
     memset(&out, 0, sizeof(out));
     UT_ASSERT_MSG(roundtrip_command(&in, &out) == 0, "CMD_LOBBY_ADD_BOT");
     UT_ASSERT(out.type == CMD_LOBBY_ADD_BOT);
@@ -264,6 +265,10 @@ int run_command_codec_roundtrip_variants(void) {
     UT_ASSERT(out.u.lobbyAddBot.teamNumber == 2);
     UT_ASSERT(out.u.lobbyAddBot.nameLen    == 5);
     UT_ASSERT(memcmp(out.u.lobbyAddBot.name, "Botty", 5) == 0);
+    UT_ASSERT(strcmp(out.u.lobbyAddBot.modeKey, "wally") == 0);
+    in.u.lobbyAddBot.modeKey[0] = '\0';
+    UT_ASSERT_MSG(roundtrip_command(&in, &out) == 0, "CMD_LOBBY_ADD_BOT");
+    UT_ASSERT(out.u.lobbyAddBot.modeKey[0] == '\0');
 
     /* CMD_LOBBY_SET_MAP — pathLen + relPath (decoder rejects pathLen=0) */
     memset(&in, 0, sizeof(in));

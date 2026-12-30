@@ -591,7 +591,10 @@ static const char *const kSlEveryRowCalls =
     "  status      = function() return game.status(\"hello\", 100) end,\n"
     "  popup       = function() return game.popup(\"hello {ACCEL}\") end,\n"
     "  marker      = function() return game.marker(0, 100, 100) end,\n"
+    "  marker_circle = function() return game.marker_circle(2, 100, 100, 14.5) end,\n"
+    "  marker_line = function() return game.marker_line(3, 100, 100, 31) end,\n"
     "  marker_follow = function() return game.marker_follow(1, 0) end,\n"
+    "  bot_mode    = function() return game.bot_mode(0) end,\n"
     "  clear_marker = function() return game.clear_marker(0) end,\n"
     "  set_game_time = function() return game.set_game_time(1000) end,\n"
     "  add_game_time = function() return game.add_game_time(10) end,\n"
@@ -599,6 +602,8 @@ static const char *const kSlEveryRowCalls =
     "  tutorial_done = function() return game.tutorial_done(0) end,\n"
     /* The one setting slDeclareSetting puts in the manifest. */
     "  setting     = function() return game.setting(\"laps\") end,\n"
+    "  save_get    = function() return game.save_get(\"wins\", 0) end,\n"
+    "  save_set    = function() return game.save_set(\"wins\", 1) end,\n"
     /* The test hook. Seat 9 is empty, so the row is exercised and refused
        before the three-shot detector is handed anything — which is what the
        other write rows aimed at an empty seat do, and an answer is all this
@@ -657,6 +662,8 @@ int run_scenario_lua_every_row_answers(void) {
     slDeclareSetting(&m);
     L = slVm(&ctx, sim, &m);
     UT_ASSERT(L != NULL);
+    /* save_set names its save after the running file. */
+    ctx.runningFile = "every_row.lua";
 
     UT_ASSERT_MSG(slRun(L, kSlEveryRowCalls, err, sizeof(err)),
                   "the fixture would not run: %s", err);
@@ -4087,6 +4094,8 @@ int run_scenario_lua_acting_rows_refuse_a_check(void) {
     slDeclareSetting(&m);
     L = slCheckOnlyVm(&ctx, sim, &m);
     UT_ASSERT(L != NULL);
+    /* save_set names its save after the running file. */
+    ctx.runningFile = "every_row.lua";
 
     UT_ASSERT_MSG(slRun(L, kSlEveryRowCalls, err, sizeof(err)),
                   "the fixture would not run: %s", err);

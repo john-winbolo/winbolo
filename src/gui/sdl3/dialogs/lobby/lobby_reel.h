@@ -46,6 +46,9 @@ void lobbyReelDropFade(void);
  * closes it. */
 bool lobbyReelOpenStandalone(uint8_t *zipData, size_t zipLen, ImVec2 rect);
 void lobbyReelRenderStandalone(ImVec2 rect);
+/* The same reel's 2D picture alone, with no transport row: for a screen
+ * that drives the playback itself and draws its own 3D picture. */
+void lobbyReelRenderPreview(ImVec2 rect);
 
 /* The live spectator feed in a reel, for a client with no modal viewer to
  * host it. The host feeds it through lvEmbedSpecSeed / lvEmbedSpecRecord.

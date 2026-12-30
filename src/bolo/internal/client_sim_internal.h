@@ -48,6 +48,7 @@
 #include "control_event.h" /* LOBBY_SCENARIO_*_LEN — the scenario mirror below */
 #include "scenario_details.h" /* SCN_DETAILS_MAX — the details cache below */
 #include "scenario_identity.h" /* SCN_AUTHOR_LEN — the scenario mirror below */
+#include "scenario_page.h"    /* SCN_PAGE_BLOB_MAX */
 #include "early_blast.h"    /* EarlyBlastSet — the early own shell blast */
 
 /* Internal helpers relocated from client_sim.h during the public-header
@@ -956,6 +957,12 @@ struct ClientSim {
         char     file[LOBBY_SCENARIO_FILE_LEN];
         uint8_t  state;     /* LOBBY_SCN_DETAILS_* above */
         uint8_t  tries;     /* requests sent for this file */
+        /* A page made by a function is asked for again when a setting
+           changes. held: the last answer is still here and is read while
+           the slot is WANTED or ASKED again. again: a setting changed while
+           a request was out, so its answer may be the old page. */
+        bool     held;
+        bool     again;
         uint32_t sentTick;  /* transport localTick of the last request */
         uint16_t len;       /* bytes of details once found */
         uint8_t  bytes[SCN_DETAILS_MAX];
@@ -971,6 +978,12 @@ struct ClientSim {
         bool     identityKnown;
         char     author[SCN_AUTHOR_LEN];
         char     updated[SCN_UPDATED_LEN];
+        /* The file's page (scenario_page.h), 0 bytes for none or for one
+           not put yet. pageRev moves each time it is put, so a panel that
+           keeps the page unpacked knows when to read it again. */
+        uint16_t pageLen;
+        uint32_t pageRev;
+        uint8_t  page[SCN_PAGE_BLOB_MAX];
     } lobbyScnDetails[LOBBY_SCN_DETAILS_SLOTS];
     /* The bulk receiver's landing buffer for one answer, laid out as
      * bulk_transfer.h says for BULK_KIND_SCENARIO_DETAILS. rxSlot is one
@@ -978,8 +991,10 @@ struct ClientSim {
      * ClientSim starts with none. */
     uint8_t  lobbyScnDetailsRx[1 + 2 + SCN_DETAILS_MAX + 2 +
                                SCN_SETTINGS_BLOB_MAX +
-                               SCN_IDENTITY_BLOB_MAX];
+                               SCN_IDENTITY_BLOB_MAX +
+                               2 + SCN_PAGE_BLOB_MAX];
     int      lobbyScnDetailsRxSlot;
+    uint32_t lobbyScnPageRev;        /* the last pageRev handed out */
 
     /* Upload progress — driven by the Upload tab and the
      * PACKET_LOBBY_MAP_UPLOAD_ACK/DONE handlers. status: 0=idle,

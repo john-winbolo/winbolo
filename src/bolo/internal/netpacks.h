@@ -954,7 +954,8 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               longer than that. */
 
 #define PACKET_LOBBY_SCENARIO_DETAILS_REQ 227 /* client -> server
-                                              { fileLen 1, file N }
+                                              { fileLen 1, file N,
+                                                flags 1 }
                                               one script file's details
                                               (scenario_details.h), asked
                                               for when the lobby's details
@@ -971,7 +972,10 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               file, found or not, so the
                                               only thing a lost request
                                               costs is the client's
-                                              re-ask. */
+                                              re-ask. flags is
+                                              BULK_SCN_DETAILS_WANT_PAGE
+                                              or 0, and a client older
+                                              than it leaves it out. */
 
 #define PACKET_LOBBY_SCRIPT_FETCH_REQ 228    /* client -> server
                                               { reqSeq 4 BE, fileLen 1,

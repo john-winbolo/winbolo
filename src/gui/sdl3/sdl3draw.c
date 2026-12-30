@@ -93,6 +93,7 @@
 #include "ping_overlay.h"
 #include "ping_marker.h"    /* pingMarkerDraw — the on-map ping pass */
 #include "scenario_marker.h" /* scnMarkerDraw — a scenario's marks, beside it */
+#include "../scenario_marker_ring.h" /* scnMarkerIsEdges */
 #include "scenario_marker_ground.h" /* the same marks over the 3D view */
 #include "../ping_kinds.h"  /* pingDisplayAlpha */
 #include "global.h"
@@ -3983,6 +3984,12 @@ static void scene3dDrawScnMarkers(const SDL_FRect *dest) {
     uint8_t sqX = 0, sqY = 0;
     ScnMarkerGround g;
     if (!ml[i].active) continue;
+    if (scnMarkerIsEdges(ml[i].kind)) {
+      scnMarkerDrawRingGround(gRenderer, ml[i].colour, ml[i].kind, ml[i].slot,
+                              ml[i].x, ml[i].y, scene3dProjectGround, gScene3dView,
+                              dest->x, dest->y, (unsigned int)nowMs);
+      continue;
+    }
     if (ml[i].kind == SCN_MARKER_KIND_FOLLOW) {
       if (!scnMarkerTankSquare(tks, ml[i].slot, &sqX, &sqY)) continue;
     } else {
@@ -6415,12 +6422,21 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
           }
           vx = (int)sqX - (int)(clientSimGetXOffset(cs) + 1);
           vy = (int)sqY - (int)(clientSimGetYOffset(cs) + 1);
-          if (vx < -1 || vx > MAIN_SCREEN_SIZE_X) continue;
-          if (vy < -1 || vy > MAIN_SCREEN_SIZE_Y) continue;
+          /* A circle's outline or a line can cross the view with its own
+             square far off it; the view's clip rectangle cuts it. */
+          if (!scnMarkerIsEdges(m->kind)) {
+            if (vx < -1 || vx > MAIN_SCREEN_SIZE_X) continue;
+            if (vy < -1 || vy > MAIN_SCREEN_SIZE_Y) continue;
+          }
           cx = (float)originX + ((float)vx + 0.5f) * (float)tileW
              - (float)edgeX;
           cy = (float)originY + ((float)vy + 0.5f) * (float)tileH
              - (float)edgeY;
+          if (scnMarkerIsEdges(m->kind)) {
+            scnMarkerDrawRing(gRenderer, m->colour, m->kind, m->slot, cx, cy,
+                              (float)tileW, (float)tileH, (unsigned int)nowMs);
+            continue;
+          }
           scnMarkerDraw(gRenderer, m->colour, cx, cy,
                         (float)tileW, (float)tileH, (unsigned int)nowMs);
         }

@@ -19,6 +19,7 @@
 
 #include <math.h>
 
+#include "../../src/gui/scenario_marker_ring.h"
 #include "../../src/gui/sdl3/scenario_marker_ground.h"
 #include "test_harness.h"
 
@@ -55,6 +56,63 @@ static bool smgSlantProject(const void *ctx, float mapX, float mapY,
 }
 
 static bool smgNear(float a, float b) { return fabsf(a - b) < 0.01f; }
+
+/* A circle's outline has to be the line a script's own test on squares stops
+ * players at: every edge between a square inside dx*dx + dy*dy <= r*r and one
+ * outside it, each once, and no other. */
+int run_scenario_marker_ring(void) {
+    static const uint8_t halves[] = { 1, 2, 3, 29, 30, 255 };
+    static ScnMarkerRingEdge edges[SCN_MARKER_RING_EDGES_MAX];
+    size_t h;
+
+    for (h = 0; h < sizeof(halves); h++) {
+        double r = (double)halves[h] / 2.0;
+        int    n = scnMarkerRingEdges(halves[h], edges);
+        int    want = 0, x, y, i, j;
+
+        for (y = -129; y <= 129; y++) {
+            for (x = -129; x <= 129; x++) {
+                bool in = (double)(x * x + y * y) <= r * r;
+                want += in != ((double)((x - 1) * (x - 1) + y * y) <= r * r);
+                want += in != ((double)(x * x + (y - 1) * (y - 1)) <= r * r);
+            }
+        }
+        UT_ASSERT_MSG(n == want, "radius %.1f has %d edges, wanted %d", r, n,
+                      want);
+        for (i = 0; i < n; i++) {
+            int    bx = edges[i].x - (edges[i].down ? 1 : 0);
+            int    by = edges[i].y - (edges[i].down ? 0 : 1);
+            double a  = (double)(edges[i].x * edges[i].x +
+                                 edges[i].y * edges[i].y);
+            double b  = (double)(bx * bx + by * by);
+
+            UT_ASSERT_MSG((a <= r * r) != (b <= r * r),
+                          "radius %.1f: edge %d at %d,%d is not on the line",
+                          r, i, edges[i].x, edges[i].y);
+            for (j = 0; j < i; j++) {
+                UT_ASSERT_MSG(edges[i].x != edges[j].x ||
+                              edges[i].y != edges[j].y ||
+                              edges[i].down != edges[j].down,
+                              "radius %.1f: edges %d and %d are the same", r,
+                              j, i);
+            }
+        }
+    }
+    return 0;
+}
+
+/* A line marker runs down the east side of its own square and of those
+ * below it. */
+int run_scenario_marker_line(void) {
+    static ScnMarkerRingEdge edges[SCN_MARKER_RING_EDGES_MAX];
+    int i, n = scnMarkerEdges(SCN_MARKER_KIND_LINE, 255, edges);
+
+    UT_ASSERT(n == 255);
+    for (i = 0; i < n; i++) {
+        UT_ASSERT(edges[i].down && edges[i].x == 1 && edges[i].y == i);
+    }
+    return 0;
+}
 
 int run_scenario_marker_ground_place(void) {
     const float classicPx = 32.0f;

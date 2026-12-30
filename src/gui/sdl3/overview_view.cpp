@@ -88,6 +88,7 @@ extern "C" {
 }
 #include "sdl3draw_status.h" /* sdl3DrawGetMessageFont — the main window's face */
 #include "sdl3draw.h"        /* sdl3DrawGetZoomFactor — the size they are opened at */
+#include "../scenario_marker_ring.h" /* scnMarkerIsEdges */
 #include "tank_label.h"      /* the cache the shared drawer fills for this view */
 
 /* The Edit-menu Smooth Scrolling preference (winbolo.c). On, follow glides
@@ -1276,6 +1277,12 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
                 overviewCameraWorldToScreen(&v->cam, w, h,
                                             (float)sqX + 0.5f,
                                             (float)sqY + 0.5f, &sx, &sy);
+                if (scnMarkerIsEdges(ml[i].kind)) {
+                    scnMarkerDrawRing(r, ml[i].colour, ml[i].kind, ml[i].slot,
+                                      sx, sy, tilePx, tilePx,
+                                      (unsigned int)nowMs);
+                    continue;
+                }
                 scnMarkerDraw(r, ml[i].colour, sx, sy, tilePx, tilePx,
                               (unsigned int)nowMs);
             }

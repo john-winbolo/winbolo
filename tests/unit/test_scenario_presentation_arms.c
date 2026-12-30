@@ -833,9 +833,9 @@ static int paOtherRefusals(void) {
     UT_ASSERT_MSG(paMarker(sim, 0, SCN_MARKERS_MAX, SCN_MARKER_KIND_CLEAR,
                            0, 0, 0, 0) == SCN_OP_RANGE,
                   "a marker id past the last one was taken");
-    UT_ASSERT_MSG(paMarker(sim, 0, 0, 3, PA_SQUARE_X, PA_SQUARE_Y, 0,
+    UT_ASSERT_MSG(paMarker(sim, 0, 0, 4, PA_SQUARE_X, PA_SQUARE_Y, 0,
                            SCN_PANEL_COLOUR_RED) == SCN_OP_RANGE,
-                  "a marker kind outside the three was taken");
+                  "a marker kind outside the four was taken");
     UT_ASSERT_MSG(paMarker(sim, 0, 0, SCN_MARKER_KIND_SQUARE, PA_SQUARE_X,
                            PA_SQUARE_Y, 0, SCN_PANEL_COLOURS) == SCN_OP_RANGE,
                   "a colour past the palette was taken");
@@ -856,6 +856,26 @@ static int paOtherRefusals(void) {
     UT_ASSERT_MSG(cap.lastMarker.u.scnMarker.slot == PA_SLOT_OTHER,
                   "the marker follows slot %u, expected %d",
                   (unsigned)cap.lastMarker.u.scnMarker.slot, PA_SLOT_OTHER);
+    /* A circle's radius rides in the slot field, so it runs past the last
+       seat, and one with no radius is no circle. */
+    UT_ASSERT_MSG(paMarker(sim, 0, 2, SCN_MARKER_KIND_CIRCLE, PA_SQUARE_X,
+                           PA_SQUARE_Y, 0, SCN_PANEL_COLOUR_RED) ==
+                  SCN_OP_RANGE, "a circle with no radius was taken");
+    UT_ASSERT_MSG(paMarker(sim, 0, 2, SCN_MARKER_KIND_CIRCLE, PA_EDGE_X,
+                           PA_EDGE_Y, 29, SCN_PANEL_COLOUR_RED) ==
+                  SCN_OP_BAD_SQUARE, "a circle off the map was taken");
+    UT_ASSERT(paMarker(sim, 0, 2, SCN_MARKER_KIND_CIRCLE, PA_SQUARE_X,
+                       PA_SQUARE_Y, 29, SCN_PANEL_COLOUR_RED) == SCN_OP_OK);
+    UT_ASSERT(cap.lastMarker.u.scnMarker.kind == SCN_MARKER_KIND_CIRCLE);
+    UT_ASSERT(cap.lastMarker.u.scnMarker.slot == 29);
+    /* A line's length rides there too. */
+    UT_ASSERT_MSG(paMarker(sim, 0, 2, SCN_MARKER_KIND_LINE, PA_SQUARE_X,
+                           PA_SQUARE_Y, 0, SCN_PANEL_COLOUR_RED) ==
+                  SCN_OP_RANGE, "a line with no length was taken");
+    UT_ASSERT(paMarker(sim, 0, 2, SCN_MARKER_KIND_LINE, PA_SQUARE_X,
+                       PA_SQUARE_Y, 31, SCN_PANEL_COLOUR_RED) == SCN_OP_OK);
+    UT_ASSERT(cap.lastMarker.u.scnMarker.kind == SCN_MARKER_KIND_LINE);
+    UT_ASSERT(cap.lastMarker.u.scnMarker.slot == 31);
     /* The clear reads none of the fields that place a marker, so values it
        would refuse under another kind do not reach it. */
     UT_ASSERT_MSG(paMarker(sim, 0, 0, SCN_MARKER_KIND_CLEAR, PA_EDGE_X,

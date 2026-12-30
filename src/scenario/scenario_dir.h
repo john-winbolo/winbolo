@@ -74,6 +74,9 @@ typedef struct {
        file declares no setting. */
     uint16_t settingsLen;
     uint8_t  settings[SCN_SETTINGS_BLOB_MAX];
+    /* The file's page (scenario_page.h). 0 = the file declares none. */
+    uint16_t pageLen;
+    uint8_t  page[SCN_PAGE_BLOB_MAX];
 } ScnDirDetails;
 
 /*********************************************************
@@ -135,6 +138,26 @@ void scnDirEntryFromManifest(ScnDirEntry *e, const char *file,
  *********************************************************/
 size_t scnDirSettingsFromManifest(uint8_t *out, size_t cap,
                                   const ScenarioManifest *m);
+
+/*********************************************************
+ *NAME:          scnDirPageFromManifest
+ *PURPOSE:
+ *  One file's page (scenario_page.h), copied from a
+ *  manifest already in hand into out, which holds cap
+ *  bytes. Answers the length, 0 for a file that declares
+ *  neither a page nor a preset.
+ *********************************************************/
+size_t scnDirPageFromManifest(uint8_t *out, size_t cap,
+                              const ScenarioManifest *m);
+
+/*********************************************************
+ *NAME:          scnDirReadManifest
+ *PURPOSE:
+ *  The manifest of the one script or package at path, read
+ *  the way the listing reads each file it finds. False for
+ *  a file that is neither, or that declares no scenario.
+ *********************************************************/
+bool scnDirReadManifest(const char *path, ScenarioManifest *out);
 
 /*********************************************************
  *NAME:          scnDirDetailsFromManifest

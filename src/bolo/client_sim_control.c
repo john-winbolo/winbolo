@@ -1023,6 +1023,7 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         if (evt->u.lobbyScriptSetting.op == LOBBY_SCRIPT_SETTING_LOCK) {
             cs->lobbyScriptSettings[at].locked = true;
         }
+        clientSimLobbyScenarioPagesStale(cs, file);
         break;
     }
 
@@ -1238,6 +1239,8 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
 
     case CTRL_GAME_PHASE_LOBBY:
         cs->netStat = netLobby;
+        /* The round may have saved something a page shows. */
+        clientSimLobbyScenarioPagesStale(cs, NULL);
         cs->countdownSeconds = 0;
         /* Mirror of the RUNNING arm's inLobby flip. Without this the
          * client stays in the in-game UI after a back-to-lobby /
@@ -1906,7 +1909,9 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
             break;
         }
         if (evt->u.scnMarker.kind != SCN_MARKER_KIND_SQUARE &&
-            evt->u.scnMarker.kind != SCN_MARKER_KIND_FOLLOW) {
+            evt->u.scnMarker.kind != SCN_MARKER_KIND_FOLLOW &&
+            evt->u.scnMarker.kind != SCN_MARKER_KIND_CIRCLE &&
+            evt->u.scnMarker.kind != SCN_MARKER_KIND_LINE) {
             break;   /* a kind this build has no way to draw */
         }
         if (evt->u.scnMarker.kind == SCN_MARKER_KIND_FOLLOW &&

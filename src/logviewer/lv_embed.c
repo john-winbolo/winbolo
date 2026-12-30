@@ -458,6 +458,9 @@ static int s_embedPanStartPxY = 0;
 /* Zoom step the embed found on entry, handed back on teardown. Only ever read
  * after lvEmbedBegin has stored it. */
 static int s_embedSavedZoomStep = 0;
+/* The rect lvEmbedSetViewportSize last gave, in pixels. */
+static int s_embedViewW = 0;
+static int s_embedViewH = 0;
 
 /* The player watching the reel, by name — the only key the host shares with the
  * log. Empty when the host named nobody (a spectator has no slot of their own),
@@ -603,6 +606,8 @@ void lvEmbedSetViewportSize(int viewW, int viewH) {
         return;
     }
     lv_drawSetEmbedViewport(viewW, viewH);
+    s_embedViewW = viewW;
+    s_embedViewH = viewH;
 
     zoom = lv_drawGetZoomLevel();
     if (zoom <= 0.0f) zoom = 1.0f;
@@ -797,6 +802,20 @@ bool lvEmbedIsPlaying(void) {
 /* Cursor-anchored wheel zoom. Coordinates are image-local; embed mode forces
  * the menu-bar offset to 0, so they need no adjustment. The zoom reallocates
  * the screen buffer and the render target, so it takes the mutex. */
+void lvEmbedSetZoomStep(int index) {
+    if (!s_embedActive || g_lv == NULL) {
+        return;
+    }
+    if (index < 0) index = 0;
+    if (index >= lv_drawGetZoomStepCount()) index = lv_drawGetZoomStepCount() - 1;
+    /* About the middle of the rect, as lvEmbedBegin's own zoom is. */
+    lv_clientMutexWaitFor();
+    lv_drawSetZoomStep(index, s_embedViewW / 2, s_embedViewH / 2);
+    lv_clientMutexRelease();
+    /* The tile grid fitted to the rect at the new zoom. */
+    lvEmbedSetViewportSize(s_embedViewW, s_embedViewH);
+}
+
 void lvEmbedWheel(int localX, int localY, float wheelY) {
     if (!s_embedActive || g_lv == NULL) {
         return;

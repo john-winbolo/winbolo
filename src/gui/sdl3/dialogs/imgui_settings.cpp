@@ -98,6 +98,7 @@ extern "C" {
 #include "../../../bothost/bothost_embed.h"  /* botHostEmbedGet/SetMax — the Bot Host Max bots row */
 #include "../../../bothost/bothost_optout.h" /* BOT_HOST_MAX_*, botHostMaxFormat */
 #include "../../../common/prefs.h"           /* prefsSetString — the saved Max bots */
+#include "../sp_modes.h"  /* WB_SP_PICKER, the Single Player picker preference */
 #if defined(WINBOLO_VOICE)
 #include "../../voice.h"
 #include "voice_core.h"  /* VOICE_DEVICE_NAME_MAX — the device name buffers */
@@ -4199,6 +4200,21 @@ static void settingsShowLoop(bool inTool, SDL_Texture *backdrop,
                         }
                     }
                 }
+
+#if WB_SP_PICKER
+                /* ---- Single Player ----
+                 * The screen of game types and scenarios Single Player
+                 * opens on, which its own "Don't show this again" turns
+                 * off; this turns it back on. Its hint names this tab. */
+                if (!inTool) {
+                    settingsRowHeading(langGetText(STR_SPPICK_TITLE));
+                    bool picker = spPickerEnabled();
+                    if (settingsRowCheckbox(langGetText(STR_SPPICK_SETTING), &picker,
+                                            langGetText(STR_SPPICK_SETTING_TIP))) {
+                        spPickerSetEnabled(picker);
+                    }
+                }
+#endif
 
 #if defined(__IPHONEOS__)
                 imguiSettingsRenderCrashReporting();

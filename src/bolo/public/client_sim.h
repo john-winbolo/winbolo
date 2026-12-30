@@ -908,12 +908,13 @@ typedef struct {
 
 /* One scenario map marker. A marker SCN_MARKER_KIND_CLEAR removed, or
  * one nothing has set, reads back with active false; kind is therefore
- * only ever SQUARE or FOLLOW. */
+ * only ever SQUARE, FOLLOW or CIRCLE. */
 typedef struct {
     bool    active;
     uint8_t kind;      /* ScnMarkerKind */
-    uint8_t x, y;      /* SCN_MARKER_KIND_SQUARE */
-    uint8_t slot;      /* SCN_MARKER_KIND_FOLLOW */
+    uint8_t x, y;      /* SCN_MARKER_KIND_SQUARE and _CIRCLE */
+    uint8_t slot;      /* SCN_MARKER_KIND_FOLLOW; _CIRCLE: the radius in
+                          half squares */
     uint8_t colour;
 } ClientScnMarker;
 
@@ -1863,6 +1864,25 @@ void clientSimLobbyScenarioSettingsPut(ClientSim *cs, const char *file,
                                        const uint8_t *bytes, size_t len);
 bool clientSimGetLobbyScenarioSettings(const ClientSim *cs, const char *file,
                                        const uint8_t **bytes, size_t *len);
+
+/* One file's page (scenario_page.h), beside its details. Put goes after
+ * clientSimLobbyScenarioDetailsPut with found true; the bytes are kept as
+ * they came and checked by whoever unpacks them. Get answers false while no
+ * answer is held for file, and true with *len 0 for a file that declares no
+ * page. *rev changes whenever the bytes may have. */
+void clientSimLobbyScenarioPagePut(ClientSim *cs, const char *file,
+                                   const uint8_t *bytes, size_t len);
+bool clientSimGetLobbyScenarioPage(const ClientSim *cs, const char *file,
+                                   const uint8_t **bytes, size_t *len,
+                                   uint32_t *rev);
+
+/* A page made by a function is out of date once a setting it may have read
+ * changes or a round ends. PagesStale has file's asked for again, or every
+ * file's when file is NULL; the answer in hand is read until the new one
+ * comes. PageStale is true for a file waiting to be asked for, which a caller
+ * reading a server in this process answers with Put. */
+void clientSimLobbyScenarioPagesStale(ClientSim *cs, const char *file);
+bool clientSimLobbyScenarioPageStale(const ClientSim *cs, const char *file);
 
 /* Who wrote one file and when it last changed (scenario_identity.h), beside
  * its details. Put stores the pair on the slot the details were put on, so

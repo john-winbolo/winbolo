@@ -3464,12 +3464,16 @@ static int lv_presCheck(const LvPresPayload *p) {
   case log_ScnMarker:
     /* The clear kind reads none of the placement but is held to the same
        checks, since the server writes all four bytes whatever the kind. */
-    if (h[0] >= SCN_MARKERS_MAX || h[1] > SCN_MARKER_KIND_CLEAR ||
+    if (h[0] >= SCN_MARKERS_MAX || h[1] > SCN_MARKER_KIND_LINE ||
         p->len != 4 || !lv_presDestValid(h[2], h[3]) ||
         p->data[3] >= SCN_PANEL_COLOURS) {
       return -1;
     }
     if (h[1] == SCN_MARKER_KIND_FOLLOW && p->data[2] >= MAX_TANKS) {
+      return -1;
+    }
+    if ((h[1] == SCN_MARKER_KIND_CIRCLE || h[1] == SCN_MARKER_KIND_LINE) &&
+        p->data[2] == 0) {
       return -1;
     }
     return LV_PRES_KEY_MARKER + h[0];
@@ -3789,6 +3793,17 @@ bool lv_screenMarkerPlace(BYTE id, BYTE *mx, BYTE *my, BYTE *colour) {
   if (my != NULL) *my = y;
   if (colour != NULL) *colour = m->colour;
   return TRUE;
+}
+
+BYTE lv_screenMarkerEdges(BYTE id, BYTE *kind) {
+  const LvPresMarker *m = lv_screenGetMarker(id);
+
+  if (m == NULL || (m->kind != SCN_MARKER_KIND_CIRCLE &&
+                    m->kind != SCN_MARKER_KIND_LINE)) {
+    return 0;
+  }
+  *kind = m->kind;
+  return m->slot;
 }
 
 const LvPresPanelRow *lv_screenGetPanelRow(BYTE destTeam, BYTE destPlayer) {

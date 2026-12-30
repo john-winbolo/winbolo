@@ -407,6 +407,8 @@ void serverSimPublishScriptList(ServerSim *sim) {
     uint8_t      i;
 
     if (sim == NULL) return;
+    /* A mod that left the list takes its bot modes with it. */
+    serverSimCloseBotModes(sim);
     chunks = serverSimScriptListChunkCount(sim);
     for (i = 0; i < chunks; i++) {
         serverSimFillScriptListEvent(sim, i, &evt);

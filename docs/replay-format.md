@@ -563,13 +563,13 @@ a Pascal form: a 1-byte length followed by that many binary bytes:
 | Bytes | Field | Notes |
 |---|---|---|
 | 0 | Marker id | 0–15 |
-| 1 | Kind | 0 = a map square, 1 = follow a player, 2 = clear the id (`ScnMarkerKind`) |
+| 1 | Kind | 0 = a map square, 1 = follow a player, 2 = clear the id, 3 = a circle (`ScnMarkerKind`) |
 | 2 | `destTeam` | 0 = everyone, otherwise the team number. Teams run 1–15 |
 | 3 | `destPlayer` | 0xFF = everyone, otherwise the 0-based player slot |
 | 4 | Placement length | Always 4 |
-| 5 | x | Map square, under the square kind |
-| 6 | y | Map square, under the square kind |
-| 7 | Slot | The 0-based player slot, under the follow kind |
+| 5 | x | Map square, under the square kind; the middle square, under the circle kind |
+| 6 | y | Map square, under the square kind; the middle square, under the circle kind |
+| 7 | Slot | The 0-based player slot, under the follow kind; the radius in half squares, 1–255, under the circle kind |
 | 8 | Colour | A palette index, 0–15 (`ScnPanelColour`) |
 
 The clear kind reads none of the four placement bytes; they are written
@@ -578,8 +578,9 @@ whatever the kind so that every marker record is the same length.
 Written by the scenario funnel's marker arm. The viewer keeps each marker by
 id until a clear removes it — the record has no expiry — and rebuilds the
 markers at the playhead after a seek. A record with an id past 15, a kind past
-2, a destination out of range, a placement that is not four bytes, a colour
-past 15 or a follow slot past the last slot is consumed and ignored. The
+3, a destination out of range, a placement that is not four bytes, a colour
+past 15, a follow slot past the last slot or a circle with no radius is
+consumed and ignored. A viewer from before the circle kind ignores one. The
 viewer draws the markers the followed player would see on its map — one to
 everyone, one to that player's slot, or one to the team log_TeamSet last put
 that slot on — a follow marker on its slot's tank while that tank is on the

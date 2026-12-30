@@ -969,6 +969,8 @@ scenario = {
 | `author` | string | Who wrote the file, as the lobby and the server log show it: up to 47 bytes of UTF-8. See [`author` and `updated`](#author-and-updated). |
 | `updated` | string | When the file's content last changed, in UTC to the minute: `"YYYY-MM-DDTHH:MMZ"`. See [`author` and `updated`](#author-and-updated). |
 | `settings` | table | Choices the host makes in the lobby details dialog, one dropdown each, read by the script with `game.setting(id)`. See [`scenario.settings`](#scenariosettings). Optional; a script with none shows no Settings section. |
+| `page` | table or function | What the Single Player screen and the lobby show for the script, as nested elements. See [`scenario.page`](#scenariopage). Optional. |
+| `presets` | table | Named sets of the settings' values, such as Easy, Medium and Hard, one button each. See [`scenario.presets`](#scenariopresets). Optional. |
 
 ### `author` and `updated`
 
@@ -1215,6 +1217,194 @@ reads `rules`. A value the host picks is held for the lobby session, per
 script file. A dedicated server's operator can give a value with `-setting`,
 and lock it on a mod the server always runs; see
 [The script list](#the-script-list) (Settings of the operator's mods).
+
+### `scenario.presets`
+
+Named sets of values for the script's own [`settings`](#scenariosettings).
+Each is one button on the script's page, and the game adds a Custom button
+after them.
+
+```lua
+presets = {
+  { name = "Easy",   settings = { rounds = 3, round_minutes = 3 } },
+  { name = "Medium", settings = { rounds = 5, round_minutes = 4 } },
+  { name = "Hard",   settings = { rounds = 5, round_minutes = 6 } },
+},
+```
+
+Pressing a preset gives each setting its value. A setting one preset names and
+another leaves out is at its own default in the other. The script reads the
+values with `game.setting` as it always did and need not know a preset was
+pressed; one that wants more than numbers can declare a `"choice"` setting,
+have each preset pick a word, and branch on it.
+
+While a preset is lit, the page hides the controls of every setting the
+presets name. Custom shows them.
+
+At most 8 presets, each with a name of 1 to 23 bytes. A value the setting
+cannot hold and an id the script does not declare are reported and dropped.
+
+### `scenario.page`
+
+What the Single Player screen shows for the script, and what the lobby shows
+under the map: a list of elements, drawn one under another.
+
+```lua
+page = {
+  { type = "fact", label = "Players", value = "Up to 6" },
+  { type = "fact", label = "Length",
+    value = "{setting.rounds} waves of {setting.round_minutes} min" },
+  { type = "presets" },
+  { type = "setting", setting = "rounds" },
+  { type = "rule", text = "Hold the middle of the island." },
+  { type = "goal", text = "Survive the last wave to win." },
+},
+```
+
+An element says what it is and never where it goes in pixels, so one page fits
+the Single Player screen, a wide lobby and a phone. The game picks the fonts,
+the colours and the wrapping.
+
+| `type` | What it draws | Fields |
+|---|---|---|
+| `column` | Its children one under another. | children |
+| `row` | Its children side by side, going to a new line when there is no room. | children |
+| `box` | A frame round its children. | `label`, children |
+| `option` | A frame that picks one value of a setting when pressed, and is outlined while the setting has it. | `setting`, `value`, `label`, children |
+| `heading` | A larger line. | `text` |
+| `text` | A paragraph. | `text` |
+| `rule` | One line of how it works. A run of them gets a heading. | `text` |
+| `fact` | A small box with a label and a value. | `label`, `value` |
+| `goal` | The How to win box. | `text` |
+| `presets` | The preset buttons and Custom. | |
+| `setting` | One setting's control. | `setting`, `label` in place of the setting's own |
+| `check` | A green check, or an empty box. | `on`, `text` |
+| `button` | A button that gives settings a value when pressed, or adds bots to the lobby. | `text`, and `set`, `click` or `add_bot` |
+| `line` | A line across the page. | |
+| `panel` | A part the game draws in its own code, by name. A game with no panel of that name draws the children. | `name`, children |
+
+Any element also takes:
+
+| Field | What it is |
+|---|---|
+| `when` | A condition. The element is drawn only while it holds. |
+| `enabled` | A condition. The element is greyed out while it does not hold. |
+| `color` | `"good"`, `"warn"`, `"bad"`, `"muted"` or `"accent"`. |
+| `weight` | 1 to 9, its share of a row's spare width. |
+
+An element's children are the elements listed inside it. The table is read
+after the script's top level has run, so a loop can build it.
+
+**Values in braces.** `text`, `label` and `value` may hold `{setting.<id>}`,
+what the host has chosen, and `{save.<key>}`, what the script
+[saved](#saved-values). `{save.best:time}` writes a number of seconds as 4:05,
+and the words after `|` in `{save.best:time|none yet}` stand in for a value
+that was never saved. Without them it reads `-`. `{{` is one brace.
+
+**Conditions.** `when`, `enabled` and `on` are read by the game and are not
+Lua: names, `not`, `and`, `or` and `==`, `~=`, `<`, `<=`, `>`, `>=` against a
+number or a quoted word. There are no brackets. A name with no comparison
+holds unless its value is false, 0, empty or was never saved.
+
+A list of bosses that remembers who was beaten and how fast:
+
+```lua
+local BOSSES = { "Joshua", "David" }
+local list = { type = "column" }
+for _, name in ipairs(BOSSES) do
+  local key = name:lower()
+  list[#list + 1] = {
+    type = "option", setting = "boss", value = name,
+    { type = "row",
+      { type = "check", on = "save.beat_" .. key },
+      { type = "text", text = name, weight = 1 },
+      { type = "text", color = "muted",
+        text = "Best {save.best_" .. key .. ":time|none yet}" } },
+  }
+end
+
+scenario = {
+  name = "Challenges",
+  settings = {
+    { id = "boss", label = "Boss", type = "choice", choices = BOSSES,
+      default = BOSSES[1] },
+  },
+  page = { { type = "heading", text = "Pick a boss" }, list },
+}
+```
+
+**Buttons.** `set` is a table of setting ids and values, and pressing the
+button gives each setting its value. In a lobby only someone who may change
+the settings can press it.
+
+```lua
+{ type = "button", text = "Quick game", set = { rounds = 1, round_minutes = 3 } },
+```
+
+A button with `add_bot` adds bots to the lobby. `add_bot` is the brain mode
+they play in, by its key in the brain's `modes.txt`, `count` is how many (one
+without it), and `team` is the lobby team they join (without it, or for 0, the
+server picks). `count` and `team` may hold values in braces. The button is
+greyed out on the Single Player screen, for a player who may not add bots, and
+in a full lobby.
+
+```lua
+{ type = "setting", setting = "n_wally" },
+{ type = "button", text = "Add", add_bot = "wally", count = "{setting.n_wally}" },
+```
+
+A mod can bring modes of its own: a section of `modes.txt` with
+`mod = <the script's file name>` is a mode the lobby offers only while that
+script is on the round's list. When it leaves the list, its bots go back to
+the mode a new bot starts in. See `BotPersonalities.scenario.lua`.
+
+**A page made by a function.** `page` may be a function that returns the list.
+It runs again each time a setting changes and after a round, so the page can
+be worked out in Lua:
+
+```lua
+page = function(ui)
+  local boss = ui.setting("boss")
+  local best = ui.save("best_" .. boss:lower())
+  local list = {
+    { type = "heading", text = "Fighting " .. boss },
+    { type = "setting", setting = "boss" },
+  }
+  if best then
+    list[#list + 1] = { type = "text", text = "Beaten in " .. best .. " s" }
+  end
+  list[#list + 1] = {
+    type = "button", text = "Start from Joshua",
+    click = function() ui.set("boss", "Joshua") end,
+  }
+  return list
+end,
+```
+
+| Call | What it does |
+|---|---|
+| `ui.setting(id)` | What is chosen for one of the script's settings. |
+| `ui.save(key[, default])` | What the script [saved](#saved-values) under `key`, or `default`. |
+| `ui.set(id, value)` | Gives a setting a value. Only inside a button's `click`. |
+
+`click` runs while the page is made, not when the button is pressed. What it
+sets is kept with the button, and pressing the button makes those changes, so
+a click can only change settings.
+
+The script is loaded afresh each time the page is made, away from any round:
+nothing the function stores is there the next time, and `game` answers as it
+does while the file is only being read. A function that fails or runs too long
+is reported in the log and by `-validate`. The Single Player screen then keeps
+the last page that worked.
+
+In a lobby the server runs the function and sends everyone the finished page,
+made with the host's settings and the saves on the server's computer.
+
+A page holds up to 160 elements, 8 deep, 767 bytes in one field and 8 KB in
+all. An element that breaks a rule is reported and dropped; `-validate` prints
+the same reports. A package's `manifest.json` carries the same page under
+`"page"`, with an element's children under `"children"`. For a page made by a
+function it carries `"page": "function"`, and the function stays in the script.
 
 ### `scenario.tags`
 
@@ -1708,6 +1898,7 @@ starts comes due after about twice the seconds it asked for.
 | `game.lobby_slot(p)` | `{ connected, bot, team, name, ready, fielded, alive, team_pool }`, or `nil` for an empty seat. **`fielded` is the field that tells a held seat from one on the field.** `team` is the seat's live side: during a round it includes the alliances players made and left in play, and two seats are allied exactly when they are on the same team that is not 0. `team_pool` is the label of the bot naming pool the seat's team draws bot names from, such as `"Famous Painters"`: the name the lobby shows in that team's pool dropdown. It is absent when the seat is on no team (0) or the team has no pool. A team has a pool once it is set up in the lobby; teams 1 and 2 start with the first pool, and a team the host never set up has none, so its seats read `nil` even when they hold bots. A dedicated server's `-bots` names its bots from one random pool without setting any team's pool, so there `team_pool` is the first pool's label, not the pool the bot names came from. The label comes from the server's own pools, so every client reads the same word. A script can label a team of bots only by it (see below). |
 | `game.lobby_start(p)` | The start the lobby reserved for seat `p` and has not yet used, counted from 1 as `game.start` counts, or `nil`. The same number `on_choose_start` is handed as `lobby`, so it is `nil` once the seat's first tank of the round is built (see **The lobby's start** under Policies). |
 | `game.lobby_side(p)` | The side seat `p`'s lobby team chose to start on, as `"north"`, `"east"`, `"south"` or `"west"`, or `nil` for an empty seat, a seat on no team (0) and a team with no side. A side the lobby filled in for a team, opposite the one other team's choice, reads the same as one a player chose. |
+| `game.bot_mode(p)` | The brain mode and the difficulty the lobby gave the bot in seat `p`, as two keys from its brain's `modes.txt`: `"default", "hard"`. `nil` for a seat with no bot and for a brain that lists no modes. It reads the file, so ask once for each bot and keep the answer. |
 | `game.allied(a, b)` | Whether seats `a` and `b` are on the same side in the game: `true` or `false`, `true` for a seat and itself, and `nil` when either seat is empty. This is the alliance table every game rule reads — who a pillbox fires at, which bases refuel whom — including alliances players made and left in play. Two seats are allied exactly when they are on the same team that is not 0, so this answers the same as comparing their `game.lobby_slot(p).team`. |
 
 A seat the lobby is holding for a bot reads as connected, a bot, on its team,
@@ -1969,6 +2160,14 @@ before it ends the round, because the table it last handed a bot is what that
 bot's next brain is built from. Pillbox Tag sets it on its hunters while the
 prize stands as a fort and puts it back to 1 when the prize is picked up and
 just before it ends the round. A bot on `preset=keel` ignores it.
+
+`PILL_PICKUP_OFF` (`false` by default) is another. `cfg=PILL_PICKUP_OFF=true`
+makes the bot leave every dead pillbox on the ground: it picks none up and does
+not reposition one. `cfg=PILL_PICKUP_OFF=false` puts it back. Build and Defend
+sets it on its bot teammates while people build the fort. It changes what the
+bot goes for, not what its tank drives over, so a script that must be sure also
+answers `can_capture`. `PILL_REPAIR_OFF` works the same way and stops the bot
+repairing pillboxes.
 
 A bot whose brain is not running yet still keeps the table: the record is what
 its next brain is built from, so nothing the script asked for is lost.
@@ -2340,6 +2539,8 @@ exist.
 | `game.popup(text[, target])` | A message box the player reads and closes, drawn the way the built-in tutorial's are. Only the built-in tutorials (a map's own script in the shipped `data/maps/tutorials` folder) have this call. In every other scenario and in every mod, `game.popup` is nil. While the box is up, only the built-in tutorials pause the game: a single-player game, with its server in this process. See [Popups](#popups). |
 | `game.status(text[, countdown_to[, target]])` | The status line: one line in the top row of the Scenario Text window, centred, that stays until it is changed or cleared. `countdown_to` is a tick on `game.tick()`'s clock; the client shows the time left to it after the text. Empty text takes the line away. |
 | `game.marker(id, x, y[, colour[, target]])` | Puts mark `id` on a map square. |
+| `game.marker_circle(id, x, y, radius[, colour[, target]])` | Outlines, as mark `id`, the map squares within `radius` squares of `x`, `y`. |
+| `game.marker_line(id, x, y, length[, colour[, target]])` | Draws, as mark `id`, a straight line south along the east side of square `x`, `y` and of the squares below it, `length` (1 to 255) squares in all. A client from before the call shows nothing. |
 | `game.marker_follow(id, p[, colour[, target]])` | Puts mark `id` on seat `p`, where it rides the tank rather than the ground. |
 | `game.clear_marker(id[, target])` | Takes mark `id` off the map. |
 
@@ -2348,6 +2549,14 @@ refused with `SCN_OP_RANGE`. There are sixteen markers, numbered 0 to 15. A
 marker id holds one mark: putting a second one on an id replaces the first,
 and `clear_marker` takes it off. A colour left out of a marker call is
 `yellow`.
+
+A circle is every square whose middle is no farther than `radius` from the
+middle of square `x`, `y`, and its line runs along the edges of those squares.
+`radius` is 0.5 to 127.5 in steps of a half; anything finer is rounded down. A
+script that keeps players in with `dx * dx + dy * dy <= r * r` on map squares
+and draws `game.marker_circle(0, x, y, r)` therefore draws the exact line they
+stop at. Like every mark it is only drawn: it stops no tank and no shell. A
+client from before the call shows nothing.
 
 `announce` is counted in seconds and the client counts it down in ticks, at
 100 a second — the same rate `game.timer` converts at, and the one
@@ -2512,7 +2721,7 @@ game.announce("Go!", 2)      -- no position: centred across the window
 game.status("")              -- take the status line away
 ```
 
-**Who sees it.** The last argument of `panel`, `status`, `announce` and the three marker
+**Who sees it.** The last argument of `panel`, `status`, `announce` and the four marker
 calls is the same target every other call takes: left out, or `"all"`, for
 everyone; a number for one seat; `{ team = t }` for one team. A late joiner is
 given whatever the panels hold at the moment it arrives, so a panel put up in
@@ -2732,6 +2941,30 @@ as the index of its word, so a script that reorders or renames its words
 moves a pick the host made before the change. An older
 server, or a client that cannot send a pick, leaves every setting at its
 default, so a script must play correctly on its defaults alone.
+
+### Saved values
+
+| Call | What it does |
+|---|---|
+| `game.save_get(key[, default])` | What this script saved under `key`, in this round or in an earlier game, or `default` (nil when left out) when there is nothing. |
+| `game.save_set(key[, value])` | Saves a number, `true`, `false` or text of up to 127 bytes. `nil`, or no value, removes the key. |
+
+```lua
+local key = "best_" .. boss:lower()
+local best = game.save_get(key)
+if best == nil or seconds < best then game.save_set(key, seconds) end
+```
+
+A key is 1 to 47 letters, digits, `_` and `.`, and a script has up to 64. The
+save is the script's own, named after its file, so renaming the file starts a
+new one.
+
+Saves are kept on the computer that runs the script: the player's own in Single
+Player and in a game they host. A dedicated server keeps them only until it
+stops. Someone who joins another player's game sees every `{save.<key>}` on
+the page as never saved. A page made by a function is made where the saves
+are, so what it writes from `ui.save` is seen by everyone. A player can edit the file, so nothing here is proof
+of a win.
 
 ## Rules
 

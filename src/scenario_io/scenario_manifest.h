@@ -51,6 +51,7 @@
 #include "scenario_table.h" /* ScnTable — a team's init block below */
 #include "scenario_callbacks.h" /* SCN_CALLBACK_NAME_LEN / _TEXT_LEN */
 #include "scenario_settings.h"  /* ScnSetting / SCN_SETTINGS_MAX */
+#include "scenario_page.h"      /* SCN_PAGE_BLOB_MAX */
 #include "scenario_identity.h"  /* SCN_AUTHOR_LEN / SCN_UPDATED_LEN */
 
 /* Tags and regions, at the sizes the scenario table is specified with. A
@@ -539,6 +540,13 @@ typedef struct {
      * host's choice with game.setting(id). */
     uint8_t    numSettings;
     ScnSetting settings[SCN_SETTINGS_MAX];
+
+    /* What the Single Player screen and the lobby draw for this script, and
+     * its presets, packed as scenario_page.h lays them out. Packed rather
+     * than unpacked so that the two readers' answers compare byte for byte
+     * and every reader after them copies one block. 0 = neither declared. */
+    uint16_t pageLen;
+    uint8_t  page[SCN_PAGE_BLOB_MAX];
 } ScenarioManifest;
 
 /* Does this file leave the win condition alone? True only for one that

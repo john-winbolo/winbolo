@@ -3037,6 +3037,11 @@ ServerScriptReadResult serverSimScriptFileRead(ServerSim *sim,
 int serverSimScenarioSettingsDecl(ServerSim *sim, const char *file,
                                   uint8_t *out, size_t cap);
 
+/* One script file's page (scenario_page.h), packed into out, which holds cap
+ * bytes, looked up and answered the way serverSimScenarioSettingsDecl is. */
+int serverSimScenarioPage(ServerSim *sim, const char *file, uint8_t *out,
+                          size_t cap);
+
 /* Who wrote one script file and when it last changed, as its manifest
  * states them (scenario_identity.h), into author and updated, which hold
  * authorCap and updatedCap bytes; each "" for not stated. Looked up the
@@ -3512,6 +3517,32 @@ void serverSimApplyNewBotDefaults(ServerSim *sim, BYTE slot, int team,
  * automatic config write must never call it, or the game's own defaults
  * pass for the host's choice. */
 void serverSimRememberManualBotPick(ServerSim *sim, BYTE slot);
+
+/* Whether the lobby's script list opens this brain mode: every mode that
+ * belongs to no mod, and a mod's mode while that mod is on the list. */
+bool serverSimBrainModeOpen(const ServerSim *sim, const BrainMode *mode);
+
+/* Whether the brain at brainPath lists a mode with this key and the lobby
+ * has it open. */
+bool serverSimBrainModeKeyOpen(const ServerSim *sim, const char *brainPath,
+                               const char *modeKey);
+
+/* Move a lobby bot into the mode with this key, at the difficulty it has
+ * when the mode lists one of the same key. The seat counts as set by hand.
+ * False, with nothing changed, when its brain has no such mode or the lobby
+ * does not have it open. */
+bool serverSimPutBotInMode(ServerSim *sim, BYTE slot, const char *modeKey);
+
+/* Put every lobby bot whose mode belongs to a mod that is no longer on the
+ * script list into the mode a new bot starts in. Asked each time the list
+ * is published. */
+void serverSimCloseBotModes(ServerSim *sim);
+
+/* The mode and difficulty keys a bot's seat holds, "" where there is none.
+ * Each needs BRAIN_MODE_KEY_LEN bytes. Reads the brain's modes.txt. False
+ * for a seat with no bot. */
+bool serverSimGetBotModeKeys(ServerSim *sim, BYTE slot, char *mode,
+                             char *level);
 
 /* Record that a person changed this bot's MODE by hand. Called by the
  * CMD_LOBBY_BOT_CONFIG arm when the mode differs from the seat's previous

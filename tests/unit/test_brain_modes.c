@@ -259,7 +259,7 @@ int run_brain_modes_counts_clamped(void) {
     size_t pos = 0;
     int i;
 
-    /* Ten levels in one mode and ten modes in the file — two more than
+    /* Ten levels in one mode and nineteen modes in the file, more than
      * either fixed-size array holds. */
     modes_cleanup();
     pos += (size_t)SDL_snprintf(buf + pos, sizeof(buf) - pos, "[wide]\nlevels =");
@@ -268,7 +268,7 @@ int run_brain_modes_counts_clamped(void) {
                                     "%s lv%d:Level %d", i ? "," : "", i, i);
     }
     pos += (size_t)SDL_snprintf(buf + pos, sizeof(buf) - pos, "\n");
-    for (i = 0; i < 10; i++) {
+    for (i = 0; i < 18; i++) {
         pos += (size_t)SDL_snprintf(buf + pos, sizeof(buf) - pos,
                                     "[m%d]\nlevels = only:Only\n", i);
     }
@@ -288,8 +288,8 @@ int run_brain_modes_counts_clamped(void) {
     UT_ASSERT(strcmp(m.modes[0].levels[BRAIN_LEVELS_MAX - 1].key, "lv7") == 0);
     /* No default line, so it is the last kept level. */
     UT_ASSERT(m.modes[0].defaultLevel == BRAIN_LEVELS_MAX - 1);
-    /* The 8th mode is m6 (wide + m0..m6); m7..m9 fell off the end. */
-    UT_ASSERT(strcmp(m.modes[BRAIN_MODES_MAX - 1].key, "m6") == 0);
+    /* The 16th mode is m14 (wide + m0..m14); m15..m17 fell off the end. */
+    UT_ASSERT(strcmp(m.modes[BRAIN_MODES_MAX - 1].key, "m14") == 0);
 
     modes_cleanup();
     return 0;

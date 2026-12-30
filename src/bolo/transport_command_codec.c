@@ -582,6 +582,8 @@ static bool commandDecodePlayerPause(const uint8_t *buf, size_t len,
 
 /* CMD_LOBBY_ADD_BOT — PACKET_LOBBY_ADD_BOT
  * Wire: [header 8] [teamNumber 1] [pathLen 1 = 0] [nameLen 1] [name N]
+ *       [modeLen 1] [mode N], the last two only when a mode is named. An
+ *       older server stops reading after the name.
  * Server keeps the [pathLen][path] pair on the wire for back-compat but
  * ignores the path bytes; the codec always emits pathLen = 0. */
 static bool commandEncodeLobbyAddBot(const ClientCommand *cmd,
@@ -589,7 +591,12 @@ static bool commandEncodeLobbyAddBot(const ClientCommand *cmd,
                                      size_t *outLen) {
     uint8_t nameLen = cmd->u.lobbyAddBot.nameLen;
     if (nameLen >= PACKET_MAX_PLAYER_NAME) nameLen = PACKET_MAX_PLAYER_NAME - 1;
-    const size_t needed = CMD_PACKET_BODY_OFFSET + 3 + nameLen;
+    const char  *modeEnd = (const char *)memchr(cmd->u.lobbyAddBot.modeKey,
+                                                '\0', CMD_ADD_BOT_MODE_LEN);
+    const size_t modeLen =
+        modeEnd ? (size_t)(modeEnd - cmd->u.lobbyAddBot.modeKey) : 0;
+    const size_t needed = CMD_PACKET_BODY_OFFSET + 3 + nameLen +
+                          (modeLen > 0 ? 1 + modeLen : 0);
     if (bufCap < needed) return false;
     packHeader(buf, PACKET_LOBBY_ADD_BOT, 0);
     buf[CMD_PACKET_BODY_OFFSET + 0] = cmd->u.lobbyAddBot.teamNumber;
@@ -597,6 +604,11 @@ static bool commandEncodeLobbyAddBot(const ClientCommand *cmd,
     buf[CMD_PACKET_BODY_OFFSET + 2] = nameLen;
     if (nameLen > 0) {
         memcpy(buf + CMD_PACKET_BODY_OFFSET + 3, cmd->u.lobbyAddBot.name, nameLen);
+    }
+    if (modeLen > 0) {
+        uint8_t *m = buf + CMD_PACKET_BODY_OFFSET + 3 + nameLen;
+        m[0] = (uint8_t)modeLen;
+        memcpy(m + 1, cmd->u.lobbyAddBot.modeKey, modeLen);
     }
     *outLen = needed;
     return true;
@@ -612,6 +624,7 @@ static bool commandDecodeLobbyAddBot(const uint8_t *buf, size_t len,
     uint8_t nameLen = 0;
     char clientBotName[PACKET_MAX_PLAYER_NAME];
     clientBotName[0] = '\0';
+    memset(cmd->u.lobbyAddBot.modeKey, 0, sizeof(cmd->u.lobbyAddBot.modeKey));
     if (len >= pos + 1) {
         teamNumber = buf[pos++];
         if (len >= pos + 1) {
@@ -625,6 +638,14 @@ static bool commandDecodeLobbyAddBot(const uint8_t *buf, size_t len,
                         memcpy(clientBotName, buf + pos, nl);
                         clientBotName[nl] = '\0';
                         nameLen = nl;
+                        pos += nl;
+                        if (len >= pos + 1) {
+                            uint8_t ml = buf[pos++];
+                            if (ml < CMD_ADD_BOT_MODE_LEN && len >= pos + ml) {
+                                memcpy(cmd->u.lobbyAddBot.modeKey, buf + pos,
+                                       ml);
+                            }
+                        }
                     }
                 }
             }

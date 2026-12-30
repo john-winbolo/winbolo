@@ -218,6 +218,7 @@ typedef enum {
     SCN_PARAM_NUMBER,
     SCN_PARAM_STRING,    /* free text */
     SCN_PARAM_BOOL,
+    SCN_PARAM_VALUE,     /* a bool, a number or a string: what a save holds */
     SCN_PARAM_TAG,       /* a scenario tag; a derived field's type */
     SCN_PARAM_REGION,    /* a declared region's name */
     SCN_PARAM_TABLE,     /* a Lua table of named fields, or a list */
@@ -819,6 +820,57 @@ typedef void (*ScnSettingsReportFn)(void *ud, const char *key,
 int scenarioLuaReadSettings(lua_State *L, int tbl, ScnSetting *out, int max,
                             const char *path, ScnSettingsReportFn report,
                             void *ud);
+
+/*********************************************************
+ *NAME:          scenarioLuaReadPage
+ *PURPOSE:
+ *  The page and presets keys of the scenario table at stack
+ *  index tbl, packed as scenario_page.h lays them out into
+ *  blob, which holds cap bytes. Answers the length, 0 for a
+ *  script that declares neither.
+ *
+ *  rows are the settings the same table declared, which an
+ *  element or a preset naming a setting is checked against.
+ *  Whatever cannot be used is reported and dropped and the
+ *  rest is kept. Raw reads throughout.
+ *
+ *  A page that is a function is marked live. It is called
+ *  only in a state scenarioLuaAskSet was given something to
+ *  make it from; in any other the elements are left out.
+ *********************************************************/
+size_t scenarioLuaReadPage(lua_State *L, int tbl, const ScnSetting *rows,
+                           int numRows, uint8_t *blob, size_t cap,
+                           const char *path, ScnSettingsReportFn report,
+                           void *ud);
+
+/*********************************************************
+ *NAME:          scenarioLuaSetPage
+ *PURPOSE:
+ *  The other way round: a packed page back out as the page
+ *  and presets keys of the table at stack index tbl.
+ *********************************************************/
+void scenarioLuaSetPage(lua_State *L, int tbl, const uint8_t *blob,
+                        size_t len, const ScnSetting *rows, int numRows);
+
+/*********************************************************
+ *NAME:          scenarioLuaAskSet
+ *PURPOSE:
+ *  What a page function in this state is run with: the
+ *  values chosen now and the file its saves are named after.
+ *  ask is kept and not copied, so it lasts as long as the
+ *  state does. scenarioLuaAskGet gives it back, NULL for a
+ *  state that has none.
+ *********************************************************/
+void scenarioLuaAskSet(lua_State *L, const ScnPageAsk *ask);
+const ScnPageAsk *scenarioLuaAskGet(lua_State *L);
+
+/* The value ask has for a setting this script declares, its default when ask
+ * is NULL or has none it can hold. */
+int32_t scenarioLuaAskValue(const ScnPageAsk *ask, const ScnSetting *s);
+
+/* Pushes what ask's file has saved under key. False, with nothing pushed,
+ * when it has nothing or ask may not read saves. */
+bool scenarioLuaAskSave(lua_State *L, const ScnPageAsk *ask, const char *key);
 
 /*********************************************************
  *NAME:          scenarioLuaPushSetting

@@ -961,7 +961,7 @@ int run_scenario_settings_survival_decl(void) {
     len = serverSimScenarioSettingsDecl(sim, file, blob, sizeof(blob));
     UT_ASSERT_MSG(len > 0, "%s declares no settings", file);
     n = scnSettingsBlobRead(blob, (size_t)len, rows, SCN_SETTINGS_MAX);
-    UT_ASSERT_MSG(n == 4, "%s declares %d settings, wanted 4", file, n);
+    UT_ASSERT_MSG(n == 5, "%s declares %d settings, wanted 5", file, n);
     {
         ScnSetting mins   = ssRow("round_minutes", "Round length (minutes)", 1,
                                   10, 1, 4);
@@ -974,6 +974,9 @@ int run_scenario_settings_survival_decl(void) {
         UT_ASSERT(ssSame(&rows[1], &rounds));
         UT_ASSERT(ssSame(&rows[2], &deaths));
         UT_ASSERT(ssSame(&rows[3], &window));
+        UT_ASSERT(strcmp(rows[4].id, "adjust_attackers") == 0);
+        UT_ASSERT(rows[4].type == SCN_SETTING_TYPE_BOOL);
+        UT_ASSERT(rows[4].def == 1);
     }
 
     scenarioHostDetach(host);

@@ -917,6 +917,9 @@ M.PPT_LAST_WALL_EARLY_TICKS = 250
 -- Base shield: build a wall between the base and a hostile pill while refueling.
 -- Only when pill is calm (anger low enough that LGM can build before shots arrive)
 -- and far enough that the LGM has time to get out and back.
+-- 2026-12-27 (Challenges scenario): false = never a base-shield wall, on both
+-- paths that build one (builder.lua). true = the behaviour before the knob.
+M.BASE_SHIELD_ENABLED = true
 M.BASE_SHIELD_MAX_ANGER = 0.3   -- pill anger must be below this
 M.BASE_SHIELD_MIN_DIST  = 3     -- pill must be 3+ tiles away
 M.BASE_SHIELD_BUILD_COST = 2    -- trees consumed to build the wall
@@ -6519,6 +6522,80 @@ M.PRESETS = {
       },
     },
   },
+  -- The bosses of the Challenges scenario (2026-12-27). Each preset is one
+  -- habit a player can learn to use against the bot, on top of whatever
+  -- difficulty the scenario asks for. No other game names these presets.
+  --
+  -- wally: never builds a wall and never drops a carried pillbox as a
+  -- blocker. He takes pillboxes bare.
+  wally = {
+    PPT_NEVER                     = true,   -- no shield scan, no wall gathering
+    WALL_SHIELD_ENABLED           = false,
+    PPT_PILL_BLOCKERS_MAX         = 0,
+    BASE_SHIELD_ENABLED           = false,  -- no wall against a pillbox while refuelling
+    DECOY_GETAWAY_BLOCKER_STEP    = false,
+  },
+  -- lance: sends his builder a long way out, again and again, to put
+  -- pillboxes next to enemy bases and pillboxes, whatever is watching.
+  lance = {
+    STRATEGIC_PLACE_SPIKE_BONUS          = 400,
+    STRATEGIC_PLACE_BEYOND_FRONT_PENALTY = -200,
+    STRATEGIC_PLACE_THREAT_WEIGHT        = 0,
+    STRATEGIC_PLACE_ENEMY_PILL_DANGER_PEN = 0,
+    STRATEGIC_PLACE_UNDERDEFENDED_BONUS  = 0,
+    STRATEGIC_PLACE_STRICT_NEED          = false,
+    STRATEGIC_PLACE_MIN_SCORE            = 0,
+    STRATEGIC_PLACE_MIN_SCORE_FLOOR      = 0,
+    STRATEGIC_PLACE_SEARCH_RADIUS        = 15,
+    STRATEGIC_PLACE_AGGRO_SEARCH_RADIUS  = 15,
+    STRATEGIC_PLACE_BASE_COST            = 10,
+    STRATEGIC_PLACE_COST_MULT            = 0.02,  -- the first thing he thinks of
+    PLACE_DISPATCH_VULN                  = 1000,  -- always near enough to send him
+    BUILDER_POOL_LEASH                   = 15,
+    BUILDER_POOL_REPAIR_LEASH            = 15,
+    BUILDER_POOL_DANGER_W                = 0,
+    BUILDER_POOL_TRIP_W                  = 0,
+    BUILDER_POOL_REPAIR_TRIP_W           = 0,
+    BUILDER_POOL_MIN_SCORE               = 0,
+    BUILDER_POOL_PATH_DANGER             = 1e9,
+    BUILDER_POOL_UNDER_FIRE_TICKS        = 0,
+    BUILDER_POOL_SHELL_GATE              = false,
+  },
+  -- basil: every base looks close and safe to him, and pillboxes look dear.
+  -- He drives at bases the enemy's pillboxes are watching.
+  basil = {
+    ATTACK_BASE_EXTRA_COST          = -80,
+    CAPTURE_BASE_EXTRA_COST         = -80,
+    ATTACK_BASE_THREAT_WEIGHT       = 0,
+    BASE_PILL_COVER_PEN             = 0,
+    CONTESTED_BASE_PENALTY          = 0,
+    CAPTURE_BASE_NO_LGM_DANGER_MULT = 0,
+    ATTACK_BASE_ENGAGE_AVOID_CROSSFIRE = false,
+    ATTACK_PILL_BASE_COST           = 200,
+  },
+  -- carrie: a matter of degree, and a mild one: she is a strong bot who loses
+  -- ground slowly. Carrying pillboxes for a long time, or a lot of them,
+  -- pushes her less to put them down, so she hoards. And she takes about half
+  -- the usual extra care while she has them. She still builds at a good spot.
+  carrie = {
+    STRATEGIC_PLACE_CARRY_DISCOUNT_PER_TICK = 0.05,
+    STRATEGIC_PLACE_MULTI_CARRY_DISCOUNT    = -1,  -- each extra pillbox makes putting one down dearer
+    STRATEGIC_PLACE_COST_MULT               = 0.25,
+    STRATEGIC_PLACE_UTIL_SURPLUS_DISCOUNT   = 0,
+    STRATEGIC_PLACE_MIN_SCORE_SURPLUS_DROP  = 0,
+    SEEK_TREES_CARRY_DISCOUNT               = 3,
+    VULN_CARRY_FULL                         = 10,
+    FLEE_HAUL_TANK_RANGE                    = 5,
+    FLEE_HAUL_FULL_PILLS                    = 8,
+    TAKE_COVER_HAUL_FLOOR                   = 40,
+    LOADED_NO_LGM_MIN_PILLS                 = 5,
+    OFF_BUILD_THREAT_RANGE                  = 5,     -- a tank must be this near before she builds in a hurry
+  },
+  -- shelly: packs her pillboxes round home. The scenario also gives her a
+  -- STAY_AREA, which is a matter of the map and so is not here.
+  shelly = {
+    PILL_PLACE_TURTLE               = true,
+  },
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────
@@ -6691,6 +6768,19 @@ do
     turtle[level] = t
   end
   M.MODE_LEVELS.turtle = turtle
+end
+
+-- The Bot Personalities mod's modes: each level is the matching default level
+-- with the preset of the same name on top. max has no preset.
+for _, name in ipairs({ "wally", "lance", "basil", "carrie", "shelly", "max" }) do
+  local mode = {}
+  for level, bundle in pairs(M.MODE_LEVELS.default) do
+    local t = {}
+    for k, v in pairs(bundle) do t[k] = v end
+    for k, v in pairs(M.PRESETS[name] or {}) do t[k] = v end
+    mode[level] = t
+  end
+  M.MODE_LEVELS[name] = mode
 end
 
 -- Joust Easy plays on the general Medium bundle (2026-10-01). For every

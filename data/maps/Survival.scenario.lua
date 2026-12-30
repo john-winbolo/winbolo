@@ -2,10 +2,14 @@
 -- Survival — a scripted round on Survival.map.
 --
 -- Up to 6 human defenders hold the centre of a circular island against
--- waves of 10 AI tanks: 5 waves of 4 minutes unless the host sets other
--- numbers in the lobby (scenario.settings below). Humans play under tournament rules (scenario.game
--- forces it whatever the lobby says); wave bots always come in on the full
--- open loadout.
+-- waves of up to 10 AI tanks: 5 waves of 4 minutes unless the host sets
+-- other numbers in the lobby (scenario.settings below). Humans play under
+-- tournament rules (scenario.game forces it whatever the lobby says); wave
+-- bots always come in on the full open loadout.
+--
+-- Harder difficulty and more defenders mean more attackers, and the number
+-- moves by up to two either way with how the defence is going (HORDE,
+-- below). The host can turn that off, and then every wave is the full 10.
 --
 -- The map carries the geometry: 6 centre bases hugging the spawn puddle, 6
 -- dead pills just beyond them (the defenders' starting pills — scoop, place,
@@ -15,9 +19,10 @@
 -- setup, because the lobby decides which slots a side ends up in.
 --
 -- The horde's own 10 pillboxes are not in the map file at all. Each is made
--- (game.add_pill) as its attacker comes ashore and loaded straight into that
--- tank, so a wave pill is never lying loose for the defenders to drive out
--- and collect. See drop_pill_for.
+-- (game.add_pill) as an attacker comes ashore and loaded straight into that
+-- tank (a wave of fewer than 10 attackers shares the 10 out between them),
+-- so a wave pill is never lying loose for the defenders to drive out and
+-- collect. See drop_pill_for.
 --
 -- One attacker owns the horde's whole estate for a wave: the first one
 -- ashore takes all eight shore bases and every free outer pill and keeps
@@ -42,9 +47,10 @@
 --     seat's next respawn is at an outer sea start clear of the horde, so
 --     it drives back in instead of dying on arrival again. Once a spike;
 --     the count starts over after that respawn. See START CAMP.
---   * Wave bots respawn like ordinary play. A wave is WAVE_LIMIT_S of
---     constant pressure (4 minutes unless the lobby says otherwise), ended
---     only by the clock. Survive the last of the WAVES waves and the
+--   * Wave bots respawn like ordinary play, except one the wave no longer
+--     wants (HORDE): it leaves while it is dead, so no tank vanishes in
+--     view. A wave is WAVE_LIMIT_S of constant pressure (4 minutes unless
+--     the lobby says otherwise), ended only by the clock. Survive the last of the WAVES waves and the
 --     defenders win — that is the only win, because allow_base_win turns
 --     the engine's all-bases sweep off. The only loss is the instant
 --     all-6-inner-bases check in on_tick.
@@ -78,15 +84,31 @@
 -- The API this is written against: docs/SCENARIO_API.md.
 -- =========================================================================
 
+-- The one-press choices (scenario.presets), kept in a local because the
+-- script reads them too: the number of attackers depends on which of them
+-- the host's settings match (HORDE.row).
+local PRESETS = {
+  { name = "Easy",   settings = { rounds = 3, round_minutes = 3,
+                                  camp_deaths = 2, camp_window_s = 30,
+                                  adjust_attackers = true } },
+  { name = "Medium", settings = { rounds = 5, round_minutes = 4,
+                                  camp_deaths = 3, camp_window_s = 18,
+                                  adjust_attackers = true } },
+  { name = "Hard",   settings = { rounds = 5, round_minutes = 6,
+                                  camp_deaths = 0, camp_window_s = 18,
+                                  adjust_attackers = true } },
+}
+
 scenario = {
   name = "Survival",
   description = "Co-op survival: hold the island's centre through waves "
     .. "of AI attackers storming in from the outer ring, as many waves and "
-    .. "as long as the host sets in the lobby. Hold your bases, grab the "
+    .. "as long as the host sets in the lobby. More defenders and harder "
+    .. "difficulty mean more attackers. Hold your bases, grab the "
     .. "dead pillboxes, fort up in the forest.",
   api  = 1,
   author  = "WinBolo",
-  updated = "2026-10-17T00:04Z",
+  updated = "2026-12-28T01:58Z",
   -- This file ends its own round, from on_tick, when the last wave is beaten
   -- or the defenders are wiped out, so it is a scenario rather than a mod.
   -- Written out rather than left to the default, because the default is what
@@ -136,6 +158,48 @@ scenario = {
       min = 0, max = 5, step = 1, default = 3 },
     { id = "camp_window_s", label = "Start camp window (s)", type = "int",
       min = 5, max = 60, step = 1, default = 18 },
+    -- Off is a full wave of 10 attackers every time (see HORDE below).
+    { id = "adjust_attackers", label = "Adjust number of attackers",
+      type = "bool", default = true },
+  },
+
+  -- The lobby's and the Single Player screen's one-press choices. Medium is
+  -- the settings' own defaults. "Custom" is added by the game, and shows the
+  -- controls of the settings named here.
+  presets = PRESETS,
+
+  -- What the Single Player screen and the lobby show for this script
+  -- (docs/SCENARIO_API.md, scenario.page). {setting.<id>} is what the host
+  -- has chosen.
+  page = {
+    { type = "fact", label = "Players", value = "Up to 6" },
+    { type = "fact", label = "Length", value = "{setting.rounds} waves × {setting.round_minutes} min" },
+    { type = "fact", label = "Map", value = "Survival" },
+    { type = "presets" },
+    { type = "setting", setting = "rounds" },
+    { type = "setting", setting = "round_minutes" },
+    { type = "setting", setting = "camp_deaths" },
+    { type = "setting", setting = "camp_window_s" },
+    { type = "setting", setting = "adjust_attackers" },
+    { type = "rule", when = "not setting.adjust_attackers",
+      text = "Up to six defenders hold the middle of a round island " ..
+        "against waves of ten bot tanks." },
+    { type = "rule", when = "setting.adjust_attackers",
+      text = "Up to six defenders hold the middle of a round island " ..
+        "against waves of up to ten bot tanks." },
+    { type = "rule", when = "setting.adjust_attackers",
+      text = "More defenders and harder difficulty mean more " ..
+        "attackers. Do well and another joins. Struggle and one leaves." },
+    { type = "rule",
+      text = "You start with six bases in the centre and six dead " ..
+        "pillboxes just past them. Pick up the pillboxes and " ..
+        "place them. You have ten seconds before the first wave." },
+    { type = "rule",
+      text = "There is a 30 second break between waves. Tournament " ..
+        "rules." },
+    { type = "goal",
+      text = "Survive the last wave to win. Lose all six centre bases " ..
+        "and you lose." },
   },
 
   -- What each callback below does, in a line a player reads: the lobby's
@@ -147,14 +211,14 @@ scenario = {
     can_ally = "Players cannot ally.",
     announce = "Silences the newswire for a few seconds while each wave arrives and leaves.",
     on_choose_start = "Defenders start in the centre puddle, attackers at sea on their own spokes; a defender the horde camps in the puddle starts once at sea, clear of the horde.",
-    on_tank_killed = "Counts each defender's deaths on a boat in the centre puddle; \"Start camp deaths\" of them within \"Start camp window\" send the next start outside.",
+    on_tank_killed = "Counts defender deaths in the centre puddle; enough of them move the next start outside. An attacker who dies when there are too many stays out.",
     on_tank_spawned = "Tells a defender who was sent outside why they start there.",
     on_player_leave = "Forgets a leaving defender's side and deaths in the puddle, so whoever takes the seat next starts there as usual.",
     on_player_join = "Puts a player who joins during the round on the defenders.",
     on_team_changed = "Puts a defender who leaves an alliance back on the defenders.",
     on_setup = "Gives the defenders the centre bases and pillboxes, builds the island's shallow rim and tree ring, and digs in defender bots.",
     on_start = "Posts the opening \"dig in\" message and notes which seats the horde will use.",
-    on_tick = "Sends N waves of 10 attackers, M minutes each with 30 s breaks, N and M set in the lobby; lose all 6 centre bases and you lose, outlast the last wave to win.",
+    on_tick = "Runs the waves and adjusts the number of attackers. Lose all 6 centre bases and you lose; outlast the last wave to win.",
   },
 }
 
@@ -285,6 +349,53 @@ local CAMP = {
   pending = {},      -- seat -> true: its next start is outside
   sent    = {},      -- seat -> the outer start it was sent to, until told
 }
+
+-- ---------------------------------------------------------------------
+-- HOW MANY ATTACKERS. With adjust_attackers off, every held seat, which is
+-- 10, for the whole of every wave. With it on:
+--
+--   * The starting number is looked up by difficulty and by how many
+--     defenders are on the field, bots included. It is looked up all the
+--     time, so a defender who joins or leaves changes it.
+--   * Every check_s seconds of a wave the number moves by one at most. All
+--     six centre bases held and few deaths adds one; a base lost or repeated
+--     deaths takes one away. It stays within `limit` of the starting number,
+--     and within 1..10. The move carries over to the next wave.
+--   * An attacker is added by fielding a held seat. One is taken away by
+--     handing back the seat of the next attacker that dies, while it is
+--     dead, so no tank disappears in front of a player.
+--
+-- The settings say the difficulty: the preset whose other settings they
+-- match. Numbers of the host's own match none and count as Medium.
+--
+-- One table rather than a row of locals, for the reason CAMP is one. The
+-- functions that work on it are with the arrival queue.
+local HORDE = {
+  on      = game.setting("adjust_attackers"),
+  -- By defenders on the field, 1 to 6.
+  start   = {
+    Easy   = { 2, 3, 4,  5,  6,  7 },
+    Medium = { 3, 5, 7,  8,  9, 10 },
+    Hard   = { 5, 7, 9, 10, 10, 10 },
+  },
+  row     = "Medium",
+  limit   = 2,          -- farthest from the starting number, either way
+  check_s = 30,
+  add_s   = 5,          -- between two attackers added during a wave
+  gone_s  = 1,          -- from a death to its seat being handed back
+  adjust  = 0,          -- where the checks have moved the number to
+  deaths  = 0,          -- defender deaths since the last check
+  leaving = {},         -- seat -> the tick it died, for one not coming back
+  roster  = {},         -- the seats this wave's arrival queue fields
+}
+for _, preset in ipairs(PRESETS) do
+  local same = true
+  for id, v in pairs(preset.settings) do
+    -- The switch itself is not a difficulty.
+    if id ~= "adjust_attackers" and game.setting(id) ~= v then same = false end
+  end
+  if same then HORDE.row = preset.name end
+end
 
 -- ---------------------------------------------------------------------
 -- THE HORDE IS FED RATHER THAN PRICED, AND THEN TOLD HOW TO FIGHT.
@@ -1262,6 +1373,46 @@ local function finish_wave_spawn()
   seize_defender_pills()
 end
 
+-- Put one of the horde's held seats on the field, with the wave's orders for
+-- a wave of n attackers. Answers the seat, or nil when it was refused.
+--
+-- The seat carries the name and the team it was seated with, so neither is
+-- restated; the loadout is forced open whatever the round's tournament rules
+-- say.
+function HORDE.field(seat, rank, n)
+  -- Each wave seat owns one ocean start, by its rank on the horde's side.
+  -- NAMED here for every seat rather than left to on_choose_start: a start
+  -- the spawn names is honoured by the tank's own resolver ahead of any
+  -- placement policy, so the wave lands on the ring whether or not the
+  -- policy is asked. `rank` stands in where the roster no longer answers.
+  local start = 7 + ((seat_rank(seat) or rank) % 10)
+  -- The loadout is named here as well as answered by spawn_loadout. A
+  -- named one outranks the policy and is taken as it is read, so the
+  -- first life is full whatever else is going on; the policy carries
+  -- every life after it.
+  --
+  -- NO init table. That is what makes this a RESUME: the seat's warmed
+  -- runner was built with the team block's table, a spawn carrying none is
+  -- matched against that same table, and the seat comes back on the field
+  -- without a Lua VM being built for it. Carrying the wave's own table
+  -- here instead — which is what this line used to do — missed on every
+  -- spawn and threw away all ten warmed runners at about 75 ms each. The
+  -- wave's own orders follow below.
+  local p = game.spawn_bot{ slot = seat, start = start, loadout = "open" }
+  if not p then return nil end
+  -- What this seat was told, kept for the arrival line below: a recording
+  -- of a round otherwise carries no placement at all, and "where did the
+  -- attackers land" is the first question a wrong-looking wave raises.
+  spawn_start[p] = start
+  -- The wave's orders, queued right behind the spawn. Both are roster ops
+  -- and the sim drains one a tick, so this lands the tick after the bot
+  -- does — by which time it is on the field, which is what bot_init needs.
+  game.bot_init(p, wave_init(wave, n))
+  wave_bots[p] = true
+  spawned[#spawned + 1] = p
+  return p
+end
+
 -- Bring at most one attacker ashore, no more often than SPAWN_SPACING_S.
 -- The first call for a wave happens on the wave's own tick, so wave 1 starts
 -- on time.
@@ -1288,47 +1439,14 @@ local function pump_spawn_queue(tick)
   spawn_index = spawn_index + 1
   spawn_left  = spawn_left - 1
 
-  -- Field one of the horde's HELD seats. The seat carries the name and the
-  -- team it was seated with, so neither is restated; the loadout is forced
-  -- open whatever the round's tournament rules say, and the init table is
-  -- the wave's own brain tokens.
-  local seat = seats[spawn_index]
+  -- Field one of the horde's HELD seats.
+  local seat = HORDE.roster[spawn_index]
   local p
-  local start
   if seat ~= nil then
-    -- Each wave seat owns one ocean start, by its rank on the horde's side.
-    -- NAMED here for every seat rather than left to on_choose_start: a start
-    -- the spawn names is honoured by the tank's own resolver ahead of any
-    -- placement policy, so the wave lands on the ring whether or not the
-    -- policy is asked. The rank is the seat's position in this wave's own
-    -- list where the roster no longer answers for it.
-    start = 7 + ((seat_rank(seat) or (spawn_index - 1)) % 10)
-    -- The loadout is named here as well as answered by spawn_loadout. A
-    -- named one outranks the policy and is taken as it is read, so the
-    -- first life is full whatever else is going on; the policy carries
-    -- every life after it.
-    --
-    -- NO init table. That is what makes this a RESUME: the seat's warmed
-    -- runner was built with the team block's table, a spawn carrying none is
-    -- matched against that same table, and the seat comes back on the field
-    -- without a Lua VM being built for it. Carrying the wave's own table
-    -- here instead — which is what this line used to do — missed on every
-    -- spawn and threw away all ten warmed runners at about 75 ms each. The
-    -- wave's own orders follow on the next line.
-    p = game.spawn_bot{ slot = seat, start = start, loadout = "open" }
+    p = HORDE.field(seat, spawn_index - 1, #HORDE.roster)
   end
 
   if p then
-    -- What this seat was told, kept for the arrival line below: a recording
-    -- of a round otherwise carries no placement at all, and "where did the
-    -- attackers land" is the first question a wrong-looking wave raises.
-    spawn_start[p] = start
-    -- The wave's orders, queued right behind the spawn. Both are roster ops
-    -- and the sim drains one a tick, so this lands the tick after the bot
-    -- does — by which time it is on the field, which is what bot_init needs.
-    game.bot_init(p, wave_init(wave, #seats))
-    wave_bots[p] = true
-    spawned[#spawned + 1] = p
     -- The first attacker ashore takes the wave's whole estate and keeps it
     -- until the wave leaves. Stamped here, once the bot exists — stamping
     -- ahead of time would leave the bases owned by an empty seat, hostile to
@@ -1357,6 +1475,186 @@ local function pump_spawn_queue(tick)
   end
 end
 
+-- The defenders on the field, a dead one waiting to respawn included.
+function HORDE.defenders()
+  local n = 0
+  for _, p in ipairs(seats_on(DEF_TEAM)) do
+    local ls = game.lobby_slot(p)
+    if ls ~= nil and ls.fielded then n = n + 1 end
+  end
+  return n
+end
+
+-- How many attackers the wave should have, with the checks' own move at
+-- `adjust`, and the number of defenders that was worked out from.
+function HORDE.target(adjust)
+  if not HORDE.on then return #seats, 0 end
+  local n = HORDE.defenders()
+  local row = HORDE.start[HORDE.row]
+  local want = row[math.max(1, math.min(n, #row))] + adjust
+  return math.min(math.max(1, want), 10, #seats), n
+end
+
+-- The attackers on the field that are staying.
+function HORDE.count()
+  local n = 0
+  for p in pairs(wave_bots) do
+    if not HORDE.leaving[p] then n = n + 1 end
+  end
+  return n
+end
+
+-- The seats a wave of n fields, spread evenly round the ring: a seat's place
+-- in the list is its spoke. All of them, in order, when n is all of them.
+function HORDE.pick(n)
+  local out = {}
+  for i = 1, n do
+    out[i] = seats[math.floor((i - 1) * #seats / n) + 1]
+  end
+  return out
+end
+
+-- Add one attacker: one on its way out is kept, else the held seat whose
+-- spoke is farthest from every spoke in use.
+function HORDE.add()
+  local back
+  for p in pairs(HORDE.leaving) do
+    if back == nil or p < back then back = p end
+  end
+  if back ~= nil then
+    HORDE.leaving[back] = nil
+    game.log(string.format("Survival: [horde] seat %d stays after all", back))
+    return
+  end
+  local best, best_d
+  for i, seat in ipairs(seats) do
+    local ls = game.lobby_slot(seat)
+    if not wave_bots[seat] and ls ~= nil and ls.bot and not ls.fielded
+       and ls.team == WAVE_TEAM then
+      local d = #seats
+      for j, other in ipairs(seats) do
+        if wave_bots[other] then
+          local gap = math.abs(i - j)
+          d = math.min(d, gap, #seats - gap)
+        end
+      end
+      if best == nil or d > best_d then best, best_d = i, d end
+    end
+  end
+  if best == nil then return end
+  local seat = seats[best]
+  ashore_said[seat]  = nil
+  seen_fielded[seat] = nil
+  local p = HORDE.field(seat, best - 1, HORDE.count() + 1)
+  game.log(string.format("Survival: [horde] seat %d added at tick %d%s, %d attacker(s)",
+    seat, game.tick(), p and "" or " refused", HORDE.count()))
+end
+
+-- An attacker died. When the wave has more than it should, this one is not
+-- coming back; HORDE.run hands its seat back a moment later, when its death
+-- has been played out and well before the respawn is due.
+function HORDE.died(p)
+  if not HORDE.on or vanishing or wave_ends_at == nil then return end
+  if not wave_bots[p] or HORDE.leaving[p] then return end
+  if HORDE.count() > HORDE.target(HORDE.adjust) then
+    HORDE.leaving[p] = game.tick()
+  end
+end
+
+-- Hand back the seats of the dead who are not coming back. A held seat keeps
+-- its bases, its pillboxes and its alliance, so the wave's owner can be one
+-- of them: the shore bases still serve the rest of the horde.
+function HORDE.retire(tick)
+  for _, p in ipairs(seats) do
+    local at = HORDE.leaving[p]
+    if at ~= nil and tick - at >= secs(HORDE.gone_s) then
+      local t = game.tank(p)
+      HORDE.leaving[p] = nil
+      -- Never one that is somehow alive again: it waits for its next death.
+      if wave_bots[p] and (t == nil or t.dead) then
+        local ok, why = game.remove_bot(p)
+        if ok then
+          wave_bots[p] = nil
+          seen_fielded[p] = nil
+          for i = #spawned, 1, -1 do
+            if spawned[i] == p then table.remove(spawned, i) end
+          end
+        end
+        game.log(string.format(
+          "Survival: [horde] seat %d not brought back at tick %d -> %s%s, "
+          .. "%d attacker(s)", p, tick, tostring(ok),
+          why and (" " .. tostring(why)) or "", HORDE.count()))
+      end
+    end
+  end
+end
+
+-- The check: one attacker more, one fewer, or neither.
+function HORDE.check()
+  local held = 0
+  for b = CENTER_FIRST, CENTER_FIRST + 5 do
+    local bi = game.base(b)
+    if bi and bi.owner ~= nil and is_defender(bi.owner) then held = held + 1 end
+  end
+  local now, n = HORDE.target(HORDE.adjust)
+  local deaths = HORDE.deaths
+  local step, why = 0, "no change"
+  HORDE.deaths = 0
+  -- Judged against the size of the side: two deaths in half a minute is a
+  -- lot for one defender and very little for six.
+  if held < 6 then
+    step, why = -1, "bases lost"
+  elseif deaths >= math.max(2, n) then
+    step, why = -1, "repeated deaths"
+  elseif deaths <= math.floor(n / 3) then
+    step, why = 1, "doing well"
+  end
+  local adjust = math.max(-HORDE.limit, math.min(HORDE.limit, HORDE.adjust + step))
+  -- A move that 1 or 10 swallows is not kept, so the next one the other way
+  -- is felt at once.
+  if HORDE.target(adjust) == now then
+    if step ~= 0 then why = why .. ", at the limit" end
+  else
+    HORDE.adjust = adjust
+  end
+  game.log(string.format(
+    "Survival: [horde] check at tick %d: %d of 6 centre bases, %d death(s), "
+    .. "%d defender(s): %s, adjust %+d", game.tick(), held, deaths, n, why,
+    HORDE.adjust))
+  return why
+end
+
+-- Every tick of a wave that has finished arriving.
+function HORDE.run(tick)
+  if not HORDE.on or #seats == 0 then return end
+  local why = "defenders changed"
+  HORDE.retire(tick)
+  if tick >= HORDE.check_at then
+    HORDE.check_at = tick + secs(HORDE.check_s)
+    why = HORDE.check()
+  end
+  local want, n = HORDE.target(HORDE.adjust)
+  if want ~= HORDE.want then
+    game.log(string.format(
+      "Survival: [horde] target %d -> %d (%s; %s, %d defender(s), adjust %+d)",
+      HORDE.want, want, why, HORDE.row, n, HORDE.adjust))
+    HORDE.want = want
+    -- The fewest tanks a blitz takes may depend on the size of the wave, so
+    -- a changed one goes out to everybody.
+    local orders = wave_init(wave, want)
+    if orders.blitz ~= HORDE.blitz then
+      HORDE.blitz = orders.blitz
+      for _, p in ipairs(seats) do
+        if wave_bots[p] then game.bot_init(p, orders) end
+      end
+    end
+  end
+  if HORDE.count() < want and tick >= HORDE.add_at then
+    HORDE.add_at = tick + secs(HORDE.add_s)
+    HORDE.add()
+  end
+end
+
 -- Open a wave: do the bookkeeping and queue the arrivals. No bot is made
 -- here — pump_spawn_queue brings them in one at a time from on_tick.
 local function spawn_wave()
@@ -1364,7 +1662,15 @@ local function spawn_wave()
 
   spawned       = {}
   spawn_index   = 0
-  spawn_left    = #seats
+  local want, defenders = HORDE.target(HORDE.adjust)
+  HORDE.want     = want
+  HORDE.roster   = HORDE.pick(want)
+  HORDE.blitz    = wave_init(wave, want).blitz
+  HORDE.leaving  = {}
+  HORDE.deaths   = 0
+  HORDE.check_at = game.tick() + secs(HORDE.check_s)
+  HORDE.add_at   = game.tick()
+  spawn_left    = #HORDE.roster
   spawn_next_at = nil          -- the first attacker rides the wave's own tick
   spawn_fail_said = false
   spawn_pill_next = false
@@ -1386,7 +1692,15 @@ local function spawn_wave()
     "Survival: [wave] %d: clock started at tick %d, ends at tick %d (%d s) at %s",
     wave, game.tick(), wave_ends_at, WAVE_LIMIT_S, os.date("%H:%M:%S")))
   game.log(string.format("Survival: wave %d/%d inbound, %d attacker(s)",
-                         wave, WAVES, #seats))
+                         wave, WAVES, want))
+  if HORDE.on then
+    game.log(string.format(
+      "Survival: [horde] wave %d target %d (%s, %d defender(s), adjust %+d)",
+      wave, want, HORDE.row, defenders, HORDE.adjust))
+  else
+    game.log(string.format(
+      "Survival: [horde] wave %d target %d (adjusting is off)", wave, want))
+  end
 
   -- A wave with no seats to field never reaches finish_wave_spawn, and that
   -- is the only place the newswire comes back on. Lift it here instead, so a
@@ -1431,6 +1745,7 @@ local function vanish_wave(tick)
   spawn_next_at = nil
   spawn_pill_next = false
   pill_for_bot = nil
+  HORDE.leaving = {}
   vanish_queue = {}
   for p in pairs(wave_bots) do
     vanish_queue[#vanish_queue + 1] = p
@@ -1501,7 +1816,7 @@ local function pump_vanish_queue(tick)
 end
 
 -- Wave bots respawn like ordinary play — a dead one is merely between lives,
--- so nobody is removed here. This prunes seats that vanished outside our
+-- so nobody is removed here (HORDE.retire is what sends one away early). This prunes seats that vanished outside our
 -- control: a seat that was on the field and no longer is, or is gone from
 -- the roster.
 --
@@ -2100,9 +2415,15 @@ function on_start()
 end
 
 -- The start-camp count (camp_death). Every defender death is judged; only
--- one on a boat in the puddle counts.
+-- one on a boat in the puddle counts. The size of the wave (HORDE) goes by
+-- the defenders' deaths too, and an attacker's is when one can leave.
 function on_tank_killed(victim, killer, cause)
   camp_death(victim)
+  if is_defender(victim) then
+    HORDE.deaths = HORDE.deaths + 1
+  else
+    HORDE.died(victim)
+  end
 end
 
 -- A defender on_choose_start sent outside is told why, once, on the respawn
@@ -2273,6 +2594,10 @@ function on_tick(tick)
   -- fully armed, and press until the clock says otherwise.
   pump_spawn_queue(tick)
   prune_wave_bots()
+  if wave_ends_at ~= nil and tick < wave_ends_at
+     and spawn_left <= 0 and not spawn_pill_next then
+    HORDE.run(tick)
+  end
 
   -- The wave's own clock. Nothing is said on the way down: the panel's
   -- "WAVE ENDS IN" timer counts the same clock off wave_ends_at every

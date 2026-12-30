@@ -810,6 +810,12 @@ int brainModeFindLevel(const BrainMode *mode, const char *key) {
     return -1;
 }
 
+bool brainModeOpenWith(const BrainMode *mode, const char *file) {
+    if (mode == NULL) return false;
+    if (mode->mod[0] == '\0') return true;
+    return file != NULL && SDL_strcasecmp(mode->mod, file) == 0;
+}
+
 /* 8 KB: the file is mostly comments, and a longer file is cut off
  * silently, which would drop its last sections. */
 #define BRAIN_MODES_BLOB_LEN 8192
@@ -922,6 +928,8 @@ static bool brainListParseModes(char *blob, BrainModes *out) {
                         SDL_strcasecmp(value, "yes") == 0 ||
                         SDL_strcasecmp(value, "true") == 0 ||
                         SDL_strcmp(value, "1") == 0;
+                } else if (SDL_strcasecmp(field, "mod") == 0) {
+                    SDL_strlcpy(cur->mod, value, sizeof(cur->mod));
                 }
                 /* An unknown field is ignored: a newer manifest can carry
                  * keys this build has never heard of and still load. */

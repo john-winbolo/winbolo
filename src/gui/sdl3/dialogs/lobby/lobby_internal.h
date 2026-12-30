@@ -518,6 +518,16 @@ void lobbyCpuSpeedPoll(void);
 void lobbyCpuSpeedClose(void);
 void lobbySendAddBotDebounced(ClientSim *cs,
                               int namingPool, uint8_t teamNumber);
+/* Adds count bots that play in the brain mode with this key, on one lobby
+ * team or, for team 0, wherever the server puts each. They go out one at a
+ * time from lobbyAddBotsPoll, called each lobby frame, since each one's name
+ * is picked among those already seated. Adds asked for before are kept. The
+ * rest are dropped once an add gets no bot, or the lobby is full. */
+void lobbyAddBotsInMode(ClientSim *cs, const char *modeKey, int count,
+                        int team);
+void lobbyAddBotsPoll(ClientSim *cs);
+/* Whether this player can add a bot now. */
+bool lobbyMayAddBots(ClientSim *cs);
 void lobbySendRemoveBot(ClientSim *cs, uint8_t slot);
 void lobbySendTeamSet(ClientSim *cs,
                       uint8_t targetSlot, uint8_t teamNumber);
@@ -532,6 +542,10 @@ void lobbySendBotConfig(ClientSim *cs,
  * catalogue entry. Never NULL for a slot whose brain list has arrived; NULL
  * only when there is no catalogue yet (a client mid-join). */
 const BrainModes *lobbyBotModesFor(ClientSim *cs, int slot);
+
+/* Whether the lobby offers this mode: a mod's mode only while that mod is on
+ * the round's script list. */
+bool lobbyBotModeOffered(ClientSim *cs, const BrainMode *mode);
 
 /* This slot's mode / level indices, clamped against the brain's actual
  * manifest so a stale byte can never index past the list. Either out
@@ -805,6 +819,12 @@ const char *lobbyGameTypeStr(gameType gt);
  * beside each script name is sized in scaled pixels. */
 void lobbyRenderScenarioLine(ClientSim *cs, bool effectiveHost, float s);
 void lobbyRenderScenarioInfoLines(ClientSim *cs, float s);
+/* The pages the round's scripts describe for themselves (scenario_page.h),
+ * under the map preview: their facts, rules, presets and settings. Whoever
+ * may choose the scripts may change the settings; everyone else reads them.
+ * No taller than maxH, and scrolled past that. Draws nothing when no script
+ * has a page, or while Mods/Scenario is off. */
+void lobbyRenderScenarioPages(ClientSim *cs, float maxH, float s);
 /* Whether the round runs mods, for the lobby's header line: "Mods: Yes (3)"
  * or "Mods: No", with the names on the hover in the order the server
  * published them. Yes only when the setting is on and the round carries at

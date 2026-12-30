@@ -1862,7 +1862,7 @@ static void udpClientRoundLogTick(TransportUdpClientCtx *c) {
 /* Put one details request on the wire and stamp the slot ASKED. */
 static void udpClientSendScnDetailsReq(TransportUdpClientCtx *c, int slot) {
     ClientSim *cs = c->clientSim;
-    uint8_t buf[PACKET_HEADER_SIZE + 1 + 255];
+    uint8_t buf[PACKET_HEADER_SIZE + 1 + 255 + 1];
     size_t n = strlen(cs->lobbyScnDetails[slot].file);
     if (n == 0 || n > 255) {
         cs->lobbyScnDetails[slot].state = LOBBY_SCN_DETAILS_NONE;
@@ -1871,7 +1871,8 @@ static void udpClientSendScnDetailsReq(TransportUdpClientCtx *c, int slot) {
     packHeader(buf, PACKET_LOBBY_SCENARIO_DETAILS_REQ, c->outSequence++);
     buf[PACKET_HEADER_SIZE] = (uint8_t)n;
     memcpy(buf + PACKET_HEADER_SIZE + 1, cs->lobbyScnDetails[slot].file, n);
-    udpClientSendTo(c, buf, (int)(PACKET_HEADER_SIZE + 1 + n));
+    buf[PACKET_HEADER_SIZE + 1 + n] = BULK_SCN_DETAILS_WANT_PAGE;
+    udpClientSendTo(c, buf, (int)(PACKET_HEADER_SIZE + 1 + n + 1));
     cs->lobbyScnDetails[slot].state = LOBBY_SCN_DETAILS_ASKED;
     cs->lobbyScnDetails[slot].tries++;
     cs->lobbyScnDetails[slot].sentTick = c->localTick;
@@ -1897,7 +1898,12 @@ static void udpClientScnDetailsTick(TransportUdpClientCtx *c) {
                 "no details for %s after %u requests",
                 cs->lobbyScnDetails[i].file,
                 (unsigned)cs->lobbyScnDetails[i].tries);
-            cs->lobbyScnDetails[i].state = LOBBY_SCN_DETAILS_NONE;
+            /* Asked again for a newer page: the last one stays. */
+            cs->lobbyScnDetails[i].state = cs->lobbyScnDetails[i].held
+                                               ? LOBBY_SCN_DETAILS_FOUND
+                                               : LOBBY_SCN_DETAILS_NONE;
+            cs->lobbyScnDetails[i].held  = false;
+            cs->lobbyScnDetails[i].again = false;
         }
         return;
     }
@@ -2611,12 +2617,15 @@ static void clientBulkOnComplete(void *ctx, const BulkStreamHeader *h,
             break;
         }
         /* [status][detailsLen 2][details][settingsLen 2][settings]
-           [identity] (bulk_transfer.h). A status other than found, a
-           length past the blob, an identity that does not parse or bytes
-           after the identity make the whole answer not-found. */
+           [identity][pageLen 2][page] (bulk_transfer.h), with the last two
+           absent from a server older than pages. A status other than found,
+           a length past the blob, an identity that does not parse or bytes
+           left over make the whole answer not-found. */
         size_t total = (size_t)h->totalSize;
         size_t dLen;
         size_t sLen;
+        size_t pLen = 0;
+        size_t pAt;
         size_t at;
         int    took;
         char   author[SCN_AUTHOR_LEN];
@@ -2641,7 +2650,12 @@ static void clientBulkOnComplete(void *ctx, const BulkStreamHeader *h,
         took = scnIdentityBlobRead(buf + at + sLen, total - at - sLen,
                                    author, sizeof(author), updated,
                                    sizeof(updated));
-        if (took < 0 || at + sLen + (size_t)took != total) {
+        pAt = took < 0 ? total : at + sLen + (size_t)took;
+        if (took >= 0 && pAt + 2 <= total) {
+            pLen = ((size_t)buf[pAt] << 8) | buf[pAt + 1];
+            pAt += 2;
+        }
+        if (took < 0 || pAt + pLen != total) {
             clientSimLobbyScenarioDetailsPut(cs, h->path, false, NULL, 0);
             break;
         }
@@ -2649,6 +2663,7 @@ static void clientBulkOnComplete(void *ctx, const BulkStreamHeader *h,
                                          dLen);
         clientSimLobbyScenarioSettingsPut(cs, h->path, buf + at, sLen);
         clientSimLobbyScenarioIdentityPut(cs, h->path, author, updated);
+        clientSimLobbyScenarioPagePut(cs, h->path, buf + pAt, pLen);
         break;
     }
 

@@ -3914,7 +3914,7 @@ scenario = {
                 math.floor(ROUND_SECONDS / 60)),
   api         = 1,
   author      = "WinBolo",
-  updated     = "2026-12-05T10:07Z",
+  updated     = "2026-12-27T19:30Z",
   kind        = "scenario",
   game        = "open",
 
@@ -3973,6 +3973,33 @@ scenario = {
       type = "choice",
       choices = { "Only in " .. FREE_FOR_ALL, "Yes", "No" },
       default = "Only in " .. FREE_FOR_ALL },
+  },
+
+  -- What the Single Player screen and the lobby show for this script
+  -- (docs/SCENARIO_API.md, scenario.page). {setting.<id>} is what the host
+  -- has chosen.
+  page = {
+    { type = "fact", label = "Players", value = "You + bots" },
+    { type = "fact", label = "Length", value = "{setting.round_minutes} min" },
+    { type = "fact", label = "Map", value = "Any map" },
+    { type = "setting", setting = "round_minutes" },
+    { type = "setting", setting = "teams" },
+    { type = "setting", setting = "speed_penalty" },
+    { type = "rule",
+      text = "One dead pillbox is loose on the map. The arrow on your " ..
+        "screen always points to it. Drive over it to pick it up." },
+    { type = "rule",
+      text = "Carry it to score a point every second. It slows you " ..
+        "down and takes your shells, so run. Everyone else hunts " ..
+        "you." },
+    { type = "rule",
+      text = "Kill the holder, or drive over the pillbox where it " ..
+        "falls, and it's yours. Each time it changes hands, the " ..
+        "new holder gets a speed boost and " ..
+        "{setting.invuln_seconds} seconds where nothing can hurt " ..
+        "them." },
+    { type = "goal",
+      text = "Most points when the clock runs out wins." },
   },
 
   -- What each callback below does, in a line a player reads: the lobby's

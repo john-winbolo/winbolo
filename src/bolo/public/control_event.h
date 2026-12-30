@@ -1760,9 +1760,11 @@ typedef struct ControlEvent {
         /* CTRL_SCN_MARKER — a mark on the map, kept by id. */
         struct {
             uint8_t id;
-            uint8_t kind;        /* square, follow a player, or clear */
-            uint8_t x, y;        /* square kind */
-            uint8_t slot;        /* follow-player kind */
+            uint8_t kind;        /* ScnMarkerKind */
+            uint8_t x, y;        /* square, circle and line kinds */
+            uint8_t slot;        /* follow-player kind; the circle kind's
+                                    radius in half squares; the line kind's
+                                    length in squares */
             uint8_t colour;
             uint8_t destTeam;
             uint8_t destPlayer;
