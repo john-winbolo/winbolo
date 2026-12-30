@@ -34,7 +34,9 @@
 -- square every tick and cannot die. Their builders are refused every order.
 --
 -- THE STAGING (each one is needed and named here):
---   * No TEST_FORCE_GOAL: p0 picks the #11 take itself, as in g45.
+--   * TEST_FORCE_GOAL=attack_pill:140:137 on both runs. With the learned goal
+--     weights (the default) p0 picks another pill first; the pair tests the
+--     drive to the setup point, not the goal choice.
 --   * p0 starts at its brain-86384 square and stocks (above), builder in
 --     the tank.
 --   * cfg PILL_REPOSITION_ENABLED=false on both runs. A fresh brain picks
@@ -54,8 +56,7 @@
 -- GATE: ticks=8000 bots=0 ai=yesfull gametype=open seed=12149145
 -- GATE: print2=PP_TO_APPROACH
 
--- ML_GOAL_MODE=off: the run was staged on the fixed goal weights.
-local TOKENS = "cfg=PILL_REPOSITION_ENABLED=false;cfg=SETUP_NO_WATER=false;cfg=ML_GOAL_MODE=off"
+local TOKENS = "cfg=PILL_REPOSITION_ENABLED=false;cfg=SETUP_NO_WATER=false;cfg=TEST_FORCE_GOAL=attack_pill:140:137"
 local WANT   = "bug"          -- "bug" or "fix"
 local TAG    = "RSETUP"
 
