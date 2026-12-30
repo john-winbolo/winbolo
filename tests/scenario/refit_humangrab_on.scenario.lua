@@ -21,11 +21,16 @@
 --
 -- THE HUMAN p3 runs tests/brains/human_steps.lua, which only presses keys.
 -- cfg=HUMAN_TEST_SEATS=8 makes p0 read seat 3 as a human.
--- It waits 8 s on (115,111), then, just before pill #9 dies, drives the way Andrew
+-- It waits on (115,111), then, just before pill #9 dies, drives the way Andrew
 -- drove: south to (115,114), east along row 114, and onto the pill.
 -- It takes 1 percent damage, so a stray shell cannot end the run.
 --
 -- THE ENEMIES p1 and p2 stand on their recorded squares with the idle brain.
+--
+-- START CHANGES (2026-12-30), so the pair still shows its bug with learned
+-- goals on: base #2 starts as the human's (neutral in the game), or p0 now
+-- goes to capture it first; and the human waits 7.6 s, not 8.3 s, because
+-- pill #9 dies earlier.
 --
 -- PASS (the script verdict):
 --   off (WANT bug): after pill #9 dies, p0 comes closer than NEAR tiles
@@ -67,7 +72,7 @@ local PILLS = {
 local BASES = {   -- owner seat, armour, shells, mines
   [0] = { 2, 90, 90, 90 },
   [1] = { 1, 90, 90, 90 },
-  [2] = { 255, 90, 90, 90 },
+  [2] = { 3, 90, 90, 90 },
   [3] = { 1, 90, 90, 90 },
   [4] = { 1, 90, 90, 90 },
   [5] = { 1, 90, 90, 90 },
@@ -91,7 +96,7 @@ local TANKS = {
 local P0 = { armour = 20, shells = 31, mines = 0, trees = 20 }
 local P3 = { armour = 40, shells = 10, mines = 0, trees = 0 }
 local P0_BOAT = false
-local STEPS = { s1 = "wait:415 go:115.114 go:121.114", s2 = "go:122.113" }
+local STEPS = { s1 = "wait:380 go:115.114 go:121.114", s2 = "go:122.113" }
 
 -- The map loader puts road under a map pill on deep sea. Put the sea back.
 local SEA_PILLS = {  }

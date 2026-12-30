@@ -27,6 +27,10 @@
 --
 -- THE ENEMIES p1 and p2 stand on their recorded squares with the idle brain.
 --
+-- START CHANGE (2026-12-30): REPOSITION_DISABLE_WITH_HUMAN_ALLIES=true, the
+-- rule of the game's day. With repositioning beside a human (its default is
+-- on since Dec 28), p0 moves a pill and never goes to sea for pill #6.
+--
 -- PASS (the script verdict), after p0 has pill #6:
 --   off (WANT bug): p0 is still afloat AFLOAT engine ticks later, or drowned.
 --   on  (WANT fix): p0 is on land within AFLOAT engine ticks, alive.
@@ -35,7 +39,7 @@
 --
 -- GATE: ticks=7000 bots=0 ai=yesfull gametype=open seed=42
 
-local TOKENS = "cfg=HUMAN_TEST_SEATS=8,cfg=SEA_NOGO_LAND_EXIT=true,cfg=SEA_NOGO_REFRESH=true"
+local TOKENS = "cfg=HUMAN_TEST_SEATS=8,cfg=SEA_NOGO_LAND_EXIT=true,cfg=SEA_NOGO_REFRESH=true,cfg=REPOSITION_DISABLE_WITH_HUMAN_ALLIES=true"
 local WANT   = "fix"          -- "bug" or "fix"
 local TAG    = "BOATLAND"
 
