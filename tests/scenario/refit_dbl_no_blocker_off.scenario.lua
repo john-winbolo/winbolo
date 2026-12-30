@@ -56,11 +56,15 @@
 -- wall or half wall (wall_shots > 0), or a live pill (ours: a blocker; a
 -- hostile one: it takes the shells, v2's link cover). A hit with a pill
 -- left bare is a bare shot.
---   PASS: no bare shot, and p1 is alive at the end.
+-- Only a DOUBLE take needs a blocker, so bare shots at one pill alone are
+-- counted but do not fail the run: after the abort p1 may take #8 as a single
+-- take. A bare double take = bare shots that hit #8 and #9 within DBL_WINDOW
+-- engine ticks of each other.
+--   PASS: no bare double take, and p1 is alive at the end.
 --   refit_dbl_no_blocker_off (PT2_DBL_NEED_BLOCKER=false, the old rule) is
 --   expected to fail: p1 fires the double take with no blocker (#7 and #9
 --   bare), and #7 and #9 kill p1. The run ends BARE_TAIL engine ticks after
---   the first bare shot.
+--   the bare double take.
 --   refit_dbl_no_blocker (HELM defaults) must pass, and log
 --   PT2_DBL_NO_BLOCKER (gate print2).
 --
@@ -75,7 +79,8 @@ local TOKENS = "cfg=TEST_FORCE_GOAL=attack_pill:123:130;cfg=TEST_FORCE_PT2_DEG=1
 local TAG    = "DBLNB"
 
 local RUN_END = 4000          -- engine ticks after the start
-local BARE_TAIL = 1500      -- engine ticks the run goes on after the first bare shot (to see p1 die)
+local BARE_TAIL = 1500      -- engine ticks the run goes on after a bare double take (to see p1 die)
+local DBL_WINDOW = 500      -- bare hits on #8 and #9 this close together (engine ticks) = one double take
 -- Warm-up: p1 is held on its start square for WARM engine ticks, so its
 -- brain has time to plan the double takes (the g29 brain had them planned
 -- before tick 16950). Nothing changes a pill in the warm-up.
@@ -141,7 +146,7 @@ local P1 = { armour = 40, shells = 27, mines = 37, trees = 11 }
 
 local frame, phase, spawned = 0, "setup", {}
 local A = { start = nil, pos = nil, hits = 0, dmg = 0, died = nil, sh = nil, shots = 0,
-            chain_hits = 0, bare = 0, first_bare = nil, arm = {}, built = {} }
+            chain_hits = 0, bare = 0, first_bare = nil, bare_at = {}, bare_dbl = nil, arm = {}, built = {} }
 
 local function rel(t) return (A.start and t) and tostring(t - A.start) or "-" end
 
@@ -270,6 +275,13 @@ local function check_lines(g, tick, rt, hit)
   if #bare > 0 then
     A.bare = A.bare + 1
     A.first_bare = A.first_bare or tick
+    A.bare_at[hit] = tick
+    for _, o in ipairs(CHAIN) do
+      if o ~= hit and A.bare_at[o] and tick - A.bare_at[o] <= DBL_WINDOW and not A.bare_dbl then
+        A.bare_dbl = tick
+        g.log(string.format("%s_BARE_DOUBLE t=%d (+%d) #%d and #%d", TAG, tick, rt, o, hit))
+      end
+    end
   end
 end
 
@@ -400,7 +412,7 @@ function on_tick(g, tick)
     A.arm[i] = a
   end
   local done = rt >= RUN_END or (A.died and tick - A.died >= 100)
-               or (A.first_bare and tick - A.first_bare >= BARE_TAIL)
+               or (A.bare_dbl and tick - A.bare_dbl >= BARE_TAIL)
   if done then
     phase = "done"
     local ok, why = VERDICT_CHECK(g)
@@ -409,12 +421,12 @@ function on_tick(g, tick)
 end
 
 VERDICT_CHECK = function(g)
-  local s = string.format("shots=%d chain_hits=%d bare_shots=%d first_bare=%s died=%s hits=%d dmg=%d arm8=%s arm9=%s",
-    A.shots, A.chain_hits, A.bare, rel(A.first_bare), rel(A.died), A.hits, A.dmg, tostring(A.arm[8]),
+  local s = string.format("shots=%d chain_hits=%d bare_shots=%d first_bare=%s bare_double=%s died=%s hits=%d dmg=%d arm8=%s arm9=%s",
+    A.shots, A.chain_hits, A.bare, rel(A.first_bare), rel(A.bare_dbl), rel(A.died), A.hits, A.dmg, tostring(A.arm[8]),
     tostring(A.arm[9]))
   g.log(string.format("%s_END t=%d (+%s)", TAG, g.tick(), rel(g.tick())))
   g.log(TAG .. "_RESULT " .. s)
-  if A.bare > 0 then return false, "p1 shot at the chain with a pill left bare (no blocker); " .. s end
+  if A.bare_dbl then return false, "p1 made a double take with a pill left bare (no blocker); " .. s end
   if A.died then return false, "p1 died; " .. s end
   return true, s
 end
