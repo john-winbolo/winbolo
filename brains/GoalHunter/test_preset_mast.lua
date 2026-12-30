@@ -875,6 +875,7 @@ local R221 = {
   HUMAN_PILL_YIELD = false,
   HUMAN_YIELD_KILL_GRAB = false,
   HUMAN_NEAR_KEEP_FREE_DBL = false,
+  DEFEND_DEAD_GUARD_CLOSE = false,
   HUMAN_REPAIR_HOLD = false,
   SEA_NOGO_LAND_EXIT = false,
   SEA_NOGO_REFRESH = false,

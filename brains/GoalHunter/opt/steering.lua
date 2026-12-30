@@ -3497,6 +3497,45 @@ function M.engage_launch_pose(state, info, now)
   return { x = x, y = y, ang = ang, extra = D - 1 }
 end
 
+-- Is the straight way from our tank to the target tank dry, passable and
+-- free of live pills?
+function M.straight_way(world, info, target)
+  local x0, y0 = info.tankx / 256, info.tanky / 256
+  local x1, y1 = target.mx + 0.5, target.my + 0.5
+  local n = math.max(1, math.ceil(2 * math.sqrt((x1 - x0) ^ 2 + (y1 - y0) ^ 2)))
+  local pills = {}
+  for _, q in pairs(world.pills or {}) do
+    if (q.health or 0) > 0 and not (q.in_tank or q.carrier) then pills[q.my * 256 + q.mx] = true end
+  end
+  for i = 1, n - 1 do
+    local mx = math.floor(x0 + (x1 - x0) * i / n)
+    local my = math.floor(y0 + (y1 - y0) * i / n)
+    local tt = U.ttype(mx, my)
+    if (C.TERRAIN_COST_LAND[tt] or 9999) >= 9999 or U.is_water(tt)
+       or tt == C.T_BUILDING or tt == C.T_HALFBUILD or pills[my * 256 + mx] then return false end
+  end
+  return true
+end
+
+-- C.DEFEND_DEAD_GUARD_CLOSE: parked on the guard square, turn the gun to the
+-- enemy tank nearest the dead pill (within DEFEND_DEAD_AIM_TILES of it).
+-- Returns keys, taps, or nil when not parked or no such tank.
+function M.dead_guard_aim(state, world, info, goal)
+  if not C.DEFEND_DEAD_GUARD_CLOSE or info.inboat or (info.speed or 0) > 0
+     or goal._stay_mx ~= bit.rshift(info.tankx, 8)
+     or goal._stay_my ~= bit.rshift(info.tanky, 8) then return nil end
+  local p = world.pills and world.pills[goal.target_id]
+  if not p then return nil end
+  local best, bd = nil, C.DEFEND_DEAD_AIM_TILES or 10
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    local d = U.edist(et.mx, et.my, p.mx, p.my)
+    if d <= bd then best, bd = et, d end
+  end
+  if not best then return nil end
+  local corr = U.adiff(U.gun_angle(info), U.aim_at(info.tankx, info.tanky, U.m2w(best.mx), U.m2w(best.my)))
+  return U.aim_turn_bits(corr, 6, 1)
+end
+
 local function tank_combat_steer(state, world, info, goal)
   if goal.kind ~= "attack_tank" then return nil end
   local keys = 0
@@ -3692,7 +3731,9 @@ local function tank_combat_steer(state, world, info, goal)
   -- that matters): if our current tile is heavily covered by the enemy's own
   -- pillboxes, break off rather than trade armour into a defended nest.
   local _pdanger = threat.pill_at(tmx, tmy)
-  if _pdanger >= C.TANK_COMBAT_DEFENDED_DANGER then
+  -- Not in the fight for a dead pill we guard (goal._dead_fight).
+  if _pdanger >= C.TANK_COMBAT_DEFENDED_DANGER
+     and not (goal._dead_fight and (info.armour or 0) >= (C.DEFEND_DEAD_PILL_MIN_ARMOUR or 15)) then
     goal.substate = "disengage"
     log.reason("steer", { mode = "tank_combat_pill_danger",
       danger = _pdanger, thr = C.TANK_COMBAT_DEFENDED_DANGER })
@@ -3738,7 +3779,9 @@ local function tank_combat_steer(state, world, info, goal)
   -- armour/shells flee check) we never reach here, so a heat volley can
   -- neither start nor continue while we are under fire in a way that demands
   -- evasion. attack.lua does all the deciding; this just forwards the keys.
-  if C.ATTACK_TANK_HEAT_PILL then
+  -- goal._dead_fight (C.DEFEND_DEAD_GUARD_CLOSE): the tank is about to take
+  -- our dead pill, so shoot the tank and do not stop to heat a pill.
+  if C.ATTACK_TANK_HEAT_PILL and not goal._dead_fight then
     local hk, ht = attack_mod().heat_pill_steer(state, world, info, goal, target,
                                           now, tmx, tmy, shot_path_clear)
     if hk then
@@ -3813,6 +3856,15 @@ local function tank_combat_steer(state, world, info, goal)
     end
 
     nav_mx, nav_my = M.close_nav(info, target, nav_mx, nav_my)
+
+    -- The fight for a dead pill we guard: straight at the tank when the way
+    -- is clear, so the gun already points at it when it is in range.
+    if goal._dead_fight and M.straight_way(world, info, target) then
+      local corr = U.adiff(info.direction, U.aim_at(info.tankx, info.tanky, twx, twy))
+      local k, t = nav_turn_speed(corr, info.speed)
+      log.reason("steer", { mode = "tank_combat_dead_fight", dist = dist_tiles })
+      return bit.bor(keys, k), bit.bor(taps, t)
+    end
 
     local nx, ny = cpf_path_to(state, info, nav_mx, nav_my)
 
@@ -4878,6 +4930,10 @@ local function steer_core(state, world, info, goal)
       end
       return k, t
     end
+  end
+  if goal.kind == "defend_pill" and goal.dead_pill then
+    local k, t = M.dead_guard_aim(state, world, info, goal)
+    if k then return k, t end
   end
   if goal.kind == "defend_pill" then
     local k, t = defend_pill_steer(state, world, info, goal)

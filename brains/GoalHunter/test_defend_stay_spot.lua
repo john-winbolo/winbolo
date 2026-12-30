@@ -35,6 +35,7 @@ _G.cpf_estimate_tank_travel_ticks = function() return 50 end
 _G.cpf_lgm_travel_ticks_map = function() return 10 end
 _G.cpf_influence_at = function() return 0 end
 _G.KIND_NORMAL = 0
+_G.KEY_TURNLEFT, _G.KEY_TURNRIGHT = _G.KEY_TURNLEFT or 0x04, _G.KEY_TURNRIGHT or 0x08
 
 local C   = require("constants")
 local U   = require("util")
@@ -331,6 +332,114 @@ do
   local on2 = G._defend_alarm_status_raw(st, w, inf, p, NOW, 121, 140)
   local mx2, my2 = G.defend_stay_spot(st, w, inf, st.goal, p, NOW)
   check("raw alarm OFF: same spot", on2 == false and mx2 == mx and my2 == my)
+end
+
+print("g2. DEFEND_DEAD_GUARD_CLOSE: a dead pill is guarded from inside gun range")
+do
+  check("HELM true, 7 tiles", C.DEFEND_DEAD_GUARD_CLOSE == true and C.DEFEND_DEAD_GUARD_TILES == 7)
+  check("mast / keel false", C.PRESETS.mast.DEFEND_DEAD_GUARD_CLOSE == false
+        and C.PRESETS.keel.DEFEND_DEAD_GUARD_CLOSE == false)
+  local w = world(false)
+  local p = w.pills[13]; p.health = 0
+  local function goal() return { kind = "defend_pill", target_id = 13, dead_pill = true } end
+  local function dist(mx, my) return mx and U.edist(mx, my, PMX, PMY) end
+  -- 9 tiles out, all squares safe: the old rule stays there, the new one closes in.
+  C.DEFEND_DEAD_GUARD_CLOSE = false
+  local ox, oy, owhy = G.defend_stay_spot({}, w, info(PMX + 9, PMY), goal(), p, 100)
+  check("knob off: stays 9 tiles out", ox == PMX + 9 and oy == PMY and owhy == "here_safe", owhy)
+  C.DEFEND_DEAD_GUARD_CLOSE = true
+  local mx, my = G.defend_stay_spot({}, w, info(PMX + 9, PMY), goal(), p, 100)
+  check("knob on: spot within 7 tiles", mx and dist(mx, my) <= 7, dist(mx, my))
+  local sx, sy, swhy = G.defend_stay_spot({}, w, info(PMX + 5, PMY), goal(), p, 100)
+  check("knob on: already 5 tiles out, stays", sx == PMX + 5 and sy == PMY and swhy == "here_safe", swhy)
+  local live = goal(); live.dead_pill = nil
+  local lx = G.defend_stay_spot({}, w, info(PMX + 9, PMY), live, p, 100)
+  check("a live pill keeps the old distance", lx == PMX + 9, lx)
+  -- An older far spot on the goal is not taken as a close one.
+  local g0 = goal()
+  g0._stay = { mx = PMX + 9, my = PMY, pmx = PMX, pmy = PMY, why = "x", lim = 10 }
+  local fx, fy = G.defend_stay_spot({}, w, info(PMX + 9, PMY), g0, p, 100)
+  check("older far spot replaced by a close one", fx and dist(fx, fy) <= 7, dist(fx, fy))
+  -- The pill range is the real one, 8: a square 8.5 from an enemy pill is safe.
+  check("range argument", G.tc_in_pill_range({ pills = { { owner = "hostile", health = 5, mx = 100, my = 100 } } }, 108, 103) == true
+        and G.tc_in_pill_range({ pills = { { owner = "hostile", health = 5, mx = 100, my = 100 } } }, 108, 103, 8) == false)
+  -- Enemy pills all round: no safe square, so the fewest pills in range.
+  local w2 = world(false)
+  w2.pills = { [13] = w2.pills[13] }
+  local q = w2.pills[13]; q.health = 0
+  local function foe(dx, dy)
+    local n = 20; while w2.pills[n] do n = n + 1 end
+    w2.pills[n] = { owner = "hostile", health = 15, mx = PMX + dx, my = PMY + dy } end
+  foe(1, 0); foe(0, 1); foe(6, 0)
+  local function cnt(x, y) local n = 0
+    for id, e in pairs(w2.pills) do if id >= 20 and U.edist(x, y, e.mx, e.my) <= 8 then n = n + 1 end end
+    return n end
+  local g = goal()
+  local lx2, ly2, lwhy = G.defend_stay_spot({}, w2, info(PMX - 9, PMY), g, q, 100)
+  check("no safe square: takes the least exposed one", lx2 and lwhy:find("^least_exposed") ~= nil, lwhy)
+  check("  inside gun range, not the pill square", lx2 and dist(lx2, ly2) <= 7 and dist(lx2, ly2) > 0)
+  local least = 9
+  for dx = -7, 7 do for dy = -7, 7 do
+    if dx * dx + dy * dy <= 49 and (dx ~= 0 or dy ~= 0) then least = math.min(least, cnt(PMX + dx, PMY + dy)) end
+  end end
+  check("  no square has fewer pills in range", lx2 and cnt(lx2, ly2) == least, lx2 and cnt(lx2, ly2))
+  local lx3, ly3 = G.defend_stay_spot({}, w2, info(lx2, ly2), g, q, 130)
+  check("  stays there", lx3 == lx2 and ly3 == ly2)
+  local weak = info(PMX - 9, PMY); weak.armour = 14
+  local _, _, wwhy = G.defend_stay_spot({}, w2, weak, goal(), q, 100)
+  check("under 15 armour: does not go in", not tostring(wwhy):find("least_exposed"), wwhy)
+  -- The fight: a tank near the dead pill we guard.
+  local st = { tick = 100, goal = goal() }
+  local function tank(d) return { id = 3, mx = PMX + d, my = PMY } end
+  local me = info(PMX - 6, PMY); me.armour = 40
+  check("fights a tank 5 tiles from the pill", G.dead_guard_fight(st, w2, me, tank(5)) == true)
+  check("not one 7 tiles away", G.dead_guard_fight(st, w2, me, tank(7)) == false)
+  st.goal = { kind = "attack_tank", target_id = 3 }
+  check("goes on during the tank fight", G.dead_guard_fight(st, w2, me, tank(5)) == true)
+  me.armour = 14
+  check("not under 15 armour", G.dead_guard_fight(st, w2, me, tank(5)) == false)
+  me.armour = 40; st.goal = { kind = "refuel" }
+  check("ends with another goal", G.dead_guard_fight(st, w2, me, tank(5)) == false and st._dead_fight == nil)
+  st.goal = goal(); q.owner = "hostile"
+  check("ends when the pill is taken", G.dead_guard_fight(st, w2, me, tank(5)) == false)
+  q.owner = "friendly"
+  -- Final ranking: the fight goes ahead of the guard only.
+  local function rows(top) return { top, { cost = 90, goal = { kind = "attack_tank", target_id = 3, _dead_fight = true } } } end
+  local r = rows({ cost = 20, goal = goal() })
+  check("fight ahead of the guard", G.dead_guard_first({ tick = 1 }, r) and r[1].goal.kind == "attack_tank" and #r == 2)
+  r = rows({ cost = 20, goal = { kind = "refuel" } })
+  check("not ahead of another goal", not G.dead_guard_first({ tick = 1 }, r) and r[1].goal.kind == "refuel")
+  r = rows({ cost = 20, goal = goal() }); r[2].wsim_killed = true
+  check("not when the drive in kills us", not G.dead_guard_first({ tick = 1 }, r))
+  local sa = { tick = 100, goal = goal(), perc = { enemy_tanks = { tank(5) } } }
+  G.dead_guard_alert(sa, w2, me, 100)
+  check("a coming tank asks for a replan", sa._force_replan_reason == "dead_guard_fight")
+  -- Parking: a safe square within 6 squares comes before one at 7.
+  local ng = goal()
+  local nx, ny = G.defend_stay_spot({}, { pills = { [13] = q } }, info(PMX - 9, PMY), ng, q, 100)
+  check("parks within DEFEND_DEAD_GUARD_NEAR_TILES (6)", C.DEFEND_DEAD_GUARD_NEAR_TILES == 6 and nx and dist(nx, ny) <= 6, dist(nx, ny))
+  -- Steering: aim while parked, and the straight way to the tank.
+  local S = require("steering")
+  local pi2 = info(PMX - 6, PMY); pi2.speed, pi2.direction, pi2.gunrange = 0, 0, 14
+  local ag = goal(); ag._stay_mx, ag._stay_my = PMX - 6, PMY
+  local sp = { perc = { enemy_tanks = { tank(8) } } }
+  local ak, at = S.dead_guard_aim(sp, w2, pi2, ag)
+  check("parked: turns to a tank 8 tiles from the pill", ak ~= nil and (ak ~= 0 or at ~= 0))
+  sp.perc.enemy_tanks[1] = tank(11)
+  check("  not to one 11 tiles away", S.dead_guard_aim(sp, w2, pi2, ag) == nil)
+  sp.perc.enemy_tanks[1] = tank(8); ag._stay_mx = PMX - 5
+  check("  not on the way to the guard square", S.dead_guard_aim(sp, w2, pi2, ag) == nil)
+  check("straight way is clear", S.straight_way({ pills = {} }, pi2, tank(3)) == true)
+  check("  a live pill blocks it", S.straight_way({ pills = { { mx = PMX - 2, my = PMY, health = 5 } } }, pi2, tank(3)) == false)
+  WALLS[(PMX - 2) .. "," .. PMY] = true
+  check("  a wall blocks it", S.straight_way({ pills = {} }, pi2, tank(3)) == false)
+  WALLS[(PMX - 2) .. "," .. PMY] = nil
+  sa._force_replan_reason = nil; G.dead_guard_alert(sa, w2, me, 110)
+  check("  at most one per 25 ticks", sa._force_replan_reason == nil)
+  C.DEFEND_DEAD_GUARD_CLOSE = false
+  check("knob off: no fight rule", G.dead_guard_fight(st, w2, me, tank(5)) == false)
+  C.DEFEND_DEAD_GUARD_CLOSE = true
+  UNREACH = {}
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

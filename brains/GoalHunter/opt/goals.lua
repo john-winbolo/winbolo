@@ -3189,6 +3189,7 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
 
   local best_cost = math.huge
   local best_tank = nil
+  local dead_fight_id = nil   -- C.DEFEND_DEAD_GUARD_CLOSE (M.dead_guard_fight)
   -- Per-candidate breakdown for the pool window: every tank we
   -- considered with the sub-costs that make up its score.
   local breakdown = {}
@@ -3226,6 +3227,11 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
        and not attack.heat_pill_available(state, world, info, et, state.tick or 0,
                                           tmx, tmy, require("steering").shot_path_clear) then
       local_gate = "heat_only"
+    end
+    -- C.DEFEND_DEAD_GUARD_CLOSE: a tank that comes for the dead pill we guard
+    -- is fought under pill fire too.
+    if local_gate == "pill_crossfire" and M.dead_guard_fight(state, world, info, et) then
+      local_gate = nil
     end
     -- Peace list ("peace=" token): a listed seat is not a target until it
     -- hurts us (attack.peace_spared).
@@ -3426,6 +3432,13 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
           cost = cost + far_preempt_pen
         end
       end
+
+      -- C.DEFEND_DEAD_GUARD_CLOSE: this tank drives for the dead pill we guard.
+      local dgf, dgp = M.dead_guard_fight(state, world, info, et)
+      if dgf and cost > (C.DEFEND_DEAD_FIGHT_COST or 15) then
+        cost = C.DEFEND_DEAD_FIGHT_COST or 15
+      end
+      if dgf then dead_fight_id = et.id end
 
       breakdown[#breakdown + 1] = {
         id = et.id, mx = et.mx, my = et.my, dist = et.dist, speed = et.speed,
@@ -3662,6 +3675,8 @@ local function eval_attack_tank(state, world, info, tmx, tmy, boat, ammo)
              -- check stop demanding a visible ENEMY, and what makes
              -- steering's fight loop target a friendly tank at all.
              km_ally_pn = best_tank.km_ally_pn,
+             _dead_fight = (dead_fight_id ~= nil and best_tank.id == dead_fight_id
+                            and not best_tank.km_ally_pn) or nil,
              tank_scan_spots = win_entry and win_entry.scan_spots or nil,
              tank_standoff_deg = win_entry and win_entry.standoff_deg or nil,
              tank_standoff_mx = win_entry and win_entry.standoff_mx or nil,
@@ -8401,6 +8416,65 @@ function M.defend_dead_hold(state, p)
   return false, "no_enemy"
 end
 
+-- C.DEFEND_DEAD_GUARD_CLOSE: is enemy tank et going for the dead pill we
+-- guard? True (plus the pill) while our goal is that guard, or the fight that
+-- grew out of it, the tank is within DEFEND_DEAD_FIGHT_TILES of the pill, and
+-- we have DEFEND_DEAD_PILL_MIN_ARMOUR. eval_attack_tank then prices the fight
+-- at DEFEND_DEAD_FIGHT_COST at most and marks its goal _dead_fight, which
+-- goes ahead of the guard on the final ranking (M.dead_guard_first): the walk
+-- in, the distance and the enemy pills there are worth it. A fight we would
+-- not survive stays rejected (ATTACK_TANK_PILL_LETHAL).
+function M.dead_guard_fight(state, world, info, et)
+  if not C.DEFEND_DEAD_GUARD_CLOSE or et.ghost then return false end
+  local g = state.goal
+  if g and g.kind == "defend_pill" and g.dead_pill then
+    state._dead_fight = { pid = g.target_id }
+  elseif not (g and g.kind == "attack_tank") then
+    state._dead_fight = nil
+  end
+  local df = state._dead_fight
+  local p = df and df.pid and world.pills and world.pills[df.pid]
+  if not p or (p.health or 0) > 0 or p.in_tank or p.carrier or p._synth_carry
+     or (p.owner ~= "friendly" and p.owner ~= "allied") then
+    state._dead_fight = nil
+    return false
+  end
+  if (info.armour or 0) < (C.DEFEND_DEAD_PILL_MIN_ARMOUR or 15) then return false end
+  if U.edist(et.mx, et.my, p.mx, p.my) > (C.DEFEND_DEAD_FIGHT_TILES or 6) then return false end
+  return true, p
+end
+
+-- While we guard a dead pill: the tick an enemy tank comes for it, ask for a
+-- replan now (at most one per 25 ticks), not at the next one.
+function M.dead_guard_alert(state, world, info, now)
+  if not C.DEFEND_DEAD_GUARD_CLOSE or now - (state._dead_alert_tick or -1e9) < 25 then return end
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    if M.dead_guard_fight(state, world, info, et) then
+      state._dead_alert_tick = now
+      state._force_replan_reason = state._force_replan_reason or "dead_guard_fight"
+      return
+    end
+  end
+end
+
+-- Final ranking: the fight for a dead pill goes ahead of the guard of it.
+-- Any other row at #1 stays #1. Returns true when it moved the fight up.
+function M.dead_guard_first(state, pool)
+  local top = pool[1]
+  if not (C.DEFEND_DEAD_GUARD_CLOSE and top and top.goal and top.goal.kind == "defend_pill"
+          and top.goal.dead_pill) then return false end
+  for i, c in ipairs(pool) do
+    if c.goal and c.goal._dead_fight then
+      if c._reject_sentinel or c.wsim_killed or (c.cost or math.huge) >= 1e29 then return false end
+      c.cost = top.cost
+      table.remove(pool, i)
+      table.insert(pool, 1, c)
+      return true
+    end
+  end
+  return false
+end
+
 -- eval_defend_pill_alarm — the ALARM MODE pool.  Every built team pill still
 -- gets a row (so the panel never goes blank and a reject is visible with its
 -- reason); only alarmed pills bid.
@@ -11166,9 +11240,9 @@ end
 -- TAKE_COVER_OUT_OF_RANGE: is (mx,my) inside an enemy pill's range? Enemy =
 -- hostile or neutral, alive, deployed (the same filter as the pill threat
 -- checks above). Range = PILL_RANGE_MAP (9), euclidean, inclusive.
--- Returns true plus the first pill id found, or false.
-function M.tc_in_pill_range(world, mx, my)
-  local r = C.PILL_RANGE_MAP or 9
+-- Returns true plus the first pill id found, or false. rng: another range.
+function M.tc_in_pill_range(world, mx, my, rng)
+  local r = rng or C.PILL_RANGE_MAP or 9
   for id, p in pairs(world.pills or {}) do
     if (p.owner == "hostile" or p.owner == "neutral")
        and (p.health or 0) > 0
@@ -11234,9 +11308,91 @@ end
 -- Returns spot_mx, spot_my, why, from ("in" / "roam" / "out"), or
 -- nil, nil, why, from.
 function M.defend_stay_spot(state, world, info, goal, p, now)
+  local R, ROAM = C.DEFEND_ARRIVE_RADIUS or 10, C.DEFEND_STAY_ROAM_RADIUS or 12
+  if not (C.DEFEND_DEAD_GUARD_CLOSE and goal.dead_pill) then
+    return M.defend_stay_spot_in(state, world, info, goal, p, now, R, ROAM)
+  end
+  -- C.DEFEND_DEAD_GUARD_CLOSE: a safe square inside gun range of the dead
+  -- pill, by the real pill range (PILL_FIRE_RANGE, not the 9 above).
+  local G, rng = math.min(R, C.DEFEND_DEAD_GUARD_TILES or 7), C.PILL_FIRE_RANGE or 8
+  -- First DEFEND_DEAD_GUARD_NEAR_TILES, so a shot reaches past the pill.
+  local near = math.min(G, C.DEFEND_DEAD_GUARD_NEAR_TILES or G)
+  local mx, my, why, from
+  if near < G then
+    mx, my, why, from = M.defend_stay_spot_in(state, world, info, goal, p, now, near, G, rng)
+  end
+  if not mx then
+    mx, my, why, from = M.defend_stay_spot_in(state, world, info, goal, p, now, G, G + 1, rng)
+  end
+  if mx then goal._stay_low = nil; return mx, my, why, from end
+  -- None: the square inside gun range that the fewest enemy pills reach.
+  if (info.armour or 0) >= (C.DEFEND_DEAD_PILL_MIN_ARMOUR or 15) then
+    local lx, ly, lwhy = M.dead_guard_least(world, info, goal, p, now, G, rng)
+    if lx then return lx, ly, lwhy, from end
+  end
+  return M.defend_stay_spot_in(state, world, info, goal, p, now, R, ROAM)
+end
+
+-- The square within G of dead pill p that the fewest live enemy pills reach
+-- (then the nearest to our tank), never the pill's own square. Kept on
+-- goal._stay_low and picked again every 25 ticks; a new square must have
+-- fewer pills in range than the kept one. Returns mx, my, why or nil.
+function M.dead_guard_least(world, info, goal, p, now, G, rng)
   local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
-  local R = C.DEFEND_ARRIVE_RADIUS or 10
-  local ROAM = C.DEFEND_STAY_ROAM_RADIUS or 12
+  local foes = {}
+  for id, q in pairs(world.pills or {}) do
+    if (q.owner == "hostile" or q.owner == "neutral") and (q.health or 0) > 0
+       and not (q.in_tank or q.carrier or q._synth_carry)
+       and U.edist(q.mx, q.my, p.mx, p.my) <= G + rng then
+      foes[#foes + 1] = q
+    end
+  end
+  local function reach(mx, my)
+    local n = 0
+    for _, q in ipairs(foes) do
+      if U.edist(mx, my, q.mx, q.my) <= rng then n = n + 1 end
+    end
+    return n
+  end
+  local low = goal._stay_low
+  if low and (low.pmx ~= p.mx or low.pmy ~= p.my or not tc_standable(low.mx, low.my, false)) then low = nil end
+  if low and now - low.t < 25 then return low.mx, low.my, low.why end
+  local cands = {}
+  for dy = -G, G do
+    for dx = -G, G do
+      local mx, my = p.mx + dx, p.my + dy
+      if dx * dx + dy * dy <= G * G and not (dx == 0 and dy == 0)
+         and tc_standable(mx, my, false) then
+        cands[#cands + 1] = { mx = mx, my = my, n = reach(mx, my), d = U.edist(tmx, tmy, mx, my) }
+      end
+    end
+  end
+  table.sort(cands, function(a, b)
+    if a.n ~= b.n then return a.n < b.n end
+    if a.d ~= b.d then return a.d < b.d end
+    if a.my ~= b.my then return a.my < b.my end
+    return a.mx < b.mx
+  end)
+  if low and (not cands[1] or cands[1].n >= reach(low.mx, low.my)) then
+    low.t = now
+    return low.mx, low.my, low.why
+  end
+  for i = 1, math.min(#cands, 8) do
+    local c = cands[i]
+    local tv = M.tc_travel(tmx, tmy, c.mx, c.my, info, 0)
+    if tv and tv < 1e8 then
+      goal._stay_low = { mx = c.mx, my = c.my, pmx = p.mx, pmy = p.my, t = now,
+                         why = string.format("least_exposed(%d)", c.n) }
+      return c.mx, c.my, goal._stay_low.why
+    end
+  end
+  goal._stay_low = nil
+  return nil
+end
+
+-- rng: the enemy pill range a safe square must be outside (nil = PILL_RANGE_MAP).
+function M.defend_stay_spot_in(state, world, info, goal, p, now, R, ROAM, rng)
+  local tmx, tmy = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
   local dist = U.edist(tmx, tmy, p.mx, p.my)
   if dist <= R then goal._stay_reached = true end
   local from = (dist <= R) and "in"
@@ -11245,7 +11401,7 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
     return st and st.pmx == p.mx and st.pmy == p.my
        and U.edist(st.mx, st.my, p.mx, p.my) <= st.lim
        and tc_standable(st.mx, st.my, false)
-       and not M.tc_in_pill_range(world, st.mx, st.my)
+       and not M.tc_in_pill_range(world, st.mx, st.my, rng)
   end
   local function pick(cands, why, lim)
     for i = 1, math.min(#cands, 8) do
@@ -11262,8 +11418,10 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
   end
 
   -- Under fire on the current spot: re-pick with the take_cover scorer.
+  -- Not for the dead-pill guard (rng): its squares are out of the real pill
+  -- range, and an enemy tank that shoots there is fought.
   local cur = goal._stay
-  if state.perc and state.perc.under_fire
+  if not rng and state.perc and state.perc.under_fire
      and (cur == nil or (tmx == cur.mx and tmy == cur.my))
      and (now - (goal._stay_fire_tick or -1e9)) >= (C.TAKE_COVER_SCAN_TICKS or 10) then
     goal._stay_fire_tick = now
@@ -11284,7 +11442,7 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
         if dx * dx + dy * dy <= ROAM * ROAM
            and not (mx == tmx and my == tmy)
            and tc_standable(mx, my, false)
-           and not M.tc_in_pill_range(world, mx, my) then
+           and not M.tc_in_pill_range(world, mx, my, rng) then
           local sf, t = tc_safety(state, world, info, mx, my, tmx, tmy)
           if not t.closer then
             cands[#cands + 1] = { mx = mx, my = my, sf = sf,
@@ -11335,7 +11493,7 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
         if dx * dx + dy * dy <= R * R and not (dx == 0 and dy == 0)
            and not (mx == ap.mx and my == ap.my)
            and tc_standable(mx, my, false)
-           and not M.tc_in_pill_range(world, mx, my) then
+           and not M.tc_in_pill_range(world, mx, my, rng) then
           acands[#acands + 1] = { mx = mx, my = my, da = U.edist(mx, my, ap.mx, ap.my),
                                   d = U.edist(tmx, tmy, mx, my) }
         end
@@ -11367,7 +11525,7 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
   local here_red, here_id = false, nil
   local afloat = C.DEFEND_STAY_ASHORE and info.inboat and true or false
   if from ~= "out" and not afloat then
-    here_red, here_id = M.tc_in_pill_range(world, tmx, tmy)
+    here_red, here_id = M.tc_in_pill_range(world, tmx, tmy, rng)
     if not here_red then
       goal._stay, goal._stay_none = nil, nil
       return tmx, tmy, "here_safe", from
@@ -11386,7 +11544,7 @@ function M.defend_stay_spot(state, world, info, goal, p, now)
     for dx = -R, R do
       local mx, my = p.mx + dx, p.my + dy
       if dx * dx + dy * dy <= R * R and tc_standable(mx, my, false)
-         and not M.tc_in_pill_range(world, mx, my) then
+         and not M.tc_in_pill_range(world, mx, my, rng) then
         cands[#cands + 1] = { mx = mx, my = my, d = U.edist(tmx, tmy, mx, my) }
       end
     end
@@ -25533,6 +25691,7 @@ local function goal_selection(state, world, info, quiet)
     if C.DEFEND_DEAD_PILL and C.DEFEND_DEAD_SWAP_TO_CAPTURE then
       M.defend_dead_swap(state, world, pool)
     end
+    M.dead_guard_first(state, pool)
 
     -- Final competed total per pool index, so the pool_cache dump in init.lua
     -- can print the number that actually competed next to the raw cached cost

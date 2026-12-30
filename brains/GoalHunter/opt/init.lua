@@ -5464,7 +5464,8 @@ function Brain.think(info)
         local _dok, _dwhy = goals.defend_dead_hold(state, dp)
         if not _dok then
           goal_valid = false
-        elseif C.DEFEND_DEAD_SUPPORT then
+        else goals.dead_guard_alert(state, world, info, now) end
+        if _dok and C.DEFEND_DEAD_SUPPORT then
           -- C.DEFEND_DEAD_SUPPORT: the stay spot below uses the dead pill,
           -- so the defend never drives onto its square (capture_pill does).
           p = dp
@@ -5648,7 +5649,10 @@ function Brain.think(info)
       -- Pillbox-crossfire disengage (every phase): if we're standing in heavy
       -- enemy pill danger, drop the tank goal so we replan toward safety
       -- instead of trading armour into a pillbox-defended position.
-      if threat.pill_at(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)) >= C.TANK_COMBAT_DEFENDED_DANGER then
+      -- Not in the fight for a dead pill we guard (_dead_fight).
+      if threat.pill_at(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)) >= C.TANK_COMBAT_DEFENDED_DANGER
+         and not (state.goal._dead_fight
+                  and (info.armour or 0) >= (C.DEFEND_DEAD_PILL_MIN_ARMOUR or 15)) then
         goal_valid = false
         if state.pool_cache then state.pool_cache[9] = nil end
       end

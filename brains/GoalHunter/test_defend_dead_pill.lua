@@ -352,7 +352,7 @@ end
 do
   local f = io.open("init.lua", "r"); local src = f:read("*a"); f:close()
   check("init: dead-pill defend hands the dead pill to the stay spot",
-    src:find("elseif C%.DEFEND_DEAD_SUPPORT then.-p = dp") ~= nil)
+    src:find("if _dok and C%.DEFEND_DEAD_SUPPORT then.-p = dp") ~= nil)
   local f2 = io.open("builder_pool.lua", "r"); local bsrc = f2:read("*a"); f2:close()
   check("builder_pool: the heated support pill is repaired first",
     bsrc:find('if rp then px, py, src = rp%.mx, rp%.my, "dead_support_repair" end') ~= nil)

@@ -508,7 +508,10 @@ do
   check("approach: held", sx2 == sx and sy2 == sy and #LOG == 0, #LOG)
   -- Approach over (stale): back to the normal stay rules (here_safe).
   st._ds_approach = nil
+  -- (132,130) is 8.5 tiles out, past DEFEND_DEAD_GUARD_TILES: knob off.
+  C.DEFEND_DEAD_GUARD_CLOSE = false
   local sx3, sy3, why3 = G.defend_stay_spot(st, W, info, goal, p, 1002)
+  C.DEFEND_DEAD_GUARD_CLOSE = true
   check("approach over: here_safe again", why3 == "here_safe" and sx3 == 132 and sy3 == 130, why3)
   -- Knob off: ignored.
   st._ds_approach = { mx = 129, my = 137, dead_id = 14, tick = 1003, why = "leash" }

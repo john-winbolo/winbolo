@@ -8677,6 +8677,24 @@ M.DEFEND_DEAD_PILL_BASE_COST      = 30    -- Andrew, 2026-12-14
 -- the current goal is this defend on the same pill). Entry still uses
 -- DEFEND_DEAD_PILL_ENEMY_TILES (8). 2026-12-14 overnight, g18 pill #14.
 M.DEFEND_DEAD_PILL_HOLD_TILES     = 11
+-- DEFEND_DEAD_GUARD_CLOSE (Andrew, 2026-12-29, Dream Soda IV 3:50: Crested
+-- Pigeon and Magpie-Lark guarded dead pill #6 from 9.4 and 9.8 tiles, a tank
+-- gun reaches 7, and the enemy drove in and took it). A dead-pill defend:
+--   1. stays at most DEFEND_DEAD_GUARD_TILES from the pill, on a square no
+--      enemy pill reaches by the real pill range (PILL_FIRE_RANGE 8; the
+--      other stay spots keep PILL_RANGE_MAP 9);
+--   2. with no such square, takes the one the fewest enemy pills reach;
+--   3. fights an enemy tank that comes within DEFEND_DEAD_FIGHT_TILES of the
+--      pill: its attack_tank row costs DEFEND_DEAD_FIGHT_COST at most and
+--      goes ahead of the guard, so the guard drives in even under some pill
+--      fire. No heat volley on a friendly pill during that fight.
+-- 2 and 3 need DEFEND_DEAD_PILL_MIN_ARMOUR. MAST / KEEL: false.
+M.DEFEND_DEAD_GUARD_CLOSE         = true
+M.DEFEND_DEAD_GUARD_TILES         = 7
+M.DEFEND_DEAD_GUARD_NEAR_TILES = 6   -- first choice: a safe square this close to the dead pill
+M.DEFEND_DEAD_AIM_TILES = 10         -- parked: turn the gun to an enemy tank this close to the dead pill
+M.DEFEND_DEAD_FIGHT_TILES         = 6
+M.DEFEND_DEAD_FIGHT_COST          = 15    -- the guard row costs 30 + travel
 -- Hopeless check for the dead-pill defend row (Andrew, 2026-12-14): the row
 -- is rejected ONLY when ALL of these hold: 1) our builder is dead, 2) no
 -- live friendly/allied pill covers the dead pill (within PILL_FIRE_RANGE),
@@ -13590,6 +13608,7 @@ M.PRESETS = {
     ORDER_NO_TANK_FIGHT = false,
     ORDER_COST_REFRESH_TICKS = 0,
     BLITZ_HOLD_GIVE_UP = false,
+    DEFEND_DEAD_GUARD_CLOSE = false,
     -- 2026-12-07: no forward bias on farm rows and the slow-terrain road
     -- (BUILDER_FORWARD_BIAS comment).
     BUILDER_FORWARD_BIAS = false,
@@ -15400,6 +15419,7 @@ M.PRESETS.mast = {
   ORDER_NO_TANK_FIGHT               = false,
   ORDER_COST_REFRESH_TICKS          = 0,
   BLITZ_HOLD_GIVE_UP                = false,
+  DEFEND_DEAD_GUARD_CLOSE           = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_NO_CROSS_INFLUENCE comment).
   PT2_DBL_NO_CROSS_INFLUENCE        = false,
