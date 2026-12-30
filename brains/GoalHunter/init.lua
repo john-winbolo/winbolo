@@ -2352,6 +2352,8 @@ function Brain.think(info)
   if C.PT2_SLICE_BY_TIME then require("pt2_dbl").time_think_start(state) end
   state.tick = state.tick + 1
   state._last_info = info
+  -- C.ML_GOAL_MODE: the spawn and hit times its snapshot reports.
+  if C.ML_GOAL_MODE ~= "off" then require("ml_goal").note_tick(state, info) end
   attack.walls_reset()   -- wall-pass flag never outlives a budget-killed think
   -- Live rules -> physics constants, before anything reads C this think.
   -- Classic rules (or C.LIVE_PHYSICS false) change nothing.
