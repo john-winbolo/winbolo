@@ -94,14 +94,35 @@ local function short_send(state, info, mx, my)
 end
 M._short_send = short_send
 
+-- C.DOSSIER_SKIP_PANIC_BUILDS: true = this send is the pill drop of a panic
+-- build, an emergency drop or the fallback panic build (goal._panic_build),
+-- so every enemy counts as step 5. An offensive build keeps the dossier. builder.lua's
+-- send_refused names the square (M.mark_panic_build) before its checks; the
+-- mark holds for that tick and square. While he is out, his trip keeps the
+-- answer from the send, as with short_send.
+local function plain_send(state, mx, my)
+  if not (C.DOSSIER_SKIP_PANIC_BUILDS and C.DOSSIER_SNIPER and state and mx) then return false end
+  local tr = state._trip_out
+  if mx < 0 then return tr and tr.plain or false end
+  if tr and tr.out_seen and tr.mx == mx and tr.my == my then return tr.plain or false end
+  local p = state._panic_build_send
+  return p ~= nil and p.tick == (state.tick or 0) and p.mx == mx and p.my == my
+end
+M._plain_send = plain_send
+
+function M.mark_panic_build(state, mx, my)
+  state._panic_build_send = { tick = state.tick or 0, mx = mx, my = my }
+end
+
 -- C.DOSSIER_SNIPER: the race's danger limit and land margin for enemy pn,
 -- and its step (nil = step 5, the plain knobs). land = the margin counts.
 -- short = a short send (short_send): a step above 5 counts as 5.
-local function race_terms(state, pn, land, short)
+-- plain = a panic build's send (plain_send): every step counts as 5.
+local function race_terms(state, pn, land, short, plain)
   local lim = C.BUILDER_TRIP_RACE_MAX_DANGER or 0.5
   local margin = land and (C.TRIP_RACE_LAND_MARGIN or 0) or 0
   local step, dl, dm
-  if C.DOSSIER_SNIPER and state then step, dl, dm = dossier().adj(state, pn) end
+  if C.DOSSIER_SNIPER and state and not plain then step, dl, dm = dossier().adj(state, pn) end
   if step and short and dl < 0 then step = nil end
   if step then lim, margin = lim + dl, land and math.max(0, margin + dm) or 0 end
   -- C.LONG_SEND: many allied bots = more danger accepted (long_send.lua).
@@ -131,13 +152,14 @@ function M.radius(info, pn, state)
     r, kind = C.BUILDER_ENEMY_BOT_KEEPOUT_TILES or 6, "bot"
   end
   -- Third value: the radius for a short send (no larger than the plain one).
-  local rs = r + math.min(off, 0)
+  -- Fourth: the radius without the dossier (plain_send).
+  local rs, rp = r + math.min(off, 0), r
   r = r + off
   if C.LONG_SEND and state then
     local ls = require("long_send")
-    r, rs = ls.keepout(state, r), ls.keepout(state, rs)
+    r, rs, rp = ls.keepout(state, r), ls.keepout(state, rs), ls.keepout(state, rp)
   end
-  return r, kind, rs
+  return r, kind, rs, rp
 end
 
 -- The visible enemy tanks this tick: a flat list { mx, my, pn, r, kind }.
@@ -153,8 +175,8 @@ function M.enemies(state, info)
   if et then
     for _, e in ipairs(et) do
       if e.mx and e.my then
-        local r, kind, rs = M.radius(info, e.id, state)
-        list[#list + 1] = { mx = e.mx, my = e.my, pn = e.id, r = r, rs = rs, kind = kind,
+        local r, kind, rs, rp = M.radius(info, e.id, state)
+        list[#list + 1] = { mx = e.mx, my = e.my, pn = e.id, r = r, rs = rs, rp = rp, kind = kind,
                             wx = e.wx and e.wx / 256 or e.mx + 0.5,
                             wy = e.wy and e.wy / 256 or e.my + 0.5,
                             dir = e.obj and e.obj.direction }
@@ -164,9 +186,9 @@ function M.enemies(state, info)
     local OT, OH = _G.OBJECT_TANK, _G.OBJECT_HOSTILE or 0
     for _, ob in ipairs(info and info.objects or {}) do
       if ob.type == OT and ob.x and ob.y and bit.band(ob.info or 0, OH) ~= 0 then
-        local r, kind, rs = M.radius(info, ob.idnum, state)
+        local r, kind, rs, rp = M.radius(info, ob.idnum, state)
         list[#list + 1] = { mx = bit.rshift(ob.x, 8), my = bit.rshift(ob.y, 8),
-                            pn = ob.idnum, r = r, rs = rs, kind = kind,
+                            pn = ob.idnum, r = r, rs = rs, rp = rp, kind = kind,
                             wx = ob.x / 256, wy = ob.y / 256, dir = ob.direction }
       end
     end
@@ -263,14 +285,15 @@ M._race_list = race_list
 
 -- The nearest enemy (by Euclidean distance) inside its radius of (x, y), or
 -- nil. Returns the enemy entry and the distance (squares, not squared).
--- short = use the short-send radius (e.rs).
-local function hit_at(list, x, y, short)
+-- short = use the short-send radius (e.rs); plain = the one without the
+-- dossier (e.rp).
+local function hit_at(list, x, y, short, plain)
   local best, bd2
   for i = 1, #list do
     local e = list[i]
     local dx, dy = x - e.mx, y - e.my
     local d2 = dx * dx + dy * dy
-    local r = short and e.rs or e.r
+    local r = plain and e.rp or short and e.rs or e.r
     if d2 <= r * r and (not bd2 or d2 < bd2) then best, bd2 = e, d2 end
   end
   return best, bd2 and math.sqrt(bd2)
@@ -282,8 +305,8 @@ end
 function M.check(state, info, mx, my, fx, fy)
   local list = M.enemies(state, info)
   if not list or not mx or not my then return nil end
-  local short = short_send(state, info, mx, my)
-  local e, d = hit_at(list, mx, my, short)
+  local short, plain = short_send(state, info, mx, my), plain_send(state, mx, my)
+  local e, d = hit_at(list, mx, my, short, plain)
   if e then return { e = e, dist = d, on = "target" } end
   if fx and fy then
     local dx, dy = mx - fx, my - fy
@@ -291,7 +314,7 @@ function M.check(state, info, mx, my, fx, fy)
     for i = 0, n - 1 do
       local x = fx + math.floor(dx * i / n + 0.5)
       local y = fy + math.floor(dy * i / n + 0.5)
-      e, d = hit_at(list, x, y, short)
+      e, d = hit_at(list, x, y, short, plain)
       if e then return { e = e, dist = d, on = "path" } end
     end
   end
@@ -1229,7 +1252,7 @@ function race.eval_reach(state, world, info, list, mx, my, tiles)
   local land = C.TRIP_RACE_LAND_TIME and true or false
   -- The margin and the danger limit are per enemy (race_terms: his
   -- dossier step; the plain knobs with C.DOSSIER_SNIPER off).
-  local short = short_send(state, info, mx, my)
+  local short, plain = short_send(state, info, mx, my), plain_send(state, mx, my)
   local kbase = (my * 256 + mx) * 65536
                 + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
   local can_flood = type(cpf_reach_flood) == "function"
@@ -1248,7 +1271,7 @@ function race.eval_reach(state, world, info, list, mx, my, tiles)
       ce = { tick = now, px = qx, py = qy, pushd = qd, pn = qn }
       cache[key] = ce
     end
-    local lim, margin, step = race_terms(state, e.pn, land, short)
+    local lim, margin, step = race_terms(state, e.pn, land, short, plain)
     local Tf = T + margin
     local far = race.far(ce.px, ce.py, samples, gun, vmax, margin)
     local fresh = not far and can_flood and (ce.reach == nil or (ce.t_flood or -1) < Tf)
@@ -1420,7 +1443,8 @@ function race.eval(state, world, info, list, mx, my, tiles)
       end
     end
     local danger = nt > 0 and nd / nt or 0
-    local lim, _, step = race_terms(state, e.pn, false, short_send(state, info, mx, my))
+    local lim, _, step = race_terms(state, e.pn, false, short_send(state, info, mx, my),
+                                    plain_send(state, mx, my))
     if worse(danger, lim, best) then
       best = { danger = danger, nd = nd, nt = nt, e = e, push = pushd, shells = pn,
                lim = lim, step = step }
@@ -1759,6 +1783,7 @@ local function trip_race(state, info, list, mx, my)
   end
   local key = (my * 256 + mx) * 65536
               + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
+  if plain_send(state, mx, my) then key = key + 4294967296 end
   local r = memo[key]
   if r == nil then
     local res
@@ -1865,7 +1890,8 @@ function M.trip_start(state, info, mx, my, now)
   local memo = state._btr_memo
   local r = nil
   if memo and memo.tick == now and memo.info == info then
-    r = memo[(my * 256 + mx) * 65536 + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)]
+    r = memo[(my * 256 + mx) * 65536 + bit.rshift(info.tanky, 8) * 256 + bit.rshift(info.tankx, 8)
+             + (plain_send(state, mx, my) and 4294967296 or 0)]
   end
   local exempt = false
   if r == nil then
@@ -1878,7 +1904,7 @@ function M.trip_start(state, info, mx, my, now)
   end
   if not (r and r.proj and (exempt or not r.refuse)) then return end
   local tr = { tick = now, mx = mx, my = my, np = 0, chain = chain_sig(state),
-               short = short_send(state, info, mx, my) }
+               short = short_send(state, info, mx, my), plain = plain_send(state, mx, my) }
   if r.proj.plan == "meet" then tr.meet = r.proj.reason end
   if exempt and r.proj.plan == "refuse" then tr.meet = r.proj.reason .. "+exempt" end
   state._trip_out = tr

@@ -5245,6 +5245,7 @@ function Brain.think(info)
             -- never dispatch. Keeping `emergency` for anything outside the
             -- brain that may inspect the goal.
             _place_forced = true,
+            _panic_build = true,   -- C.DOSSIER_SKIP_PANIC_BUILDS
           }
           state.pf.status = "idle"
           log.event("emergency_drop", string.format("at(%d,%d) arm=%d", best_drop_mx, best_drop_my, info.armour))

@@ -163,6 +163,32 @@ st._trip_out = { mx = 98, my = 100, short = true, out_seen = true }
 inf.tankx = 110*T
 check("sent short, tank drove off: still short", BKO._short_send(st, inf, 98, 100) and BKO._short_send(st, inf, -1, -1))
 
+-- 9b. C.DOSSIER_SKIP_PANIC_BUILDS: a panic build's drop is judged at step 5
+check("skip panic builds: on by default, off in keel and mast", C.DOSSIER_SKIP_PANIC_BUILDS == true
+      and C.PRESETS.keel.DOSSIER_SKIP_PANIC_BUILDS == false and C.PRESETS.mast.DOSSIER_SKIP_PANIC_BUILDS == false)
+local function panic_at(seed, mx, mark)
+  reset(seed); foe(104, 100, 192); tick(1)
+  if mark then BKO.mark_panic_build(st, mx, 100) end
+  return race.eval(st, st.world, inf, BKO.enemies(st, inf), mx, 100)
+end
+for _, sd in ipairs{ "1:1", "1:3", "1:9" } do
+  local r = panic_at(sd, 95, true)
+  check("panic build, step " .. sd .. ": limit 0.50, plain margin",
+        near(r.lim, .5) and r.margin == C.TRIP_RACE_LAND_MARGIN, r.lim)
+end
+check("other send, step 1: still loosened", near(panic_at("1:1", 95).lim, .8))
+C.DOSSIER_SKIP_PANIC_BUILDS = false
+check("knob off, step 1: loosened", near(panic_at("1:1", 95, true).lim, .8))
+C.DOSSIER_SKIP_PANIC_BUILDS = true
+reset("1:1"); foe(100, 105.5); tick(1)
+check("keep-out 4 lets a normal send pass", BKO.check(st, inf, 100, 100, 100, 100) == nil)
+BKO.mark_panic_build(st, 100, 100)
+check("keep-out 6 refuses a panic build", BKO.check(st, inf, 100, 100, 100, 100) ~= nil)
+check("the mark is for that square only", not BKO._plain_send(st, 101, 100))
+tick(1); check("the mark is for that tick only", not BKO._plain_send(st, 100, 100))
+st._trip_out = { mx = 95, my = 100, plain = true, out_seen = true }
+check("out on a panic build: still plain", BKO._plain_send(st, 95, 100) and BKO._plain_send(st, -1, -1))
+
 -- 10. momentum: starts at 3, fades with the evidence; no drift
 C.DOSSIER_DECAY_TICKS, C.DOSSIER_MOMENTUM = 0, -2
 reset(); check("starts at 3 with no record", step() == 3, step())

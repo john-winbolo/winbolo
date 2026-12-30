@@ -2666,6 +2666,16 @@ M.DOSSIER_TRUST_EVIDENCE = 12
 M.DOSSIER_TRUST_MOVE     = 0.25
 M.DOSSIER_EASY_TILES    = 4
 M.DOSSIER_SHORT_SEND_TILES = 2.5  -- tank to the square's centre; about 2 tiles
+-- DOSSIER_SKIP_PANIC_BUILDS (Andrew, 2026-12-29: "make the sniper dossier not
+-- affect panic builds"; then "Offensive build can still use the sniper
+-- dossier modifier"). true = the pill drop of a panic build, an emergency
+-- drop or the fallback panic build (goal._panic_build) uses the plain rule,
+-- step 5, for every enemy: no looser and no stricter. The trip keeps it until
+-- he is home. An offensive build counts as a panic build only when the panic
+-- scores fire too (danger.should_panic_build). Every other send, a plain
+-- offensive build included, still uses the dossier.
+-- PRESETS.mast and PRESETS.keel = false.
+M.DOSSIER_SKIP_PANIC_BUILDS = true
 -- TEST_DOSSIER_SEED (test only): "pn:step[:count][+...]" = start steps.
 M.TEST_DOSSIER_SEED     = ""
 -- LONG_SEND (Andrew, 2026-12-28): "the more bots there are the more they long
@@ -14652,6 +14662,7 @@ M.PRESETS = {
     BUILDER_TRIP_RACE_MEMORY = false,
     -- 2026-12-28 (Andrew): one trip rule for every enemy, no sniper dossier.
     DOSSIER_SNIPER = false,
+    DOSSIER_SKIP_PANIC_BUILDS = false,
     DEMINE_ALLY_LGM_TILES = 0,
     DEMINE_SKIP_TEAM_MINES = false,
     -- 2026-12-28 (Andrew): the send rules did not depend on the team's size.
@@ -15861,6 +15872,7 @@ M.PRESETS.mast = {
   TRIP_RACE_OWNER_AGREE             = false,  -- 2.2.1 had no enemy race for a builder trip
   BUILDER_TRIP_RACE_MEMORY          = false,  -- 2026-12-13 Andrew: 2.2.1 had no enemy race for a builder trip
   DOSSIER_SNIPER                    = false,  -- 2026-12-28 Andrew: 2.2.1 kept no record of an enemy's aim
+  DOSSIER_SKIP_PANIC_BUILDS         = false,  -- 2026-12-29 Andrew: 2.2.1 had no sniper dossier
   DEMINE_ALLY_LGM_TILES             = 0,      -- 2026-12-29: 2.2.1 checked only its own builder
   DEMINE_SKIP_TEAM_MINES            = false,  -- 2026-12-29: 2.2.1 shot its own team's mines
   LONG_SEND                         = false,  -- 2026-12-28 Andrew: 2.2.1's send rules did not depend on the team's size

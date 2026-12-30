@@ -6608,6 +6608,7 @@ function Brain.think(info)
             -- never dispatch. Keeping `emergency` for anything outside the
             -- brain that may inspect the goal.
             _place_forced = true,
+            _panic_build = true,   -- C.DOSSIER_SKIP_PANIC_BUILDS
           }
           state.pf.status = "idle"
           if BRAIN_DEBUG_MODE then

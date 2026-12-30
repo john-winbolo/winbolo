@@ -35,9 +35,10 @@
 --     their g45 square every tick and cannot die. Their builders are
 --     refused every order.
 --   * p3 runs the real MAST brain (preset=mast) from its g45 square.
---   * both: cfg DOSSIER_SNIPER=false on p0. This pair tests the plain trip
---     race. With the dossier on, p3 is a new enemy at step 3 (danger limit
---     0.65, land margin 20) and the race passes the far square by design.
+--   * both: cfg TEST_DOSSIER_SEED=2:5+3:5 on p0: the sniper dossier is on and
+--     both enemies start at the middle step, 5 (danger limit 0.50, land
+--     margin 40). A new enemy starts at step 3 (0.65, 20), and there the
+--     race passes the far square by design.
 --   * off only: cfg FIREFIGHT_SEND_CHECKS=false and TRIP_RACE_LAND_TIME=false
 --     (the two knobs under test, both parts of the ffdrop fix).
 --
@@ -54,7 +55,7 @@
 -- GATE: print2=BUILDER_FIREFIGHT_SPOT
 -- GATE: print2_not=FIREFIGHT_SEND_CHECKS.t=
 
-local TOKENS = "cfg=FIREFIGHT_SEND_CHECKS=false;cfg=TRIP_RACE_LAND_TIME=false;cfg=DOSSIER_SNIPER=false"
+local TOKENS = "cfg=FIREFIGHT_SEND_CHECKS=false;cfg=TRIP_RACE_LAND_TIME=false;cfg=TEST_DOSSIER_SEED=2:5+3:5"
 local ENEMY  = "preset=mast"
 local WANT   = "bug"          -- "bug", "fix" or "explore"
 local TAG    = "FFDROP"

@@ -3030,6 +3030,11 @@ local function send_refused(state, world, info, now, site, x, y, job, quiet)
   -- beyond FIREFIGHT_PANIC_EXEMPT_RADIUS: no _place_forced exemption then.
   local forced_free = site == "place_pill" and g and g._place_forced
                       and not (C.FIREFIGHT_SEND_CHECKS and state._ff_full_check)
+  -- C.DOSSIER_SKIP_PANIC_BUILDS: a panic drop is judged without the sniper
+  -- dossier (builder_keepout.lua plain_send).
+  if C.DOSSIER_SKIP_PANIC_BUILDS and site == "place_pill" and g and g._panic_build then
+    require("builder_keepout").mark_panic_build(state, x, y)
+  end
   if C.BUILDER_ENEMY_TANK_KEEPOUT and not ds_free
      and not (g and (g.kind == "pill_place" or forced_free))
      and require("builder_keepout").deny(state, info, now, site, x, y) then

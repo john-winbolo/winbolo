@@ -3440,6 +3440,7 @@ M.C_NAMES = {
   "DOSSIER_KILL_BUILDER",              -- 2026-12-28 Andrew
   "DOSSIER_SHARE",                     -- 2026-12-28 Andrew
   "DOSSIER_SHARE_DEAD",                -- 2026-12-28 Andrew
+  "DOSSIER_SKIP_PANIC_BUILDS",         -- 2026-12-29 Andrew
   "DOSSIER_SNIPE_NEAR_TILES",          -- 2026-12-28
   "DOSSIER_SNIPER",                    -- 2026-12-28 Andrew
   "DOSSIER_TRUST_EVIDENCE",            -- 2026-12-28 Andrew

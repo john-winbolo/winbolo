@@ -506,7 +506,7 @@ local function panic_row(state, world, info, tmx, tmy, why, band, ft)
     cost = 1,
     goal = { kind = "place_pill_strategic", mx = bx, my = by,
              wx = U.m2w(bx), wy = U.m2w(by), _place_forced = true,
-             _place_fallback_panic = true },
+             _place_fallback_panic = true, _panic_build = true },
     desc = BRAIN_POOL_VIZ and string.format(
            "fallback_panic@(%d,%d) cost{1} why=%s band=%d front_fail=%dt tier=%d thr@(%d,%d) (PLACE_FRONT_FALLBACK step 2: guard_build_spot)",
            bx, by, why, band, ft, tier or 0, thx, thy) or "",

@@ -18,6 +18,9 @@
 -- A send within C.DOSSIER_SHORT_SEND_TILES of the tank never gets stricter: a
 -- step above 5 counts as 5 there (builder_keepout.lua short_send).
 --
+-- C.DOSSIER_SKIP_PANIC_BUILDS: the pill drop of a panic build or an emergency
+-- drop counts every enemy as step 5 (builder_keepout.lua plain_send).
+--
 -- What moves a step (M.update, once per think, after perception):
 --   +2    he shot our builder
 --   +1    he landed a hard shot on our tank: fired from HARD_TILES or

@@ -4436,6 +4436,7 @@ M._eval_pps_body = function(state, world, info, tmx, tmy, boat, ammo, only)
           -- dispatch relaxation.
           goal = { kind = "place_pill_strategic", mx = best_cx, my = best_cy,
                    wx = U.m2w(best_cx), wy = U.m2w(best_cy), _place_forced = true,
+                   _panic_build = _panic or nil,   -- C.DOSSIER_SKIP_PANIC_BUILDS
                    _base_guard = _bg_base },
           desc = BRAIN_POOL_VIZ and string.format("offensive_build@(%d,%d) cost=%.0f thr@(%d,%d) (A*{%.0f}+base{%.0f}-carry{%.0f})*%.2f",
                  best_cx, best_cy, cost, _thr_mx, _thr_my,
