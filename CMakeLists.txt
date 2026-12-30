@@ -8212,6 +8212,7 @@ set(_unit_test_names
     wsim_dodge_blast_back
     wsim_dodge_expiry
     wsim_dodge_stuck_bless
+    wsim_dodge_margin
     wsim_dodge_pick_clean
     wsim_dodge_choose
     tank_status_wire_bits

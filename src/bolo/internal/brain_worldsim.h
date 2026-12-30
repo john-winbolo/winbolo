@@ -548,6 +548,12 @@ typedef struct {
    * the plan's; else the plan is kept (RULE_KEEP). 0: the latest kill of
    * the inputs, the plan not counted. */
   int plan_fallback;
+  /* GoalHunter C.BUILDER_OUT_DODGE_MARGIN: a blast on open ground that
+   * misses our builder by less than this (WU) counts as a kill. A shell
+   * that ends on a tank or on a solid square gets none.
+   * brainWorldSimDodgePick only: with no input clean at the margin, it runs
+   * the inputs again without it. 0: the engine's own reach. */
+  int margin_wu;
   /* The input delay: each pill shot is also tried this many ticks early
    * and late (ghost shells: they test our builder, they push nothing). */
   int jitter_down;

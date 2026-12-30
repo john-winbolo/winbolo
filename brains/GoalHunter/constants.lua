@@ -11687,6 +11687,25 @@ M.BUILDER_SIM_STUCK_BLESS = true
 -- numbers. false => the dodge runs there too. PRESETS.mast and PRESETS.keel
 -- = false.
 M.BUILDER_OUT_DODGE_SHIELD_HOLD = true
+-- BUILDER_OUT_DODGE_MARGIN (2026-12-30, Andrew: refit_boatland_on, brain
+-- t=1855-1902). A pill shell in the air was predicted to end beside our
+-- builder. Two re-sims steered away; the next five put the blast a hair
+-- outside its reach, called the plan safe, and the tank went back to its
+-- path. The last warning came 12 ticks before the kill, too late. The send
+-- check counts a near miss as a hit; the dodge did not.
+-- true => a shell that ends on open ground within M.steer_margin (the send
+-- check's margin: 64 WU with no lag, 128 at most) outside the blast reach of
+-- him counts as a kill in the dodge. A shell that ends on a tank or a solid
+-- square gets no margin. With no input clean at the margin, the exact reach
+-- decides. No new numbers. false => the exact reach only.
+-- PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_OUT_DODGE_MARGIN = true
+-- BUILDER_OUT_DODGE_DWELL_DONE (2026-12-30, the same run, t=1885). A
+-- builder whose stand is over (dwell_left 0) already walks home on the next
+-- tick. The dodge's sim spent that tick standing, so his walk home was one
+-- tick late. true => the sim starts him on the way home. false => the old
+-- phase. PRESETS.mast and PRESETS.keel = false.
+M.BUILDER_OUT_DODGE_DWELL_DONE = true
 -- Send-steer lock guard (Andrew/Lead 2026-12-11; g06 bot2 brain t=7278-7515).
 -- A safe send with pill shots on the nav path locks the tank onto the
 -- c-sim track (danger.lua pill_send_check) for the trip. In g06 the track
@@ -14525,6 +14544,10 @@ M.PRESETS = {
     BUILDER_SIM_STUCK_BLESS = false,
     --   2026-12-12: the builder-out dodge runs on a base shield park point.
     BUILDER_OUT_DODGE_SHIELD_HOLD = false,
+    --   2026-12-30: the dodge counts a near miss as a hit, and a builder
+    --   whose stand is over walks at once in its sim. KEEL had no dodge.
+    BUILDER_OUT_DODGE_MARGIN = false,
+    BUILDER_OUT_DODGE_DWELL_DONE = false,
     --   2026-12-11: the send-steer lock ends on a goal change or a hit,
     --   and a stale nav chain makes no track. KEEL held it to the end.
     BUILDER_SEND_NAV_LOCK_GUARD   = false,
@@ -15558,6 +15581,8 @@ M.PRESETS.mast = {
   LGM_DISPATCH_KEEP_SEEN            = false,  -- 2026-12-12: 2.2.1 cleared the dispatch record 1 + D thinks after the order
   BUILDER_SIM_STUCK_BLESS           = false,  -- 2026-12-12: 2.2.1 had no builder-out walk-home sim
   BUILDER_OUT_DODGE_SHIELD_HOLD     = false,  -- 2026-12-12: 2.2.1 had no builder-out dodge
+  BUILDER_OUT_DODGE_MARGIN          = false,  -- 2026-12-30: 2.2.1 had no builder-out dodge
+  BUILDER_OUT_DODGE_DWELL_DONE      = false,  -- 2026-12-30: 2.2.1 had no builder-out dodge
   BUILDER_OUT_RESIM_HORIZON         = 250,
   BUILDER_SEND_NAV_LOCK_GUARD       = false,
   ATTACK_PP_HOLD_SAFE_SPOT          = false,

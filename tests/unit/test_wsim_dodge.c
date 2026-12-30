@@ -33,6 +33,9 @@
  *   run_wsim_dodge_blast_back  - the builder walks back to a driving tank
  *       under pill fire and a blast kills him on the way
  *   run_wsim_dodge_expiry      - a shell ends its life beside the builder
+ *   run_wsim_dodge_margin      - a shell ends on open ground just out of
+ *       reach of him: a kill only with margin_wu (GoalHunter
+ *       C.BUILDER_OUT_DODGE_MARGIN), and the pick then keeps the plan
  *   run_wsim_dodge_stuck_bless - the builder walks home from the wall he
  *       just built (the engine blesses his job square; the brain run has
  *       no record of it and blesses the speed-0 square under him,
@@ -594,6 +597,68 @@ int run_wsim_dodge_stuck_bless(void) {
   k.name = "stuck_bless_off";
   k.stuck_bless = 0;
   return wd_all_sets(&k);
+}
+
+/* WSimDodgeIn.margin_wu: a shell whose life ends on open ground just out of
+ * reach of a builder who stands still. The exact run lets him live, the run
+ * with the margin counts a kill, and the pick keeps the plan, since every
+ * input is only a near miss. */
+int run_wsim_dodge_margin(void) {
+  static const int dist[3] = { 100, 180, 400 };
+  static const int dead0[3] = { 1, 0, 0 };
+  static const int dead64[3] = { 1, 1, 0 };
+  ServerSim *ss = ut_make_running_sim("P0");
+  BrainWorldSim *ws;
+  WSimDodgeIn *in;
+  WSimDodgeOut out, outs[5];
+  BrainRules br;
+  int i, rule, n_run, pick;
+  UT_ASSERT_MSG(ss != NULL, "no server sim");
+  brainDataRulesFromSim(&serverSimGetGameSim(ss)->rules, &br);
+  serverSimDestroy(ss);
+  in = (WSimDodgeIn *) calloc(1, sizeof(*in));
+  UT_ASSERT_MSG(in != NULL, "no memory");
+  memset(wd_map, 7, sizeof(wd_map));   /* grass */
+  in->rules = &br;
+  in->tank_x = 100 * 256 + 128;
+  in->tank_y = 100 * 256 + 128;
+  in->tank_armour = br.tank_full_armour;
+  in->horizon = 60;
+  in->man_x = 110 * 256 + 128;
+  in->man_y = 100 * 256 + 128;
+  in->phase = WSIM_DODGE_DWELL;
+  in->dwell_left = 1000;
+  in->rewind_max = 1;
+  in->plan_fallback = 1;
+  in->n_shells = 1;
+  in->shells[0].angle = 64.0f;         /* east, past him to the south */
+  in->shells[0].life = 0;              /* it ends where it is */
+  in->shells[0].owner = 0xFF;
+  in->shells[0].pill = 0xFF;
+  in->shells[0].base_class = WSIM_DODGE_BASE_PILL;
+  wsim_init_tables();
+  ws = brainWorldSimCreate();
+  UT_ASSERT_MSG(ws != NULL, "brainWorldSimCreate returned NULL");
+  brainWorldSimSetMap(ws, wd_map);
+  for (i = 0; i < 3; i++) {
+    in->shells[0].x = in->man_x;
+    in->shells[0].y = in->man_y + dist[i];
+    in->margin_wu = 0;
+    UT_ASSERT(brainWorldSimDodge(ws, in, &WD_CANDS[4], &out) == 1);
+    UT_ASSERT_MSG(out.dead == dead0[i], "blast %d away, no margin: dead %d", dist[i], out.dead);
+    in->margin_wu = 64;
+    UT_ASSERT(brainWorldSimDodge(ws, in, &WD_CANDS[4], &out) == 1);
+    UT_ASSERT_MSG(out.dead == dead64[i], "blast %d away, margin 64: dead %d", dist[i], out.dead);
+    rule = -1;
+    pick = brainWorldSimDodgePick(ws, in, WD_CANDS, 5, outs, &n_run, &rule, NULL, NULL);
+    UT_ASSERT_MSG(pick == -1, "blast %d away: pick %d, want the plan", dist[i], pick);
+    UT_ASSERT_MSG(rule == (dead0[i] ? WSIM_DODGE_RULE_KEEP : WSIM_DODGE_RULE_PLAN),
+                  "blast %d away: rule %d", dist[i], rule);
+    UT_ASSERT_MSG(outs[0].dead == dead0[i], "blast %d away: the plan's result is the exact one", dist[i]);
+  }
+  brainWorldSimDestroy(ws);
+  free(in);
+  return 0;
 }
 
 int run_wsim_dodge_expiry(void) {

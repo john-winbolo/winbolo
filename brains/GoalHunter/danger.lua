@@ -4223,6 +4223,8 @@ local function bod_fill(state, world, info, now, last)
     if own.arrive then
       model, st.phase = "dwell", 1
       st.dwell_left = math.max(0, dwell_full - (now - own.arrive))
+      -- C.BUILDER_OUT_DODGE_DWELL_DONE: his stand is over, he walks now.
+      if C.BUILDER_OUT_DODGE_DWELL_DONE and st.dwell_left <= 0 then st.phase = 2 end
     else
       model, st.phase, st.dwell_left = "go", 0, dwell_full
       local n = 0
@@ -4249,6 +4251,7 @@ local function bod_fill(state, world, info, now, last)
   -- no square is blessed and his square has man speed 0.
   st.stuck_bless = C.BUILDER_SIM_STUCK_BLESS and 1 or 0
   st.plan_fallback = C.BUILDER_OUT_DODGE_PLAN_FALLBACK and 1 or 0
+  st.margin_wu = C.BUILDER_OUT_DODGE_MARGIN and math.floor(M.steer_margin(info, now)) or 0
   local ping = tonumber(info.ping_ms) or 0
   if ping < 0 then ping = 0 end
   st.jitter_down = math.floor(math.floor((ping + 10) / 20) / 2)

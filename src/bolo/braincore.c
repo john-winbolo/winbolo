@@ -3831,7 +3831,7 @@ static int l_wsim_set_turn_cap(lua_State *L) {
  *   horizon, path = { mx, my, ... }, cap_base, cap_start, cap_floor,
  *   man_x, man_y, phase (0 go, 1 dwell, 2 back), dest_mx, dest_my,
  *   dwell_left, go = { x, y, ... }, bless_x, bless_y, stuck_bless,
- *   plan_fallback,
+ *   plan_fallback, margin_wu,
  *   jitter_down, rewind_max,
  *   shells = { x, y, angle, life, owner, pill, onboat, base_class, id, ... },
  *   pills  = { mx, my, alive, fires, reload, wait, id, ... },
@@ -3930,6 +3930,7 @@ static int l_wsim_dodge(lua_State *L) {
   in->bless_y     = (uint8_t) brc_dodge_num(L, 3, "bless_y", 0);
   in->stuck_bless = brc_dodge_num(L, 3, "stuck_bless", 0) != 0;
   in->plan_fallback = brc_dodge_num(L, 3, "plan_fallback", 0) != 0;
+  in->margin_wu = brc_dodge_num(L, 3, "margin_wu", 0);
   in->jitter_down = brc_dodge_num(L, 3, "jitter_down", 0);
   in->rewind_max  = brc_dodge_num(L, 3, "rewind_max", 1);
 

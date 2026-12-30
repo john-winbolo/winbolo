@@ -1793,6 +1793,7 @@ typedef struct {
   const BrainWorldSim *sim;
   const WSimDodgeIn *in;
   int onboat;          /* our tank is on a boat */
+  int margin;          /* WSimDodgeIn.margin_wu, or 0 in the run without it */
 } WSimDCtx;
 
 static int wsim_dodge_pill_at(const WSimDodgeIn *in, int mx, int my) {
@@ -1949,9 +1950,12 @@ static int wsim_dodge_passable(int t, int onboat) {
 }
 
 /* lgm.c lgmBlastCatches: does an explosion at (wx, wy) catch a builder at
- * (lx, ly)? */
+ * (lx, ly)? margin: the builder counts as this many WU nearer to a blast on
+ * open ground (0 = the engine's test). */
 static int wsim_dodge_catches(const WSimDCtx *c, int32_t lx, int32_t ly,
-                              int32_t wx, int32_t wy, int square_hit) {
+                              int32_t wx, int32_t wy, int square_hit, int margin) {
+  double dx = (double) ((long) wx - (long) lx);
+  double dy = (double) ((long) wy - (long) ly);
   int mx = (wx >> 8) & 0xFF, my = (wy >> 8) & 0xFF;
   int t = wsim_dodge_nibble(c->sim, mx, my);
   int p = wsim_dodge_pill_at(c->in, mx, my);
@@ -1959,9 +1963,13 @@ static int wsim_dodge_catches(const WSimDCtx *c, int32_t lx, int32_t ly,
               (p >= 0 && c->in->pills[p].alive) ||
               wsim_dodge_base_at(c->in, mx, my) >= 0;
   int on = ((lx >> 8) == mx && (ly >> 8) == my);
-  return hitRulesBuilderCaught(solid != 0, on != 0,
-                               (double) ((long) wx - (long) lx),
-                               (double) ((long) wy - (long) ly),
+  if (margin > 0) {
+    double d = sqrt(dx * dx + dy * dy);
+    double f = (d > margin) ? (d - margin) / d : 0.0;
+    dx *= f;
+    dy *= f;
+  }
+  return hitRulesBuilderCaught(solid != 0, on != 0, dx, dy,
                                c->in->rules->lgm_blast_shape,
                                c->in->rules->pill_range) ? 1 : 0;
 }
@@ -2264,6 +2272,7 @@ static void wsim_dodge_filter(const WSimDodgeIn *in, int h,
    * and at most the pill_range rule on open ground. */
   blast = sqrt(2.0) * WSIM_WU_PER_TILE;
   if (r->pill_range > blast) blast = r->pill_range;
+  if (in->margin_wu > 0) blast += in->margin_wu;
   man_reach = (double) man_max * h + blast;
   for (i = 0; i < in->go_n; i++) {
     /* His walk out: each of its places, then his walk from there. */
@@ -2309,10 +2318,11 @@ static int wsim_dodge_blast(const WSimDCtx *c, const struct WSimDodgeRun *run,
                             int32_t bx, int32_t by, int sq, WSimDodgeOut *out) {
   int rw, r0 = (s->owner == 0xFF) ? 0 : 1;
   int r1 = (s->owner == 0xFF) ? 0 : c->in->rewind_max;
+  int margin = (how == WSIM_DODGE_HOW_EXPIRY) ? c->margin : 0;
   for (rw = r0; rw <= r1; rw++) {
     int at = e - rw < 0 ? 0 : e - rw;
     if (!run->mout[at]) continue;
-    if (wsim_dodge_catches(c, run->mx[at], run->my[at], bx, by, sq)) {
+    if (wsim_dodge_catches(c, run->mx[at], run->my[at], bx, by, sq, margin)) {
       out->dead = 1;
       out->tick = e;
       out->how = how;
@@ -2329,8 +2339,9 @@ static int wsim_dodge_blast(const WSimDCtx *c, const struct WSimDodgeRun *run,
   return 0;
 }
 
-int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,
-                       const WSimDodgeCand *cand, WSimDodgeOut *out) {
+static int wsim_dodge_run(BrainWorldSim *sim, const WSimDodgeIn *in,
+                          const WSimDodgeCand *cand, int margin,
+                          WSimDodgeOut *out) {
   struct WSimDodgeRun *run;
   const BrainRules *r;
   WSimDCtx c;
@@ -2360,6 +2371,7 @@ int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,
   c.sim = sim;
   c.in = in;
   c.onboat = in->tank_onboat;
+  c.margin = margin;
 
   /* One shell's price on our tank: tank.c tankDamageAmount with a dealt
    * of 100 (a pill, or a tank whose modifier the brain does not see). */
@@ -2569,6 +2581,11 @@ int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,
   return 1;
 }
 
+int brainWorldSimDodge(BrainWorldSim *sim, const WSimDodgeIn *in,
+                       const WSimDodgeCand *cand, WSimDodgeOut *out) {
+  return wsim_dodge_run(sim, in, cand, in ? in->margin_wu : 0, out);
+}
+
 /* Our tank after ticks 1 .. n of the last brainWorldSimDodge run (n no
  * more than the ticks it ran: WSimDodgeOut.ticks). */
 int brainWorldSimDodgeTrack(const BrainWorldSim *sim, int n, int32_t *wx, int32_t *wy) {
@@ -2633,7 +2650,7 @@ int brainWorldSimDodgePick(BrainWorldSim *sim, const WSimDodgeIn *in,
                            const WSimDodgeCand *cands, int n_cands,
                            WSimDodgeOut *outs, int *n_run, int *rule,
                            int *kept, int *dropped) {
-  int i;
+  int i, pick;
   *n_run = 0;
   *rule = WSIM_DODGE_RULE_PLAN;
   if (kept) *kept = 0;
@@ -2647,5 +2664,17 @@ int brainWorldSimDodgePick(BrainWorldSim *sim, const WSimDodgeIn *in,
     if (!brainWorldSimDodge(sim, in, &cands[i], &outs[i])) break;
     *n_run = i + 1;
   }
+  pick = brainWorldSimDodgeChoose(outs, *n_run, in->plan_fallback, rule);
+  if (in->margin_wu <= 0 || *rule == WSIM_DODGE_RULE_CLEAN) return pick;
+  /* No input clears the margin: a near miss is still better than a kill,
+   * so the engine's own reach decides, the plan first. */
+  *rule = WSIM_DODGE_RULE_PLAN;
+  *n_run = 0;
+  for (i = 0; i < n_cands; i++) {
+    if (!wsim_dodge_run(sim, in, &cands[i], 0, &outs[i])) break;
+    *n_run = i + 1;
+    if (i == 0 && !outs[0].dead) return -1;
+  }
+  if (*n_run < 1) return -1;
   return brainWorldSimDodgeChoose(outs, *n_run, in->plan_fallback, rule);
 }
