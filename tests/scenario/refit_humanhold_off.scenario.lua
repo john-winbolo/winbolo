@@ -36,9 +36,7 @@
 --
 -- GATE: ticks=7000 bots=0 ai=yesfull gametype=open seed=42
 
--- ML_GOAL_MODE=off: the run was staged on the fixed goal weights. With learned
--- goals the bot drives elsewhere and the human comes back after the hold ends.
-local TOKENS = "cfg=HUMAN_TEST_SEATS=8,cfg=HUMAN_REPAIR_HOLD=false,cfg=ML_GOAL_MODE=off"
+local TOKENS = "cfg=HUMAN_TEST_SEATS=8,cfg=HUMAN_REPAIR_HOLD=false"
 local WANT   = "bug"          -- "bug" or "fix"
 local TAG    = "HUMANHOLD"
 
