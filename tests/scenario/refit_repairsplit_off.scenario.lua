@@ -68,7 +68,7 @@ local WANT   = "bug"          -- "bug" or "fix"
 local TAG    = "REPAIRSPLIT"
 
 local RUN_END = 4000          -- engine ticks after the start (40 s)
-local WINDOW  = 3000          -- engine ticks after the case starts (30 s)
+local WINDOW  = 1500          -- engine ticks after the case starts (15 s); later the old rule repairs too (+2006)
 local PILL    = 15            -- brain pill # (Log Viewer #16)
 local PX, PY  = 123, 124
 local CASE_HP = 11            -- the case: armour at or below this
