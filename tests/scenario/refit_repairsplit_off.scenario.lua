@@ -33,6 +33,11 @@
 -- pill's square, owner and armour; the pills in tanks; every base's owner
 -- and stock; all 4 tanks' squares, headings and stocks. No pill anger,
 -- health or damage is scripted.
+-- One stock differs from g19: p0 starts with armour 25 and shells 20, not 20
+-- and 16. With learned goals on (the default bot) and g19's stock, p0 drives
+-- to its base for armour and shells for the whole window, so the on side has
+-- no free bot to repair with. With 40 shells or armour 30 / shells 24 the old
+-- rule repairs too.
 --
 -- THE TANKS: all four run the real brain, fresh, from their g19 squares.
 -- p0 and p1 are HELM; p2 and p3 are MAST (preset=mast), on g19's teams
@@ -61,8 +66,7 @@
 --
 -- GATE: ticks=5000 bots=0 ai=yesfull gametype=tournament seed=42
 
--- ML_GOAL_MODE=off: the run was staged on the fixed goal weights.
-local TOKENS = "cfg=REPAIR_SPLIT_FALLBACK=false;cfg=ML_GOAL_MODE=off"
+local TOKENS = "cfg=REPAIR_SPLIT_FALLBACK=false"
 local ENEMY  = "preset=mast"
 local P1GOAL = "cfg=TEST_FORCE_GOAL=attack_pill:137:138"   -- p1's g19 role: busy east/south, away from #15
 local WANT   = "bug"          -- "bug" or "fix"
@@ -119,7 +123,7 @@ local TANKS = {
   [3] = { x = 113, y = 131, dir = 216, team = 2 },
 }
 local STOCKS = {
-  [0] = { armour = 20, shells = 16, mines = 0, trees = 14 },
+  [0] = { armour = 25, shells = 20, mines = 0, trees = 14 },
   [1] = { armour = 40, shells = 23, mines = 0, trees = 5 },
   [2] = { armour = 25, shells = 20, mines = 40, trees = 14 },
   [3] = { armour = 15, shells = 18, mines = 21, trees = 17 },
