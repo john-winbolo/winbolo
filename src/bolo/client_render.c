@@ -453,7 +453,7 @@ void clientRenderFrame(ClientSim *csPtr, updateType value) {
       scnTnk.pos[0].frame = tankGetFrameAt(&MY_TANK(csPtr), rang);
     }
     screenLgmPrepare(csPtr, &lgms, clientSimGetXOffset(csPtr), (BYTE) (clientSimGetXOffset(csPtr) + MAIN_BACK_BUFFER_SIZE_X-1 ), clientSimGetYOffset(csPtr), (BYTE) (clientSimGetYOffset(csPtr) + MAIN_BACK_BUFFER_SIZE_Y-1));
-    if (tankIsGunsightShow(&MY_TANK(csPtr)) == TRUE) {
+    if (clientSimIsMyTankAlive(csPtr)) {
       WORLD gsrx, gsry;
       float gsra;
       clientSimGetRenderedTankPos(csPtr, &gsrx, &gsry, &gsra);

@@ -91,7 +91,6 @@
 #define STR_DLGKEYSETUP_VIEW                222
 #define STR_DLGKEYSETUP_SCROLL              223
 #define STR_DLGKEYSETUP_AUTOSLOWDOWN        226
-#define STR_DLGKEYSETUP_AUTOGUNSIGHT        227
 #define STR_DLGKEYSETUP_FASTER              228
 #define STR_DLGKEYSETUP_SLOWER              229
 #define STR_DLGKEYSETUP_TURNLEFT            230
@@ -364,7 +363,6 @@
 #define STR_MENU_REQUIRES                   551
 #define STR_MENU_SMOOTH_SCROLLING           552
 #define STR_MENU_AUTO_SCROLLING             553
-#define STR_MENU_SHOW_GUNSIGHT              554
 #define STR_MENU_LETTERBOX_GRAY             1493
 #define STR_MENU_MSG_NAMES_SUB              555
 #define STR_MENU_TANK_LABELS_SUB            556

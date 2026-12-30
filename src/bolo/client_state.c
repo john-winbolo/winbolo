@@ -29,7 +29,6 @@
 #include <stdlib.h>
 #include "global.h"
 #include "client_state.h"
-#include "client_sim.h"
 #include "tank.h"
 #include "gametype.h"
 #include "input_packet.h"
@@ -91,7 +90,7 @@ void clientStateTankUpdate(struct GameSim *sim, tank *predictedTank, tankButton 
     tankSetAutoSlowdown(predictedTank, pref);
 }
 
-void clientStatePredictTick(ClientSim *csim, ClientState *cs, const InputPacket *pkt,
+void clientStatePredictTick(const InputPacket *pkt,
                             tank *predictedTank, GameSim *sim,
                             bool isKeysTick, bool inBrain) {
     tankButton tb;
@@ -114,9 +113,9 @@ void clientStatePredictTick(ClientSim *csim, ClientState *cs, const InputPacket 
     {
         uint8_t gsAdj = (pkt->flags & INPUT_FLAG_GUNSIGHT_MASK) >> INPUT_FLAG_GUNSIGHT_SHIFT;
         if (gsAdj == 1) {
-            tankGunsightIncrease(csim, sim, predictedTank);
+            tankGunsightIncrease(sim, predictedTank);
         } else if (gsAdj == 2) {
-            tankGunsightDecrease(csim, sim, predictedTank);
+            tankGunsightDecrease(sim, predictedTank);
         }
     }
 

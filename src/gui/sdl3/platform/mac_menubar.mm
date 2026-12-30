@@ -43,7 +43,6 @@ extern "C" void sdl3ImguiToggleFullScreen(struct ClientSim *cs);
 
 extern "C" void windowSmoothScrolling_toggle(void);
 extern "C" void windowAutomaticScrolling_toggle(struct ClientSim *cs);
-extern "C" void windowShowGunsight_toggle(struct ClientSim *cs);
 extern "C" void windowLabelOwnTank_toggle(struct ClientSim *cs);
 extern "C" void windowShowPillLabels_toggle(struct ClientSim *cs);
 extern "C" void windowShowBaseLabels_toggle(struct ClientSim *cs);
@@ -109,7 +108,6 @@ static NSMenu     *s_messageLabelsMenu       = nil;
 static NSMenu     *s_tankLabelsMenu          = nil;
 static NSMenuItem *s_smoothScrollingItem     = nil;
 static NSMenuItem *s_autoScrollingItem       = nil;
-static NSMenuItem *s_showGunsightItem        = nil;
 static NSMenuItem *s_pillLabelsItem          = nil;
 static NSMenuItem *s_baseLabelsItem          = nil;
 static NSMenuItem *s_noOwnLabelItem          = nil;
@@ -260,7 +258,6 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onToggleFullScreen:(id)sender;
 - (void)onSmoothScrolling:(id)sender;
 - (void)onAutoScrolling:(id)sender;
-- (void)onShowGunsight:(id)sender;
 - (void)onLabelOwnTank:(id)sender;
 - (void)onPillboxLabels:(id)sender;
 - (void)onBaseLabels:(id)sender;
@@ -373,10 +370,6 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onAutoScrolling:(id)sender {
     (void)sender;
     if (g_clientSim) windowAutomaticScrolling_toggle((struct ClientSim *)g_clientSim);
-}
-- (void)onShowGunsight:(id)sender {
-    (void)sender;
-    if (g_clientSim) windowShowGunsight_toggle((struct ClientSim *)g_clientSim);
 }
 - (void)onLabelOwnTank:(id)sender {
     (void)sender;
@@ -1046,14 +1039,6 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
     [editMenu addItem:autoScrollItem];
     s_autoScrollingItem = autoScrollItem;
 
-    NSMenuItem *showGunsightItem = [[NSMenuItem alloc]
-        initWithTitle:LANG_STR(STR_MENU_SHOW_GUNSIGHT)
-        action:@selector(onShowGunsight:)
-        keyEquivalent:@"g"];
-    [showGunsightItem setTarget:g_bridge];
-    [editMenu addItem:showGunsightItem];
-    s_showGunsightItem = showGunsightItem;
-
     /* Message Labels submenu — tag values are labelLen enum members. */
     NSMenuItem *msgLabelsRoot = [editMenu addItemWithTitle:LANG_STR(STR_MENU_MSG_NAMES_SUB) action:nil keyEquivalent:@""];
     NSMenu *msgLabelsMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_MSG_NAMES_SUB)];
@@ -1537,7 +1522,6 @@ void mac_menubar_refresh(const struct MacMenuState *s) {
     }
 
     if (s_autoScrollingItem)         [s_autoScrollingItem         setState:(s->autoScrolling         ? NSControlStateValueOn : NSControlStateValueOff)];
-    if (s_showGunsightItem)          [s_showGunsightItem          setState:(s->showGunsight          ? NSControlStateValueOn : NSControlStateValueOff)];
     if (s_pillLabelsItem)            [s_pillLabelsItem            setState:(s->showPillLabels        ? NSControlStateValueOn : NSControlStateValueOff)];
     if (s_baseLabelsItem)            [s_baseLabelsItem            setState:(s->showBaseLabels        ? NSControlStateValueOn : NSControlStateValueOff)];
 

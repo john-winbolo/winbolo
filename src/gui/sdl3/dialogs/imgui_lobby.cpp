@@ -3409,9 +3409,8 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
         /* This dialog owns the frame while it is up, so the Key Setup popup
            the in-game frame draws has to be drawn here too — the same reason
-           voiceTick runs from this loop. NULL rather than cs: the popup seeds
-           its two checkboxes from a live tank when it is given one, and a
-           lobby has no tank, only an idle slot. */
+           voiceTick runs from this loop. Pass NULL so Auto Slowdown uses
+           the saved setting. The lobby has no live tank to read it from. */
         imguiKeySetupRenderInGamePopup(NULL);
         sdl3ImguiView3dSwitchNotice();
 

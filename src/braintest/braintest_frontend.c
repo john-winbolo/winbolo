@@ -137,10 +137,6 @@ void frontEndEnableLeaveAllyMenu(bool enabled) {
   (void)enabled;
 }
 
-void frontEndShowGunsight(ClientSim *cs, bool isShown) {
-  (void)cs; (void)isShown;
-}
-
 void frontEndRedrawAll(ClientSim *cs) {
   (void)cs;
 }

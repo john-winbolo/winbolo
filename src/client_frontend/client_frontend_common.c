@@ -7,7 +7,7 @@
  * suspend/pause) stay in each driver.
  *
  * These reference frontend globals defined once per client binary
- * (showGunsight/... and keys live in winbolo.c on desktop, main_wasm.c on web)
+ * (in winbolo.c on desktop and main_wasm.c on web)
  * and call windowRedrawAll, which each driver implements for its renderer. */
 
 #include "client_sim.h"
@@ -114,7 +114,6 @@ bool clientFrontInLobbyPhase(ClientSim *cs) {
 }
 
 extern keyItems keys;
-extern bool showGunsight;
 extern bool autoScrollingEnabled;
 extern bool showPillLabels;
 extern bool showBaseLabels;
@@ -151,12 +150,6 @@ void windowKeyPressed(ClientSim *cs, int keyCode) {
    * by polling in itemViewInputStep so holding a key auto-repeats through the
    * items; dispatching them here too would double-step on the entering
    * press. */
-}
-
-void windowShowGunsight_toggle(ClientSim *cs) {
-  showGunsight = !showGunsight;
-  if (cs) clientSimSetGunsight(cs, showGunsight);
-  gameFrontSaveCurrentPrefs();
 }
 
 void windowAutomaticScrolling_toggle(ClientSim *cs) {

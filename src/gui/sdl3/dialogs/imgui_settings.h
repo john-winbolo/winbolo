@@ -111,7 +111,7 @@ int imguiSettings3dDetailLevelNames(int which, const char **out);
  * has nothing to act on afterwards. */
 void imguiSettingsRenderSoundTab(SettingsRenderCtx *ctx);
 
-/* Render the shared Game/HUD tab (scrolling behaviour, gunsight).  ctx->cs is
+/* Render the shared Game/HUD tab (scrolling behaviour, labels).  ctx->cs is
  * NULL pre-game; the toggles tolerate it. */
 void imguiSettingsRenderGameHudTab(SettingsRenderCtx *ctx);
 

@@ -499,7 +499,6 @@ int gameFrontScnTextPopH = SCN_TEXT_POPOUT_DEFAULT_H;
 
 bool isServer = FALSE;
 bool useAutoslow;
-bool useAutohide;
 bool wantRejoin;
 
 /* NAT/UPnP toggles — wasm client never hosts a server, but the shared
@@ -569,7 +568,6 @@ ClientSim *humanSim = NULL;
 
 /* Used to set the preferences — defined in main_wasm.c */
 extern int frameRate;
-extern bool showGunsight;
 extern bool soundEffects;
 extern bool backgroundSound;
 extern bool useSoundKeepalive;
@@ -844,7 +842,6 @@ bool gameFrontWasmSetup(keyItems *keys) {
   gameFrontRemeber = FALSE;
 
   useAutoslow = FALSE;
-  useAutohide = FALSE;
 
   /* Seed default keys. A logged-in player's stored bindings (and the rest of
    * their synced settings) are applied afterwards by wasmApplyJoinPrefs, and
@@ -1376,7 +1373,6 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
   clientSimSetAiType(humanSim, compTanks);
   clientMutexWaitFor();
   clientSimSetTankAutoSlowdown(humanSim, useAutoslow);
-  clientSimSetTankAutoHideGunsight(humanSim, useAutohide);
   clientMutexRelease();
 
   dlgState = openFinished;
@@ -1390,7 +1386,6 @@ void gameFrontEnd(keyItems *keys, bool gamePlayed, bool isQuiting) {
   clientMutexWaitFor();
   if (gamePlayed == TRUE) {
     useAutoslow = clientSimGetTankAutoSlowdown(humanSim);
-    useAutohide = clientSimGetTankAutoHideGunsight(humanSim);
   }
   brainsHandlerShutdown();
   if (wasmTransportActive) {
@@ -1877,10 +1872,9 @@ BYTE gameFrontGetPlayerNum(void) {
   return clientSimGetServerPlayerNum(humanSim);
 }
 
-bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
+bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow) {
   gameFrontSetDefaultKeys(keys);
   *pUseAutoslow = FALSE;
-  *pUseAutohide = FALSE;
   return TRUE;
 }
 
@@ -1972,7 +1966,6 @@ void gameFrontPutPrefs(keyItems *keys) {
     wasmPrefsSetInt("KEYS", name, keys->kiPingDirect[i]);
   }
 
-  wasmPrefsSetBool("MENU", "Show Gunsight",   showGunsight);
   wasmPrefsSetBool("MENU", "Sound Effects",   soundEffects);
   wasmPrefsSetBool("MENU", "Show Newswire Messages",  showNewswireMessages);
   wasmPrefsSetBool("MENU", "Filter Offensive Words",  wordFilterIsEnabled() != 0);
@@ -1992,7 +1985,6 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetInt("MENU", "Master Volume",      windowMasterVolume);
 
   wasmPrefsSetBool("GAME OPTIONS", "Auto Slowdown", useAutoslow);
-  wasmPrefsSetBool("GAME OPTIONS", "Auto Show-Hide Gunsight", useAutohide);
 
   wasmPrefsSetFloat("SETTINGS", "Gamepad Scroll Sens",
                     g_gamepadScrollSensitivity);
@@ -2145,7 +2137,6 @@ void gameFrontPumpDirty(void) {
 void gameFrontSaveTankPrefs(ClientSim *cs) {
   if (cs != NULL) {
     useAutoslow = clientSimGetTankAutoSlowdown(cs);
-    useAutohide = clientSimGetTankAutoHideGunsight(cs);
   }
   gameFrontSaveCurrentPrefs();
 }

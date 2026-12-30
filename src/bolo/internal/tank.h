@@ -598,19 +598,6 @@ void tankGetStats(tank *value, BYTE *shellsAmount, BYTE *minesAmount, BYTE *armo
 void tankSetStats(tank *value, BYTE shellsAmount, BYTE minesAmount, BYTE armourAmount, BYTE treesAmount);
 
 /*********************************************************
-*NAME:          tankIsGunsightShow
-*AUTHOR:        John Morrison
-*CREATION DATE: 24/12/98
-*LAST MODIFIED: 24/12/98
-*PURPOSE:
-*  Returns whether the gunsight is visible or not
-*
-*ARGUMENTS:
-*  value  - Pointer to the tank structure
-*********************************************************/
-bool tankIsGunsightShow(tank *value);
-
-/*********************************************************
 *NAME:          tankGetGunsight
 *AUTHOR:        John Morrison
 *CREATION DATE: 24/12/98
@@ -656,12 +643,12 @@ void tankGetGunsightAt(struct GameSim *sim, tank *value, WORLD posX, WORLD posY,
 *CREATION DATE: 24/12/98
 *LAST MODIFIED: 24/12/98
 *PURPOSE:
-*  Adds a map unit on to the tank gunsight range
+*  Increases the gunsight range by half a map square
 *
 *ARGUMENTS:
 *  value  - Pointer to the tank structure
 *********************************************************/
-void tankGunsightIncrease(struct ClientSim *cs, struct GameSim *sim, tank *value);
+void tankGunsightIncrease(struct GameSim *sim, tank *value);
 
 /*********************************************************
 *NAME:          tankGunsightDecrease
@@ -669,27 +656,12 @@ void tankGunsightIncrease(struct ClientSim *cs, struct GameSim *sim, tank *value
 *CREATION DATE: 24/12/98
 *LAST MODIFIED: 24/12/98
 *PURPOSE:
-*  Adds a map unit on to the tank gunsight range
+*  Decreases the gunsight range by half a map square
 *
 *ARGUMENTS:
 *  value  - Pointer to the tank structure
 *********************************************************/
-void tankGunsightDecrease(struct ClientSim *cs, struct GameSim *sim, tank *value);
-
-/*********************************************************
-*NAME:          tankSetGunsight
-*AUTHOR:        John Morrison
-*CREATION DATE: 24/12/98
-*LAST MODIFIED: 24/12/98
-*PURPOSE:
-*  Sets the gunsight on or off
-*
-*ARGUMENTS:
-*  sim    - The game whose gunsight range the reset uses
-*  value  - Pointer to the tank structure
-*  shown  - if TRUE then gunsight shown
-*********************************************************/
-void tankSetGunsight(struct GameSim *sim, tank *value, bool shown);
+void tankGunsightDecrease(struct GameSim *sim, tank *value);
 
 /*********************************************************
 *NAME:          tankGetWorld
@@ -697,7 +669,7 @@ void tankSetGunsight(struct GameSim *sim, tank *value, bool shown);
 *CREATION DATE: 26/12/98
 *LAST MODIFIED: 26/12/98
 *PURPOSE:
-*  Sets the gunsight on or off
+*  Gets the tank's world coordinates
 *
 *ARGUMENTS:
 *  value  - Pointer to the tank structure
@@ -1413,35 +1385,6 @@ bool tankGetAutoSlowdown(tank *value);
 *  useSlowdown - TRUE if auto slowdown is used
 *********************************************************/
 void tankSetAutoSlowdown(tank *value, bool useSlowdown);
-
-/*********************************************************
-*NAME:          tankGetAutoHideGunsight
-*AUTHOR:        John Morrison
-*CREATION DATE: 4/1/00
-*LAST MODIFIED: 4/1/00
-*PURPOSE:
-*  Returns whether tank auto show/hide gunsight is enabled
-*  or not
-*
-*ARGUMENTS:
-*  value - Pointer to the tank structure
-*********************************************************/
-bool tankGetAutoHideGunsight(tank *value);
-
-/*********************************************************
-*NAME:          tankSetAutoHideGunsight
-*AUTHOR:        John Morrison
-*CREATION DATE: 4/1/00
-*LAST MODIFIED: 4/1/00
-*PURPOSE:
-*  Sets whether tank auto show/hide gunsight is enabled
-*  or not
-*
-*ARGUMENTS:
-*  value       - Pointer to the tank structure
-*  useAutohide - TRUE if auto slowdown is used
-*********************************************************/
-void tankSetAutoHideGunsight(tank *value, bool useAutohide);
 
 /*********************************************************
 *NAME:          tankJustFired

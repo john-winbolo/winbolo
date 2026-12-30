@@ -50,9 +50,8 @@
  * lean on is pinned in test_overview_view_policy.c.
  *
  * One more covers the accessor the overview draws its own crosshair from,
- * clientSimGetGunsightPos: it declines for a hidden sight and for a tank that
- * is dead and waiting to respawn, where clientSimGetGunsightTile still answers
- * with the map origin.
+ * clientSimGetGunsightPos: it declines for a tank waiting to respawn, where
+ * clientSimGetGunsightTile still answers with the map origin.
  *
  * The last case runs the reveal checks again over the real UDP transport, where
  * the map arrives as a download and terrain changes arrive out of band as map
@@ -68,6 +67,7 @@
 #include "server_sim.h"
 #include "game_sim.h"
 #include "client_sim.h"
+#include "client_render.h"
 #include "client_net.h"
 #include "client_connect_state.h" /* CLIENT_CONNECT_CONNECTED */
 #include "client_sim_internal.h" /* installCompressedMap — the resync path */
@@ -2031,28 +2031,21 @@ int run_overview_gunsight(void) {
     BYTE px = GUNSIGHT_SENTINEL;
     BYTE py = GUNSIGHT_SENTINEL;
 
-    /* A tank starts with the sight hidden — the same flag the Show Gunsight
-     * preference and auto-hide drive. Nothing to draw, and nothing written. */
-    UT_ASSERT_MSG(clientSimGetGunsightPos(f.cs, &mx, &my, &px, &py) != TRUE,
-                  "a hidden gunsight reported a position");
-    UT_ASSERT_MSG(mx == GUNSIGHT_SENTINEL && my == GUNSIGHT_SENTINEL &&
-                      px == GUNSIGHT_SENTINEL && py == GUNSIGHT_SENTINEL,
-                  "a failed read overwrote the caller's variables with %u,%u "
-                  "%u,%u", (unsigned)mx, (unsigned)my, (unsigned)px,
-                  (unsigned)py);
-
-    /* Shown, on a living tank: the case the crosshair is drawn for. */
-    clientSimSetGunsight(f.cs, true);
+    /* A live tank has a gunsight from the first frame. */
     UT_ASSERT_MSG(clientSimGetGunsightPos(f.cs, &mx, &my, &px, &py) == TRUE,
-                  "a shown gunsight on a living tank reported nothing");
+                  "a new tank reported no gunsight position");
+    clientSimCenterTank(f.cs);
+    clientRenderFrame(f.cs, redraw);
+    UT_ASSERT(ut_main_gunsight_shown());
 
     /* Dead but still in its slot, which is what the server leaves behind for
-     * the whole of deathWait. The sight is still shown, so dying is the only
-     * thing the accessor can be answering to. */
+     * the whole of deathWait. */
     tankSetDestroyed(&f.gs->tanks[f.me], TRUE);
     mx = my = px = py = GUNSIGHT_SENTINEL;
     UT_ASSERT_MSG(clientSimGetGunsightPos(f.cs, &mx, &my, &px, &py) != TRUE,
                   "a dead tank reported a gunsight position");
+    clientRenderFrame(f.cs, redraw);
+    UT_ASSERT(!ut_main_gunsight_shown());
     UT_ASSERT_MSG(mx == GUNSIGHT_SENTINEL && my == GUNSIGHT_SENTINEL &&
                       px == GUNSIGHT_SENTINEL && py == GUNSIGHT_SENTINEL,
                   "a failed read overwrote the caller's variables with %u,%u "
@@ -2081,6 +2074,8 @@ int run_overview_gunsight(void) {
     tankSetDestroyed(&f.gs->tanks[f.me], FALSE);
     UT_ASSERT_MSG(clientSimGetGunsightPos(f.cs, &mx, &my, &px, &py) == TRUE,
                   "a respawned tank reported no gunsight position");
+    clientRenderFrame(f.cs, redraw);
+    UT_ASSERT(ut_main_gunsight_shown());
 
     overviewFixtureStop(&f);
     return 0;

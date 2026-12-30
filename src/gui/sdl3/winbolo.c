@@ -127,9 +127,6 @@ static void windowEnsureOnScreen(SDL_Window *win);
    Match display, 60, 30 or Unlimited. */
 int frameRate = FRAME_LIMIT_DISPLAY;
 
-/* Whether the Gunsight is shown or not */
-bool showGunsight = FALSE;
-
 /* Whether the sound effects are turned on or not */
 bool soundEffects = TRUE;
 /* Whether sound effects are panned by where they happen */
@@ -1628,7 +1625,6 @@ void windowReCreate(void) {
  * windowApplyMenuChecks — apply prefs to backend
  * ------------------------------------------------------- */
 void windowApplyMenuChecks(ClientSim *cs) {
-  clientSimSetGunsight(cs, showGunsight);
   clientSimSetAutoScroll(cs, autoScrollingEnabled);
   clientSimSetLabelOwnTank(cs, labelSelf);
   clientSimSetLabelMessage(cs, labelMsg);
@@ -2575,10 +2571,8 @@ void frontEndSetPlayerCheckState(struct ClientSim *cs, playerNumbers value, bool
 
 void frontEndApplyLocalTankPrefs(struct ClientSim *cs) {
   extern bool useAutoslow;
-  extern bool useAutohide;
   if (cs == NULL) return;
   clientSimSetTankAutoSlowdown(cs, useAutoslow);
-  clientSimSetTankAutoHideGunsight(cs, useAutohide);
 }
 
 /* -------------------------------------------------------
@@ -2623,15 +2617,6 @@ void frontEndEnableRequestAllyMenu(bool enabled) {
 
 void frontEndEnableLeaveAllyMenu(bool enabled) {
   (void)enabled;
-}
-
-/* -------------------------------------------------------
- * frontEndShowGunsight — auto show/hide gunsight callback
- * ------------------------------------------------------- */
-void frontEndShowGunsight(ClientSim *cs, bool isShown) {
-  if (!clientFrontIsActiveUiSim(cs)) return;
-  showGunsight = !isShown;
-  clientSimSetGunsight(cs, showGunsight);
 }
 
 /* -------------------------------------------------------

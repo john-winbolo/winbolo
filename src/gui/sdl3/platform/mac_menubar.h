@@ -73,7 +73,6 @@ struct MacMenuState {
     bool fit4x;            /* 4x */
     bool smoothScrolling;
     bool autoScrolling;
-    bool showGunsight;
     bool showPillLabels;
     bool showBaseLabels;
     bool noOwnLabel;       /* !labelSelf — drawn checked when own-tank label is hidden */

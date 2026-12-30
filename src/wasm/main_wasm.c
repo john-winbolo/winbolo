@@ -82,7 +82,6 @@ extern ClientSim *humanSim;
    because the shared settings code refers to it. */
 int frameRate = FRAME_LIMIT_DISPLAY;
 
-bool showGunsight = TRUE;  /* WASM default: gunsight on unless synced prefs override */
 bool soundEffects = TRUE;
 bool backgroundSound = TRUE;
 bool useSoundKeepalive = FALSE;
@@ -1278,7 +1277,6 @@ static void wasmGameStateReset(void) {
 void windowLeaveGame(void) { s_leaveRequested = TRUE; }
 
 void windowApplyMenuChecks(ClientSim *cs) {
-  clientSimSetGunsight(cs, showGunsight);
   clientSimSetAutoScroll(cs, autoScrollingEnabled);
   clientSimSetLabelOwnTank(cs, labelSelf);
   clientSimSetLabelMessage(cs, labelMsg);
@@ -1305,7 +1303,6 @@ void windowApplyMenuChecks(ClientSim *cs) {
  * again.
  * ------------------------------------------------------- */
 extern bool useAutoslow;   /* defined in gamefront_wasm.c */
-extern bool useAutohide;
 void windowSetSoundVolume(int pct);   /* defined below, after this function */
 void windowSetMasterVolume(int pct);  /* likewise */
 /* The voice settings, from gui/sdl3/voice_settings.c. */
@@ -1406,7 +1403,6 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
 
   cJSON *m = cJSON_GetObjectItemCaseSensitive(root, "MENU");
   if (cJSON_IsObject(m)) {
-    showGunsight              = prefBool(m, "Show Gunsight",                 showGunsight);
     soundEffects              = prefBool(m, "Sound Effects",                 soundEffects);
     showNewswireMessages      = prefBool(m, "Show Newswire Messages",        showNewswireMessages);
     wordFilterSetEnabled(prefBool(m, "Filter Offensive Words", wordFilterIsEnabled() != 0) ? 1 : 0);
@@ -1433,7 +1429,6 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
   cJSON *g = cJSON_GetObjectItemCaseSensitive(root, "GAME OPTIONS");
   if (cJSON_IsObject(g)) {
     useAutoslow = prefBool(g, "Auto Slowdown",           useAutoslow);
-    useAutohide = prefBool(g, "Auto Show-Hide Gunsight",  useAutohide);
   }
 
   /* SETTINGS: gamepad sensitivities (clamped to the same ranges as desktop
@@ -1497,7 +1492,6 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
   if (humanSim) {
     windowApplyMenuChecks(humanSim);
     clientSimSetTankAutoSlowdown(humanSim, useAutoslow);
-    clientSimSetTankAutoHideGunsight(humanSim, useAutohide);
   }
   printf("[WASM] applied join prefs\n");
 }
@@ -1940,18 +1934,10 @@ void frontEndSetPlayerCheckState(struct ClientSim *cs, playerNumbers value, bool
 void frontEndApplyLocalTankPrefs(struct ClientSim *cs) {
   if (cs == NULL) return;
   clientSimSetTankAutoSlowdown(cs, useAutoslow);
-  clientSimSetTankAutoHideGunsight(cs, useAutohide);
 }
 
 void frontEndEnableRequestAllyMenu(bool enabled) { (void)enabled; }
 void frontEndEnableLeaveAllyMenu(bool enabled)   { (void)enabled; }
-
-void frontEndShowGunsight(ClientSim *cs, bool isShown) {
-  if (clientSimIsBot(cs)) return;
-  if (!clientFrontIsActiveUiSim(cs)) return;
-  showGunsight = !isShown;
-  clientSimSetGunsight(cs, showGunsight);
-}
 
 void frontEndShowAllianceRequest(char *playerName, BYTE playerNum) {
   if (showAllianceReq) {

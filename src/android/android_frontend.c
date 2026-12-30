@@ -47,7 +47,6 @@
  * ------------------------------------------------------- */
 
 extern int frameRate;
-extern bool showGunsight;
 extern bool soundEffects;
 extern bool backgroundSound;
 extern bool useSoundKeepalive;
@@ -100,7 +99,6 @@ void windowSetQuitting(void) { quitRequested = TRUE; winboloQuit = TRUE; finishe
 bool windowIsQuitting(void)   { return quitRequested; }
 
 void windowApplyMenuChecks(ClientSim *cs) {
-  clientSimSetGunsight(cs, showGunsight);
   clientSimSetAutoScroll(cs, autoScrollingEnabled);
   clientSimSetLabelOwnTank(cs, labelSelf);
   clientSimSetLabelMessage(cs, labelMsg);
@@ -165,7 +163,7 @@ void windowSetFrameRate(int newFrameRate, bool setTimer) {
   frameRate = newFrameRate;
 }
 
-/* windowShowGunsight_toggle, windowAutomaticScrolling_toggle,
+/* windowAutomaticScrolling_toggle,
    windowShowPillLabels_toggle, windowShowBaseLabels_toggle, windowKeyPressed,
    windowSmoothScrolling_toggle and frontEndRedrawAll come from
    client_frontend_common.c, the one body every platform calls. */
@@ -463,24 +461,15 @@ void frontEndSetPlayerCheckState(struct ClientSim *cs, playerNumbers value, bool
   sdl3ImguiSetPlayerCheckState((unsigned char)value, isChecked);
 }
 
-/* The auto-slowdown and auto-hide-gunsight prefs, from gamefront.c, as on
-   the desktop. */
+/* Apply the auto-slowdown preference from gamefront.c as on the desktop. */
 void frontEndApplyLocalTankPrefs(struct ClientSim *cs) {
   extern bool useAutoslow;
-  extern bool useAutohide;
   if (cs == NULL) return;
   clientSimSetTankAutoSlowdown(cs, useAutoslow);
-  clientSimSetTankAutoHideGunsight(cs, useAutohide);
 }
 
 void frontEndEnableRequestAllyMenu(bool enabled) { (void)enabled; }
 void frontEndEnableLeaveAllyMenu(bool enabled)   { (void)enabled; }
-
-void frontEndShowGunsight(ClientSim *cs, bool isShown) {
-  if (!clientFrontIsActiveUiSim(cs)) return;
-  showGunsight = !isShown;
-  clientSimSetGunsight(cs, showGunsight);
-}
 
 void frontEndShowAllianceRequest(char *playerName, BYTE playerNum) {
   sdl3ImguiShowAllianceRequest(playerName, playerNum);

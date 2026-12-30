@@ -479,7 +479,6 @@ static openingStates s_lobbyReturnState = openWelcome;
 bool isServer = FALSE;
 
 bool useAutoslow;
-bool useAutohide;
 
 bool wantRejoin;
 
@@ -839,7 +838,6 @@ static bool isScenarioTutorial = FALSE;
 
 /* Used to set the preferences — defined in winbolo.c */
 extern int frameRate;
-extern bool showGunsight;
 extern bool soundEffects;
 /* BOLO_MOBILE is defined in dialogs/imgui_dialog_utils.h, which this file
    does not include, so the platform tests here name the platforms. */
@@ -956,7 +954,7 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
   }
 
   /* Read preferences */
-  gameFrontGetPrefs(keys, &useAutoslow, &useAutohide);
+  gameFrontGetPrefs(keys, &useAutoslow);
 
   /* Make the saved skin current before anything builds a tile sheet or
    * loads the background. An id that no longer resolves leaves the
@@ -1153,7 +1151,6 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
 
   clientMutexWaitFor();
   clientSimSetTankAutoSlowdown(humanSim, useAutoslow);
-  clientSimSetTankAutoHideGunsight(humanSim, useAutohide);
   clientMutexRelease();
 
   if (out_cs) {
@@ -1163,13 +1160,10 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
 }
 
 /* -------------------------------------------------------
- * gameFrontSaveTankPrefs — copy auto-slowdown and
- * auto-hide-gunsight from the tank into frontend globals
- * so they survive a return-to-lobby (which skips
- * gameFrontEnd).
+ * gameFrontSaveTankPrefs - preserve auto-slowdown on return to lobby
  * ------------------------------------------------------- */
 void gameFrontSaveTankPrefs(ClientSim *cs) {
-  /* No-op since the keys dialog persists useAutoslow / useAutohide
+  /* No-op since the keys dialog persists useAutoslow
    * directly to INI on OK. */
   (void)cs;
 }
@@ -1199,8 +1193,8 @@ void gameFrontEnd(keyItems *keys, bool gamePlayed, bool isQuiting) {
    * server takes its bots back before the player's own quit. */
   botHostEmbedLeave("the player left the game");
   clientMutexWaitFor();
-  /* No tank-readback here. The keys dialog persists useAutoslow /
-   * useAutohide directly to INI on OK (immediate-flush) and nothing
+  /* No tank-readback here. The keys dialog persists useAutoslow
+   * directly to INI on OK (immediate-flush) and nothing
    * during gameplay mutates tank->autoSlowdown after the initial
    * clientSimSetTankAutoSlowdown — so reading it back would just
    * round-trip the same value most of the time. The exception was
@@ -4202,14 +4196,13 @@ void gameFrontPumpPrefsSync(void) {
         keyItems liveKeys;
         const bool wasFullScreen = gameFrontFullScreen;
         windowGetKeys(&liveKeys);
-        gameFrontGetPrefs(&liveKeys, &useAutoslow, &useAutohide);
+        gameFrontGetPrefs(&liveKeys, &useAutoslow);
         windowSetKeys(&liveKeys);
         if (gameFrontFullScreen != wasFullScreen) {
           s_prefsSyncFullScreenChanged = true;
         }
         if (humanSim != NULL) {
           clientSimSetTankAutoSlowdown(humanSim, useAutoslow);
-          clientSimSetTankAutoHideGunsight(humanSim, useAutohide);
         }
         /* The account display_name wins over the synced Player Name. */
         if (s_prefsSyncWork.displayName[0] != '\0') {
@@ -5115,26 +5108,21 @@ static bool gameFrontNeverPlayed(void) {
 /* -------------------------------------------------------
  * gameFrontGetPrefs — read preferences from INI file
  * ------------------------------------------------------- */
-bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
+bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow) {
   char buff[FILENAME_MAX];
   char def[FILENAME_MAX];
 
   /* Steam Deck detection: prefer the SteamDeck=1 hint/env Steam sets,
      falling back to /etc/os-release for launch paths (Desktop-mode,
      non-Steam) where the env var isn't propagated. Used below to flip
-     touch/controller-oriented defaults ON (autoscroll, autoslow,
-     autohide) for first-launch UX on the Deck. Gunsight defaults ON
-     everywhere. Saved values still override. */
+     autoscroll and autoslow on for new Deck players. */
   bool isSteamDeck = uiModeIsSteamDeckHardware();
-  const char *gunsightDefault   = "Yes";
 #if defined(__IPHONEOS__) || defined(__ANDROID__)
   const char *autoScrollDefault = "Yes";
   const char *autoSlowDefault   = "Yes";
-  const char *autoHideDefault   = "Yes";
 #else
   const char *autoScrollDefault = isSteamDeck ? "Yes" : "No";
   const char *autoSlowDefault   = isSteamDeck ? "Yes" : "No";
-  const char *autoHideDefault   = isSteamDeck ? "Yes" : "No";
 #endif
 
   /* Asked once, before anything below can write to the preferences. A new
@@ -5801,8 +5789,6 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   timeLen = (int32_t)atol(buff);
   prefsGetString("GAME OPTIONS", "Auto Slowdown", autoSlowDefault, buff, FILENAME_MAX);
   *pUseAutoslow = YESNO_TO_TRUEFALSE(buff[0]);
-  prefsGetString("GAME OPTIONS", "Auto Show-Hide Gunsight", autoHideDefault, buff, FILENAME_MAX);
-  *pUseAutohide = YESNO_TO_TRUEFALSE(buff[0]);
 
   /* Visibility rules for games this client hosts. Clamped on read so a
    * hand-edited INI can't inject an out-of-range decay. A key that is
@@ -5990,10 +5976,6 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
     prefsGetString("MENU", "Frame Rate", "0", buff, FILENAME_MAX);
     frameRate = (int)frameLimitFromPref(frameLimitBuf, atoi(buff));
   }
-  /* Default ON for first-time players (no prefs file yet). Existing users
-   * keep whatever "Show Gunsight" they already saved in their INI. */
-  prefsGetString("MENU", "Show Gunsight", gunsightDefault, buff, FILENAME_MAX);
-  showGunsight = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("MENU", "Sound Effects", "Yes", buff, FILENAME_MAX);
   soundEffects = YESNO_TO_TRUEFALSE(buff[0]);
 #if !defined(__EMSCRIPTEN__)
@@ -6583,7 +6565,6 @@ void gameFrontPutPrefs(keyItems *keys) {
   intToStr(timeLen, buff, sizeof(buff));
   prefsSetString("GAME OPTIONS", "Time Length", buff);
   prefsSetString("GAME OPTIONS", "Auto Slowdown", TRUEFALSE_TO_STR(useAutoslow));
-  prefsSetString("GAME OPTIONS", "Auto Show-Hide Gunsight", TRUEFALSE_TO_STR(useAutohide));
   prefsSetString("GAME OPTIONS", "Pill View",
                  viewPolicyPrefWord(gameFrontViewPillPolicy));
   prefsSetString("GAME OPTIONS", "Base View",
@@ -6618,7 +6599,6 @@ void gameFrontPutPrefs(keyItems *keys) {
 
   /* Menu Items */
   prefsSetString("MENU", "Frame Limit", frameLimitToPref((FrameLimit)frameRate));
-  prefsSetString("MENU", "Show Gunsight", TRUEFALSE_TO_STR(showGunsight));
   prefsSetString("MENU", "Sound Effects", TRUEFALSE_TO_STR(soundEffects));
 #if !defined(__EMSCRIPTEN__)
   prefsSetString("MENU", "Positional Sound", TRUEFALSE_TO_STR(positionalSound));
