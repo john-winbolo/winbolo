@@ -12,11 +12,12 @@
 -- it every run.
 --
 -- THE MAP, maps/refit_repos_scarce_off.map (made by
--- gh_util_tests/work/refit_repostrees/mkmap_scarce.py, N=1 E1=1):
+-- gh_util_tests/work/refit_repostrees/mkmap_scarce.py, N=3 E1=1):
 -- open grass x 100..152, y 100..152 (centred, so file squares = game squares).
---   Ours (seat 0, solo): 1 back pill (126,138); with 1 pill the back target
---   is 0, so the back surplus is 1 and a single move scores about
---   150 - 50 + travel (about 130). Bases (122,148), (130,148).
+--   Ours (seat 0, solo): 3 back pills (126,138), (122,142), (130,142). The
+--   reposition score of (126,138) is 0, so its move beats attack_pill also
+--   with learned goals on (the default bot). With one back pill the score is
+--   about 130 and the learned goals choose attack_pill. Bases (122,148), (130,148).
 --   Enemy (owner seat 3, no bot): one pill at (126,114). No enemy base (with
 --   3 enemy pills and a base the attack_pill row gets the x2 hostile-ground
 --   scale and loses to any reposition).
@@ -30,8 +31,8 @@
 --
 -- PASS, within the GATE ticks (40 s, while the enemy pill still stands and
 -- attack_pill (about 72..100) is in the pool):
---   off (WANT bug): p0 shoots our own pill (the reposition, about 130 x0.5 =
---                   65 in the pool, beats attack_pill).
+--   off (WANT bug): p0 shoots our own pill (the reposition beats attack_pill in the
+--                   pool).
 --   on  (WANT fix): p0 never shoots our own pill (+150 gives about 280 x0.5 =
 --                   140, which loses to attack_pill). After the enemy pill is
 --                   taken, nothing else is in the pool and the move can still
@@ -43,8 +44,7 @@
 -- Clock: game.tick() counts 100 a second (engine tick, 6,000 = 1 min).
 -- Brain t is half the game tick (3,000 = 1 min).
 
--- ML_GOAL_MODE=off: the run was staged on the fixed goal weights.
-local TOKENS = "cfg=REPOS_TREE_SCARCE=false;cfg=ML_GOAL_MODE=off"
+local TOKENS = "cfg=REPOS_TREE_SCARCE=false"
 local WANT   = "bug"          -- "bug", "fix", "urgent" or "forest"
 local TAG    = "REPOSSCARCE"
 local p0     = 0

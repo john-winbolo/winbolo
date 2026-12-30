@@ -7,11 +7,12 @@
 -- Guard for the REPOS_TREE_SCARCE REFIT (2026-12-20; Andrew asked for it).
 --
 -- THE MAP, maps/refit_repos_scarce_forest.map (made by
--- gh_util_tests/work/refit_repostrees/mkmap_scarce.py, N=1 E1=1 F=1):
+-- gh_util_tests/work/refit_repostrees/mkmap_scarce.py, N=3 E1=1 F=1):
 -- open grass x 100..152, y 100..152 (centred, so file squares = game squares).
---   Ours (seat 0, solo): 1 back pill (126,138); with 1 pill the back target
---   is 0, so the back surplus is 1 and a single move scores about
---   150 - 50 + travel (about 130). Bases (122,148), (130,148).
+--   Ours (seat 0, solo): 3 back pills (126,138), (122,142), (130,142). The
+--   reposition score of (126,138) is 0, so its move beats attack_pill also
+--   with learned goals on (the default bot). With one back pill the score is
+--   about 130 and the learned goals choose attack_pill. Bases (122,148), (130,148).
 --   Enemy (owner seat 3, no bot): one pill at (126,114). No enemy base (with
 --   3 enemy pills and a base the attack_pill row gets the x2 hostile-ground
 --   scale and loses to any reposition).
@@ -31,8 +32,7 @@
 -- Clock: game.tick() counts 100 a second (engine tick, 6,000 = 1 min).
 -- Brain t is half the game tick (3,000 = 1 min).
 
--- ML_GOAL_MODE=off: the run was staged on the fixed goal weights.
-local TOKENS = "cfg=ML_GOAL_MODE=off"
+local TOKENS = ""
 local WANT   = "forest"          -- "bug", "fix", "urgent" or "forest"
 local TAG    = "REPOSSCARCE"
 local p0     = 0

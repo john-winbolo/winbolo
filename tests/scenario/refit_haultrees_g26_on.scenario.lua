@@ -36,6 +36,10 @@
 -- pill's square, owner and armour; the pills in tanks (p0: #1, #10, #12,
 -- #14; p1: #0); every base's owner and stock; all 4 tanks' squares,
 -- headings and stocks. No pill anger, health or damage is scripted.
+-- One stock differs from g26: p0 starts with armour 15, not 30. With learned
+-- goals on (the default bot) and armour 30, p0 takes the same capture_base
+-- pick but gets away to its base, so the off side does not die. Armour 15 is
+-- what p0 had in g26 after p2's two hits.
 --
 -- THE TANKS: all four run the real brain, fresh, from their g26 squares.
 -- p0 and p1 are HELM (no tokens); p2 and p3 are MAST (preset=mast), on
@@ -53,8 +57,7 @@
 --
 -- GATE: ticks=6000 bots=0 ai=yesfull gametype=tournament seed=42
 
--- ML_GOAL_MODE=off: the run was staged on the fixed goal weights.
-local TOKENS = "cfg=ML_GOAL_MODE=off"
+local TOKENS = ""
 local ENEMY  = "preset=mast"
 local WANT   = "fix"          -- "bug" or "fix"
 local TAG    = "HAULTREES"
@@ -107,7 +110,7 @@ local TANKS = {
   [3] = { x = 109, y = 115, dir = 227, team = 2 },
 }
 local STOCKS = {
-  [0] = { armour = 30, shells = 16, mines = 31, trees = 1 },
+  [0] = { armour = 15, shells = 16, mines = 31, trees = 1 },
   [1] = { armour = 35, shells = 5, mines = 3, trees = 0 },
   [2] = { armour = 35, shells = 29, mines = 25, trees = 7 },
   [3] = { armour = 30, shells = 23, mines = 24, trees = 20 },
