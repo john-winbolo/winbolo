@@ -22,12 +22,14 @@
 -- THE STATE (engine 193900, brain 96950; p1 picked attack_pill #13 at
 -- brain 96621): every pill's square, owner and armour; every base's owner
 -- and stock; pill #11 carried by p1. p1 (HELM GoalHunter, fresh brain)
--- starts on (140,137) dir 99, armour 40, shells 30, mines 33,
--- trees 7 (player1.jsonl), builder in the tank. Nothing is scripted
--- after the start. The fresh brain first drives west to (127,124) and back,
--- so the stall comes about 35 s after the start. Starts at engine
--- 193300 (the goal pick), 193700 and 194000 took the same road, but the tank
--- stopped within reach of the builder and he got in (no stall).
+-- has armour 40, shells 30, mines 33, trees 7 (player1.jsonl).
+--
+-- THE START is the moment of the stall (2026-12-30). p1 starts on (143,148),
+-- its builder is sent to the tree on (145,150), and as soon as he is out the
+-- tank is put on the river square (144,150), stopped, with no boat: where g50
+-- stood. Nothing is scripted after that. The arena first started on (140,137)
+-- and let the bot drive to the river on its own, but any small change of its
+-- standoff point sent it down another road and no river hold ever came.
 --
 -- STAGING (REFIT rule 7): cfg=TEST_FORCE_GOAL=attack_pill:125:132 pins p1's
 -- goal to #13 (g50's goal). p0, p2 and p3 run the idle brain, never fire,
@@ -97,10 +99,12 @@ local BASES = {   -- owner seat, armour, shells, mines
 }
 local TANKS = {
   [0] = { x = 117, y = 111, dir = 72, team = 1 },
-  [1] = { x = 140, y = 137, dir = 99, team = 1 },
+  [1] = { x = 143, y = 148, dir = 128, team = 1 },
   [2] = { x = 110, y = 126, dir = 21, team = 2 },
   [3] = { x = 103, y = 116, dir = 20, team = 2 },
 }
+local TREE  = { 145, 150 }    -- the tree the builder is sent to
+local RIVER = { 144, 150 }    -- g50's stall square
 local P1 = { armour = 40, shells = 30, mines = 33, trees = 7 }
 
 local frame, phase, spawned = 0, "setup", {}
@@ -210,6 +214,7 @@ function on_tick(g, tick)
     g.log(string.format("%s_START t=%d p1=(%d,%d) arm=%d sh=%d mn=%d tr=%d allied01=%s", TAG,
       A.start, s.x, s.y, P1.armour, P1.shells, P1.mines, P1.trees, tostring(g.allied(0, 1))))
     phase = "run"
+    g.builder_order(1, "trees", TREE[1], TREE[2])
     return
   end
   if phase ~= "run" then return end
@@ -217,6 +222,15 @@ function on_tick(g, tick)
   local rt = tick - A.start
   local b = g.builder(1)
   local bs = b and b.state or "none"
+  if not A.on_river and m1 and not m1.dead then
+    if bs ~= "in_tank" and bs ~= "none" then
+      A.on_river = true
+      g.teleport(1, RIVER[1], RIVER[2], TANKS[1].dir)
+      g.set_boat(1, false)   -- a teleport to water gives a boat
+      m1 = g.tank(1)
+    end
+    g.set_speed(1, 0)
+  end
   if m1 and not m1.dead then
     local key = m1.mx * 256 + m1.my
     if key ~= A.pos then
