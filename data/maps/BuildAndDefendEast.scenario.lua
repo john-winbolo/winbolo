@@ -557,11 +557,15 @@ local function tell_mates()
     elseif not knows_area[p] or knows_kept[p] ~= kept then
       local area = string.format("%d:%d:%d:%d", CX - 14, CY - 15, EDGE - 1,
                                  CY + 15)
-      -- Two calls, as one value has no room for both. A setting stays where
+      -- A call each, as one value has no room for them all. A setting stays where
       -- it was put when a later table leaves it out.
       if game.bot_init(p, { cfg = "PILL_PICKUP_OFF=" .. tostring(kept)
           .. ";cfg=PILL_REPAIR_OFF=" .. tostring(kept) })
-          and game.bot_init(p, { cfg = "STAY_AREA=" .. area }) then
+          and game.bot_init(p, { cfg = "STAY_AREA=" .. area })
+          -- A fort's pillboxes stay where the players put them. "reposition
+          -- on" in the chat turns the moving back on.
+          and game.bot_init(p, {
+            cfg = "REPOSITION_DISABLE_WITH_HUMAN_ALLIES=true" }) then
         knows_area[p] = true
         knows_kept[p] = kept
         game.log(string.format("Build and Defend East: [fence] bot %d keeps to %s, "
@@ -634,22 +638,13 @@ local function next_start()
   return start
 end
 
--- A pillbox in an attacker's tank. When the map is at its limit, a dead one
--- outside the border is used again, and with none the attacker goes without.
--- One inside is the defenders' to pick up and is never taken from them.
+-- A new pillbox in an attacker's tank. When the map is at its limit the
+-- attacker goes without. One already on the field is never used again: it
+-- would vanish from the ground in front of the tanks fighting over it.
 local function bring_pillbox(p, tank)
   local n = nil
   if game.num_pills() < 16 then
     n = game.add_pill(tank.mx, tank.my, p)
-  else
-    for i = 1, game.num_pills() do
-      local pill = game.pill(i)
-      if pill ~= nil and not pill.in_tank and pill.armour == 0
-          and not inside(pill.x, pill.y) then
-        n = i
-        break
-      end
-    end
   end
   local given = n and game.give_pill(p, n)
   game.log(string.format("Build and Defend East: [pillbox] seat %d, attacker %d: %s",
