@@ -208,6 +208,91 @@ void serverSimResetPingState(ServerSim *sim) {
     memset(sim->pingBurstIdx, 0, sizeof(sim->pingBurstIdx));
 }
 
+bool serverSimBotOrderTakeAllowance(ServerSim *sim, BYTE slot) {
+    uint32_t back;
+    if (sim == NULL || slot >= MAX_TANKS) return false;
+    back = (sim->tick - sim->botOrderRefillTick[slot]) / BOT_ORDER_REFILL_TICKS;
+    if (back >= sim->botOrderSpent[slot]) {
+        sim->botOrderSpent[slot] = 0;
+        sim->botOrderRefillTick[slot] = sim->tick;
+    } else {
+        sim->botOrderSpent[slot] = (uint8_t)(sim->botOrderSpent[slot] - back);
+        sim->botOrderRefillTick[slot] += back * BOT_ORDER_REFILL_TICKS;
+    }
+    if (sim->botOrderSpent[slot] >= BOT_ORDER_BURST) return false;
+    sim->botOrderSpent[slot]++;
+    return true;
+}
+
+/* Buffer bot `slot`'s waiting route, all of its parts or, when the buffer has
+ * no room for them, none. */
+static void flushBotOrderRoute(ServerSim *sim, int slot) {
+    const uint8_t *xy = sim->botOrderRoute[slot].xy;
+    int count = sim->botOrderRoute[slot].count;
+    int parts = (count + BOT_ORDER_ROUTE_PART - 1) / BOT_ORDER_ROUTE_PART;
+    int p;
+    if (count == 0 || sim->eventCount + parts > MAX_SNAPSHOT_EVENTS) return;
+    for (p = 0; p < parts; p++) {
+        GameEvent ev;
+        int first = p * BOT_ORDER_ROUTE_PART;
+        int here = count - first;
+        if (here > BOT_ORDER_ROUTE_PART) here = BOT_ORDER_ROUTE_PART;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = EVENT_BOT_ORDER_ROUTE;
+        ev.data[0] = (uint8_t)(slot << 4 | sim->botOrderRoute[slot].to);
+        ev.data[1] = (uint8_t)(p | (p == parts - 1 ? BOT_ORDER_ROUTE_LAST : 0));
+        memcpy(&ev.data[2], &xy[2 * first], 2 * (size_t)here);
+        serverSimAddEvent(sim, &ev);
+    }
+    sim->botOrderRoute[slot].count = 0;
+}
+
+void serverSimFlushPendingBotOrders(ServerSim *sim) {
+    int i;
+    if (sim == NULL) return;
+    for (i = 0; i < MAX_TANKS; i++) {
+        int sent = 0;
+        while (sent < sim->botOrderQueued[i] &&
+               sim->eventCount < MAX_SNAPSHOT_EVENTS) {
+            serverSimAddEvent(sim, &sim->botOrderQueue[i][sent]);
+            sent++;
+        }
+        if (sent > 0) {
+            sim->botOrderQueued[i] = (uint8_t)(sim->botOrderQueued[i] - sent);
+            memmove(&sim->botOrderQueue[i][0], &sim->botOrderQueue[i][sent],
+                    sim->botOrderQueued[i] * sizeof(sim->botOrderQueue[i][0]));
+        }
+        /* After the status it came with. */
+        if (sim->botOrderQueued[i] == 0) flushBotOrderRoute(sim, i);
+    }
+}
+
+void serverSimResetBotOrderState(ServerSim *sim) {
+    if (sim == NULL) return;
+    memset(sim->botOrderSpent, 0, sizeof(sim->botOrderSpent));
+    memset(sim->botOrderRefillTick, 0, sizeof(sim->botOrderRefillTick));
+    memset(sim->botOrderQueued, 0, sizeof(sim->botOrderQueued));
+    memset(sim->botOrderRoute, 0, sizeof(sim->botOrderRoute));
+}
+
+void serverSimForgetBotOrders(ServerSim *sim, BYTE slot) {
+    int i, j;
+    if (sim == NULL || slot >= MAX_TANKS) return;
+    sim->botOrderSpent[slot] = 0;
+    sim->botOrderRefillTick[slot] = 0;
+    sim->botOrderQueued[slot] = 0;
+    sim->botOrderRoute[slot].count = 0;
+    for (i = 0; i < MAX_TANKS; i++) {
+        int kept = 0;
+        for (j = 0; j < sim->botOrderQueued[i]; j++) {
+            if (sim->botOrderQueue[i][j].data[1] == slot) continue;
+            sim->botOrderQueue[i][kept++] = sim->botOrderQueue[i][j];
+        }
+        sim->botOrderQueued[i] = (uint8_t)kept;
+        if (sim->botOrderRoute[i].to == slot) sim->botOrderRoute[i].count = 0;
+    }
+}
+
 void serverSimClearBalanceProposal(ServerSim *sim) {
     memset(&sim->balanceProposal, 0, sizeof(BalanceProposal));
 }

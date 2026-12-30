@@ -1096,6 +1096,29 @@ struct ServerSim {
     GameEvent    pendingPing[MAX_TANKS];
     bool         hasPendingPing[MAX_TANKS];
 
+    /* Order statuses from bots (CMD_BOT_ORDER_STATUS), per bot. A bot may
+     * send BOT_ORDER_BURST at once and gets one back every
+     * BOT_ORDER_REFILL_TICKS sim ticks. botOrderSpent is how many of the
+     * burst are used and botOrderRefillTick the tick the next refill counts
+     * from; all zero is a full allowance.
+     *
+     * An accepted status waits in botOrderQueue, oldest first, for the same
+     * reason a ping waits in pendingPing. serverSimFlushPendingBotOrders is
+     * the only place an EVENT_BOT_ORDER_STATUS enters sim->events. */
+#define BOT_ORDER_BURST         4
+#define BOT_ORDER_REFILL_TICKS  50
+#define BOT_ORDER_QUEUE_LEN     4
+    uint8_t      botOrderSpent[MAX_TANKS];
+    uint32_t     botOrderRefillTick[MAX_TANKS];
+    GameEvent    botOrderQueue[MAX_TANKS][BOT_ORDER_QUEUE_LEN];
+    uint8_t      botOrderQueued[MAX_TANKS];
+    /* The route that came with each bot's newest status, waiting to go out
+     * after the statuses. count 0 is none; a newer status replaces it. */
+    struct {
+        uint8_t  to, count;
+        uint8_t  xy[2 * BOT_ORDER_ROUTE_MAX];
+    } botOrderRoute[MAX_TANKS];
+
     /* Last map square the builder saw this player's tank at; keeps a dead
      * or tankless player's view anchored instead of falling back to the
      * whole map. */
@@ -2196,6 +2219,23 @@ void serverSimFlushPendingPings(ServerSim *sim);
  * round and refuses one the player is entitled to. One call, so the pending
  * record and the limiter that produced it can never be cleared apart. */
 void serverSimResetPingState(ServerSim *sim);
+
+/* Take one from bot `slot`'s order status allowance. False when it is used
+ * up. */
+bool serverSimBotOrderTakeAllowance(ServerSim *sim, BYTE slot);
+
+/* Buffer the order statuses accepted since the last tick, each bot's oldest
+ * first. Called right after serverSimFlushPendingPings, for the same reason.
+ * One the event buffer has no room for waits for a later tick. */
+void serverSimFlushPendingBotOrders(ServerSim *sim);
+
+/* Drop every waiting order status and give every bot its full allowance.
+ * Called with serverSimResetPingState where a round starts. */
+void serverSimResetBotOrderState(ServerSim *sim);
+
+/* Player `slot` has left: drop the statuses it was sending and the ones
+ * waiting for it, so the next player in the slot gets neither. */
+void serverSimForgetBotOrders(ServerSim *sim, BYTE slot);
 
 /* serverSimGetCompressedMap over one slot's copy of the terrain and its record
  * of the pill squares, with the live bases and starts. The blob a client

@@ -44,6 +44,7 @@ local PR         = require("pool_render")   -- focus_label text
 local bit        = require('bitcompat')
 local CMDS       = require("commands")
 local GA         = require("decoy_getaway")
+local OST        = require("order_status")   -- C.ORDER_STATUS
 
 local M = {}
 
@@ -1713,10 +1714,13 @@ local function decoy_drop_goal(state, h)
   end
 end
 
-local function release_held(state, info, why, quiet, cancelled)
+-- `over` = the reason on the order's last status record (order_status.lua);
+-- nil = "other".
+local function release_held(state, info, why, quiet, cancelled, over)
   local o = S(state)
   local h = o.held
   if not h then return end
+  OST.ended(state, h, over)
   o.held = nil
   state._order = nil
   goto_lock(state)                      -- the hard lock goes with the order
@@ -1762,19 +1766,19 @@ function M.decoy_partner(state)
   return false
 end
 
-function M.decoy_release(state, info, line)
+function M.decoy_release(state, info, line, over)
   local o = S(state)
   local h = o.held
   if not h then return end
   if not M.decoy_partner(state) then
-    release_held(state, info, line, line == nil, true)
+    release_held(state, info, line, line == nil, true, over)
     return
   end
   local k = o.known[h.oid]
   if k then k.decoy_left = true end
   print2(string.format("ORDER_DECOY_LEAVE t=%d oid=%d -- a partner still holds it",
          state.tick or 0, h.oid or 0))
-  release_held(state, info, line, line == nil)
+  release_held(state, info, line, line == nil, nil, over)
 end
 
 -- A DEAD BOT HANDS ITS ORDER BACK.  init.lua's dead-tick block returns before
@@ -1817,9 +1821,9 @@ function M.on_death(state, info)
          decoy and "decoy over"
          or (C.ORDER_NO_HAND_BACK and "dropped" or "handed back")))
   if decoy then
-    M.decoy_release(state, info, nil)
+    M.decoy_release(state, info, nil, "died")
   else
-    release_held(state, info, nil, true, nil)
+    release_held(state, info, nil, true, nil, "died")
   end
   o.sel = nil
   return true
@@ -2551,13 +2555,13 @@ M.decoy_held = decoy_held
 -- is over, so it is never handed back to another bot: CANCELLED (obx) when
 -- this bot is the only holder, and this bot's share let go when a partner
 -- still holds it (M.decoy_release).
-local function decoy_end(state, info, why, line)
+local function decoy_end(state, info, why, line, over)
   local h = decoy_held(state)
   if not h then return false end
   print2(string.format("ORDER_DECOY_END t=%d oid=%d why=%s held=%d",
          state.tick or 0, h.oid or 0, tostring(why),
          (state.tick or 0) - (h.arrived or state.tick or 0)))
-  M.decoy_release(state, info, line)
+  M.decoy_release(state, info, line, over)
   return true
 end
 M.decoy_end = decoy_end
@@ -2577,7 +2581,7 @@ function M.decoy_lock(state, world, info, now)
   -- A suicide run is its own lock and a newer order than this one.
   if state._suicide then return false end
   if decoy_pills(world, h.mx, h.my) == 0 then
-    decoy_end(state, info, "pills down")
+    decoy_end(state, info, "pills down", nil, "done")
     return false
   end
   -- THE GETAWAY (decoy_getaway.lua): scan, turn, drive after the hit.  It
@@ -2726,7 +2730,7 @@ local function take_order(state, world, info, spec, cost, now, group, stolen, sw
         if pn ~= state.player_number then drop = nil end
       end
     end
-    release_held(state, info, nil, true, drop)
+    release_held(state, info, nil, true, drop, "switched")
   end
   o.held = {
     oid = spec.oid, kind = spec.kind, tkind = spec.tkind, tid = spec.tid,
@@ -3547,7 +3551,7 @@ function M.on_chat(state, world, info, sender, text, now, from_ally, sender_is_b
       end
     end
     if t and t.kind == "all" then
-      if o.held then release_held(state, info, "released", false, true) end
+      if o.held then release_held(state, info, "released", false, true, "cancelled") end
       o.known = {}
       o.auctions = {}
       o.claims = {}
@@ -3556,16 +3560,16 @@ function M.on_chat(state, world, info, sender, text, now, from_ally, sender_is_b
       o.anchors = {}
       o.last_by = {}
     elseif t and t.kind == "tank" then
-      if o.held and t.pn == me then release_held(state, info, "released", false, true) end
+      if o.held and t.pn == me then release_held(state, info, "released", false, true, "cancelled") end
     elseif last_pns then
       -- "last cancel" releases exactly the bots that took the last order,
       -- and nobody else: a bot holding a DIFFERENT order keeps it.
       local mine = false
       for _, pn in ipairs(last_pns) do if pn == me then mine = true end end
-      if o.held and mine then release_held(state, info, "Released", false, true) end
+      if o.held and mine then release_held(state, info, "Released", false, true, "cancelled") end
     else
       if o.held and o.held.sender == sender then
-        release_held(state, info, "released", false, true)
+        release_held(state, info, "released", false, true, "cancelled")
       end
     end
     o.sel = nil
@@ -3576,7 +3580,7 @@ function M.on_chat(state, world, info, sender, text, now, from_ally, sender_is_b
   -- The order it drops is CANCELLED: "come back" is not "somebody else go
   -- and do it", and the obr made exactly that happen.
   if cmd.verb == "retreat" and o.held then
-    release_held(state, info, nil, true, true)
+    release_held(state, info, nil, true, true, "cancelled")
   end
 
   -- ── "closest" becomes a pill NUMBER before anything else reads it ─────
@@ -3937,7 +3941,7 @@ local function hint_release(state, info, now)
     tx(state, string.format("/info obd %d %d", nid, M.BID_BUSY))
     print2(string.format("ORDER_HANDOFF_ABORT t=%d new=%d why=release", now, nid))
   end
-  if o.held then release_held(state, info, nil, true, true) end
+  if o.held then release_held(state, info, nil, true, true, "cancelled") end
   if had then
     state._force_replan_reason = state._force_replan_reason or "order_release"
   end
@@ -4573,7 +4577,7 @@ local function ping_caution(state, world, info, sender, mx, my, now)
       local h = o.held
       if not (hit and hit.class == "allybot" and hit.pn == me)
          and h.tkind == "pill" and h.tid == r.tid then
-        release_held(state, info, "Released", false, true)
+        release_held(state, info, "Released", false, true, "cancelled")
       end
     end
   end
@@ -4615,7 +4619,7 @@ local function ping_caution(state, world, info, sender, mx, my, now)
       local ring = C.ORDER_PING_RING or 1
       if math.abs(tile_of(info.tankx) - mx) <= ring
          and math.abs(tile_of(info.tanky) - my) <= ring then
-        decoy_end(state, info, "caution ping", "Released")
+        decoy_end(state, info, "caution ping", "Released", "cancelled")
         print2(string.format("PING_CAUTION t=%d decoy released by p%s",
                now, tostring(sender)))
         return
@@ -4633,7 +4637,7 @@ local function ping_caution(state, world, info, sender, mx, my, now)
       -- A caution on a bot is a CANCEL of what it holds, not a hand-back:
       -- sending the next cheapest bot to finish the job a person just called
       -- off is the opposite of what the gesture means.
-      release_held(state, info, "Released", false, true)
+      release_held(state, info, "Released", false, true, "cancelled")
       print2(string.format("PING_CAUTION t=%d cancel (held)", now))
       return
     end
@@ -4682,7 +4686,7 @@ local function ping_caution(state, world, info, sender, mx, my, now)
                now, oid))
       else
         if o.held and o.held.oid == oid then
-          release_held(state, info, "Released", false, true)
+          release_held(state, info, "Released", false, true, "cancelled")
         end
         forget_order(o, oid)
         print2(string.format("PING_CAUTION t=%d cancel oid=%d", now, oid))
@@ -4891,7 +4895,7 @@ function M.handoff_step(state, world, info, now)
         tx(state, string.format("/info obr %d", hf.new_oid))
         if o.gclaims[hf.new_oid] then o.gclaims[hf.new_oid][me] = nil end
       end
-      release_held(state, info, nil, true)
+      release_held(state, info, nil, true, nil, "switched")
       print2(string.format("ORDER_HANDOFF_ABORT t=%d new=%d old=%d why=%s, relieved",
              now, hf.new_oid, hf.old_oid, k and "new taken" or "new gone"))
       return
@@ -5037,7 +5041,7 @@ function M.update(state, world, info, now)
           -- re-opens nothing: the winner still holds it (see "release").
           print2(string.format("ORDER_LOST t=%d oid=%d to=p%s", now, r.oid, tostring(r.from)))
           local lost = o.held
-          release_held(state, info, nil, true)
+          release_held(state, info, nil, true, nil, "switched")
           if o.ack_due and o.ack_due.oid == r.oid then o.ack_due = nil end
           -- A suicide run on the pill of the order it just lost goes too:
           -- the winner holds the order and runs it.
@@ -5046,6 +5050,7 @@ function M.update(state, world, info, now)
             M.suicide_end(state, "order lost")
           end
         else
+          OST.ended(state, o.held, "switched")
           decoy_drop_goal(state, o.held)
           o.held = nil
           state._order = nil
@@ -5067,6 +5072,7 @@ function M.update(state, world, info, now)
       -- go too.  Quiet and with no obx of our own -- the cancel is already on
       -- the wire and a second one would bounce around the team.
       if o.held and o.held.oid == r.oid then
+        OST.ended(state, o.held, OST.remote_reason(state, world, o.held, now))
         decoy_drop_goal(state, o.held)
         o.held = nil
         state._order = nil
@@ -5209,7 +5215,7 @@ function M.update(state, world, info, now)
         print2(string.format("ORDER_SLOT_LOST t=%d oid=%d want=%d holders=%d",
                now, oid, #keep, n))
         local lost = o.held
-        release_held(state, info, nil, true)
+        release_held(state, info, nil, true, nil, "switched")
         if o.ack_due and o.ack_due.oid == oid then o.ack_due = nil end
         -- As with the solo tiebreak's loser: a suicide run on this order's
         -- pill goes too, since the bots that kept the order run it.
@@ -5679,7 +5685,8 @@ function M.update(state, world, info, now)
         end
       end
     end
-    local done, why = false, nil
+    -- over = the reason on the order's last status record
+    local done, why, over = false, nil, "done"
     if decoy_none or blocked_release then
       -- Nothing to be a decoy for.  No "holding", no "order lapsed": the
       -- order simply ends and goal selection takes over.  The travel goal
@@ -5692,7 +5699,7 @@ function M.update(state, world, info, now)
           and "go-there: square blocked" or "decoy: no pill in range")
       end
     elseif now >= h.expiry then
-      done, why = true, "order lapsed"
+      done, why, over = true, "order lapsed", OST.timer_reason(state, h)
       -- A go-there order that ARRIVED ends in silence.  The bot already said
       -- "holding 10s" and that number was the whole promise; saying "order
       -- lapsed" ten seconds later is the same fact twice.
@@ -5711,7 +5718,7 @@ function M.update(state, world, info, now)
     elseif h.tkind == "pill" and h.tid then
       local p = world.pills[h.tid]
       if not p then
-        done, why = true, "order lapsed"
+        done, why, over = true, "order lapsed", "lost"
       else
         -- ATTACK -> SWEEP, in place.  A pill shot to zero armour cannot be
         -- attacked any further; the natural next move is to pick it up, which
@@ -5730,7 +5737,7 @@ function M.update(state, world, info, now)
         if C.PILL_PICKUP_OFF and h.kind == "capture_pill" and not p.in_tank then
           -- A script holds pickups off (Build and Defend's build time), so
           -- the bot says so and is free again.
-          done, why = true, "can't take pills yet"
+          done, why, over = true, "can't take pills yet", "other"
         elseif h.kind == "attack_pill" or h.kind == "capture_pill" then
           -- DONE is any of three things, and they are all "there is nothing
           -- left to go and do at that square":
@@ -5759,7 +5766,7 @@ function M.update(state, world, info, now)
         -- out) and not about the target going away.
         if h.kind == "defend_pill" then
           if p.owner ~= "friendly" or (p.health or 0) == 0 or p.in_tank then
-            done, why = true, string.format("lost pill #%d", h.tid)
+            done, why, over = true, string.format("lost pill #%d", h.tid), "lost"
           end
         end
       end
@@ -5769,7 +5776,7 @@ function M.update(state, world, info, now)
       -- "order lapsed" a pill order ends on.  Without it the order stood for
       -- good, since only a base turned friendly ended it.
       if not b then
-        done, why = true, "order lapsed"
+        done, why, over = true, "order lapsed", "lost"
       elseif (h.kind == "capture_base" or h.kind == "attack_base")
          and b.owner == "friendly" then
         done, why = true, string.format("base #%d done", h.tid)
@@ -5786,7 +5793,7 @@ function M.update(state, world, info, now)
         h.tank_seen = now
       elseif (now - (h.tank_seen or h.since or now))
              >= (C.ORDER_TANK_LOST_TICKS or 500) then
-        done, why = true, string.format("Lost %s", player_name(info, h.tid))
+        done, why, over = true, string.format("Lost %s", player_name(info, h.tid)), "lost"
       end
     end
     -- defend_pill, take_cover (a retreat) and goto_tile ("go there and hold")
@@ -5804,9 +5811,9 @@ function M.update(state, world, info, now)
       -- (Andrew's peer review, Sep 16).  A decoy's clock or its pills end
       -- the hold for this bot only (M.decoy_release).
       if h.decoy and h.hold then
-        M.decoy_release(state, info, nil)
+        M.decoy_release(state, info, nil, over)
       else
-        release_held(state, info, nil, true, true)
+        release_held(state, info, nil, true, true, over)
       end
       h = nil
     end
@@ -5883,6 +5890,11 @@ function M.update(state, world, info, now)
   --    stays on the square instead of handing the tick to the pools.
   goto_lock(state)
 end
+
+-- C.ORDER_STATUS: init.lua calls this after steering, on every think that gets
+-- past M.update.  Through ORD because think() has no room for another upvalue.
+M.status_update = OST.update
+M.status_out    = OST.out
 
 -- One line for the goal panel / debug_info.
 function M.panel_line(state, info)

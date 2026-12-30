@@ -245,6 +245,9 @@ ObsEventUse obsEventIsRead(uint8_t type) {
     case EVENT_MINE_VISIBLE:
     case EVENT_BASE_STOCK:
     case EVENT_PING:
+    /* For the one person who gave the order, never a bot. */
+    case EVENT_BOT_ORDER_STATUS:
+    case EVENT_BOT_ORDER_ROUTE:
     case EVENT_TANK_SPAWNED:
     case EVENT_LGM_LANDED:
     case EVENT_PILL_PLACED:

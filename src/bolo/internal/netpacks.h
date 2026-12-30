@@ -1062,6 +1062,18 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               dropped, and the client asks
                                               again. */
 
+#define PACKET_BOT_ORDER_STATUS        239  /* Bot Host bot -> server
+                                              { to, state, reason, kind, id,
+                                              mx, my, eta, corners: u8 each,
+                                              then x, y u8 of each corner }
+                                              how a bot is getting on with
+                                              a person's order
+                                              (CMD_BOT_ORDER_STATUS). The
+                                              server passes it to that
+                                              person only. Refused from any
+                                              connection that is not a Bot
+                                              Host bot. */
+
 /* The Bot Host packets take 241 to 245: 232 to 234 are the IPv6 punch
  * packets above, whose numbers the tracker shares. */
 #define PACKET_BOT_TEAM_MSG            241  /* Bot Host bot -> server

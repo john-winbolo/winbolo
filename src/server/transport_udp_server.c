@@ -951,6 +951,11 @@ void transportUdpServerDrainEvents(ServerSim *sim) {
                         continue;
                     }
                 }
+                /* An order status is for the person who gave the order and
+                 * nobody else. */
+                if (botOrderEventNotFor(&serverSimGetEvents(sim)[i], (BYTE)c)) {
+                    continue;
+                }
                 /* Distance-cull explosion events */
                 if (evType == EVENT_EXPLOSION && hasPos) {
                     if (!inAnyViewport(fxViewports, fxViewportCount,

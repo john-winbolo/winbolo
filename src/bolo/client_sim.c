@@ -3014,6 +3014,103 @@ int clientSimGetPings(const ClientSim *cs, uint32_t nowMs,
   return count;
 }
 
+void clientSimStoreBotOrderStatus(ClientSim *cs, const uint8_t *data,
+                                  uint8_t playerNum) {
+  uint8_t bot = data[0];
+  uint8_t state = data[2] >> 4;
+  uint8_t reason = data[2] & 0x0F;
+  if (cs == NULL || bot >= MAX_TANKS || data[1] != playerNum ||
+      !botOrderStatusInRange(state, reason, data[3] & ~BOT_ORDER_KIND_ROUTE)) {
+    return;
+  }
+  cs->botOrderStatus[bot].valid  = true;
+  cs->botOrderStatus[bot].state  = state;
+  cs->botOrderStatus[bot].reason = reason;
+  cs->botOrderStatus[bot].kind   = data[3] & ~BOT_ORDER_KIND_ROUTE;
+  cs->botOrderStatus[bot].id     = data[4];
+  cs->botOrderStatus[bot].mx     = data[5];
+  cs->botOrderStatus[bot].my     = data[6];
+  cs->botOrderStatus[bot].eta    = data[7];
+  cs->botOrderStatus[bot].tick   = cs->lastServerTick;
+  /* With a route on its way the last one stays up until it is here. */
+  cs->botOrderStatus[bot].nextPart = 0;
+  if ((data[3] & BOT_ORDER_KIND_ROUTE) == 0) {
+    cs->botOrderStatus[bot].routeCount = 0;
+  }
+}
+
+void clientSimStoreBotOrderRoute(ClientSim *cs, const uint8_t *data,
+                                 uint8_t playerNum) {
+  uint8_t bot = data[0] >> 4;
+  uint8_t part = data[1] & ~BOT_ORDER_ROUTE_LAST;
+  int first = part * BOT_ORDER_ROUTE_PART, n;
+  if (cs == NULL || (data[0] & 0x0F) != playerNum ||
+      !cs->botOrderStatus[bot].valid || part >= BOT_ORDER_ROUTE_PARTS ||
+      part != cs->botOrderStatus[bot].nextPart) {
+    return;
+  }
+  memcpy(&cs->botOrderStatus[bot].partRoute[2 * first], &data[2],
+         2 * BOT_ORDER_ROUTE_PART);
+  cs->botOrderStatus[bot].nextPart++;
+  if ((data[1] & BOT_ORDER_ROUTE_LAST) == 0) {
+    return;
+  }
+  for (n = 0; n < BOT_ORDER_ROUTE_PART; n++) {
+    if (data[2 + 2 * n] == 0 && data[3 + 2 * n] == 0) break;
+  }
+  memcpy(cs->botOrderStatus[bot].route, cs->botOrderStatus[bot].partRoute,
+         sizeof(cs->botOrderStatus[bot].route));
+  cs->botOrderStatus[bot].routeCount = (uint8_t)(first + n);
+}
+
+void clientSimClearBotOrderStatus(ClientSim *cs, uint8_t botSlot) {
+  if (cs == NULL || botSlot >= MAX_TANKS) {
+    return;
+  }
+  memset(&cs->botOrderStatus[botSlot], 0, sizeof(cs->botOrderStatus[botSlot]));
+}
+
+void clientSimClearAllBotOrderStatus(ClientSim *cs) {
+  if (cs == NULL) {
+    return;
+  }
+  memset(cs->botOrderStatus, 0, sizeof(cs->botOrderStatus));
+}
+
+bool clientSimGetBotOrderStatus(const ClientSim *cs, uint8_t botSlot,
+                                BotOrderStatusView *out) {
+  uint32_t age, keep;
+  if (cs == NULL || out == NULL || botSlot >= MAX_TANKS ||
+      !cs->botOrderStatus[botSlot].valid ||
+      cs->lastServerTick < cs->botOrderStatus[botSlot].tick) {
+    return false;
+  }
+  /* The server's tick is the 10 ms half-step, 100 a second. */
+  age = (cs->lastServerTick - cs->botOrderStatus[botSlot].tick) /
+        GAME_NUMTOTALTICKS_SEC;
+  keep = cs->botOrderStatus[botSlot].state == BOT_ORDER_STATE_ENDED
+             ? BOT_ORDER_STATUS_ENDED_SECONDS
+             : BOT_ORDER_STATUS_SILENT_SECONDS;
+  if (age >= keep) {
+    return false;
+  }
+  out->state  = cs->botOrderStatus[botSlot].state;
+  out->reason = cs->botOrderStatus[botSlot].reason;
+  out->kind   = cs->botOrderStatus[botSlot].kind;
+  out->id     = cs->botOrderStatus[botSlot].id;
+  out->mx     = cs->botOrderStatus[botSlot].mx;
+  out->my     = cs->botOrderStatus[botSlot].my;
+  out->routeCount = cs->botOrderStatus[botSlot].routeCount;
+  memcpy(out->route, cs->botOrderStatus[botSlot].route, sizeof(out->route));
+  if (cs->botOrderStatus[botSlot].eta == BOT_ORDER_NO_ETA) {
+    out->secondsLeft = -1;
+  } else {
+    out->secondsLeft = (int)cs->botOrderStatus[botSlot].eta - (int)age;
+    if (out->secondsLeft < 0) out->secondsLeft = 0;
+  }
+  return true;
+}
+
 void clientSimSetPingMuted(ClientSim *cs, uint8_t player, bool muted) {
   if (cs == NULL || player >= MAX_TANKS) {
     return;

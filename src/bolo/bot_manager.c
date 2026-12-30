@@ -536,7 +536,8 @@ static void botManagerQueueingChatSendCallback(ClientSim *cs,
     BYTE pn = clientSimGetMyPlayerNum(cs);
     if (pn >= MAX_TANKS) return;
     BotJobCtx *j = &sim->botMgr.jobs[pn];
-    if (j->pendingCmdCount >= BOT_PENDING_CMD_MAX) {
+    if (j->pendingCmdCount - j->pendingOrderStatusCount >=
+        BOT_PENDING_CMD_MAX) {
         /* Queue full — drop. Two ticks back-to-back without a Stage-3
          * drain shouldn't happen (drain runs every botManagerTick), and
          * even if it did, dropping bot chat is preferable to allocating
@@ -2912,6 +2913,7 @@ void botManagerTick(ServerSim *sim, aiType ai) {
         j->hasInput   = false;
         j->wasKilled  = false;
         j->pendingCmdCount = 0;
+        j->pendingOrderStatusCount = 0;
         j->pendingInternalMsgCount = 0;
 
         sim->botMgr.jobIndices[activeCount++] = i;
@@ -3181,6 +3183,7 @@ void botManagerTick(ServerSim *sim, aiType ai) {
             (void)serverSimApplyCommand(sim, i, &j->pendingCmds[q]);
         }
         j->pendingCmdCount = 0;
+        j->pendingOrderStatusCount = 0;
 
         /* Budget-overrun telemetry: every overrun bumps the per-bot
          * counter; logging is rate-limited to once per ~50 ticks per
@@ -3503,7 +3506,8 @@ void botManagerQueuePing(ServerSim *sim, BYTE fromPlayer,
     }
 
     j = &sim->botMgr.jobs[fromPlayer];
-    if (j->pendingCmdCount >= BOT_PENDING_CMD_MAX) {
+    if (j->pendingCmdCount - j->pendingOrderStatusCount >=
+        BOT_PENDING_CMD_MAX) {
         /* Queue full. A dropped marker is better than an unbounded queue,
          * and the brain will ask again when it still wants to. */
         return;
@@ -3519,6 +3523,29 @@ void botManagerQueuePing(ServerSim *sim, BYTE fromPlayer,
         cmd->u.ping.worldX = worldX;
         cmd->u.ping.worldY = worldY;
     }
+}
+
+/* A bot's report on the order a person gave it. Worker-safe as the ping
+ * above is: it writes only this bot's own job slot. */
+void botManagerQueueOrderStatus(ServerSim *sim, BYTE fromPlayer,
+                                const CmdBotOrderStatus *status) {
+    BotJobCtx     *j;
+    ClientCommand *cmd;
+
+    if (sim == NULL || status == NULL) return;
+    if (fromPlayer >= MAX_TANKS) return;
+    /* The slot has to be a hosted bot, for the reason botManagerQueuePing
+     * gives. */
+    if (!sim->botMgr.bots[fromPlayer].active) return;
+
+    j = &sim->botMgr.jobs[fromPlayer];
+    if (j->pendingOrderStatusCount >= BOT_PENDING_ORDER_STATUS_MAX) return;
+    j->pendingOrderStatusCount++;
+
+    cmd = &j->pendingCmds[j->pendingCmdCount++];
+    memset(cmd, 0, sizeof(*cmd));
+    cmd->type = CMD_BOT_ORDER_STATUS;
+    cmd->u.botOrderStatus = *status;
 }
 
 void botManagerRemoveBot(ServerSim *sim, BYTE playerNum) {
@@ -4440,6 +4467,7 @@ bool botManagerSetRemote(ServerSim *sim, BYTE playerNum) {
     {
         BotJobCtx *j = &sim->botMgr.jobs[playerNum];
         j->pendingCmdCount = 0;
+        j->pendingOrderStatusCount = 0;
         j->pendingInternalMsgCount = 0;
         if (j->poolJson != NULL) {
             free(j->poolJson);

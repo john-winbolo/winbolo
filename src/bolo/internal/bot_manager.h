@@ -311,10 +311,18 @@ typedef struct {
      * and the producer drains the queue in Stage 3 (serial, already
      * under the mutex) via serverSimApplyCommand.  4 slots covers
      * /info state + /info extra in a single tick, the bot's own smart
-     * pings, and a couple of future-proofing extras. */
+     * pings, and a couple of future-proofing extras.
+     *
+     * An order status has a place of its own on top: chat and pings share
+     * BOT_PENDING_CMD_MAX places and an order status takes none of them.
+     * pendingCmdCount counts everything queued, pendingOrderStatusCount the
+     * order statuses among it. */
 #define BOT_PENDING_CMD_MAX 6
-    ClientCommand       pendingCmds[BOT_PENDING_CMD_MAX];
+#define BOT_PENDING_ORDER_STATUS_MAX 1
+    ClientCommand       pendingCmds[BOT_PENDING_CMD_MAX +
+                                    BOT_PENDING_ORDER_STATUS_MAX];
     int                 pendingCmdCount;
+    int                 pendingOrderStatusCount;
     /* Deferred internal (messagedest == 0) bot-to-bot messages.
      *
      * These used to be delivered straight from the worker thread:
@@ -1015,6 +1023,25 @@ void botManagerQueueInternalMessage(struct ServerSim *sim,
  *********************************************************/
 void botManagerQueuePing(struct ServerSim *sim, BYTE fromPlayer,
                          uint8_t kind, uint16_t worldX, uint16_t worldY);
+
+/*********************************************************
+ *NAME:          botManagerQueueOrderStatus
+ *PURPOSE:
+ *  Queues a CMD_BOT_ORDER_STATUS from a bot's own player
+ *  slot, the way botManagerQueuePing queues a ping: called on
+ *  a bot worker thread, applied by the producer thread in
+ *  Stage 3 of botManagerTick. One per think; a second is
+ *  dropped. It does not use the ping's gap or its queue
+ *  places. The server's own checks and rate limit apply when
+ *  it is applied.
+ *
+ *ARGUMENTS:
+ *  sim        - The ServerSim hosting the bot manager
+ *  fromPlayer - Slot of the bot
+ *  status     - The status, and the player it is for
+ *********************************************************/
+void botManagerQueueOrderStatus(struct ServerSim *sim, BYTE fromPlayer,
+                                const CmdBotOrderStatus *status);
 
 /* Bot-comms debug logger. Appends to "botmsg_debug.log" in the CWD, but ONLY
  * when bot debug mode is on (set via -braindebug / SetDefaultDebugMode) — a

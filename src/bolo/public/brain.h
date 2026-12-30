@@ -552,6 +552,28 @@ typedef struct
 	BYTE    start_x[BRAIN_MAX_STARTS];
 	BYTE    start_y[BRAIN_MAX_STARTS];
 
+	// One order status the brain asks the engine to send this think, to the
+	// player who gave the order. order_status_pending is 0 on every think
+	// the engine builds; when it is not 0 the others are read. to is that
+	// player's slot; state, reason and kind are BOT_ORDER_STATE_*,
+	// BOT_ORDER_REASON_* and BOT_ORDER_KIND_* (input_packet.h); id is the
+	// 0-based pill, base or tank number, 255 for none; mx, my is the target's
+	// map square, 0,0 when not known; eta is seconds left, 255 when not
+	// known. The server limits the rate and may refuse a request, and the
+	// brain is not told. Appended, like everything else here.
+	BYTE    order_status_pending;
+	BYTE    order_status_to;
+	BYTE    order_status_state;
+	BYTE    order_status_reason;
+	BYTE    order_status_kind;
+	BYTE    order_status_id;
+	BYTE    order_status_mx;
+	BYTE    order_status_my;
+	BYTE    order_status_eta;
+	// The corners of the route, x then y of each, the bot's own square first.
+	BYTE    order_status_route_count;
+	BYTE    order_status_route[2 * BOT_ORDER_ROUTE_MAX];
+
 	} BrainInfo;
 
 #pragma pack(pop)

@@ -239,16 +239,18 @@ static void handleCommandTick(ServerSim *sim, uint8_t *buf, int len,
         if (client->botSlot) {
             client->inboundCmdSeq = cmd.cmdSeq;
             /* While the bots or the game are paused no brain thinks, so a
-             * hosted bot's chat, ping and team messages (sent before its
-             * host saw the pause) are dropped; they are still acked. Its
-             * think stats are kept. */
+             * hosted bot's chat, ping, order status and team messages (sent
+             * before its host saw the pause) are dropped; they are still
+             * acked. Its think stats are kept. */
             if (serverSimGetPauseFlags(sim) != 0 &&
                 (cmd.type == CMD_CHAT || cmd.type == CMD_PING ||
+                 cmd.type == CMD_BOT_ORDER_STATUS ||
                  cmd.type == CMD_BOT_TEAM_MSG)) {
                 continue;
             }
             /* A Bot Host bot sends what an in-process bot queues: chat, a
-             * smart ping, its team messages and its think stats. */
+             * smart ping, an order status, its team messages and its think
+             * stats. */
             switch (cmd.type) {
             case CMD_CHAT:
                 (void)serverSimApplyCommand(sim, clientIdx, &cmd);
@@ -257,6 +259,9 @@ static void handleCommandTick(ServerSim *sim, uint8_t *buf, int len,
                 if (serverBotSlotPingAllowed(sim, clientIdx)) {
                     (void)serverSimApplyCommand(sim, clientIdx, &cmd);
                 }
+                break;
+            case CMD_BOT_ORDER_STATUS:
+                serverBotSlotOrderStatus(sim, clientIdx, &cmd);
                 break;
             case CMD_BOT_TEAM_MSG:
                 cmd.u.botTeamMsg.text[sizeof(cmd.u.botTeamMsg.text) - 1] = '\0';
@@ -271,7 +276,8 @@ static void handleCommandTick(ServerSim *sim, uint8_t *buf, int len,
             continue;
         }
         /* Only a Bot Host bot connection sends these. */
-        if (cmd.type == CMD_BOT_TEAM_MSG || cmd.type == CMD_BOT_STATS) {
+        if (cmd.type == CMD_BOT_TEAM_MSG || cmd.type == CMD_BOT_STATS ||
+            cmd.type == CMD_BOT_ORDER_STATUS) {
             client->inboundCmdSeq = cmd.cmdSeq;
             continue;
         }

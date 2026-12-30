@@ -4698,6 +4698,37 @@
 #define STR_VIEW3D_HINT_SHORT_KEYS_ARROWS        4847
 #define STR_VIEW3D_HINT_SHORT_KEYS_SCROLL        4848
 
+/* A bot's order status, for the player who gave the order
+ * (bot_order_text.h): what the order was, how it is going, and the time
+ * left. */
+#define STR_BOTORDER_GOTO                        4900
+#define STR_BOTORDER_ATTACK_PILL                 4901
+#define STR_BOTORDER_ATTACK_BASE                 4902
+#define STR_BOTORDER_CAPTURE_PILL                4903
+#define STR_BOTORDER_CAPTURE_BASE                4904
+#define STR_BOTORDER_DEFEND_PILL                 4905
+#define STR_BOTORDER_ATTACK_TANK                 4906
+#define STR_BOTORDER_TAKE_COVER                  4907
+#define STR_BOTORDER_KILL_BUILDER                4908
+#define STR_BOTORDER_ORDER                       4909
+#define STR_BOTORDER_ON_WAY                      4910
+#define STR_BOTORDER_WORKING                     4911
+#define STR_BOTORDER_CHASING                     4912
+#define STR_BOTORDER_REFUELLING                  4913
+#define STR_BOTORDER_COVER                       4914
+#define STR_BOTORDER_BUILDER                     4915
+#define STR_BOTORDER_STUCK                       4916
+#define STR_BOTORDER_BUSY                        4917
+#define STR_BOTORDER_DONE                        4918
+#define STR_BOTORDER_LAPSED                      4919
+#define STR_BOTORDER_DIED                        4920
+#define STR_BOTORDER_CANCELLED                   4921
+#define STR_BOTORDER_SWITCHED                    4922
+#define STR_BOTORDER_LOST                        4923
+#define STR_BOTORDER_NO_WAY                      4924
+#define STR_BOTORDER_STOPPED                     4925
+#define STR_BOTORDER_SECONDS                     4926
+
 /* The 3D view's keys and controls */
 /* Key Setup's rows for the 3D view's keys and the controller's rows for
  * its actions, and the note over the lobby's replay when a GIF of it is

@@ -13084,6 +13084,20 @@ M.ORDER_STEAL_HOLD_TICKS = 100   -- keel 100 (moot; master off)
 -- Iceman, 30 squares away, took an attack order from Phoenix, 11 squares away.
 -- Log: ORDER_COST.  KEEL / MAST: 0.
 M.ORDER_COST_REFRESH_TICKS = 50  -- brain ticks (1 s)
+-- ORDER_STATUS: the bot keeps a small record for the person whose order it
+-- holds: on its way (with the time left), at work, paused and why, or ended
+-- and why (order_status.lua).  It only watches; play is the same on or off.
+-- ORDER_STATUS_TICKS = how often the time is worked out again; a change of
+-- status or goal is seen on the think it happens.  ORDER_STATUS_REFRESH_TICKS
+-- = a record that has not changed is repeated this often.
+-- ORDER_STATUS_ROUTE = send the corners of the route too, for the line on the
+-- person's map.
+-- Logs: ORDER_STATUS, ORDER_STATUS_ARRIVE.  KEEL / MAST: false.
+M.ORDER_STATUS               = true
+M.ORDER_STATUS_ROUTE         = true
+M.ORDER_STATUS_TICKS         = 50    -- brain ticks (1 s)
+M.ORDER_STATUS_REFRESH_TICKS = 500   -- brain ticks (10 s)
+M.ORDER_STATUS_HOLD_TICKS    = 25    -- a new status has to last this long (0.5 s)
 -- Bids are Dijkstra COST units, not tiles, so the min-tiles rule above is
 -- converted with this "what one plain tile costs" scale.
 M.ORDER_TILE_COST       = 4      -- keel 4 (moot; master off)
@@ -13589,6 +13603,7 @@ M.PRESETS = {
     BLITZ_WAITERS_NOT_CREW = false,
     ORDER_NO_TANK_FIGHT = false,
     ORDER_COST_REFRESH_TICKS = 0,
+    ORDER_STATUS = false,
     BLITZ_HOLD_GIVE_UP = false,
     -- 2026-12-07: no forward bias on farm rows and the slow-terrain road
     -- (BUILDER_FORWARD_BIAS comment).
@@ -15399,6 +15414,7 @@ M.PRESETS.mast = {
   BLITZ_WAITERS_NOT_CREW            = false,
   ORDER_NO_TANK_FIGHT               = false,
   ORDER_COST_REFRESH_TICKS          = 0,
+  ORDER_STATUS                      = false,
   BLITZ_HOLD_GIVE_UP                = false,
   -- Added after 2.2.1 (2026-12-05): 2.2.1 had no pill take v2 chains
   -- (PT2_DBL_NO_CROSS_INFLUENCE comment).

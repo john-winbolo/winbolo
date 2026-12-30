@@ -4745,6 +4745,12 @@ static void scnGameEventHook(ScenarioHost *h, const ScnQueuedEvent *e,
             scnHookCall(h, SCN_HOOK_PING, 5);
             return;
 
+        case EVENT_BOT_ORDER_STATUS:
+        case EVENT_BOT_ORDER_ROUTE:
+            /* Between a bot and the person who gave it an order. A script
+               is not told. */
+            return;
+
         case EVENT_LGM_LOST:
             /* [victim, killer, quiet, mx, my]. The quiet byte is the
                announce policy's answer to the players and is no business of

@@ -33,6 +33,7 @@
 #include <stdint.h>
 
 #include "wire_limits.h"  /* PACKET_MAX_PLAYER_NAME */
+#include "input_packet.h" /* BOT_ORDER_ROUTE_MAX */
 #include "round_stats.h"  /* ROUND_STATS_LOGKEY_LEN — CmdRatingPosted key */
 
 #ifndef LOBBY_TEAM_NAME_LEN
@@ -96,7 +97,10 @@ typedef enum {
     /* Bot Host bot connections only; the server refuses both from any other
      * connection. */
     CMD_BOT_TEAM_MSG,
-    CMD_BOT_STATS
+    CMD_BOT_STATS,
+    /* A bot's report on a person's order. Bots only: the server refuses it
+     * from a seat no bot sits in. */
+    CMD_BOT_ORDER_STATUS
 } ClientCommandType;
 
 /* Reject codes returned by serverSimApplyCommand. The dispatcher
@@ -348,8 +352,8 @@ typedef struct {
  * makes the whole union 1284 bytes instead of 264. That is paid in two
  * places and nowhere else: the UDP client's outbound command queue
  * (OUT_CMD_QUEUE_CAP is 64, so about 65 KB once per connected client) and a
- * bot job's pending commands (BOT_PENDING_CMD_MAX is 6, so about 6 KB per
- * bot). A packed blob would save most of that and cost a hidden cap — ten
+ * bot job's pending commands (BOT_PENDING_CMD_MAX is 6, and one more for an
+ * order status, so about 9 KB per bot). A packed blob would save most of that and cost a hidden cap — ten
  * names at the full 127 characters would not fit a buffer sized for the
  * ordinary case, and the refusal would land in the encoder where nobody can
  * see it. The rectangle cannot refuse a list the host can build. */
@@ -581,6 +585,23 @@ typedef struct {
     char     hostName[CMD_BOT_STATS_HOST_LEN];
 } CmdBotStats;
 
+/* CMD_BOT_ORDER_STATUS — how a bot is getting on with the order a person gave
+ * it. to is that person's slot; state, reason and kind are BOT_ORDER_STATE_*,
+ * BOT_ORDER_REASON_* and BOT_ORDER_KIND_* (input_packet.h); id, mx, my and
+ * eta are as in EVENT_BOT_ORDER_STATUS, which the server turns this into. */
+typedef struct CmdBotOrderStatus {
+    uint8_t to;
+    uint8_t state;
+    uint8_t reason;
+    uint8_t kind;
+    uint8_t id;
+    uint8_t mx;
+    uint8_t my;
+    uint8_t eta;
+    uint8_t routeCount;     /* corners in route, 0 for no route to show */
+    uint8_t route[2 * BOT_ORDER_ROUTE_MAX];   /* x, y of each */
+} CmdBotOrderStatus;
+
 /* ClientCommand — variant tag + payload that travels client→server.
  *
  * cmdSeq: per-command sequence number assigned by the client; used
@@ -634,6 +655,7 @@ typedef struct ClientCommand {
         CmdPlayerPause         playerPause;
         CmdBotTeamMsg          botTeamMsg;
         CmdBotStats            botStats;
+        CmdBotOrderStatus      botOrderStatus;
     } u;
 } ClientCommand;
 
