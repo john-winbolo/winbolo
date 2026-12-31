@@ -9497,7 +9497,7 @@ M.HUMAN_NEAR_WALL_SKIP = false
 -- ALLY_READY_DEG degrees for ALLY_READY_TICKS brain ticks. The rules are in
 -- ally_ready.lua. false = the old way. KEEL / MAST: false.
 M.ALLY_READY_SKIP_WALLS = true
-M.ALLY_READY_TILES = 9     -- squares, Andrew 2026-12-30
+M.ALLY_READY_TILES = 10    -- squares, Andrew 2026-12-30 (was 9)
 M.ALLY_READY_DEG   = 30    -- degrees either side
 M.ALLY_READY_TICKS = 50    -- brain ticks (1 s), Andrew 2026-12-30
 -- Three more rules for a take with a ready ally (Andrew, 2026-12-30, his game
