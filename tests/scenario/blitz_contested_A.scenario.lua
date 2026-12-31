@@ -36,6 +36,12 @@ local FULL      = 90
 local PILL_HP   = 15
 local GRASS     = 7
 
+-- The driver's -bot-init: the same party-size token for every attacker, its
+-- MIN the number of attackers, so no GO fires until the whole party is in.
+local TOKENS    = "blitz=3/4;cfg=BLITZ_CONTESTED_ALL_SUICIDERS=true"
+local BOT_BRAIN = "../brains/GoalHunter/init.lua"
+local FOE_BRAIN = "../tests/brains/idle.lua"
+
 local pill_n       = nil
 local ponds_filled = false
 local said         = false
@@ -69,12 +75,22 @@ local function own_everything(g)
       end
     end
   end
-  for _, a in ipairs(ALLIES) do g.set_team(a, 0) end
-  g.set_team(FOE_PLAYER, 1)
+  -- Team 0 is NO team on this host: the attackers share team 1 so
+  -- they are allies and a party forms, and the enemy is team 2.
+  for _, a in ipairs(ALLIES) do g.set_team(a, 1) end
+  g.set_team(FOE_PLAYER, 2)
 end
 
 function on_setup(g)
   own_everything(g)
+  -- Every seat is fielded here (GATE bots=0): the runner's -bots hands
+  -- out no init tokens, and each attacker needs the driver's.  Queued
+  -- by the compat prelude and flushed on the round's first tick.
+  for _, a in ipairs(ALLIES) do
+    g.spawn_bot{ slot = a, name = "Bot" .. a, team = 1, brain = BOT_BRAIN,
+                 init = g.init_tokens(TOKENS) }
+  end
+  g.spawn_bot{ slot = FOE_PLAYER, name = "Idle", team = 2, brain = FOE_BRAIN }
 end
 
 -- Starts 1..#ALLIES are the attackers' ponds, in slot order; the one after
@@ -114,30 +130,52 @@ function on_tick(g, tick)
   end
 end
 
--- ── the verdict: there is not one ───────────────────────────────────────
--- NOT PORTED (2026-09-15) from tests/blitz_contested_test.py check_A.
+-- ── the verdict: print2 LOG CHECKS ─────────────────────────────────────
+-- PORTED (2026-12-17) from tests/blitz_contested_test.py check_A, rule for rule.
+-- Every assertion is about the brain's own reasoning, so the verdict is the
+-- GATE log lines below, read off the attackers' print2 logs (run_gate.py LOG
+-- CHECKS). The world-state check only says the round ran; the log checks
+-- decide. What they say: exactly ONE member of the THREE-tank blitz -- a
+-- soldier, never the commander -- is made a temporary suicider, and the
+-- designation expires with the take.
 --
--- Every assertion this arena exists for is a statement about the BRAIN'S OWN
--- REASONING, read out of print2: the BLITZ_GO line and its `contested{...}`
--- label, the BLITZ_CONTESTED line with its `party=N -> 1 suicider` and its
--- `designate=[...]` list, the designee's `[role] blitz_suicider=true
--- src=blitz_contested` line, the `bsu ... c` verb that carried it, and the
--- later revert with its expiry reason. A scenario can see none of that, and
--- the engine has no stand-in for it: a designated suicider and an ordinary
--- blitzer drive to the same pill and shoot it, so the world state a verdict
--- could read is identical either way. The driver wrote a -finaljson file and
--- never opened it, which says the same thing.
+-- GATE: ticks=2700 bots=0 ai=yesfull gametype=open limit=20
 --
--- WHAT THE ARENA ITSELF WOULD STILL NEED, if the brain's decisions ever become
--- visible to a scenario. Both are now cheap and neither is done here, because
--- an unrunnable arena's set-up cannot be tested:
---   * team 1 and team 2, not the 0 and 1 this file carries. Team 0 is NO team
---     on this host, so the 3 attackers would not be allies, no party would
---     form and no commander would be elected.
---   * a bots=0 gate line and the arena fielding all 4 seats itself, because
---     the runner's -bots hands out no init: each attacker needs
---     `game.init_tokens("blitz=3/4;cfg=BLITZ_CONTESTED_ALL_SUICIDERS=true")`
---     and the enemy needs brain = "../tests/brains/idle.lua".
+-- A1: the commander fired a real GO.
+-- GATE: log expect id=A1_go bot=0,1,2 /BLITZ_GO(?:_ENROUTE)? t=(?P<gt>\d+) (?:ready=\d+\/\d+ party=\d+\/\d+|set_inwait=\d+) .*?contested\{(?P<c>[^}]*)\}/
 --
--- GATE: ticks=2700 bots=4 ai=yesfull gametype=open limit=20
--- GATE: skip=A1-A6 are all BLITZ_GO / BLITZ_CONTESTED / [role] print2 lines; a designated suicider is indistinguishable from an ordinary blitzer in world state
+-- A2: a BLITZ_CONTESTED line, and every one names the enemy p3 inside
+-- BLITZ_CONTESTED_RANGE (9), party=3, wants 1 suicider and designates at
+-- most one name, never self; each comes at or after its own commander's
+-- first GO; every designee is a soldier of the party; and the whole arena
+-- designates exactly one tank.
+-- GATE: log expect id=A2_line bot=0,1,2 /BLITZ_CONTESTED t=(?P<ct>\d+) pill=#\d+ enemy=p(?P<enemy>\d+) dist=(?P<dist>[\d.]+) party=(?P<party>\d+) -> (?P<want>\d+) suiciders? designate=\[(?P<names>.*?)\]/
+-- GATE: log forbid id=A2_shape bot=0,1,2 /BLITZ_CONTESTED t=(?P<ct>\d+) pill=#\d+ enemy=p(?P<enemy>\d+) dist=(?P<dist>[\d.]+) party=(?P<party>\d+) -> (?P<want>\d+) suiciders? designate=\[(?P<names>.*?)\]/ where dist > 9 or enemy != 3 or party != 3 or want != 1 or len(words(names)) > 1 or 'self' in words(names)
+-- GATE: log every id=A2_after_go bot=0,1,2 /BLITZ_CONTESTED t=(?P<ct>\d+) pill=#\d+ enemy=p(?P<enemy>\d+) dist=(?P<dist>[\d.]+) party=(?P<party>\d+) -> (?P<want>\d+) suiciders? designate=\[(?P<names>.*?)\]/ withbot /BLITZ_GO(?:_ENROUTE)? t=(?P<gt>\d+) (?:ready=\d+\/\d+ party=\d+\/\d+|set_inwait=\d+) .*?contested\{(?P<c>[^}]*)\}/ where gt <= ct
+-- GATE: log forbid id=A2_soldier bot=0,1,2 /BLITZ_CONTESTED t=\d+ .*? designate=\[p(?P<d>\d+)\]/ where d == bot or d not in (0, 1, 2)
+-- GATE: log expect id=A2_one bot=0,1,2 /BLITZ_CONTESTED t=\d+ .*? designate=\[p(?P<d>\d+)\]/ distinct(d)==1
+--
+-- A3: the designee, and only it, becomes a suicider with
+-- reason=blitz_contested, its first such [role] line says
+-- src=blitz_contested, and it got a `bsu ... c` addressed to it.
+-- GATE: log every id=A3_only bot=0,1,2 /\[role\] t=(?P<on>\d+) suicider=true src=(?P<src>\S+) harasser=\w+ forced=\S+ suicider_map=\S+.* blitz_suicider=true pill=#\d+ by=p\d+ reason=blitz_contested/ withany /BLITZ_CONTESTED t=\d+ .*? designate=\[p(?P<d>\d+)\]/ where d == bot
+-- GATE: log every id=A3_all bot=0,1,2 /BLITZ_CONTESTED t=\d+ .*? designate=\[p(?P<d>\d+)\]/ withany /\[role\] t=(?P<on>\d+) suicider=true src=(?P<src>\S+) harasser=\w+ forced=\S+ suicider_map=\S+.* blitz_suicider=true pill=#\d+ by=p\d+ reason=blitz_contested/ where jbot == d
+-- GATE: log forbid id=A3_src bot=0,1,2 first /\[role\] t=(?P<on>\d+) suicider=true src=(?P<src>\S+) harasser=\w+ forced=\S+ suicider_map=\S+.* blitz_suicider=true pill=#\d+ by=p\d+ reason=blitz_contested/ where src != 'blitz_contested'
+-- GATE: log every id=A3_bsu bot=0,1,2 /\[role\] t=(?P<on>\d+) suicider=true src=(?P<src>\S+) harasser=\w+ forced=\S+ suicider_map=\S+.* blitz_suicider=true pill=#\d+ by=p\d+ reason=blitz_contested/ withbot /BLITZ_RX bsu from p\d+ pill=\d+ -> p(?P<to>\d+) why=contested(?P<us> \(US\))? t=\d+/ where to == bot and us
+--
+-- A4: the commander never becomes a suicider at all.
+-- GATE: log forbid id=A4 bot=0,1,2 /BLITZ_CONTESTED t=\d+ .*? designate=\[p(?P<d>\d+)\]/ withbot /\[role\] t=\d+ suicider=true src=\S+ harasser=\w+ forced=\S+ suicider_map=\S+/
+--
+-- A5: every GO line on a contested take reads designated=1.
+-- GATE: log forbid id=A5 bot=0,1,2 /BLITZ_GO(?:_ENROUTE)? t=(?P<gt>\d+) (?:ready=\d+\/\d+ party=\d+\/\d+|set_inwait=\d+) .*?contested\{(?P<c>[^}]*)\}/ where c != 'no' and 'designated=1' not in c
+--
+-- A6: the designation is temporary: after its first contested [role] line
+-- the designee reverts, and every revert names one of squad.lua's expiry
+-- reasons.
+-- GATE: log every id=A6_reverts bot=0,1,2 first /\[role\] t=(?P<on>\d+) suicider=true src=(?P<src>\S+) harasser=\w+ forced=\S+ suicider_map=\S+.* blitz_suicider=true pill=#\d+ by=p\d+ reason=blitz_contested/ withbot /\[role\] t=(?P<off>\d+) suicider=false src=\S+ harasser=\w+ forced=\S+ suicider_map=\S+.* blitz_suicider=false reason=(?P<r>\S+)/ where off > on
+-- GATE: log forbid id=A6_reason bot=0,1,2 first /\[role\] t=(?P<on>\d+) suicider=true src=(?P<src>\S+) harasser=\w+ forced=\S+ suicider_map=\S+.* blitz_suicider=true pill=#\d+ by=p\d+ reason=blitz_contested/ withbot /\[role\] t=(?P<off>\d+) suicider=false src=\S+ harasser=\w+ forced=\S+ suicider_map=\S+.* blitz_suicider=false reason=(?P<r>\S+)/ where off > on and r not in ('noblitz', 'pill_gone', 'timeout', 'left_take', 'commander_gone', 'death_respawn')
+
+VERDICT_CHECK = function(g)
+  if not pill_n then return false, "the arena never found its pill" end
+  return true, "the round ran; the GATE log checks decide"
+end

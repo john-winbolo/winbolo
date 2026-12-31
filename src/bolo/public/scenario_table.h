@@ -61,6 +61,12 @@ bool scnTableSet(ScnTable *t, const char *key, const char *value);
 /* The value stored under key, or NULL when the key is absent. */
 const char *scnTableGet(const ScnTable *t, const char *key);
 
+/* Removes the pair stored under key, keeping the order of the rest, and
+ * copies its value into out (when out is not NULL). Returns false and
+ * changes nothing when the key is absent. -bot-init uses it to take its
+ * own name= key out before the table reaches the brain. */
+bool scnTableTake(ScnTable *t, const char *key, char *out, size_t outCap);
+
 /* Fills out from one line of "key=value" text: tokens separated by ','
  * or ';', each either "key=value" or a bare "flag", which is stored
  * with the value "1". Surrounding spaces are dropped. Clears out
@@ -69,7 +75,13 @@ const char *scnTableGet(const ScnTable *t, const char *key);
  *
  * This is the mapping the -bot-init [arg] suffix goes through, so
  * "[ammoless;deprive=100]" reaches the brain as
- * BRAIN_INIT.ammoless == "1" and BRAIN_INIT.deprive == "100". */
+ * BRAIN_INIT.ammoless == "1" and BRAIN_INIT.deprive == "100".
+ *
+ * A repeated key keeps the last value, except "cfg": each
+ * cfg=NAME=VALUE token is its own pair, in the order written, so
+ * "[cfg=A=1;cfg=B=2]" keeps both. brainCoreSetInitTable joins them
+ * into BRAIN_INIT.cfg == "A=1;cfg=B=2", which a brain that flattens
+ * the table to "cfg=..." text reads as both tokens in order. */
 bool scnTableFromArgText(const char *text, ScnTable *out);
 
 /* Writes the table back out in scnTableFromArgText's form

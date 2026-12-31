@@ -15,6 +15,7 @@
 --                            (ORDER_NO_FREE_TAKES_LOWEST; M.note_bid).
 --                            Older bots read any negative cost as "no".
 --   /info obc <oid> <cost>   CLAIM. the winner (or a stealer) holds it.
+--   /info obk <oid> <cost>   COST.  the holder's cost now (C.ORDER_COST_REFRESH_TICKS).
 --   /info obr <oid>          RELEASE. re-bid it among the rest.
 -- They are their own verbs, NOT fields on the /info state slate: that slate
 -- is already close to the 124-byte batch budget (C.MSG_BATCH_MAX) and order
@@ -39,6 +40,7 @@ local U          = require("util")
 local cpf        = require("cpathfinder")
 local ally_state = require("ally_state")
 local print2     = require("print2")
+local PR         = require("pool_render")   -- focus_label text
 local bit        = require('bitcompat')
 local CMDS       = require("commands")
 local GA         = require("decoy_getaway")
@@ -306,7 +308,8 @@ function M.parse(text, roster, all_roster)
   --
   -- The short form has no shooter tile, which is what a human typing
   -- "!goto 40 40" sends.  That keeps the old rule: within
-  -- ORDER_NEARBY_TILES of the TARGET, by Manhattan distance.
+  -- ORDER_NEARBY_TILES of the TARGET, by U.rdist (straight line with
+  -- C.RANGE_EUCLID, Manhattan with it off).
   if forced and toks[1] == "goto" then
     local mx, my = tonumber(toks[2]), tonumber(toks[3])
     local sx, sy = tonumber(toks[4]), tonumber(toks[5])
@@ -750,7 +753,7 @@ function M.travel_cost(state, world, info, ord)
   if best >= 1e29 then
     local tmx = bit.rshift(info.tankx or 0, 8)
     local tmy = bit.rshift(info.tanky or 0, 8)
-    best = U.mdist(tmx, tmy, mx, my) * (C.ORDER_TILE_COST or 4)
+    best = U.rdist(tmx, tmy, mx, my) * (C.ORDER_TILE_COST or 4)
   end
   return best
 end
@@ -760,7 +763,190 @@ end
 -- order that needs no shells turns the refuel row down while armour is above
 -- ARMOUR_LOW (ORDER_REFUEL_SKIP_NO_SHELLS), so low shells only mean a stop
 -- on an order that needs them, and low armour always does.
-function M.refuel_stop(info, spec)
+--
+-- C.ORDER_OBEY_NOW: a person's order stops at a base only when the stock
+-- cannot do the job (M.need_shells) or armour is at ARMOUR_CRITICAL.
+function M.obeys_now(ord)
+  return (C.ORDER_OBEY_NOW and ord ~= nil and ord.sender ~= 255) and true or false
+end
+
+-- The fewest shells that can do the order's job, from what we know of the
+-- target now.  extra_shells is what an attempt found in its line of fire
+-- (M.note_short_take), on top of the pill's own armour.
+function M.need_shells(world, ord)
+  if not ord.needs_shells then return 0 end
+  local n
+  if ord.tkind == "pill" then
+    if ord.kind == "defend_pill" then
+      n = C.ORDER_NEED_SHELLS_DEFEND or 1
+    else
+      local p = world and world.pills and world.pills[ord.tid]
+      n = ((p and p.health) or 1) + (ord.extra_shells or 0)
+    end
+  elseif ord.tkind == "base" then
+    local b = world and world.bases and world.bases[ord.tid]
+    -- a neutral base is driven over: no shot needed
+    n = (b and b.owner == "neutral" and 0) or (b and b.health) or C.ORDER_NEED_SHELLS_BASE or 10
+  else
+    n = C.ORDER_NEED_SHELLS_TANK or 9
+  end
+  return math.min(n, C.TANK_FULL_SHELLS or 40)
+end
+
+-- Is this goal the work the order asks for?  Pill and base ids overlap, so
+-- the goal's class is compared as well as the id.
+local GOAL_CLASS = { attack_pill = "pill", capture_pill = "pill", defend_pill = "pill",
+                     attack_base = "base", capture_base = "base", attack_tank = "tank" }
+function M.goal_is_order(goal, ord)
+  if not goal or not ord then return false end
+  if goal.kind == "take_cover" then return ord.kind == "take_cover" end
+  return GOAL_CLASS[goal.kind] ~= nil and GOAL_CLASS[goal.kind] == ord.tkind
+         and goal.target_id == ord.tid
+end
+
+-- Does the bot refuel BEFORE it works on this order?  Kept on ord.refuel_first
+-- ("shells" / "armour" / nil).  Once a stop is needed it lasts to the usual
+-- line, so the bot does not leave the base one shell over the bare need.
+-- Shells of ours already flying at the ordered pill count as stock.
+function M.stock_check(state, world, info, ord)
+  if not M.obeys_now(ord) then return nil end
+  local arm, sh = info.armour or 0, info.shells or 0
+  local need = M.need_shells(world, ord)
+  local g = state.goal
+  local on_it = g and M.goal_is_order(g, ord)
+  local now = state.tick or 0
+  if on_it then
+    local air = g._on_target_in_flight or 0
+    sh = sh + air
+    ord.air, ord.air_need, ord.air_t = air, need, now
+  elseif (ord.air or 0) > 0 and now - ord.air_t <= (C.ORDER_AIR_HOLD_THINKS or 75) then
+    -- The last shell left the gun and the bot took another goal: the shells
+    -- in the air still land.  Each one that landed is off `need` already.
+    -- +1: the shell that left the gun on that last think was not counted yet.
+    sh = sh + math.max(0, ord.air + 1 - (ord.air_need - need))
+  end
+  if arm <= (C.ARMOUR_CRITICAL or 5) then ord.top_arm = true
+  elseif arm > (C.ARMOUR_LOW or 15) then ord.top_arm = nil end
+  -- A shell that just left the gun, or just landed, is for a think or two in
+  -- neither count: during the take the shortage has to last to be believed.
+  ord.short_n = sh < need and (ord.short_n or 0) + 1 or 0
+  if ord.short_n > (on_it and (C.ORDER_SHORT_HOLD_THINKS or 25) or 0) then ord.top_sh = true
+  elseif sh >= math.max(need, C.SHELLS_LOW or 19) then ord.top_sh = nil end
+  -- need_now: the stock cannot do the job this think (not just topping up)
+  ord.short_now = sh < need or arm <= (C.ARMOUR_CRITICAL or 5)
+  local first = (ord.top_arm and "armour") or (ord.top_sh and "shells") or nil
+  if first ~= ord.refuel_first then
+    ord.refuel_first = first
+    if not first then ord.refuel_pinged = nil end
+  end
+  return first
+end
+
+-- attack.lua gave the ordered take up at the line of fire: `needed` shells
+-- with `hp` of them for the pill itself.  The rest is what stands in the way.
+function M.note_short_take(state, goal, needed, hp)
+  local ord = state and state._order
+  if not M.obeys_now(ord) or not M.goal_is_order(goal, ord) then return end
+  local extra = needed - hp
+  if extra > 0 and extra < 1000 then ord.extra_shells = math.max(ord.extra_shells or 0, extra) end
+end
+
+-- init.lua's goal locks (engage, blitz, base commit) hold the goal the bot
+-- was on.  They do not hold it against a person's order, nor against the
+-- refuel that order needs first.  The ordered goal keeps its own locks.
+function M.breaks_lock(state, new_goal)
+  local ord = state._order
+  if not M.obeys_now(ord) or state._suicide or not new_goal then return false end
+  if M.goal_is_order(state.goal, ord) then
+    -- C.ORDER_NO_TANK_FIGHT: a retreat, or a refuel stop for armour, breaks
+    -- off the ordered take itself.
+    if not M.no_tank_fight(state) or state.goal.substate == "shoot_pill" then return false end
+    return (new_goal.kind == "take_cover" and state._order_retreat ~= nil)
+           or (new_goal.kind == "refuel_at_base" and ord.refuel_first == "armour")
+  end
+  local yes = M.goal_is_order(new_goal, ord)
+              or (new_goal.kind == "refuel_at_base" and ord.refuel_first ~= nil)
+  if yes then
+  end
+  return yes
+end
+
+-- C.ORDER_NO_TANK_FIGHT: does this bot leave tanks alone for its order?
+function M.no_tank_fight(state)
+  local ord = state._order
+  if not (C.ORDER_NO_TANK_FIGHT and C.BOT_COMMANDS_ENABLED and M.obeys_now(ord)) then return false end
+  return not (ord.hold or ord.kind == "attack_tank" or ord.kind == "take_cover"
+              or ord.kind == "defend_pill")
+end
+
+-- C.ORDER_NO_TANK_FIGHT, the retreat.  Called once a think.  Sets
+-- state._order_retreat while the bot backs off from a tank that hits it; the
+-- reject pass in goals.lua prices take_cover under the ordered goal then.
+function M.tank_retreat(state, world, info, now)
+  local r = state._order_retreat
+  local function stop(why)
+    if not r then return end
+    state._order_retreat = nil
+    state._force_replan_reason = state._force_replan_reason or "order_retreat_over"
+  end
+  if not M.no_tank_fight(state) then return stop("no order") end
+  local ord, g = state._order, state.goal
+  if g and g.kind == "refuel_at_base" then return stop("refuel first") end
+  local hit = state._last_damage_tick or -1e9
+  if now - hit > C.ORDER_RETREAT_HIT_TICKS then return stop("no hit") end
+  local tmx, tmy = math.floor(info.tankx / 256), math.floor(info.tanky / 256)
+  local near, nd
+  for _, et in ipairs((state.perc and state.perc.enemy_tanks) or {}) do
+    local d = et.mx and U.edist(tmx, tmy, et.mx, et.my)
+    if d and d <= C.ORDER_RETREAT_TILES and (not nd or d < nd) then near, nd = et, d end
+  end
+  if not near then return stop("tank gone") end
+  if r then
+    if now - r.tick > C.ORDER_RETREAT_MAX_TICKS then
+      state._order_retreat_block = now + C.ORDER_RETREAT_MAX_TICKS
+      return stop("too long")
+    end
+    return
+  end
+  if now < (state._order_retreat_block or 0) then return end
+  if M.goal_is_order(g, ord) and g.kind == "attack_pill" and g.substate == "shoot_pill" then return end
+  -- The road to the target leads away from the tank: driving on is the retreat.
+  -- A bot that stands at the pill for its take drives nowhere.
+  local mx, my = M.target_tile(world, state, ord)
+  local at_pill = M.goal_is_order(g, ord) and g.kind == "attack_pill"
+                  and g.substate ~= "plan_position" and g.substate ~= "approach"
+  if not mx or not at_pill and (mx - tmx) * (near.mx - tmx) + (my - tmy) * (near.my - tmy) <= 0 then return end
+  state._order_retreat = { tick = now, id = near.id }
+  state._force_replan_reason = state._force_replan_reason or "order_retreat"
+end
+
+-- REFUEL FIRST: mark the base, then the target, so the person sees "there
+-- first, then there".  Once per stop.  An "on my way" marker still waiting
+-- out the claim window is that second marker already: the base goes in front
+-- of it, and a bot that loses the slot in that window still shows neither.
+local function refuel_ping(state, world, ord, now)
+  local g = state.goal
+  if not (ord.refuel_first and g and g.kind == "refuel_at_base" and g.mx)
+     or ord.refuel_pinged then return end
+  local o = state.orders
+  ord.refuel_pinged = true
+  local ad = o.ack_due
+  if ad and ad.oid == ord.oid and ad.mx then
+    ad.bmx, ad.bmy = g.mx, g.my
+    return
+  end
+  local mx, my = M.target_tile(world, state, ord)
+  local kind = _G.PING_KIND_ON_MY_WAY or 4
+  M.ping(state, kind, g.mx, g.my)
+  if mx then M.ping(state, kind, mx, my) end
+end
+
+function M.refuel_stop(info, spec, world)
+  if M.obeys_now(spec) then
+    if (info.shells or 0) < M.need_shells(world, spec) then return true, "shells" end
+    if (info.armour or 0) <= (C.ARMOUR_CRITICAL or 5) then return true, "armour" end
+    return false, nil
+  end
   local shells_low = (info.shells or 0) < (C.SHELLS_LOW or 19)
                      and (spec.needs_shells or not C.ORDER_REFUEL_SKIP_NO_SHELLS)
   local armour_low = (info.armour or 0) <= (C.ARMOUR_LOW or 15)
@@ -770,7 +956,7 @@ function M.refuel_stop(info, spec)
 end
 
 -- The nearest friendly base by this bot's own path cost, and that cost.
--- The Dijkstra slate first, as in travel_cost; Manhattan x ORDER_TILE_COST
+-- The Dijkstra slate first, as in travel_cost; U.rdist x ORDER_TILE_COST
 -- when the slate has not reached the base.  Ties go to the lower base id.
 -- The base rules are the refuel goal's own (U.refuel_base_verdict), with
 -- the stop's reason as the one resource we need (why = "shells" or
@@ -798,7 +984,7 @@ local function nearest_friendly_base(world, info, why, now)
       if not reject then
         local c = cpf.smart_cost_dij_only(cpf.KIND_NORMAL, b.mx, b.my, boat)
         if not c or c >= 1e29 then
-          c = U.mdist(tmx, tmy, b.mx, b.my) * (C.ORDER_TILE_COST or 4)
+          c = U.rdist(tmx, tmy, b.mx, b.my) * (C.ORDER_TILE_COST or 4)
         end
         c = c * mult
         if not best or c < best then best, bid, bb = c, id, b end
@@ -812,12 +998,12 @@ end
 -- price a leg that starts at the base.  The straight-line terrain estimate
 -- (cpf.estimate_cost: terrain + danger cost sampled along the line, the same
 -- units as the slate) is used, on land (a bot leaves a base on its tracks).
--- Manhattan x ORDER_TILE_COST when the estimate is not there (the unit tests)
+-- U.rdist x ORDER_TILE_COST when the estimate is not there (the unit tests)
 -- or says the line is blocked.
 local function base_to_target(bmx, bmy, mx, my)
   local ok, c = pcall(cpf.estimate_cost, bmx, bmy, mx, my, 0)
   if ok and type(c) == "number" and c < 1e29 then return c, "est" end
-  return U.mdist(bmx, bmy, mx, my) * (C.ORDER_TILE_COST or 4), "mdist"
+  return U.rdist(bmx, bmy, mx, my) * (C.ORDER_TILE_COST or 4), "mdist"
 end
 
 -- THE BID (ORDER_BID_STOP_AWARE, 2026-10-04).  Answers the total and a table
@@ -840,7 +1026,7 @@ function M.bid_cost(state, world, info, spec)
   local t = { path = path, detour = 0, fill = 0, engaged = 0, stop = nil,
               base = nil, to_base = nil, from_base = nil, est = nil }
   if C.ORDER_BID_STOP_AWARE and path < 1e29 then
-    local stop, why = M.refuel_stop(info, spec)
+    local stop, why = M.refuel_stop(info, spec, world)
     if stop then
       local mx, my = M.target_tile(world, state, spec)
       local b, bid, to_base = nearest_friendly_base(world, info, why, state.tick or 0)
@@ -1102,10 +1288,17 @@ end
 -- Drain ONE queued ping into the think output table and hand the table back.
 -- Written as a fill-in-the-table call so init.lua's think needs no new local
 -- and no new upvalue for it (think sits at Lua's 60-upvalue cap).
+-- The engine drops a ping too close behind the last one, so a queued ping
+-- waits here for the gap (C.BOT_PING_GAP_THINKS) instead of being lost.
 function M.out_ping(state, out)
   local o = state and state.orders
-  local p = o and o.pings and table.remove(o.pings, 1)
+  if not (o and o.pings and o.pings[1]) then return out end
+  local now = state.tick or 0
+  if C.ORDER_OBEY_NOW and o.ping_last and now >= o.ping_last
+     and now - o.ping_last < (C.BOT_PING_GAP_THINKS or 13) then return out end
+  local p = table.remove(o.pings, 1)
   if p then
+    o.ping_last = now
     out.ping_kind = p.kind
     out.ping_x    = p.wx
     out.ping_y    = p.wy
@@ -1245,6 +1438,13 @@ function M.rx(sender, text, tick, state)
   if oid then
     local o = S(state)
     o.rx[#o.rx + 1] = { kind = "claim", oid = tonumber(oid), cost = tonumber(cost),
+                        from = sender, tick = tick }
+    return true
+  end
+  oid, cost = text:match("^/info obk (%d+) (%-?%d+)$")
+  if oid then
+    local o = S(state)
+    o.rx[#o.rx + 1] = { kind = "cost", oid = tonumber(oid), cost = tonumber(cost),
                         from = sender, tick = tick }
     return true
   end
@@ -2203,7 +2403,14 @@ function M.goto_reachable_near(info, mx, my, after)
     end
   end
   if #slates == 0 then return nil, nil, false end
+  -- C.ORDER_GOTO_DRY_LAND: a tank with no boat cannot hold on water (a
+  -- river drains its shells), so no river or deep-sea square counts.
+  local dry = C.ORDER_GOTO_DRY_LAND and boat == 0
   local function cost(x, y)
+    if dry then
+      local tt = U.ttype(x, y)
+      if tt == C.T_RIVER or tt == C.T_DEEPSEA then return COST_UNREACHED end
+    end
     local best = COST_UNREACHED
     for k = 1, #slates do
       if srcs[k][1] == x and srcs[k][2] == y then return 0 end
@@ -2480,6 +2687,10 @@ local function take_order(state, world, info, spec, cost, now, group, stolen, sw
     cost = cost or 0,
   }
   state._order = o.held
+  -- C.ORDER_OBEY_NOW: goal selection runs this think, not at the next timer.
+  if M.obeys_now(o.held) then
+    state._force_replan_reason = state._force_replan_reason or "order_taken"
+  end
   -- A place order takes hold on the tick it is taken, not on the next think.
   goto_lock(state)
   -- THE PING REPAIR BONUS (Andrew, 2026-09-24).  A bot that takes a human's
@@ -2707,8 +2918,7 @@ function M.focus_mult(state, kind)
 end
 -- The ONE breakdown string, so every panel spells it the same way.
 function M.focus_label(state)
-  return string.format("focus: x%.1f (%s)", C.FOCUS_OTHER_COST_MULT or 1.0,
-                       tostring(state and state._focus or "off"))
+  return PR.focus_label(state and state._focus)
 end
 
 -- REPOSITIONING with human allies.  `reposition on` / `off` overrides
@@ -3032,7 +3242,7 @@ local function start_order(state, world, info, spec, who, now, want)
       local mx, my = M.target_tile(world, state, spec)
       local tmx = bit.rshift(info.tankx or 0, 8)
       local tmy = bit.rshift(info.tanky or 0, 8)
-      take = mx ~= nil and U.mdist(tmx, tmy, mx, my) <= (C.ORDER_NEARBY_TILES or 10)
+      take = mx ~= nil and U.rdist(tmx, tmy, mx, my) <= (C.ORDER_NEARBY_TILES or 10)
     end
     if take then
       take_order(state, world, info, spec, M.travel_cost(state, world, info, spec) or 0,
@@ -3058,7 +3268,8 @@ local function start_order(state, world, info, spec, who, now, want)
   -- the shooter's 29x29 view, so the only bots that take a three-shot order
   -- are the ones the shooter could see when it fired.  Without it (a human
   -- typing "!goto x y", who has no tile of their own to send) the tile is
-  -- the target and the distance is the old Manhattan one.
+  -- the target and the distance is U.rdist (straight line with
+  -- C.RANGE_EUCLID, the old Manhattan one with it off).
   if cost and who.near then
     local tmx = bit.rshift(info.tankx or 0, 8)
     local tmy = bit.rshift(info.tanky or 0, 8)
@@ -3068,7 +3279,7 @@ local function start_order(state, world, info, spec, who, now, want)
       if (dx > dy and dx or dy) > who.near then cost = nil end
     else
       local mx, my = M.target_tile(world, state, spec)
-      if not mx or U.mdist(tmx, tmy, mx, my) > who.near then cost = nil end
+      if not mx or U.rdist(tmx, tmy, mx, my) > who.near then cost = nil end
     end
   end
   o.auctions[spec.oid] = {
@@ -3773,7 +3984,7 @@ function M.hint_update(state, world, info, now)
     local my = tonumber(ally_state.get_key(e.pn, "my"))
     if not mx or not my then return false end
     if e.mx ~= nil and h ~= nil
-       and U.mdist(e.mx, e.my, mx, my) <= (e.near or 3) then
+       and U.rdist(e.mx, e.my, mx, my) <= (e.near or 3) then
       return false
     end
     if hint_inside(o.hint_avoid, mx, my) then return false end
@@ -3813,8 +4024,50 @@ function M.shooting_pill(state)
   return g ~= nil and g.kind == "attack_pill" and SHOOTING_PILL[g.substate] == true
 end
 
+-- C.ORDER_BEATS_SELF_ABANDON: true when the bot holds a person's
+-- attack_pill order (not a scenario hint), runs it (goal attack_pill on that
+-- pill), and its tank is inside the pill's fire (PILLBOX_RANGE_WU, euclid).
+function M.ordered_take_in_fire(state, info)
+  if not C.ORDER_BEATS_SELF_ABANDON then return false end
+  local o = state and state._order
+  local g = state and state.goal
+  if not (o and o.kind == "attack_pill" and o.sender ~= (M.HINT_SENDER or 255)) then return false end
+  if not (g and g.kind == "attack_pill" and g.target_id == o.tid and g.mx and g.my) then return false end
+  if not (info and info.tankx and info.tanky) then return false end
+  local dx = info.tankx - (g.mx * 256 + 128)
+  local dy = info.tanky - (g.my * 256 + 128)
+  local r = C.PILLBOX_RANGE_WU or 2048
+  return dx * dx + dy * dy <= r * r
+end
+
 -- `retreat` = true for a caution-ping retreat on this bot: getting out of a
 -- pill's fire is the one order a pill take must not refuse.
+-- C.ORDER_COST_REFRESH_TICKS: the holder of a solo order sends its cost again,
+-- so a steal compares two costs of the same moment.  A bot that is shooting the
+-- ordered pill, or stands in its fire for the take, sends 0: nobody takes the
+-- job from it then.
+function M.refresh_cost(state, world, info, now)
+  local o = S(state)
+  local h, every = o.held, C.ORDER_COST_REFRESH_TICKS or 0
+  if every <= 0 or not h or h.group or o.handoff then return end
+  local anc = o.anchors[h.oid]
+  if anc and (anc.want or 1) > 1 then return end
+  if now - (h.cost_tick or h.since or now) < every then return end
+  h.cost_tick = now
+  local cost, terms
+  if M.shooting_pill(state) or M.ordered_take_in_fire(state, info) then
+    cost = 0
+  else
+    cost, terms = M.bid_cost(state, world, info, h)
+    if not cost or cost >= 1e29 then return end
+  end
+  local ic = math.floor(math.min(cost, 999999))
+  if ic == h.claim_cost then return end
+  h.claim_cost = ic
+  if o.gclaims[h.oid] then o.gclaims[h.oid][state.player_number] = ic end
+  tx(state, string.format("/info obk %d %d", h.oid, ic))
+end
+
 function M.busy(state, info, retreat)
   local g = state.goal or {}
   -- A SUICIDE RUN TAKES NO OTHER ORDER.  It ends on death, on the pill's
@@ -3828,6 +4081,11 @@ function M.busy(state, info, retreat)
   if C.ORDER_HANDOFF and not retreat and M.shooting_pill(state) then
     return true, "taking pill"
   end
+  -- C.ORDER_BEATS_SELF_ABANDON: a bot on a person's attack_pill order that
+  -- is inside the pill's fire is taking it, whatever the phase.
+  if C.ORDER_HANDOFF and not retreat and M.ordered_take_in_fire(state, info) then
+    return true, "taking pill"
+  end
   -- THE MAN BEING OUT DOES NOT MAKE A BOT BUSY (Andrew, 2026-09-24:
   -- ORDER_MAN_OUT_TAKES).  The tank drives off on the order and the builder
   -- walks back to it as he always does -- a man sent to pick a pill up
@@ -3836,7 +4094,10 @@ function M.busy(state, info, retreat)
     if (info.man_status or 0) ~= C.LGM_INTANK then return true, "man_out" end
     if g.kind == "capture_pill" and state._lgm_dispatch then return true, "capturing" end
   end
-  if state._repo_approved_pid ~= nil and state._repo_approved_pid == g.target_id then
+  -- Pill and base ids overlap: attack_base #9 is not a reposition of pill #9
+  -- (2026-12-28: that answered "All bots busy" to an order).
+  if state._repo_approved_pid ~= nil and state._repo_approved_pid == g.target_id
+     and not (C.ORDER_OBEY_NOW and GOAL_CLASS[g.kind] ~= "pill") then
     return true, "repositioning"
   end
   if state.km and state.km.executing then return true, "kill_me" end
@@ -4517,7 +4778,10 @@ function M.handoff_step(state, world, info, now)
     take_order(state, world, info, k.spec, hf.cost, now, hf.group, nil, nil, nil, hf.terms, "")
     return
   end
-  if now - hf.since >= (C.ORDER_HANDOFF_WAIT_TICKS or 0) then
+  -- ORDER_OBEY_NOW: no other allied bot = nobody can answer the relief, so
+  -- the wait only delays the new order (2 s).  Go now.
+  local alone = M.obeys_now(k.spec) and #M.bot_roster(state, info) <= 1
+  if alone or now - hf.since >= (C.ORDER_HANDOFF_WAIT_TICKS or 0) then
     if M.busy(state, info) then
       -- NEW still has a free slot here (a full NEW ended the handoff
       -- above), so it is offered on (obo) for a free bot.  offered = true:
@@ -4567,6 +4831,18 @@ function M.update(state, world, info, now)
 
   -- 1. Drain the inbound verbs.
   for _, r in ipairs(o.rx) do
+    -- C.ORDER_COST_REFRESH_TICKS: the holder's cost now.  It keeps the claim's
+    -- first tick (the steal hold time).  A bot that took the same order
+    -- meanwhile ranks it as a claim, so exactly one of them keeps it.
+    if r.kind == "cost" then
+      if o.held and o.held.oid == r.oid and r.from ~= me then
+        r.kind = "claim"
+      else
+        local cl, gc = o.claims[r.oid], o.gclaims[r.oid]
+        if cl and cl.pn == r.from then cl.cost = r.cost end
+        if gc and gc[r.from] then gc[r.from] = r.cost end
+      end
+    end
     if r.kind == "bid" then
       local a = o.auctions[r.oid]
       if a then
@@ -5010,6 +5286,8 @@ function M.update(state, world, info, now)
     if o.held and o.held.oid == ad.oid then
       if ad.line then sayg(state, ad.line) end
       if ad.mx and ad.my then
+        -- C.ORDER_OBEY_NOW: it refuels first, so the base is marked before it.
+        if ad.bmx then M.ping(state, _G.PING_KIND_ON_MY_WAY or 4, ad.bmx, ad.bmy) end
         M.ping(state, _G.PING_KIND_ON_MY_WAY or 4, ad.mx, ad.my)
       end
     end
@@ -5025,6 +5303,9 @@ function M.update(state, world, info, now)
       if next(e) == nil then o.early[oid] = nil end
     end
   end
+
+  -- 2d. The holder tells the team what the job costs it now.
+  M.refresh_cost(state, world, info, now)
 
   -- 3. Steal, with hysteresis: cheaper by ORDER_STEAL_PCT AND by at least
   --    ORDER_STEAL_MIN_TILES of travel, and only after the holder has had
@@ -5124,6 +5405,8 @@ function M.update(state, world, info, now)
         local nmx, nmy, checked = M.goto_reachable_near(info, h.mx, h.my, h.since)
         if checked then h.reach_checked = true end
         if nmx then
+          if C.ORDER_GOTO_DRY_LAND and not info.inboat then
+          end
           h.asked_mx, h.asked_my = h.mx, h.my
           h.mx, h.my = nmx, nmy
           h.near_since, h.near_best = nil, nil
@@ -5189,7 +5472,7 @@ function M.update(state, world, info, now)
           -- 2026-10-15 (Andrew): "if it's blocked, just say you're there and
           -- move on to the next goal".  A blocked square counts as arrived,
           -- and the order is over on this think: no hold, no park beside it,
-          -- and goal selection takes over at once.  On pilltag_fort_last_shot
+          -- and goal selection takes over at once.  On pilltag_fort_guard_kills_own_pillbox_to_keep_it
           -- (seed 42) a go-there onto the guard's own dead prize pill held
           -- beside it, then picked take_cover, and the pill was never picked
           -- up; with the order gone capture_pill picks it up.
@@ -5261,7 +5544,11 @@ function M.update(state, world, info, now)
           h.refuel_said  = nil
           state._order   = h
         end
-        if h.kind == "attack_pill" or h.kind == "capture_pill" then
+        if C.PILL_PICKUP_OFF and h.kind == "capture_pill" and not p.in_tank then
+          -- A script holds pickups off (Build and Defend's build time), so
+          -- the bot says so and is free again.
+          done, why = true, "can't take pills yet"
+        elseif h.kind == "attack_pill" or h.kind == "capture_pill" then
           -- DONE is any of three things, and they are all "there is nothing
           -- left to go and do at that square":
           --   * the pill flew our flag again (someone swept it, us or an ally)
@@ -5348,12 +5635,20 @@ function M.update(state, world, info, now)
      and not (state._charge_now and C.CHARGE_NOW_IGNORE_SAFETY) then
     -- A pause, not an exit: the timer keeps running while the tank tops up.
     local low = (info.shells or 0) < (C.SHELLS_LOW or 20)
+    if M.obeys_now(h) then low = h.refuel_first ~= nil end
     if low and not h.refuel_said then
       h.refuel_said = true
       sayg(state, "Refuelling, coming back")
     elseif not low then
       h.refuel_said = nil
     end
+  end
+
+  -- C.ORDER_OBEY_NOW: the stock test runs every think the order is held (goal
+  -- selection reads h.refuel_first), also while low armour pauses the order.
+  if h and M.obeys_now(h) and not state._suicide then
+    M.stock_check(state, world, info, h)
+    refuel_ping(state, world, h, now)
   end
 
   -- 5. Prune.

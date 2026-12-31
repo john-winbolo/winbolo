@@ -376,7 +376,7 @@ local _think_fn = nil  -- set once by register_think
 
 -- Upvalues that are constant module references — skip to save time/space
 -- Modules NOT skipped (data persists in M.<field> for replay fidelity):
---   danger, threat, hearing, world
+--   danger, threat, world
 -- Their function fields are silently dropped by the table walker; only the
 -- data fields survive into the snapshot.
 local _skip_upvalues = {
@@ -577,7 +577,7 @@ function M.restore_state_ldump(data)
     -- replace. Instead, merge restored data fields into the existing table
     -- (replacing data, preserving functions).
     local MERGE_UPVALUES = {
-        danger = true, threat = true, hearing = true, world = true,
+        danger = true, threat = true, world = true,
     }
 
     -- Set upvalues on Brain.think from restored data

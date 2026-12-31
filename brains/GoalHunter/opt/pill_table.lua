@@ -5,12 +5,13 @@
 -- it sits near an influence sign-flip boundary (see brainPathfinderFindFrontLine).
 -- Debug viz only — all drawing goes through viz.* which lua_strip removes
 -- from opt/, so this is a no-op in production/splash builds.
+local C   = require("constants")
 local PP  = require("pill_portfolio")
 local cpf = require("cpathfinder")
 
 local M = {}
 
-local AGGRO_DEEP = -50  -- influence deeper than this = overextended
+local AGGRO_OVEREXTENDED_INF = -50  -- influence deeper than this = overextended
 
 local COLORS = {
   back    = {  90, 220, 120 },  -- green:  holding friendly territory
@@ -60,12 +61,26 @@ function M.draw(viz, world, state, info)
         rows[#rows + 1] = { id = id, label = string.format("[tank #%s] util", tostring(carrier or "?")), key = "utility" }
       end
     elseif p.owner == "friendly" and (p.health or 0) > 0 then
-      local cat = PP.role_of(p, state and state.tick)   -- cached 60s role
+      -- C.BRAIN_DEBUG_NO_FEEDBACK: peek, so the viz does not move the role cache.
+      local cat = PP.role_of(p, state and state.tick, false, C.BRAIN_DEBUG_NO_FEEDBACK == true)   -- cached 60s role
       local inf = cpf.influence_at(p.mx, p.my)
       if counts[cat] ~= nil then counts[cat] = counts[cat] + 1 end
       rows[#rows + 1] = { id = id, label = cat, key = cat, inf = inf }
     elseif p.owner == "friendly" then
       rows[#rows + 1] = { id = id, label = "[down]", key = "down" }
+    end
+  end
+
+  -- C.PLACE_ALLY_PENDING_AS_PILL: the ally pending pills the last strategic
+  -- scan counted as built (place_pending.last: the scan's own list, with the
+  -- role it gave each). They count here as they did in the scan; the ratio
+  -- line marks them "(+N pending)". Knob off or no recent scan: nil.
+  local pend = require("place_pending").last(state, 50)
+  local pend_n = { back = 0, front = 0, aggro = 0 }
+  if pend then
+    for _, e in ipairs(pend) do
+      if counts[e.cat] ~= nil then counts[e.cat] = counts[e.cat] + 1 end
+      if pend_n[e.cat] ~= nil then pend_n[e.cat] = pend_n[e.cat] + 1 end
     end
   end
 
@@ -91,16 +106,32 @@ function M.draw(viz, world, state, info)
 
   -- Ratio line: have/target per category; missing (deficit) shown as (-N).
   do
-    local bd = (need.back  > 0) and string.format("(-%d)", need.back)  or ""
-    local fd = (need.front > 0) and string.format("(-%d)", need.front) or ""
-    local ad = (need.aggro > 0) and string.format("(-%d)", need.aggro) or ""
+    local function pd(cat)
+      return pend_n[cat] > 0 and string.format(" (+%d pending)", pend_n[cat]) or ""
+    end
+    local bd = ((need.back  > 0) and string.format("(-%d)", need.back)  or "") .. pd("back")
+    local fd = ((need.front > 0) and string.format("(-%d)", need.front) or "") .. pd("front")
+    local ad = ((need.aggro > 0) and string.format("(-%d)", need.aggro) or "") .. pd("aggro")
     y = y + dy
   end
 
   for _, r in ipairs(rows) do
     local c = COLORS[r.key] or { 200, 200, 200 }
-    local deep = (r.key == "aggro" and r.inf and r.inf < AGGRO_DEEP) and " !deep" or ""
+    local deep = (r.key == "aggro" and r.inf and r.inf < AGGRO_OVEREXTENDED_INF) and " !deep" or ""
     y = y + dy
+  end
+
+  -- Pending rows, and on the map a hollow square in the role colour with
+  -- "pN" (the ally whose builder or goal claims the tile).
+  if pend then
+    for _, e in ipairs(pend) do
+      local c = COLORS[e.cat] or { 200, 200, 200 }
+      y = y + dy
+      if viz.rect then
+      end
+      if viz.text then
+      end
+    end
   end
 
   -- "Building" intent: when the followed bot holds a pill and has chosen a

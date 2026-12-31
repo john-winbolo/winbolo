@@ -27,7 +27,12 @@ local GOALHUNTER = "../brains/GoalHunter/init.lua"    -- from the build dir
 local TALKER     = "../tests/brains/advert_capture.lua"
 
 -- The driver's OUR_CFG plus its GUARD_OFF, word for word.
+-- CAPTURE_FREE_PILL_WSIM=false: since 74d106825 (Dec 11) a capture the world
+-- sim says we survive costs at most CAPTURE_FREE_PILL_COST_CAP (8), which
+-- undid the 1e30 price-out above (CAPTURE_FREE ... cost=1e30 -> 8.0) and our
+-- tank drove over the corpse at t=458. This arena does not test that pricing.
 local OUR_CFG = "cfg=CAPTURE_PILL_BASE_COST=1e30;cfg=PILL_REPOSITION_ENABLED=false;"
+                .. "cfg=CAPTURE_FREE_PILL_WSIM=false;"
                 .. "cfg=BUILDER_POOL_ALLY_CAPTURE_GUARD=false"
 
 -- What the talker needs to say anything at all.  Handed over through

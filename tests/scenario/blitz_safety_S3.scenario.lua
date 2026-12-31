@@ -1,0 +1,5 @@
+-- blitz_safety_S3 -- the commander's standoff is safe, every spot left for the soldier is unsafe: expect BLITZ_SOLDIER_LEAVE_UNSAFE.
+-- See blitz_safety_S1 for the arena, the scenes and the verdict (the S4 layout).
+--
+-- GATE: ticks=7000 bots=0 ai=yesfull gametype=open include=tests/scenario/blitz_safety_S1.scenario.lua
+-- GATE: print2=BLITZ_PICK_SAFETY,BLITZ_SOLDIER_LEAVE_UNSAFE

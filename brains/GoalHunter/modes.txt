@@ -33,11 +33,13 @@
 #
 # open_default (above the first section) names the mode a new bot starts in
 # when the game type is Open. Tournament, Strict and scripted games start
-# in mode 0.
+# in mode 0. Without the line, as here, Open starts in mode 0 too.
 # A mode picked by hand in the lobby, and a scenario's own mode, still win.
 
-open_default = turtle
-
+# Default picks its goals with the learned network (ML_GOAL_MODE in
+# constants.lua), and so do the modes below, which are built from it. The old
+# fixed weights stay in constants.lua as M.MODE_LEVELS.fixed and are left out
+# of this file on purpose, so the lobby does not offer them.
 [default]
 label = Default
 levels = easy:Easy:1, medium:Medium:2, hard:Hard:3

@@ -543,6 +543,8 @@ static void clientApplyGameEventsInner(ClientSim *csPtr,
       case EVENT_BASE_STOCK:
       case EVENT_EXPLOSION:
       case EVENT_PING:
+      case EVENT_MINE_VISIBLE:
+      case EVENT_LGM_LANDED:
         if (csPtr->brainEventCount < MAX_BRAIN_EVENTS) {
           csPtr->brainEvents[csPtr->brainEventCount++] = events[i];
         }
@@ -582,6 +584,12 @@ static void clientApplyGameEventsInner(ClientSim *csPtr,
       case EVENT_MAP_CHANGE:
         /* data: [mx, my, newTerrain] */
         if (csPtr->sim.mp != NULL) {
+          /* A square that comes back without a mine has lost it: take it off
+           * the seen-mines list too, before mapSetPos reads that list for the
+           * brain's map. Nothing else on a client removes one. */
+          if (events[i].data[2] < MINE_START || events[i].data[2] > MINE_END) {
+            minesRemoveItem(&csPtr->sim.mns, events[i].data[0], events[i].data[1]);
+          }
           mapSetPos(&csPtr->sim, &csPtr->sim.mp, events[i].data[0], events[i].data[1],
                     events[i].data[2], FALSE, TRUE);
           clientSimRecalc(csPtr);

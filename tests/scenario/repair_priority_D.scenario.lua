@@ -33,6 +33,10 @@
 -- man from game.builder(), whose `state` says whether he is aboard and whose
 -- square says where he walked.
 
+-- Since main #722 (Dec 12) every pill starts the game at the normal speed,
+-- whatever the map says. This arena was tuned on the map's own speeds.
+scenario.rules = { pill_start_from_map = 1 }
+
 local OURS  = { { 119, 126 } }
 local NEUTRALS = { { 116, 126 }, { 115, 126 }, { 115, 125 }, { 115, 127 } }
 local SPAWN = { 126, 126 }

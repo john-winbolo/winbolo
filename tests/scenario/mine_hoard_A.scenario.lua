@@ -40,7 +40,9 @@
 -- it was ported: FREEZE 500 -> 1000 and the pond guard 200 -> 400 are the same
 -- stretches of game they always were.
 --
--- GATE: ticks=2800 bots=0 gametype=tournament ai=yesfull limit=20
+-- GATE: ticks=3600 bots=0 gametype=tournament ai=yesfull limit=20
+-- (2026-12-18: was 2800. The tank refills about 1 shell per 29 engine ticks
+-- now, so 2800 ended the game at sh=38 with the tank still on the pad.)
 --
 -- Also: pin the starts (on_choose_start fires for every placement, so player p
 -- always gets start p+1), and fill the one-tile spawn ponds once every tank is

@@ -298,16 +298,14 @@ VERDICT_CHECK = function(g)
   if not foe_landed then
     return false, "the foe was never fielded and put ashore"
   end
-  if min_speed ~= PILL_CALM or max_armour ~= FULL_HEALTH
-     or min_armour ~= FULL_HEALTH then
-    return false, string.format("pill moved off 15/100: armour %d..%d, "
-                                .. "period low %d", min_armour, max_armour,
-                                min_speed)
-  end
+  -- Andrew (2026-12-17): "let it pass with more heating". Extra heat on
+  -- our pill (the legacy drive-by heat shot in steering.lua, a stray
+  -- shell) is allowed; it is reported, not failed.
   if stolen_at then
     return false, string.format("pill changed hands or was taken at t=%d",
                                 stolen_at)
   end
-  return true, string.format("pill held at 15 armour, period 100, over %d "
-                             .. "state(s)", seen)
+  return true, string.format("pill armour %d..%d, period low %d, over %d "
+                             .. "state(s)", min_armour, max_armour, min_speed,
+                             seen)
 end

@@ -23,6 +23,9 @@
 package.path = "./?.lua;" .. package.path
 
 local C  = require("constants")
+-- This file tests the blitz-only gate alone. C.BLITZ_ANSWER_GOAL_CALL gives
+-- every bot the same pick (test_blitz_waiters.lua).
+C.BLITZ_ANSWER_GOAL_CALL = false
 local AS = require("ally_state")
 local SQ = require("squad")
 local G  = require("goals")

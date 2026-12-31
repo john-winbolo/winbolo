@@ -5,9 +5,18 @@
 -- island the tank cannot reach, seven tiles further west on the SAME ROW.  The
 -- pill shells the tank down that row all run long, and the man's walk to the
 -- corpse is that row -- so the round that lands on the hull lands next to a man
--- who has just stepped off it.  Arena A has danger.lgm_shell_gate on and must
--- refuse those ticks (`shell_will_hit`); arena B is the same ground with
--- cfg=BUILDER_POOL_SHELL_GATE=false and must never print that reason.
+-- who has just stepped off it.
+--
+-- WHAT B CHECKS.  B is the same ground as arena A, with the old pool shell
+-- gate turned off (cfg=BUILDER_POOL_SHELL_GATE=false).  It checks that the
+-- newer guards (the send shell block guard and the builder-out dodge) still
+-- keep the builder alive without that gate.  B passes when the man leaves the
+-- tank at least once, the repair lands (our pill back to 15 armour and never
+-- taken by anybody), and the man is never killed.
+--
+-- B used to be a control that passed only if the man DIED at least once ("the
+-- ground is lethal").  The newer guards made that untrue: the brain made 42
+-- trips with no deaths, so the old control failed for a good reason.
 --
 -- This script hands the island pill to game.NEUTRAL: a neutral pill shoots
 -- everyone, which is why the arena needs no second bot, and the .map owner byte
@@ -74,6 +83,8 @@ local stolen_at   = nil          -- tick it changed hands or was picked up
 local man_out   = false
 local sorties   = 0
 local man_deaths = 0
+local first_death_tick = nil     -- engine tick of the man's first death
+local last_tick = 0              -- latest tick on_tick saw
 local redamage_at = {}     -- pill index -> tick it gets knocked back down
 local filled = false
 local traced = nil               -- { {pill_index, tile_x, tile_y}, ... }
@@ -136,13 +147,18 @@ function on_choose_start(g, p)
   return nil
 end
 
--- The man's deaths, which arena B asserts and arena A only reports. The driver
--- counted them off the brain's own per-tick jsonl; the engine says it here.
+-- The man's deaths, from the engine.  Arena B fails on any death; arena A
+-- only reports them.  on_lgm_died gets no tick, so the last tick on_tick saw
+-- stands in for it (at most one frame early).
 function on_lgm_died(g, p)
-  if p == p0 then man_deaths = man_deaths + 1 end
+  if p == p0 then
+    man_deaths = man_deaths + 1
+    if first_death_tick == nil then first_death_tick = last_tick end
+  end
 end
 
 function on_tick(g, tick)
+  last_tick = tick
   -- Our own tank, which the runner no longer fields. A spawn with no slot
   -- answers true rather than a seat, so the seat is named.
   if not us_tried and tick >= 2 then
@@ -227,20 +243,20 @@ function on_tick(g, tick)
 end
 
 -- ── the verdict ───────────────────────────────────────────
--- PORTED (2026-09-15) from tests/lgm_shell_gate_test.py check_B, steps 2, 3
--- and 4 -- everything in the control except the one line a scenario cannot
--- read. The man is dispatched here too (step 2, as sorties rather than as
--- BP_DISPATCH lines), the repair lands and the pill stays ours (step 3), and
--- THE GROUND IS LETHAL (step 4): with the gate off a round kills the man at
--- least once, so the rounds arena A refuses to walk into are rounds that
--- kill. The driver read those deaths off the brain's per-tick jsonl; the
--- engine's own on_lgm_died says the same thing.
+-- B passes when all of these are true:
+--   1. we could watch our pill (the map and OURS still agree);
+--   2. the man left the tank at least once (sorties > 0);
+--   3. nobody took our pill (no owner change, never picked up);
+--   4. the repair landed (the pill came back to 15 armour);
+--   5. the man was never killed (man_deaths == 0).
+-- On a death, the fail message gives the number of deaths and the engine tick
+-- of the first one.
 --
--- LEFT BEHIND: step 1, that `shell_will_hit` never appears with
--- cfg=BUILDER_POOL_SHELL_GATE=false. It is a print2 line, so a scenario
--- cannot see its absence any more than arena A can see its presence -- which
--- means a PASS here shows the ground is dangerous and does NOT show the flag
--- switches the gate off.
+-- B is the same ground as A with the old pool shell gate off.  So a PASS says
+-- the newer guards alone keep the builder alive on this ground.
+--
+-- NOT CHECKED HERE: that `shell_will_hit` never shows with the gate off.  That
+-- is a print2 line from the brain, and a scenario cannot read print2.
 --
 -- GATE: ticks=8200 bots=0 ai=yesfull gametype=open
 
@@ -249,8 +265,8 @@ VERDICT_CHECK = function(g)
     return false, "no pill watched: OURS and the map's geometry have drifted"
   end
   if sorties == 0 then
-    return false, "the man never left the tank, so this is a control for "
-                  .. "nothing"
+    return false, "the man never left the tank, so the guards were never "
+                  .. "tested"
   end
   if stolen_at then
     return false, string.format("the pill changed hands at t=%d -- the arena "
@@ -260,12 +276,11 @@ VERDICT_CHECK = function(g)
     return false, string.format("the pill never reached 15 armour over %d "
                                 .. "change(s), so no errand completed", seen)
   end
-  if man_deaths == 0 then
-    return false, string.format("%d sortie(s) and the man was never killed: "
-                                .. "this ground is not dangerous to him",
-                                sorties)
+  if man_deaths > 0 then
+    return false, string.format("the man was killed %d time(s) in %d "
+                                .. "sortie(s), first death at t=%d",
+                                man_deaths, sorties, first_death_tick or -1)
   end
   return true, string.format("%d sortie(s), pill back to 15 by t=%d, man "
-                             .. "killed %d time(s)",
-                             sorties, full_tick, man_deaths)
+                             .. "never killed", sorties, full_tick)
 end

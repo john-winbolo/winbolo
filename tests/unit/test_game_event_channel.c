@@ -66,6 +66,10 @@
 #include "tank.h"
 #include "lgm.h"
 #include "players.h"               /* playersIsAllie — the capture-class premise */
+#include "bolo_map.h"              /* mapSetPos, MINE_SUBTRACT */
+#include "mines.h"                 /* minesAddItem, minesExistPos */
+#include "brain.h"                 /* TERRAIN_MINE */
+#include "brain_data.h"            /* brainDataMakeViewData */
 #include "messages.h"              /* messageType, newsWireMessage */
 #include "transport_udp_internal.h" /* packGameEvent / unpackGameEvent */
 #include "test_harness.h"
@@ -940,6 +944,53 @@ static void gecClientApply(ClientSim *cs, BYTE type, BYTE newOwner,
     e.data[2] = index;
     e.data[3] = 0;
     clientSimApplyGameEvents(cs, &e, 1, GEC_LOCAL);
+}
+
+/* The mine bit a bot reads for one square, off the view it is handed. */
+static bool gecBrainSeesMine(ClientSim *cs, BYTE x, BYTE y) {
+    BYTE view[1] = { 0 };
+    brainDataMakeViewData(cs, view, x, x, y, y);
+    return (view[0] & TERRAIN_MINE) != 0;
+}
+
+/* Hidden mines on: a mine a client has seen leaves its list when the square
+ * comes back without one. The list used to keep every mine that blew, and a
+ * bot went on shooting at the bare ground. */
+int run_game_event_channel_blown_mine_forgotten(void) {
+    const BYTE x = 110, y = 126;
+    ClientSim *cs = clientSimAlloc();
+    GameSim *gs;
+
+    UT_ASSERT(cs != NULL);
+    clientSimCreate(cs);
+    clientSimSetPlayerNum(cs, GEC_LOCAL);
+    clientSimSetIsBot(cs, true);
+    gs = clientSimGetGameSim(cs);
+    UT_ASSERT(gs != NULL);
+    minesDestroy(&gs->mns);
+    minesCreate(&gs->mns, true);
+
+    mapSetPos(gs, &gs->mp, x, y, (BYTE)(GRASS + MINE_SUBTRACT), FALSE, TRUE);
+    UT_ASSERT_MSG(!gecBrainSeesMine(cs, x, y), "an unseen mine was shown");
+    minesAddItem(&gs->mns, x, y);
+    UT_ASSERT_MSG(gecBrainSeesMine(cs, x, y), "a seen mine was not shown");
+
+    /* The square changes and is still mined: the mine stays known. */
+    gecClientApply(cs, EVENT_MAP_CHANGE, x, y, (BYTE)(ROAD + MINE_SUBTRACT));
+    UT_ASSERT_MSG(gecBrainSeesMine(cs, x, y), "a live mine was forgotten");
+
+    /* The mine blows. */
+    gecClientApply(cs, EVENT_MAP_CHANGE, x, y, CRATER);
+    UT_ASSERT_MSG(!minesExistPos(&gs->mns, &gs->mp, x, y),
+                  "a blown mine is still on the seen list");
+    UT_ASSERT_MSG(!gecBrainSeesMine(cs, x, y), "a blown mine is still shown");
+
+    /* A new mine nobody here saw laid stays hidden. */
+    gecClientApply(cs, EVENT_MAP_CHANGE, x, y, (BYTE)(CRATER + MINE_SUBTRACT));
+    UT_ASSERT_MSG(!gecBrainSeesMine(cs, x, y), "an unseen new mine was shown");
+
+    clientSimDestroy(cs);
+    return 0;
 }
 
 int run_game_event_channel_neutralised_no_client_line(void) {

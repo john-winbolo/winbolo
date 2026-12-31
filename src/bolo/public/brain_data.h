@@ -34,6 +34,8 @@
 struct ClientSim;
 
 void brainDataMakeViewData(struct ClientSim *cs, BYTE *buff, BYTE leftPos, BYTE rightPos, BYTE topPos, BYTE bottomPos);
+struct SimRules;
+void brainDataRulesFromSim(const struct SimRules *r, BrainRules *out);
 void brainDataMakeInfo(struct ClientSim *cs, BrainInfo *value, bool first, aiType aiMode);
 void brainDataExtractInfo(struct ClientSim *cs, BrainInfo *value);
 void brainDataAddObject(struct ClientSim *cs, unsigned short object, WORLD wx, WORLD wy, unsigned short idNum, BYTE dir, BYTE info, BYTE speed);

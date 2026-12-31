@@ -244,7 +244,7 @@ function on_tick(g, tick)
   end
   if not spawned and frame >= 2 then
     spawned = true
-    g.spawn_bot{ slot = TARGET, name = "Target", brain = DUMMY, team = 1, start = 2 }
+    g.spawn_bot{ slot = TARGET, name = "Target", brain = DUMMY, team = 2, start = 2 }
   end
   local t, u = g.tank(SHOOTER), g.tank(TARGET)
   if not t or not u then return end

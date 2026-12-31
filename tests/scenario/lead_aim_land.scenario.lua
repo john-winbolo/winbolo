@@ -52,7 +52,12 @@ local DUMMY   = "lead_dummy"
 local CASES = {
   { name = "road",  tile = "road",  boat = false, moving = true,  speed = 16, frames = 4000 },
   { name = "grass", tile = "grass", boat = false, moving = true,  speed = 12, frames = 4000 },
-  { name = "still", tile = "road",  boat = false, moving = false, speed = 0,  frames = 1200 },
+  { name = "still", tile = "road",  boat = false, moving = false, speed = 0,  frames = 3000 },
+-- The still case runs 3000 frames (was 1200, 2026-12-18). In 1200 frames the
+-- count of measured shots depended on when the builder went out to farm and
+-- whether the shooter sat in take_cover. A builder trip-race change
+-- (TRIP_RACE_LAND_TIME) moved that trip and the still case got 8 measured
+-- shots, below MIN_MEASURED, while the aim error stayed inside tolerance.
 }
 
 -- ======================================================================
@@ -353,7 +358,7 @@ function on_tick(g, tick)
   end
   if not spawned and frame >= 2 then
     spawned = true
-    g.spawn_bot{ slot = TARGET, name = "Target", brain = DUMMY, team = 1, start = 2 }
+    g.spawn_bot{ slot = TARGET, name = "Target", brain = DUMMY, team = 2, start = 2 }
   end
 
   local t, u = g.tank(SHOOTER), g.tank(TARGET)

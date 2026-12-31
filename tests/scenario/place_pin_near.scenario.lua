@@ -26,6 +26,9 @@ local PONDS      = { { 138, 126 }, { 133, 112 } }
 local GIVE_TICK  = 400
 local POND_TICK  = 400
 local GRASS      = 7
+-- The driver's second -bot-init seat: a scripted tank that walks a lane
+-- north and south past our base and never fires.
+local PATROL_BRAIN = "../tests/brains/patrol_ns.lua"
 local given = false
 local ponds_filled = false
 
@@ -33,6 +36,10 @@ function on_setup(g)
   for i = 1, g.num_pills() do g.set_pill_owner(i, OUR_PLAYER) end
   for i = 1, g.num_bases() do g.set_base_owner(i, OUR_PLAYER) end
   g.set_team(OUR_PLAYER, 0)
+  -- Seat 0 is the gate's own -bots 1 bot, the brain under test.  The
+  -- patrol is fielded here, on no team as well, so it is hostile to ours.
+  -- Queued by the compat prelude and flushed on the round's first tick.
+  g.spawn_bot{ slot = 1, name = "Patrol", team = 0, brain = PATROL_BRAIN }
   g.message(string.format("PLACE_PIN_ARENA pills=%d give=%d",
                           g.num_pills(), GIVE_TICK))
 end
@@ -69,23 +76,48 @@ function on_tick(g, tick)
   end
 end
 
--- ── the verdict ───────────────────────────────────────────────
--- NOT PORTED. tests/place_pin_range_test.py check 5, the `near` half, is
--- "on every tick where a hostile tank is inside PLACE_PIN_ENEMY_RANGE, no
--- UNFORCED placement is dispatched". The word that matters is UNFORCED: an
--- EMERGENCY build (goal._place_forced) is exempt from the pin by design, and
--- with OFF_BUILD_THREAT_RANGE (8) wider than the pin range (7) the driver
--- expected an enemy this close to route the placement to that exempt path most
--- of the time.
+-- ── the verdict: print2 LOG CHECKS ───────────────────────────────
+-- PORTED (2026-12-17) from tests/place_pin_range_test.py, the `near` variant,
+-- checks 1, 2, 3 and 5 rule for rule (check 4 is the `far` variant's).
+-- Check 5 is the arena's reason to exist, and its key word is UNFORCED: an
+-- EMERGENCY build (goal._place_forced) is exempt from the pin, and a placed
+-- pill looks the same on the map whichever path ordered it.  The driver
+-- read the path off PLACE_PILL_GATE's own `forced=` field; the GATE log
+-- lines below read it off the real send, PLACE_TRIP_SET origin=
+-- (run_gate.py LOG CHECKS).  The world-state check only says the round
+-- ran; the log checks decide.
 --
--- A new pillbox on the ground is the same object either way. The world does not
--- record which path put it there, so a scenario watching the map cannot tell a
--- pinned placement that correctly did not happen from an exempt one that
--- correctly did -- and the check is entirely about that difference. The driver
--- read it off PLACE_PILL_GATE's own `forced=` field.
+-- GATE: ticks=4000 bots=1 ai=yesfull gametype=open limit=20
 --
--- WHAT WOULD REPAY IT: a hook fired when a pill is placed that carries the
--- goal that ordered it, or a can_build that is told whether the order is the
--- emergency one. on_pill_placed exists but says only that it happened.
+-- 1: every pin chip reports an enemy inside PLACE_PIN_ENEMY_RANGE (7) and
+-- every nopin chip one past it, against range 7 on every row.
+-- GATE: log forbid id=1_pin bot=0 /\[\d+\] place_pill_strategic@\d+,\d+ total=(?P<total>-?[\d.]+) base=-?[\d.]+ .*?desc=.* pin\{atk (?P<atk>-?[\d.]+)\+1, enemy (?P<d>\d+)t<=(?P<r>\d+)\}/ where d > 7 or r != 7
+-- GATE: log forbid id=1_nopin bot=0 /\[\d+\] place_pill_strategic@\d+,\d+ total=(?P<total>-?[\d.]+) base=-?[\d.]+ .*?desc=.* nopin\{enemy (?P<d>\d+)t>(?P<r>\d+), atk -?[\d.]+\}/ where d <= 7 or r != 7
 --
--- GATE: skip=the driver keyed on the forced flag of PLACE_PILL_GATE, and a placed pill looks the same on the map whichever path ordered it
+-- 2: each chip's distance is the nearest HOSTILE tank (ENGINE_DUMP ty0, info
+-- bit 0x1, Manhattan from self) in that tick's own dump: no hostile is
+-- nearer, one is at exactly that distance, and `no visible enemy` means no
+-- hostile in the dump at all.
+-- GATE: log forbid id=2_nearer bot=0 /\[\d+\] place_pill_strategic@\d+,\d+ total=(?P<total>-?[\d.]+) base=-?[\d.]+ .*?desc=.* (?:no)?pin\{(?:atk -?[\d.]+\+1, )?enemy (?P<d>\d+)t[<>]=?\d+/ with /ENGINE_DUMP t=\d+ self=\((?P<sx>\d+),(?P<sy>\d+)\)/ each /ty0#\d+@\((?P<ex>\d+),(?P<ey>\d+)\)info=0x(?P<i>[0-9A-Fa-f]+)/ where hexint(i) & 1 and mdist(sx, sy, ex, ey) < d
+-- GATE: log every id=2_exact bot=0 /\[\d+\] place_pill_strategic@\d+,\d+ total=(?P<total>-?[\d.]+) base=-?[\d.]+ .*?desc=.* (?:no)?pin\{(?:atk -?[\d.]+\+1, )?enemy (?P<d>\d+)t[<>]=?\d+/ with /ENGINE_DUMP t=\d+ self=\((?P<sx>\d+),(?P<sy>\d+)\)/ each /ty0#\d+@\((?P<ex>\d+),(?P<ey>\d+)\)info=0x(?P<i>[0-9A-Fa-f]+)/ where hexint(i) & 1 and mdist(sx, sy, ex, ey) == d
+-- GATE: log forbid id=2_none bot=0 /\[\d+\] place_pill_strategic@\d+,\d+ total=(?P<total>-?[\d.]+) base=-?[\d.]+ .*?desc=.* nopin\{no visible enemy tank, atk -?[\d.]+\}/ with /ENGINE_DUMP t=\d+ self=\((?P<sx>\d+),(?P<sy>\d+)\)/ each /ty0#\d+@\((?P<ex>\d+),(?P<ey>\d+)\)info=0x(?P<i>[0-9A-Fa-f]+)/ where hexint(i) & 1
+--
+-- 3: a pinned row's total reproduces from its own chip: the cheapest
+-- attack_tank cost + 1.
+-- GATE: log forbid id=3 bot=0 /\[\d+\] place_pill_strategic@\d+,\d+ total=(?P<total>-?[\d.]+) base=-?[\d.]+ .*?desc=.* pin\{atk (?P<atk>-?[\d.]+)\+1, enemy (?P<d>\d+)t<=(?P<r>\d+)\}/ where abs(total - (atk + 1)) > 0.051
+--
+-- 5: the patrol really comes inside 7 tiles, and on no tick with a hostile
+-- tank inside 7 does the builder get a STRATEGIC send (PLACE_TRIP_SET
+-- origin=strategic). An EMERGENCY build (origin=forced) is exempt by design.
+-- The driver's line, PLACE_PILL_GATE forced=false, is not used: that line
+-- prints every tick, and while the goal is attack_tank its forced= field
+-- reads the attack goal, so it fires with no placement sent at all.
+-- PLACE_TRIP_SET is the real send, and its origin= names the path.
+-- GATE: log expect id=5_near bot=0 /ENGINE_DUMP t=\d+ self=\((?P<sx>\d+),(?P<sy>\d+)\)/ each /ty0#\d+@\((?P<ex>\d+),(?P<ey>\d+)\)info=0x(?P<i>[0-9A-Fa-f]+)/ where hexint(i) & 1 and mdist(sx, sy, ex, ey) <= 7
+-- GATE: log expect id=5_sends bot=0 /PLACE_TRIP_SET t=\d+ tile=\(\d+,\d+\) .*?origin=strategic/
+-- GATE: log forbid id=5_casual bot=0 /PLACE_TRIP_SET t=\d+ tile=\(\d+,\d+\) .*?origin=strategic/ with /ENGINE_DUMP t=\d+ self=\((?P<sx>\d+),(?P<sy>\d+)\)/ each /ty0#\d+@\((?P<ex>\d+),(?P<ey>\d+)\)info=0x(?P<i>[0-9A-Fa-f]+)/ where hexint(i) & 1 and mdist(sx, sy, ex, ey) <= 7
+
+VERDICT_CHECK = function(g)
+  if not given then return false, "the round ended before the pills were handed over" end
+  return true, "the round ran; the GATE log checks decide"
+end

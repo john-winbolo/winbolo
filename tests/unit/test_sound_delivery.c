@@ -625,13 +625,14 @@ int run_sound_payload_shape(void) {
         }
     }
 
-    /* ---- A bot recipient keeps the map square ---------------------------- */
+    /* ---- A bot recipient is sent a pan and a dist, as a human is ---------- */
     /* serverSimIsBot answers yes to a live bot pool entry or to a roster seat
      * marked as a bot, so slot 1 is turned into a bot by setting the pool
      * flag. serverSimAddBot is not an option here: it wants a real brain file,
      * and the unit tests stub the Lua brain entry points out entirely
      * (test_stubs.c). No tick runs while the flag is set, so the snapshot
-     * build below is its only reader. */
+     * build below is its only reader. A bot hears only what a human would:
+     * the square must not reach it, in either byte. */
     {
         const BYTE soundMX = (BYTE)(SD_LISTENER_MX + SD_GAP_NEAR);
 
@@ -651,17 +652,33 @@ int run_sound_payload_shape(void) {
                       "sound(s)", (unsigned)soundMX, (unsigned)SD_LISTENER_MY,
                       SD_GAP_NEAR, (unsigned)SD_LISTENER_MX,
                       (unsigned)SD_LISTENER_MY, n, sdCountSounds(ev, n));
-        UT_ASSERT_MSG(hit->data[1] == soundMX && hit->data[2] == SD_LISTENER_MY,
-                      "a bot was sent %u,%u for a sound staged at %u,%u — a bot "
-                      "keeps the square, only a human is sent a pan and a "
-                      "dist", hit->data[1], hit->data[2],
+        UT_ASSERT_MSG(sdIsPan(hit->data[1]) && sdIsBandTop(hit->data[2]) &&
+                      !(hit->data[1] == soundMX &&
+                        hit->data[2] == SD_LISTENER_MY),
+                      "a bot was sent %d,%u for a sound staged at %u,%u — a "
+                      "bot is sent a pan and a dist, not the square",
+                      (int)(int8_t)hit->data[1], hit->data[2],
                       (unsigned)soundMX, (unsigned)SD_LISTENER_MY);
+        {
+            /* The same slot as a human, with the same sound: the bytes must
+             * be the same, so a bot and a human hear the same thing. */
+            uint8_t botPan = hit->data[1], botDist = hit->data[2];
+            const GameEvent *human;
+            n = sdBuild(sim, 1, ev);
+            human = sdFind(ev, n, EVENT_SOUND, (uint8_t)bigExplosionNear);
+            UT_ASSERT_MSG(human != NULL && human->data[1] == botPan &&
+                          human->data[2] == botDist,
+                          "a bot was sent pan %d dist %u, a human in the same "
+                          "slot pan %d dist %u — they must hear the same",
+                          (int)(int8_t)botPan, botDist,
+                          human ? (int)(int8_t)human->data[1] : -99,
+                          human ? human->data[2] : 0u);
+        }
     }
 
     /* ---- A slot flagged with serverSimSetSoundSquares keeps it too ------- */
-    /* The gym agent and the headless brain harness join as ordinary local
-     * players and are never bot-manager bots, yet their observation code reads
-     * the square. They mark their slot through the T1 setter; the flag has to
+    /* The gym agent joins as an ordinary local player, and its observation
+     * code reads the square. It marks its slot through the T1 setter; the flag has to
      * win over the human default, and clearing it has to restore that default
      * so a reused slot does not inherit it. A far manLayingMineNear is also
      * staged: it is dropped for a human, who has no far variant to play, but a

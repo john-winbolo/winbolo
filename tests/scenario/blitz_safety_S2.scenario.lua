@@ -1,0 +1,5 @@
+-- blitz_safety_S2 -- an enemy tank comes near the commander's standoff on the way: expect BLITZ_SPOT_RECHECK ... unsafe, then a repick or a cancel.
+-- See blitz_safety_S1 for the arena, the scenes and the verdict.
+--
+-- GATE: ticks=7000 bots=0 ai=yesfull gametype=open include=tests/scenario/blitz_safety_S1.scenario.lua
+-- GATE: print2=BLITZ_SPOT_RECHECK.*unsafe

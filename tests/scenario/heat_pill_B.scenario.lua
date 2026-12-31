@@ -327,13 +327,17 @@ VERDICT_CHECK = function(g)
     return false, string.format("pill opened at period %d, not calm 100",
                                 first_speed)
   end
-  if hot_at then
-    return false, string.format("period fell to %d at t=%d -- something "
-                                .. "heated this pill", min_speed, hot_at)
-  end
+  -- Andrew (2026-12-17): "let it pass with more heating". Extra heat on
+  -- our pill (the legacy drive-by heat shot in steering.lua, a stray
+  -- shell) is allowed; it is reported, not failed.
   if stolen_at then
     return false, string.format("pill changed hands or was taken at t=%d",
                                 stolen_at)
+  end
+  if hot_at then
+    return true, string.format("extra heat allowed: period fell to %d at "
+                               .. "t=%d, armour %d..%d", min_speed, hot_at,
+                               min_armour, max_armour)
   end
   return true, string.format("period flat at 100 over %d state(s), armour "
                              .. "%d..%d", seen, min_armour, max_armour)

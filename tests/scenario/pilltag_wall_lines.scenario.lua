@@ -110,9 +110,14 @@ function on_tick(tick)
     local man = game.builder(0)
     local home_x, home_y = A.hx, A.hy
     if A.built ~= nil then home_x, home_y = 142, 110 end
-    if chebyshev(me.mx, me.my, home_x, home_y) > 2 and
+    -- The engine puts no pill under a tank, so before the build he is also
+    -- put back when he stands on the build square, and the hold is sent
+    -- again there, so that his hold is on his own square, not on that one.
+    local on_build = A.built == nil and me.mx == A.cx and me.my == A.cy
+    if (on_build or chebyshev(me.mx, me.my, home_x, home_y) > 2) and
        (man == nil or man.state == "in_tank") then
       game.teleport(0, home_x, home_y, 64)
+      if on_build then game.hint(0, { verb = "hold" }) end
     end
     if tick % 500 == 0 then game.hint(0, { verb = "hold" }) end
   end
@@ -130,9 +135,9 @@ function on_tick(tick)
     end
   end
   if A.built == nil and tick >= 1300 and tick % 100 == 0 then
-    local ok = game.builder_order(0, "pill", A.cx, A.cy)
+    local ok, why = game.builder_order(0, "pill", A.cx, A.cy)
     A.ordered = A.ordered or tick
-    game.log(string.format("ARENA build ordered t=%d ok=%s", tick, tostring(ok)))
+    game.log(string.format("ARENA build ordered t=%d ok=%s why=%s", tick, tostring(ok), tostring(why)))
   end
   local pb = game.pill(pill)
   if A.built == nil and pb ~= nil and standing(pb) then

@@ -1,0 +1,15 @@
+-- blitz_safety_S4 -- S1 plus a wall that stops the cover pills' shells to the squares west of T: expect a GO on T and no give-up of T.
+-- See blitz_safety_S1 for the arena, the scenes and the verdict.
+--
+-- The wall check: the commander's recheck of its standoff for T (#0) reads
+-- "safe" with a cover pill in range whose shell the wall stops
+-- (in_range=[...clear=no@(x,y)wall]). Until 2026-12-18 this asked for a
+-- BLITZ_SPOT_UNSAFE line with clear=no@ instead. That line only ever came
+-- from a later take of cover pill #2 while T was still the enemy's (Dec 9:
+-- t=878, "#0 clear=yes, #1 clear=no"); once T is ours by then, #2's spot is
+-- safe and the line never prints (allbot1217/1218), though the wall rule
+-- worked the same. The recheck line shows the wall at work on T itself.
+--
+-- GATE: ticks=7000 bots=0 ai=yesfull gametype=open include=tests/scenario/blitz_safety_S1.scenario.lua
+-- GATE: print2=BLITZ_GO\s,BLITZ_SPOT_RECHECK\st=\d+\srole=c\spill=#0\s.*\ssafe\sinfl\s.*clear=no@
+-- GATE: print2_not=BLITZ_REJECT_NO_SAFE_SPOT\st=\d+\spill=#0\s
