@@ -62,8 +62,7 @@ typedef struct HintColour {
     Uint8 r, g, b, a;
 } HintColour;
 
-static const HintColour kRingEnemy  = { 255, 84, 64, 235 };
-static const HintColour kRingOwn    = { 96, 232, 112, 215 };
+static const HintColour kRing       = { 255, 84, 64, 235 };
 static const HintColour kShotHit    = { 96, 232, 112, 240 };
 static const HintColour kShotStop   = { 255, 84, 64, 240 };
 static const HintColour kShotOut    = { 236, 236, 236, 170 };
@@ -216,10 +215,10 @@ static HintColour hintFaded(HintColour c, float strength) {
 }
 
 static void hintRing(const HintDrawView *v, const HintRing *ring) {
-    HintColour c = hintFaded(ring->own ? kRingOwn : kRingEnemy, ring->strength);
+    HintColour c = hintFaded(kRing, ring->strength);
     HintColour shade = hintFaded(kShade, ring->strength);
-    /* An enemy's ring the tank is inside is drawn thicker. */
-    float      width = hintLineWidth(v) * (ring->inside && !ring->own ? 1.5f : 1.0f);
+    /* A ring the tank is inside is drawn thicker. */
+    float      width = hintLineWidth(v) * (ring->inside ? 1.5f : 1.0f);
     float      px[HINT_RING_PIECES + 1], py[HINT_RING_PIECES + 1];
     bool       ok[HINT_RING_PIECES + 1];
     int        i;

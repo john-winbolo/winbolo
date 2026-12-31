@@ -278,6 +278,8 @@ static void hintsRings(struct GameSim *gs, const HintSelf *self, HintSet *set) {
         HintRing *r;
         float     dx, dy, dist, strength;
         if (!hintPillStands(&gs->pb, i)) continue;
+        /* The player's side's pillboxes do not shoot at the player. */
+        if (!hintPillHostile(gs, i, self->player)) continue;
         if (!hintPillInSight(gs, self->seen, i)) continue;
         /* The pillbox's own test: the tank's middle within range of its own
          * (utilIsItemInRange). */
@@ -287,12 +289,11 @@ static void hintsRings(struct GameSim *gs, const HintSelf *self, HintSet *set) {
         strength = hintRingStrength((dist - range) / HINT_WORLD_PER_SQUARE);
         if (strength <= 0.0f) continue;
         r = &set->rings[set->ringCount++];
-        r->own    = !hintPillHostile(gs, i, self->player);
         r->mapX   = (float) (*gs->pb).item[i].x + 0.5f;
         r->mapY   = (float) (*gs->pb).item[i].y + 0.5f;
         r->radius = range / HINT_WORLD_PER_SQUARE;
         r->pill   = i;
-        r->inside   = dist <= range;
+        r->inside = dist <= range;
         r->strength = strength;
     }
 }

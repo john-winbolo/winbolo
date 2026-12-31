@@ -18,8 +18,8 @@
  *      shells and no more.
  *   3. hints_pill_shots_match_engine: hintsPillShotsBeforeDeath counts the
  *      shells pillsUpdate fires while pillsDamagePos takes the pillbox down.
- *   4. hints_rings: one ring for each standing pillbox, marked as the
- *      player's side's or not, and the inside flag is the pillbox's own
+ *   4. hints_rings: one ring for each standing pillbox that is not the
+ *      player's side's, and the inside flag is the pillbox's own
  *      range test. hints_shot_shows_near_pill: the shot line is there only
  *      while the gun points within HINT_SHOT_SHOW_BRADIANS of a pillbox in
  *      reach.
@@ -485,16 +485,13 @@ int run_hints_rings(void) {
         bool  engine;
         ht_self(&f, &self, x, y);
         hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
-        /* One for the pillbox that would shoot the player and one for the
-         * player's own; none for the dead one or the carried one. */
-        UT_ASSERT_MSG(set.ringCount == 2, "%d rings", set.ringCount);
-        UT_ASSERT(set.rings[0].pill == 0 && !set.rings[0].own);
-        UT_ASSERT(set.rings[1].pill == 1 && set.rings[1].own);
+        /* One for the pillbox that would shoot the player; none for the
+         * player's own, the dead one or the carried one. */
+        UT_ASSERT_MSG(set.ringCount == 1, "%d rings", set.ringCount);
+        UT_ASSERT(set.rings[0].pill == 0);
         UT_ASSERT(fabsf(set.rings[0].mapX - ((float) f.cx + 0.5f)) < 0.001f);
         UT_ASSERT(fabsf(set.rings[0].mapY - ((float) f.cy + 0.5f)) < 0.001f);
         UT_ASSERT(fabsf(set.rings[0].radius - (float) range / 256.0f) < 0.001f);
-        UT_ASSERT(fabsf(set.rings[1].mapX - ((float) f.cx + 3.5f)) < 0.001f);
-        UT_ASSERT(fabsf(set.rings[1].radius - (float) range / 256.0f) < 0.001f);
         engine = utilIsItemInRange(ht_mid(f.cx), ht_mid(f.cy), x, y, range,
                                    &amount) == TRUE;
         UT_ASSERT(set.rings[0].inside == engine);
@@ -508,9 +505,12 @@ int run_hints_rings(void) {
         ht_pill(&f, 2, f.cx - 3, f.cy, 1, 15);
         ht_self(&f, &self, ht_mid(f.cx), ht_mid(f.cy + 4));
         hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
-        UT_ASSERT(set.ringCount == 3 && set.rings[2].pill == 2);
-        UT_ASSERT(set.rings[2].own ==
-                  (playersIsAllie(&f.gs->plyrs, 1, HT_ME) == TRUE));
+        UT_ASSERT(playersIsAllie(&f.gs->plyrs, 1, HT_ME) != TRUE);
+        UT_ASSERT(set.ringCount == 2 && set.rings[1].pill == 2);
+        playersAcceptAlliance(f.gs, &f.gs->plyrs, HT_ME, HT_ME, 1, FALSE);
+        UT_ASSERT(playersIsAllie(&f.gs->plyrs, 1, HT_ME) == TRUE);
+        hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
+        UT_ASSERT(set.ringCount == 1 && set.rings[0].pill == 0);
     }
     /* A dead tank has no rings. */
     self.alive = false;
@@ -591,11 +591,11 @@ int run_hints_rings_in_sight(void) {
     UT_ASSERT_MSG(set.ringCount == 1, "%d rings", set.ringCount);
     UT_ASSERT(set.rings[0].pill == 1);
 
-    /* The wall down: all but the one outside the block. */
+    /* The wall down: all but the player's and the one outside the block. */
     ht_grass(&f);
     overviewMapUpdate(&om, f.gs, HT_ME, &in, true, 0, (BYTE) f.cx, (BYTE) f.cy);
     hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
-    UT_ASSERT_MSG(set.ringCount == 3, "%d rings", set.ringCount);
+    UT_ASSERT_MSG(set.ringCount == 2, "%d rings", set.ringCount);
 
     /* The wall back up with the setting off: a wall hides nothing. */
     for (dy = -3; dy <= 3; dy++) {
@@ -605,7 +605,7 @@ int run_hints_rings_in_sight(void) {
     in.lineOfSight = lineOfSightOff;
     overviewMapUpdate(&om, f.gs, HT_ME, &in, true, 0, (BYTE) f.cx, (BYTE) f.cy);
     hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
-    UT_ASSERT_MSG(set.ringCount == 3, "%d rings", set.ringCount);
+    UT_ASSERT_MSG(set.ringCount == 2, "%d rings", set.ringCount);
     serverSimDestroy(f.sim);
     return 0;
 }

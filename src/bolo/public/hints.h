@@ -84,14 +84,13 @@ typedef struct HintSelf {
                                        NULL is everything in sight */
 } HintSelf;
 
-/* The ground one pillbox reaches. Only a pillbox the player can see now, and
- * has driven up to (HINT_RING_FADE_START), has one. */
+/* The ground one pillbox reaches. Only a pillbox that shoots at the player,
+ * that the player can see now and has driven up to (HINT_RING_FADE_START), has
+ * one: never one of the player's side's own. */
 typedef struct HintRing {
     float mapX, mapY;   /* the pillbox's middle, in map squares */
     float radius;       /* its reach, in map squares */
     BYTE  pill;         /* the pillbox's slot, from 0 */
-    bool  own;          /* the player's side's pillbox: it shoots the enemy,
-                           not the player */
     bool  inside;       /* the player's tank is inside it */
     float strength;     /* how strongly to draw it, above 0 and up to 1: it
                            comes up as the tank nears its edge */

@@ -3831,7 +3831,7 @@ STR_DLG3D_HEADING_MANUAL=Manual
 # The Camera heading tip on the web, which does not offer Manual.
 STR_DLG3D_HEADING_TIP_WEB=How the camera behind your tank chooses its direction. Follow Aim (default): always straight behind where the tank aims. Bubble: the camera stays still while the tank moves inside an invisible area round it. When the tank drives slowly against the edge, the area and camera move with it; driving towards the camera also zooms out a little until you drive forward again. When the tank drives fast through the edge, the camera quickly swings round behind the tank. If you look round or move the camera and leave it there, the camera stays on your tank and turns with its aim until Home or the follow key moves it back.
 STR_DLGSETTINGS_HINTS=On-Screen Hints
-STR_DLGSETTINGS_HINTS_TIP=Off by default. Help for new players, drawn over the game: a circle showing a pillbox's range, which fades in as you drive up to it (red for the enemy's, green for yours), a line showing whether your next shot will hit a pillbox you aim near, and, near an enemy pillbox, where to build cover next to it and where to shoot it from.
+STR_DLGSETTINGS_HINTS_TIP=Off by default. Help for new players, drawn over the game: a red circle showing an enemy pillbox's range, which fades in as you drive up to it, a line showing whether your next shot will hit a pillbox you aim near, and, near an enemy pillbox, where to build cover next to it and where to shoot it from.
 STR_HINT_BUILD_PILL=Place pillbox
 STR_HINT_BUILD_WALL=Build wall
 STR_HINT_BUILD_TWO_WALLS=Build wall twice
