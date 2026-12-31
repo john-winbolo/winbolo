@@ -1140,6 +1140,53 @@ void brainCorePushInfo(lua_State *L, const BrainInfo *info) {
 /* Output extraction                                                   */
 /* ------------------------------------------------------------------ */
 
+/* Reads one integer field of the table on the stack top into *out. A field
+ * that is not there takes def, or fails when def is negative. False for a
+ * value that is not an integer from lo to hi. */
+static bool brcByteField(lua_State *L, const char *name, int def, int lo,
+                         int hi, BYTE *out) {
+  lua_Integer v = def;
+  bool ok = true;
+  lua_getfield(L, -1, name);
+  if (lua_isnil(L, -1)) {
+    ok = def >= 0;
+  } else if (lua_isinteger(L, -1)) {
+    v = lua_tointeger(L, -1);
+    ok = v >= lo && v <= hi;
+  } else {
+    ok = false;
+  }
+  lua_pop(L, 1);
+  if (ok) *out = (BYTE)v;
+  return ok;
+}
+
+/* Reads the optional route of the order_status table on the stack top: a flat
+ * list of x, y map squares. False when it is there and is not one, or is
+ * longer than BOT_ORDER_ROUTE_MAX corners. */
+static bool brcRouteField(lua_State *L, BYTE *xy, BYTE *count) {
+  size_t n, i;
+  bool ok = true;
+  *count = 0;
+  lua_getfield(L, -1, "route");
+  if (!lua_isnil(L, -1)) {
+    ok = lua_istable(L, -1);
+    n = ok ? (size_t)lua_rawlen(L, -1) : 0;
+    if (n % 2 != 0 || n > 2 * BOT_ORDER_ROUTE_MAX) ok = false;
+    for (i = 0; ok && i < n; i++) {
+      lua_Integer v;
+      lua_rawgeti(L, -1, (int)i + 1);
+      v = lua_isinteger(L, -1) ? lua_tointeger(L, -1) : -1;
+      lua_pop(L, 1);
+      if (v < 0 || v > 255) ok = false;
+      else xy[i] = (BYTE)v;
+    }
+    if (ok) *count = (BYTE)(n / 2);
+  }
+  lua_pop(L, 1);
+  return ok;
+}
+
 void brainCoreExtractOutput(lua_State *L, BrainInfo *info) {
   if (!lua_istable(L, -1)) {
     return;
@@ -1232,6 +1279,39 @@ void brainCoreExtractOutput(lua_State *L, BrainInfo *info) {
       info->ping_y       = (WORLD_Y)py;
     }
   }
+
+  /* order_status = { to=, state=, reason=, kind=, id=, mx=, my=, eta=,
+   * route= } — one
+   * status for the player whose order this bot holds. to, state, reason and
+   * kind must be there; one bad value drops the whole request. */
+  lua_getfield(L, -1, "order_status");
+  if (lua_istable(L, -1)) {
+    BYTE to, state, reason, kind, id, mx, my, eta, corners;
+    BYTE route[2 * BOT_ORDER_ROUTE_MAX];
+    if (brcByteField(L, "to", -1, 0, MAX_TANKS - 1, &to) &&
+        brcByteField(L, "state", -1, 0, 255, &state) &&
+        brcByteField(L, "reason", -1, 0, 255, &reason) &&
+        brcByteField(L, "kind", -1, 0, 255, &kind) &&
+        brcByteField(L, "id", BOT_ORDER_NO_ID, 0, 255, &id) &&
+        brcByteField(L, "mx", 0, 0, 255, &mx) &&
+        brcByteField(L, "my", 0, 0, 255, &my) &&
+        brcByteField(L, "eta", BOT_ORDER_NO_ETA, 0, 255, &eta) &&
+        brcRouteField(L, route, &corners) &&
+        botOrderStatusInRange(state, reason, kind)) {
+      info->order_status_pending = 1;
+      info->order_status_to      = to;
+      info->order_status_state   = state;
+      info->order_status_reason  = reason;
+      info->order_status_kind    = kind;
+      info->order_status_id      = id;
+      info->order_status_mx      = mx;
+      info->order_status_my      = my;
+      info->order_status_eta     = eta;
+      info->order_status_route_count = corners;
+      memcpy(info->order_status_route, route, 2 * (size_t)corners);
+    }
+  }
+  lua_pop(L, 1);
 }
 
 /* ------------------------------------------------------------------ */

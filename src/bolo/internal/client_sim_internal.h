@@ -379,6 +379,20 @@ struct ClientSim {
     uint32_t     pingRenderMs[MAX_TANKS][PING_SPAM_MAX_30S];
     uint8_t      pingRenderIdx[MAX_TANKS];
 
+    /* The newest order status each bot has sent this player, by bot slot.
+     * Written by the EVENT_BOT_ORDER_STATUS arm in client_snapshot.c, read
+     * through clientSimGetBotOrderStatus. tick is lastServerTick when it
+     * arrived. */
+    struct {
+        bool     valid;
+        uint8_t  state, reason, kind, id, mx, my, eta;
+        uint32_t tick;
+        /* The route: the whole one that is shown, and the one whose parts
+         * are arriving, which takes its place with its last part. */
+        uint8_t  routeCount, route[2 * BOT_ORDER_ROUTE_MAX];
+        uint8_t  nextPart, partRoute[2 * BOT_ORDER_ROUTE_MAX];
+    } botOrderStatus[MAX_TANKS];
+
     /* Per-instance fog-of-war brain map (was global sbm[256][256] in screenbrainmap.c) */
     BYTE        brainMap[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
 
@@ -1357,12 +1371,15 @@ void                    clientSimSetBoundServerSim(ClientSim *cs, struct ServerS
 struct ServerSim       *clientSimGetBoundServerSim(const ClientSim *cs);
 
 /* What a brain on a Bot Host sends where an in-process bot would hand it to
- * its bound ServerSim. Both are called on the thread running the think. */
+ * its bound ServerSim. All are called on the thread running the think. */
+struct CmdBotOrderStatus;   /* client_command.h */
 typedef struct ClientSimBrainRelay {
     void  *ctx;
     void (*internalMsg)(void *ctx, BYTE fromPlayer, const char *msg);
     void (*ping)(void *ctx, BYTE fromPlayer, uint8_t kind,
                  uint16_t worldX, uint16_t worldY);
+    void (*orderStatus)(void *ctx, BYTE fromPlayer,
+                        const struct CmdBotOrderStatus *status);
 } ClientSimBrainRelay;
 void clientSimSetBrainRelay(ClientSim *cs, const ClientSimBrainRelay *relay);
 const ClientSimBrainRelay *clientSimGetBrainRelay(const ClientSim *cs);
@@ -1576,6 +1593,20 @@ void clientSimResetPlayerDisplayPing(ClientSim *cs, BYTE playerNum);
  * (client_sim.h). */
 void clientSimAddPing(ClientSim *cs, uint8_t sender, uint8_t kind,
                       uint16_t worldX, uint16_t worldY, uint32_t nowMs);
+
+/* Keep one EVENT_BOT_ORDER_STATUS, given its data bytes. Ignored when it is
+ * not for playerNum or a value is out of range. */
+void clientSimStoreBotOrderStatus(ClientSim *cs, const uint8_t *data,
+                                  uint8_t playerNum);
+
+/* Keep one EVENT_BOT_ORDER_ROUTE, given its data bytes. Ignored when it is
+ * not for playerNum or is not the part expected next. */
+void clientSimStoreBotOrderRoute(ClientSim *cs, const uint8_t *data,
+                                 uint8_t playerNum);
+
+/* Forget one bot's order status, or every bot's. */
+void clientSimClearBotOrderStatus(ClientSim *cs, uint8_t botSlot);
+void clientSimClearAllBotOrderStatus(ClientSim *cs);
 
 /* The early own shell blast (early_blast.h, client_sim.c). Each does
  * nothing, or answers false, for a bot. ServerEnd takes CTRL_SHELL_DEATH's

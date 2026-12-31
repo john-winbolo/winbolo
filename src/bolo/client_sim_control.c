@@ -1267,6 +1267,8 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
          * announcement, marker or score belongs to the round that has
          * just ended, and the next one states its own. */
         clientSimScnClearPresentation(cs);
+        /* The orders went with the round. */
+        clientSimClearAllBotOrderStatus(cs);
         /* Out of the round, so out of what decides who hears whom there.
          * Silent: the lobby is all-talk. */
         cs->voiceEveryoneInRound = false;
@@ -1322,6 +1324,9 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         /* Live per-slot scoreboard — counted from the game-event stream,
          * so it would otherwise carry the previous round's totals. */
         memset(cs->liveStats, 0, sizeof(cs->liveStats));
+        /* The bots' order statuses, whose ticks are on the last round's
+         * clock. */
+        clientSimClearAllBotOrderStatus(cs);
         cs->hasAnyBaseCaptured = false;
         cs->hasAnyPillCaptured = false;
         cs->maxPlayersSeenThisGame = 0;
@@ -1588,6 +1593,8 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         clientSimSetChatMuted(cs, pNum, false);
         memset(cs->pingRenderMs[pNum], 0, sizeof(cs->pingRenderMs[pNum]));
         cs->pingRenderIdx[pNum] = 0;
+        /* And its order status, if it was a bot. */
+        clientSimClearBotOrderStatus(cs, pNum);
         if (cs->inLobby && evt->u.playerLeave.quiet == 0) {
             char leaveMsg[PACKET_MAX_PLAYER_NAME + 16];
             snprintf(leaveMsg, sizeof(leaveMsg), "%s has left.", nameBuf);

@@ -1693,6 +1693,55 @@ scriptListDone:
                     p->worldY, NULL);
         return CMD_OK;
     }
+    case CMD_BOT_ORDER_STATUS: {
+        /* A bot telling the person who gave it an order how that is going.
+         * Only a seat the bot manager holds may send one, in this process or
+         * on a Bot Host, so a human client never can. The ping mute and the
+         * server's smart ping switch are about pings and are not asked. */
+        const CmdBotOrderStatus *p = &cmd->u.botOrderStatus;
+        BYTE slot = (BYTE)senderSlot;
+        GameEvent *ev;
+        if (serverSimGetState(sim) != serverStateRunning) {
+            return CMD_REJECT_BAD_STATE;
+        }
+        if (!botManagerIsBot(sim, slot) ||
+            !playersIsInUse(&sim->sim.plyrs, slot)) {
+            return CMD_REJECT_INVALID;
+        }
+        if (p->to >= MAX_TANKS || p->to == slot ||
+            !playersIsInUse(&sim->sim.plyrs, p->to) ||
+            serverSimIsBot(sim, p->to) ||
+            playersIsAllie(&sim->sim.plyrs, p->to, slot) != TRUE) {
+            return CMD_REJECT_INVALID;
+        }
+        if (!botOrderStatusInRange(p->state, p->reason, p->kind) ||
+            p->routeCount > BOT_ORDER_ROUTE_MAX) {
+            return CMD_REJECT_INVALID;
+        }
+        /* A full queue is asked about first, so it costs no allowance. */
+        if (sim->botOrderQueued[slot] >= BOT_ORDER_QUEUE_LEN ||
+            !serverSimBotOrderTakeAllowance(sim, slot)) {
+            return CMD_REJECT_COOLDOWN;
+        }
+        /* Queued and not buffered, for the reason the ping arm gives. It is
+         * not written to the round log. */
+        ev = &sim->botOrderQueue[slot][sim->botOrderQueued[slot]++];
+        memset(ev, 0, sizeof(*ev));
+        ev->type = EVENT_BOT_ORDER_STATUS;
+        ev->data[0] = slot;
+        ev->data[1] = p->to;
+        ev->data[2] = (uint8_t)(p->state << 4 | p->reason);
+        ev->data[3] = (uint8_t)(p->kind |
+                                (p->routeCount > 0 ? BOT_ORDER_KIND_ROUTE : 0));
+        ev->data[4] = p->id;
+        ev->data[5] = p->mx;
+        ev->data[6] = p->my;
+        ev->data[7] = p->eta;
+        sim->botOrderRoute[slot].to = p->to;
+        sim->botOrderRoute[slot].count = p->routeCount;
+        memcpy(sim->botOrderRoute[slot].xy, p->route, sizeof(p->route));
+        return CMD_OK;
+    }
     case CMD_NONE:
     default:
         return CMD_REJECT_BAD_STATE;

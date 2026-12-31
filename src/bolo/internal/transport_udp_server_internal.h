@@ -1143,6 +1143,8 @@ void serverBotSlotTeamMsg(struct ServerSim *sim, int slot, const char *text);
 void serverBotSlotStats(struct ServerSim *sim, int slot,
                         const CmdBotStats *st);
 bool serverBotSlotPingAllowed(struct ServerSim *sim, int slot);
+void serverBotSlotOrderStatus(struct ServerSim *sim, int slot,
+                              const ClientCommand *cmd);
 /* Adds one log_BotHostData record to the round log when the server runs
  * with -record-bothost-data and the log records; else writes nothing.
  * Returns true when it was written. */

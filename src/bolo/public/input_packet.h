@@ -339,11 +339,23 @@ typedef struct {
                                  * gameEventIsLocal. cause is a LAST_DEATH_BY_* value, amount the
                                  * armour the tank actually lost and pill the pill index whose
                                  * shell it was, DMG_NO_PILL otherwise. */
+#define EVENT_BOT_ORDER_STATUS 29 /* data: [bot, recipient, state<<4 | reason, kind, id, mx, my,
+                                 * seconds] — how a bot is getting on with a person's order, sent
+                                 * to that person (data[1]) and nobody else. See BOT_ORDER_STATE_*
+                                 * below. id is the 0-based pill, base or tank number,
+                                 * BOT_ORDER_NO_ID for none; mx and my are both 0 when the square
+                                 * is not known; seconds is BOT_ORDER_NO_ETA when there is no
+                                 * time to give. BOT_ORDER_KIND_ROUTE is set in the kind byte when
+                                 * the route follows in EVENT_BOT_ORDER_ROUTE. */
+#define EVENT_BOT_ORDER_ROUTE 30 /* data: [bot << 4 | recipient, part | BOT_ORDER_ROUTE_LAST,
+                                 * x, y, x, y, x, y] — the corners of the route the bot is on, sent
+                                 * right after its status to the same person, BOT_ORDER_ROUTE_PART
+                                 * corners a part. 0, 0 is an unused place in the last part. */
 
 /* The highest event type. Move it when adding one above: the unit tests walk
  * every type up to it and fail on one that a reader keyed on the full list
  * (obsEventIsRead, for the ML observation) has not been told about. */
-#define EVENT_LAST           EVENT_TANK_HIT
+#define EVENT_LAST           EVENT_BOT_ORDER_ROUTE
 
 /* EVENT_BUILT's action byte is the builder's own request code, which is the
  * same number BuilderJob uses in server_sim.h — the two are already pinned
@@ -368,6 +380,69 @@ typedef struct {
 #define PING_KIND_ON_MY_WAY   4
 #define PING_KIND_BOT_COMMAND 5
 #define PING_KIND_COUNT       6
+
+/* EVENT_BOT_ORDER_STATUS. The brain writes these numbers itself, so the
+ * values are fixed. State 0 is no status and is never sent. */
+#define BOT_ORDER_STATE_ON_WAY    1
+#define BOT_ORDER_STATE_WORKING   2
+#define BOT_ORDER_STATE_CHASING   3
+#define BOT_ORDER_STATE_PAUSED    4
+#define BOT_ORDER_STATE_ENDED     5
+#define BOT_ORDER_STATE_COUNT     6
+
+/* Why the order is paused or ended. */
+#define BOT_ORDER_REASON_NONE      0
+#define BOT_ORDER_REASON_REFUEL    1
+#define BOT_ORDER_REASON_COVER     2
+#define BOT_ORDER_REASON_BUILDER   3
+#define BOT_ORDER_REASON_STUCK     4
+#define BOT_ORDER_REASON_OTHER     5
+#define BOT_ORDER_REASON_DONE      6
+#define BOT_ORDER_REASON_LAPSED    7
+#define BOT_ORDER_REASON_DIED      8
+#define BOT_ORDER_REASON_CANCELLED 9
+#define BOT_ORDER_REASON_SWITCHED  10
+#define BOT_ORDER_REASON_LOST      11
+#define BOT_ORDER_REASON_COUNT     12
+
+/* What the order was. */
+#define BOT_ORDER_KIND_OTHER        0
+#define BOT_ORDER_KIND_GOTO         1
+#define BOT_ORDER_KIND_ATTACK_PILL  2
+#define BOT_ORDER_KIND_ATTACK_BASE  3
+#define BOT_ORDER_KIND_CAPTURE_PILL 4
+#define BOT_ORDER_KIND_CAPTURE_BASE 5
+#define BOT_ORDER_KIND_DEFEND_PILL  6
+#define BOT_ORDER_KIND_ATTACK_TANK  7
+#define BOT_ORDER_KIND_TAKE_COVER   8
+#define BOT_ORDER_KIND_KILL_BUILDER 9
+#define BOT_ORDER_KIND_COUNT        10
+
+#define BOT_ORDER_NO_ID  255   /* no pill, base or tank number */
+#define BOT_ORDER_NO_ETA 255   /* no time known */
+
+/* The route of an order status. */
+#define BOT_ORDER_ROUTE_MAX   24     /* corners, the bot's own square first */
+#define BOT_ORDER_ROUTE_PART  3      /* corners in one event */
+#define BOT_ORDER_ROUTE_PARTS (BOT_ORDER_ROUTE_MAX / BOT_ORDER_ROUTE_PART)
+#define BOT_ORDER_ROUTE_LAST  0x80   /* on the part number: the last one */
+#define BOT_ORDER_KIND_ROUTE  0x80   /* on the event's kind: a route follows */
+
+/* True when the three name a real status. The brain's reader, the server and
+ * the client all ask this one. */
+static inline bool botOrderStatusInRange(int state, int reason, int kind) {
+    return state > 0 && state < BOT_ORDER_STATE_COUNT &&
+           reason >= 0 && reason < BOT_ORDER_REASON_COUNT &&
+           kind >= 0 && kind < BOT_ORDER_KIND_COUNT;
+}
+
+/* True for an order status or its route that is for another player than
+ * `slot`: only the person who gave the order is sent them. */
+static inline bool botOrderEventNotFor(const GameEvent *ev, uint8_t slot) {
+    if (ev->type == EVENT_BOT_ORDER_STATUS) return ev->data[1] != slot;
+    if (ev->type == EVENT_BOT_ORDER_ROUTE) return (ev->data[0] & 0x0F) != slot;
+    return false;
+}
 
 /* How long a received ping is shown, and how much of the tail of that is
  * spent fading out. Here rather than with the drawing code because the
@@ -455,6 +530,8 @@ static inline bool gameEventIsReliable(uint8_t type) {
     case EVENT_MINE_VISIBLE:  /* gameplay-critical reveal */
     case EVENT_BASE_UPDATE:   /* base owner (colour) change must arrive */
     case EVENT_PING:          /* one-shot player signal; a dropped ping is gone */
+    case EVENT_BOT_ORDER_STATUS: /* an order's end is sent once */
+    case EVENT_BOT_ORDER_ROUTE:  /* a route with a part missing is no use */
     case EVENT_TANK_SPAWNED:  /* one-shot, one per spawn; who is back matters */
     case EVENT_LGM_LANDED:    /* one-shot, one per builder flight */
     case EVENT_PILL_PLACED:   /* one-shot: a new objective on the map */
@@ -545,6 +622,8 @@ static inline int gameEventDataSize(uint8_t type) {
     case EVENT_BUILT:          return 4;
     case EVENT_MINE_EXPLODED:  return 2;   /* the layer stays behind the wire */
     case EVENT_TANK_HIT:       return 5;
+    case EVENT_BOT_ORDER_STATUS: return 8;
+    case EVENT_BOT_ORDER_ROUTE:  return 8;
     default:                   return GAME_EVENT_MAX_DATA;
     }
 }

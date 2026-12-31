@@ -821,6 +821,8 @@ void brainDataMakeInfo(ClientSim *csPtr, BrainInfo *value, bool first, aiType ai
   value->ping_kind = 0;
   value->ping_x = 0;
   value->ping_y = 0;
+  /* The order status request, cleared the same way. */
+  value->order_status_pending = 0;
 
   /* Message Sending */
   value->messagedest = clientSimGetBrainsMessageDest(csPtr);
@@ -1012,6 +1014,33 @@ void brainDataExtractInfo(ClientSim *csPtr, BrainInfo *value) {
                   value->ping_kind, value->ping_x, value->ping_y);
     }
     value->ping_pending = 0;
+  }
+
+  /* Order status for the player who gave this bot its order. Queued for the
+   * same reason as the ping, and dropped for a local brain the same way.
+   * After the ping, so the two leave in that order. */
+  if (value->order_status_pending != 0) {
+    struct ServerSim *bound = clientSimGetBoundServerSim(csPtr);
+    const ClientSimBrainRelay *relay = clientSimGetBrainRelay(csPtr);
+    CmdBotOrderStatus st;
+    st.to     = value->order_status_to;
+    st.state  = value->order_status_state;
+    st.reason = value->order_status_reason;
+    st.kind   = value->order_status_kind;
+    st.id     = value->order_status_id;
+    st.mx     = value->order_status_mx;
+    st.my     = value->order_status_my;
+    st.eta    = value->order_status_eta;
+    memset(st.route, 0, sizeof(st.route));
+    st.routeCount = value->order_status_route_count;
+    if (st.routeCount > BOT_ORDER_ROUTE_MAX) st.routeCount = 0;
+    memcpy(st.route, value->order_status_route, 2 * (size_t)st.routeCount);
+    if (bound != NULL) {
+      botManagerQueueOrderStatus(bound, clientSimGetMyPlayerNum(csPtr), &st);
+    } else if (relay != NULL && relay->orderStatus != NULL) {
+      relay->orderStatus(relay->ctx, clientSimGetMyPlayerNum(csPtr), &st);
+    }
+    value->order_status_pending = 0;
   }
 }
 /*********************************************************

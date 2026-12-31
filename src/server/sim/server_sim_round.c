@@ -1438,6 +1438,7 @@ void serverSimResetGameWorld(ServerSim *sim) {
      * with it, because sim->tick is rewound to 0 below and last round's tick
      * stamps would then refuse the new round's first pings. */
     serverSimResetPingState(sim);
+    serverSimResetBotOrderState(sim);
 
     /* Post-game stats are round-scoped: clear the accumulator and the notable
      * timeline so an aborted or finished round never leaks into the next. This
@@ -1840,6 +1841,7 @@ void serverSimStartGameInPlace(ServerSim *sim) {
     serverSimScenarioResetFill(sim);
     serverSimScenarioResetRoster(sim);
     serverSimResetPingState(sim);
+    serverSimResetBotOrderState(sim);
 
     /* Drop the lobby-chat catch-up buffer: this is an authoritative game start
      * just like serverSimStartGame's countdown->running path, and the just-ended

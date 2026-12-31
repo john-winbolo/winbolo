@@ -4310,6 +4310,12 @@ bool serverBotSlotPingAllowed(ServerSim *sim, int slot) {
     return botManagerRemotePingAllowed(sim, (BYTE)slot);
 }
 
+void serverBotSlotOrderStatus(ServerSim *sim, int slot,
+                              const ClientCommand *cmd) {
+    if (!botManagerIsRemote(sim, (BYTE)slot)) return;
+    (void)serverSimApplyCommand(sim, slot, cmd);
+}
+
 bool serverBotHostHandlePing(const uint8_t *buf, int len,
                              const BoloAddr *fromAddr) {
     int h = serverFindBotHost(fromAddr);

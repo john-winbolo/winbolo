@@ -5357,6 +5357,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_lobby_runtime_fixes.c
     tests/unit/test_bot_chat_routing.c
     tests/unit/test_bot_ping.c
+    tests/unit/test_bot_order_status.c
     tests/unit/test_bot_sim_reserve.c
     tests/unit/test_bot_host_tier.c
     tests/unit/test_bot_model_kill.c
@@ -7326,6 +7327,22 @@ set(_unit_test_names
     bot_ping_rate_limit_drops_extras
     bot_ping_ignores_bad_slot
     bot_ping_ignores_a_slot_that_is_not_a_bot
+    bot_order_codec
+    bot_order_dispatch_refusals
+    bot_order_ended_then_new
+    bot_order_rate_limit
+    bot_order_full_buffer_waits
+    bot_order_snapshot_recipient_only
+    bot_order_ping_mute_does_not_block
+    bot_order_queue
+    bot_order_new_round_clears
+    bot_order_client_view
+    bot_order_client_forgets
+    bot_order_lua_table
+    bot_order_brain_request
+    bot_order_connection
+    bot_order_network
+    bot_order_route
     internal_msg_reaches_allied_bot
     bot_host_assign_codec
     bot_host_unassign_codec

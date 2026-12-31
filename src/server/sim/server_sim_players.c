@@ -901,6 +901,7 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
             sim->pingMuteMask[muter] &= leaving;
         }
     }
+    serverSimForgetBotOrders(sim, playerNum);
 
     /* The leaver's start is free again: re-pick every slot still without
      * one, humans before bots, and publish the slots that move. No-op

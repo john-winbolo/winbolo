@@ -434,6 +434,10 @@ typedef struct {
     /* Pings asked for during the think, sent after it (CMD_PING). */
     ClientCommand pings[BOT_PENDING_CMD_MAX];
     int           pingCount;
+    /* The order status asked for during the think, sent after it
+     * (CMD_BOT_ORDER_STATUS). */
+    ClientCommand orderStatus;
+    bool          hasOrderStatus;
 
     /* --lockstep: the newest snapshot's serverTick when the brains last
      * thought. */
@@ -2458,6 +2462,19 @@ static void seatRelayPing(void *ctx, BYTE fromPlayer, uint8_t kind,
     cmd->u.ping.worldY = worldY;
 }
 
+/* The brain's order status. Apart from the pings, so neither can take the
+ * other's place. Worker thread; this seat only. */
+static void seatRelayOrderStatus(void *ctx, BYTE fromPlayer,
+                                 const CmdBotOrderStatus *status) {
+    HostSeat *hs = (HostSeat *)ctx;
+    (void)fromPlayer;
+    if (status == NULL || hs->hasOrderStatus) return;
+    memset(&hs->orderStatus, 0, sizeof(hs->orderStatus));
+    hs->orderStatus.type = CMD_BOT_ORDER_STATUS;
+    hs->orderStatus.u.botOrderStatus = *status;
+    hs->hasOrderStatus = true;
+}
+
 static void seatDestroyBrain(HostSeat *hs) {
     hostRecSeatGone((int)(hs - seats));
     free(hs->poolBuf);
@@ -2513,6 +2530,7 @@ static bool seatOpenConnection(HostSeat *hs) {
     hs->relay.ctx = hs;
     hs->relay.internalMsg = seatRelayInternalMsg;
     hs->relay.ping = seatRelayPing;
+    hs->relay.orderStatus = seatRelayOrderStatus;
     clientSimSetBrainRelay(hs->cs, &hs->relay);
     *clientSimGetAllowComputerTanks(hs->cs) = (aiType)hs->ai;
 
@@ -3934,6 +3952,7 @@ static void hostTick(uint32_t startLate) {
         hs->job.pendingCmdCount = 0;
         hs->job.pendingInternalMsgCount = 0;
         hs->pingCount = 0;
+        hs->hasOrderStatus = false;
         hs->inputTick += 2;
         /* The bots are paused: no think, but a brake input, so the server
          * keeps getting this bot's input (and the server's child keeps its
@@ -4054,6 +4073,9 @@ static void hostTick(uint32_t startLate) {
             for (q = 0; q < hs->pingCount; q++) {
                 clientSimSubmitCommand(hs->cs, &hs->pings[q]);
             }
+            if (hs->hasOrderStatus) {
+                clientSimSubmitCommand(hs->cs, &hs->orderStatus);
+            }
             if (botHostThinkOverran(hs->bot.lastThinkMs, lastTargetMs,
                                     setupNear)) {
                 hs->bot.overrunCount++;
@@ -4061,6 +4083,7 @@ static void hostTick(uint32_t startLate) {
         }
         j->pendingCmdCount = 0;
         hs->pingCount = 0;
+        hs->hasOrderStatus = false;
     }
 
     /* The brain recordings: each seat that thought, in the order the

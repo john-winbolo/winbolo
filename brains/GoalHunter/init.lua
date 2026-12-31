@@ -5726,17 +5726,18 @@ function Brain.think(info)
     log.log_tick(state, info, state.goal, 0, 0, nil)
     if state._instr_prof_on then prof.stop(state.server_tick or state.tick or 0) end
     state._think_attempt = nil   -- reached an exit: this think was not killed
+    ORD.status_update(state, world, info, now)
     -- ORD.out_ping adds this think's one smart ping, if the bot queued one.
     -- A paused bot still answers an order, so its "on my way" marker has to
     -- leave on this path too.
-    return ORD.out_ping(state, {
+    return ORD.status_out(state, info, ORD.out_ping(state, {
       holdkeys    = 0,
       tapkeys     = 0,
       build       = nil,
       wantallies  = info.allies,
       messagedest = msg_dest,
       sendmessage = send_msg,
-    })
+    }))
   end
 
   -- Pick up deferred arrival reply
@@ -6214,7 +6215,7 @@ function Brain.think(info)
           -- alone would put it straight back and the bot would grind here for
           -- the whole 60 s. The give-up line above is said once; the release
           -- is quiet so there is no second line.
-          if was_goto then ORD.release_held(state, info, nil, true) end
+          if was_goto then ORD.release_held(state, info, nil, true, nil, "stuck") end
           if BRAIN_DEBUG_MODE then print(TAG .. " CMD: cancelled due to stuck") end
         end
         attack.clear_attack_goal(state, "stuck (nav)")
@@ -12973,6 +12974,9 @@ function Brain.think(info)
     end
   end
 
+  -- C.ORDER_STATUS: what the bot is doing about its order, read off the goal
+  -- and the route this think ended with. It changes nothing the bot does.
+  ORD.status_update(state, world, info, now)
   -- The last changes to the keys, before the log flush so their lines are
   -- kept. ORD.decoy_keys takes the throttle off a DECOY hold standing on its
   -- square, after everything that could have put it back (the kill_lgm
@@ -13084,14 +13088,16 @@ function Brain.think(info)
   -- writes ping_kind / ping_x / ping_y into this table; the engine turns it
   -- into a CMD_PING from this bot's own player slot. It is written as a call
   -- around the table so think needs no extra local and no extra upvalue.
-  return ORD.out_ping(state, {
+  -- ORD.status_out adds one order status record for the person who gave the
+  -- order this bot holds.
+  return ORD.status_out(state, info, ORD.out_ping(state, {
     holdkeys    = keys,
     tapkeys     = taps,
     build       = build_cmd,
     wantallies  = info.allies,
     messagedest = msg_dest,
     sendmessage = send_msg,
-  })
+  }))
 end
 
 

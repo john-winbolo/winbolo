@@ -1064,6 +1064,26 @@ int run_bot_ping_rate_limit_drops_extras(void);
 int run_bot_ping_ignores_bad_slot(void);
 int run_bot_ping_ignores_a_slot_that_is_not_a_bot(void);
 
+/* A bot's report on a person's order (test_bot_order_status.c): the brain's
+ * table, the command, what the server accepts, and that only the person who
+ * gave the order is sent it. */
+int run_bot_order_codec(void);
+int run_bot_order_dispatch_refusals(void);
+int run_bot_order_ended_then_new(void);
+int run_bot_order_rate_limit(void);
+int run_bot_order_full_buffer_waits(void);
+int run_bot_order_snapshot_recipient_only(void);
+int run_bot_order_ping_mute_does_not_block(void);
+int run_bot_order_queue(void);
+int run_bot_order_new_round_clears(void);
+int run_bot_order_client_view(void);
+int run_bot_order_client_forgets(void);
+int run_bot_order_lua_table(void);
+int run_bot_order_brain_request(void);
+int run_bot_order_connection(void);
+int run_bot_order_network(void);
+int run_bot_order_route(void);
+
 /* Bot Host wire messages and remote seats (test_bot_host.c). */
 int run_bot_host_assign_codec(void);
 int run_bot_host_unassign_codec(void);

@@ -1234,6 +1234,36 @@ const GameEvent      *clientSimGetBrainEvents(const ClientSim *cs);
 int clientSimGetPings(const ClientSim *cs, uint32_t nowMs,
                       ClientPing *out, int maxOut);
 
+/* How a bot is getting on with the order this player gave it. state, reason
+ * and kind are BOT_ORDER_STATE_*, BOT_ORDER_REASON_* and BOT_ORDER_KIND_*
+ * (input_packet.h). id is the 0-based pill, base or tank number,
+ * BOT_ORDER_NO_ID for none. mx and my are both 0 when the square is not
+ * known. secondsLeft counts down as game time passes and stops at 0; -1 when
+ * the bot gave no time. route is the bot's way there as straight lines between
+ * map squares, from where the bot was; a very long one stops short. */
+typedef struct {
+    uint8_t state;
+    uint8_t reason;
+    uint8_t kind;
+    uint8_t id;
+    uint8_t mx;
+    uint8_t my;
+    int     secondsLeft;
+    uint8_t routeCount;                       /* 0 for no route */
+    uint8_t route[2 * BOT_ORDER_ROUTE_MAX];   /* x, y of each corner */
+} BotOrderStatusView;
+
+/* A bot repeats a live status every 10 seconds, so one not repeated for this
+ * long is dropped. An ended one is not repeated and is kept a short time. */
+#define BOT_ORDER_STATUS_SILENT_SECONDS 25
+#define BOT_ORDER_STATUS_ENDED_SECONDS   5
+
+/* The newest status from the bot in botSlot. False, leaving out alone, when
+ * there is none or its time is up. All times are game time, so a paused game
+ * does not age a status. */
+bool clientSimGetBotOrderStatus(const ClientSim *cs, uint8_t botSlot,
+                                BotOrderStatusView *out);
+
 /* Reflect and persist (within the session) this client's per-player smart-ping
  * mute — the state the players-menu toggle shows. Setting it only records the
  * toggle; the caller sends CMD_PLAYER_PING_MUTE separately, and the server is

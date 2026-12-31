@@ -69,6 +69,7 @@ extern "C" {
 #include "../winbolo.h"                   /* windowGetKeys */
 #include "../input.h"                     /* keyItems */
 #include "../ping_kinds.h"
+#include "../bot_order_text.h"
 #include "../lang.h"                     /* langGetText — the slice names */
 #include "ping_binding.h"
 #include "ping_icons.h"
@@ -938,6 +939,226 @@ static void pingPadTick(struct ClientSim *cs, const PingDrawView *v,
     }
 }
 
+/* ------------------------------------------------------------------
+ * Bot order status: how the bots are getting on with the orders this
+ * player gave. A ring on each order's square with a tag over it (a ping's
+ * own name goes under the square), and a list of them all in the corner of
+ * the view, which also covers the squares the view does not show.
+ * ------------------------------------------------------------------ */
+
+typedef struct {
+    BotOrderStatusView v;
+    char  name[PING_NAME_DISPLAY_MAX];
+    char  time[24];          /* "" when there is no time to show */
+    ImU32 colour;
+} BotOrderRow;
+
+/* Text with the names' black shadow, at size px. */
+static void orderText(ImDrawList *dl, ImFont *fnt, float px, float x, float y,
+                      float shadow, ImU32 col, const char *text) {
+    dl->AddText(fnt, px, ImVec2(x + shadow, y + shadow),
+                IM_COL32(0, 0, 0, 255), text);
+    dl->AddText(fnt, px, ImVec2(x, y), col, text);
+}
+
+/* The drawn width of map square (mx, my), centred on (cx, cy). */
+static float orderSquarePx(struct ClientSim *cs, const PingDrawView *vr,
+                           int mx, int my, float cx, float cy) {
+    float px = vr->tileW, ex, ey;
+    if (vr->kind == PING_SURFACE_SCENE3D) {
+        /* A perspective picture has no one size for a square. */
+        int nx = mx < 255 ? mx + 1 : mx - 1;
+        pingWorldToScreen(cs, vr, (uint16_t)((nx << 8) | 0x80),
+                          (uint16_t)((my << 8) | 0x80), &ex, &ey);
+        px = sqrtf((ex - cx) * (ex - cx) + (ey - cy) * (ey - cy));
+        if (px > 64.0f * vr->scale) px = 64.0f * vr->scale;
+    }
+    if (px < 12.0f * vr->scale) px = 12.0f * vr->scale;
+    return px;
+}
+
+/* Whether the player can see map square (x, y) now. */
+static bool orderSquareSeen(const OverviewMap *om, int x, int y) {
+    uint8_t f;
+    if (om == nullptr || x < 0 || y < 0 ||
+        x >= MAP_ARRAY_SIZE || y >= MAP_ARRAY_SIZE) {
+        return false;
+    }
+    f = om->flags[x][y];
+    return (f & OVERVIEW_F_SIGHT) != 0 && (f & OVERVIEW_F_HIDDEN) == 0;
+}
+
+/* A bot's route as a thin line, on the squares the player can see and nowhere
+ * else. It is walked half a square at a time, which also lets the line follow
+ * the ground in the 3D view. */
+static void drawOrderRoute(ImDrawList *dl, struct ClientSim *cs,
+                           const PingDrawView *vr, const BotOrderStatusView *v,
+                           float thick, ImU32 col) {
+    const OverviewMap *om = clientSimGetOverviewMap(cs);
+    float edge = 32.0f * vr->scale;
+    int   i, s;
+    dl->PathClear();
+    for (i = 0; i + 1 < v->routeCount; i++) {
+        float x0 = (float)v->route[2 * i] + 0.5f, y0 = (float)v->route[2 * i + 1] + 0.5f;
+        float dx = (float)v->route[2 * i + 2] + 0.5f - x0;
+        float dy = (float)v->route[2 * i + 3] + 0.5f - y0;
+        int   steps = (int)ceilf(2.0f * SDL_max(fabsf(dx), fabsf(dy)));
+        for (s = i == 0 ? 0 : 1; s <= steps; s++) {
+            float t = steps > 0 ? (float)s / (float)steps : 0.0f;
+            float mx = x0 + dx * t, my = y0 + dy * t, px, py;
+            bool  show = orderSquareSeen(om, (int)mx, (int)my);
+            if (show) {
+                pingWorldToScreen(cs, vr, (uint16_t)(mx * 256.0f),
+                                  (uint16_t)(my * 256.0f), &px, &py);
+                show = px >= vr->x - edge && px <= vr->x + vr->w + edge &&
+                       py >= vr->y - edge && py <= vr->y + vr->h + edge;
+            }
+            if (show) {
+                dl->PathLineTo(ImVec2(px, py));
+            } else {
+                dl->PathStroke(col, 0, thick);
+            }
+        }
+    }
+    dl->PathStroke(col, 0, thick);
+}
+
+static void drawBotOrders(struct ClientSim *cs, const PingDrawView *vr) {
+    static const ImU32 plate = IM_COL32(0, 0, 0, 160);
+    static const ImU32 grey = IM_COL32(PING_NAME_GREY, PING_NAME_GREY,
+                                       PING_NAME_GREY, 255);
+    BotOrderRow rows[MAX_TANKS];
+    ImDrawList *dl;
+    ImFont     *fnt = ImGui::GetFont();
+    float       fpx = ImGui::GetFontSize();
+    float       pad = 5.0f * vr->scale, sh = vr->scale < 1.0f ? 1.0f : vr->scale;
+    float       lineH, wName = 0.0f, wKind = 0.0f, wState = 0.0f, wTime = 0.0f;
+    int         n = 0, i, j;
+
+    if (sdl3ImguiIsDialogOpen()) return;
+    for (i = 0; i < MAX_TANKS; i++) {
+        char full[256];
+        unsigned char rgb[3];
+        BotOrderRow *r = &rows[n];
+        if (!clientSimGetBotOrderStatus(cs, (uint8_t)i, &r->v)) continue;
+        if (!clientSimGetPlayerNameOf(cs, (BYTE)i, full, sizeof(full))) continue;
+        /* A short name comes back as it is, not copied into the buffer. */
+        {
+            char cut[PING_NAME_DISPLAY_MAX];
+            SDL_strlcpy(r->name, pingDisplayName(full, PING_NAME_ELLIPSIS, cut,
+                                                 sizeof(cut)), sizeof(r->name));
+        }
+        r->time[0] = '\0';
+        /* A bot that is there has nothing left to count down to. */
+        if (r->v.secondsLeft >= 0 && r->v.state != BOT_ORDER_STATE_ENDED &&
+            r->v.state != BOT_ORDER_STATE_WORKING) {
+            MessageArgs args;
+            memset(&args, 0, sizeof(args));
+            args.number = r->v.secondsLeft;
+            SDL_strlcpy(r->time, langGetTextFmt(STR_BOTORDER_SECONDS, &args),
+                        sizeof(r->time));
+        }
+        botOrderColour(r->v.state, r->v.reason, rgb);
+        r->colour = IM_COL32(rgb[0], rgb[1], rgb[2], 255);
+        n++;
+    }
+    if (n == 0) return;
+    dl = ImGui::GetForegroundDrawList();
+    lineH = fnt->CalcTextSizeA(fpx, FLT_MAX, 0.0f, "Ag").y;
+
+    /* The routes, under everything else. */
+    dl->PushClipRect(ImVec2(vr->x, vr->y), ImVec2(vr->x + vr->w, vr->y + vr->h),
+                     true);
+    for (i = 0; i < n; i++) {
+        ImU32 faint = (rows[i].colour & ~IM_COL32_A_MASK) |
+                      ((ImU32)210 << IM_COL32_A_SHIFT);
+        if (rows[i].v.routeCount < 2) continue;
+        drawOrderRoute(dl, cs, vr, &rows[i].v, 2.5f * sh, faint);
+    }
+    dl->PopClipRect();
+
+    /* The rings. Bots sent to one square share it: their tags stack up. */
+    for (i = 0; i < n; i++) {
+        const BotOrderRow *r = &rows[i];
+        char  tag[160];
+        float cx, cy, half, y;
+        int   above = 0;
+        ImVec2 sz;
+        if (r->v.mx == 0 && r->v.my == 0) continue;
+        pingWorldToScreen(cs, vr, (uint16_t)((r->v.mx << 8) | 0x80),
+                          (uint16_t)((r->v.my << 8) | 0x80), &cx, &cy);
+        if (cx < vr->x || cx > vr->x + vr->w ||
+            cy < vr->y || cy > vr->y + vr->h) {
+            continue;
+        }
+        for (j = 0; j < i; j++) {
+            if (rows[j].v.mx == r->v.mx && rows[j].v.my == r->v.my) above++;
+        }
+        half = orderSquarePx(cs, vr, r->v.mx, r->v.my, cx, cy) * 0.75f;
+        dl->AddCircle(ImVec2(cx, cy), half + (float)above * 3.0f * sh,
+                      IM_COL32(0, 0, 0, 170), 32, 4.0f * sh);
+        dl->AddCircle(ImVec2(cx, cy), half + (float)above * 3.0f * sh,
+                      r->colour, 32, 2.0f * sh);
+        /* The time says it all for a bot on its way; the rest need a word. */
+        if (r->v.state == BOT_ORDER_STATE_ON_WAY && r->time[0] != '\0') {
+            SDL_snprintf(tag, sizeof(tag), "%s  %s", r->name, r->time);
+        } else {
+            SDL_snprintf(tag, sizeof(tag), "%s  %s%s%s", r->name,
+                         langGetText(botOrderStateTextId(r->v.state, r->v.reason)),
+                         r->time[0] != '\0' ? "  " : "", r->time);
+        }
+        sz = fnt->CalcTextSizeA(fpx, FLT_MAX, 0.0f, tag);
+        y = cy - half - 4.0f * sh - (float)(above + 1) * (lineH + 3.0f * sh);
+        if (y < vr->y) {
+            y = cy + half + 4.0f * sh + (float)above * (lineH + 3.0f * sh);
+        }
+        cx -= sz.x * 0.5f;
+        if (cx > vr->x + vr->w - sz.x - pad) cx = vr->x + vr->w - sz.x - pad;
+        if (cx < vr->x + pad) cx = vr->x + pad;
+        dl->AddRectFilled(ImVec2(cx - pad, y - sh),
+                          ImVec2(cx + sz.x + pad, y + lineH + sh), plate, 3.0f * sh);
+        orderText(dl, fnt, fpx, cx, y, sh, r->colour, tag);
+    }
+
+    /* The list: who, what, how it is going, and the time in a column. */
+    for (i = 0; i < n; i++) {
+        const BotOrderRow *r = &rows[i];
+        wName  = SDL_max(wName, fnt->CalcTextSizeA(fpx, FLT_MAX, 0.0f, r->name).x);
+        wKind  = SDL_max(wKind, fnt->CalcTextSizeA(fpx, FLT_MAX, 0.0f,
+                     langGetText(botOrderKindTextId(r->v.kind))).x);
+        wState = SDL_max(wState, fnt->CalcTextSizeA(fpx, FLT_MAX, 0.0f,
+                     langGetText(botOrderStateTextId(r->v.state, r->v.reason))).x);
+        wTime  = SDL_max(wTime, fnt->CalcTextSizeA(fpx, FLT_MAX, 0.0f, r->time).x);
+    }
+    {
+        float gap = 10.0f * vr->scale;
+        float x = vr->x + pad, y = vr->y + pad;
+        float w = wName + gap + wKind + gap + wState +
+                  (wTime > 0.0f ? gap + wTime : 0.0f);
+        dl->AddRectFilled(ImVec2(x, y),
+                          ImVec2(x + w + 2.0f * pad,
+                                 y + (float)n * (lineH + 2.0f * sh) + 2.0f * pad),
+                          plate, 4.0f * sh);
+        x += pad;
+        y += pad;
+        for (i = 0; i < n; i++, y += lineH + 2.0f * sh) {
+            const BotOrderRow *r = &rows[i];
+            float tx = x;
+            orderText(dl, fnt, fpx, tx, y, sh, grey, r->name);
+            tx += wName + gap;
+            orderText(dl, fnt, fpx, tx, y, sh, grey,
+                      langGetText(botOrderKindTextId(r->v.kind)));
+            tx += wKind + gap;
+            orderText(dl, fnt, fpx, tx, y, sh, r->colour,
+                      langGetText(botOrderStateTextId(r->v.state, r->v.reason)));
+            tx += wState + gap;
+            orderText(dl, fnt, fpx,
+                      tx + wTime - fnt->CalcTextSizeA(fpx, FLT_MAX, 0.0f, r->time).x,
+                      y, sh, r->colour, r->time);
+        }
+    }
+}
+
 void pingOverlayDraw(struct ClientSim *cs) {
     ClientPing    pings[MAX_CLIENT_PINGS];
     PingDrawView  vr;
@@ -971,6 +1192,11 @@ void pingOverlayDraw(struct ClientSim *cs) {
     if (s_open) drawMenu();
 
     if (cs == nullptr || !haveView) return;
+
+    /* A dead player is not told how their orders are going, and once the
+       view has gone to static or black nothing is drawn over it. */
+    if (clientSimGetMyTankDeathWait(cs) <= 0) drawBotOrders(cs, &vr);
+    if (clientSimIsMyTankDeathBlackout(cs)) return;
 
     now = SDL_GetTicks();
     n = clientSimGetPings(cs, now, pings, MAX_CLIENT_PINGS);

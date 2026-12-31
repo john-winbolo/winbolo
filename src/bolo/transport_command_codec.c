@@ -1302,6 +1302,60 @@ static bool commandDecodeBotTeamMsg(const uint8_t *buf, size_t len,
     return strlen(cmd->u.botTeamMsg.text) == n;
 }
 
+/* CMD_BOT_ORDER_STATUS — PACKET_BOT_ORDER_STATUS
+ * Wire: [header 8] [cmdSeq 4] [to 1] [state 1] [reason 1] [kind 1] [id 1]
+ *       [mx 1] [my 1] [eta 1] [corners 1] then x, y of each corner. */
+#define BOT_ORDER_STATUS_FIXED_LEN 9
+static bool commandEncodeBotOrderStatus(const ClientCommand *cmd,
+                                        uint8_t *buf, size_t bufCap,
+                                        size_t *outLen) {
+    const CmdBotOrderStatus *st = &cmd->u.botOrderStatus;
+    size_t pos = CMD_PACKET_BODY_OFFSET;
+    size_t route = 2 * (size_t)st->routeCount;
+    if (st->routeCount > BOT_ORDER_ROUTE_MAX) return false;
+    if (bufCap < CMD_PACKET_BODY_OFFSET + BOT_ORDER_STATUS_FIXED_LEN + route) {
+        return false;
+    }
+    packHeader(buf, PACKET_BOT_ORDER_STATUS, 0);
+    buf[pos++] = st->to;
+    buf[pos++] = st->state;
+    buf[pos++] = st->reason;
+    buf[pos++] = st->kind;
+    buf[pos++] = st->id;
+    buf[pos++] = st->mx;
+    buf[pos++] = st->my;
+    buf[pos++] = st->eta;
+    buf[pos++] = st->routeCount;
+    memcpy(buf + pos, st->route, route);
+    pos += route;
+    *outLen = pos;
+    return true;
+}
+
+static bool commandDecodeBotOrderStatus(const uint8_t *buf, size_t len,
+                                        ClientCommand *cmd) {
+    CmdBotOrderStatus *st = &cmd->u.botOrderStatus;
+    size_t pos = CMD_PACKET_BODY_OFFSET;
+    if (len < CMD_PACKET_BODY_OFFSET + BOT_ORDER_STATUS_FIXED_LEN) return false;
+    cmd->type = CMD_BOT_ORDER_STATUS;
+    st->to     = buf[pos++];
+    st->state  = buf[pos++];
+    st->reason = buf[pos++];
+    st->kind   = buf[pos++];
+    st->id     = buf[pos++];
+    st->mx     = buf[pos++];
+    st->my     = buf[pos++];
+    st->eta    = buf[pos++];
+    st->routeCount = buf[pos++];
+    if (st->routeCount > BOT_ORDER_ROUTE_MAX ||
+        len != pos + 2 * (size_t)st->routeCount) {
+        return false;
+    }
+    memset(st->route, 0, sizeof(st->route));
+    memcpy(st->route, buf + pos, 2 * (size_t)st->routeCount);
+    return true;
+}
+
 /* CMD_BOT_STATS — PACKET_BOT_STATS
  * Wire: [header 8] [cmdSeq 4] [last 2] [avg 2] [max 2] [target 2]
  *       [thinks 4] [overruns 4] [kills 4] [tier 1] [hostLen 1] [host N] */
@@ -1409,6 +1463,7 @@ bool commandCodecEncode(const ClientCommand *cmd,
         case CMD_PLAYER_PING_MUTE:      ok = commandEncodePlayerPingMute(cmd, buf, bufCap, outLen); break;
         case CMD_BOT_TEAM_MSG:          ok = commandEncodeBotTeamMsg(cmd, buf, bufCap, outLen); break;
         case CMD_BOT_STATS:             ok = commandEncodeBotStats(cmd, buf, bufCap, outLen); break;
+        case CMD_BOT_ORDER_STATUS:      ok = commandEncodeBotOrderStatus(cmd, buf, bufCap, outLen); break;
         case CMD_NONE:
         default:                        return false;
     }
@@ -1468,6 +1523,7 @@ bool commandCodecDecode(const uint8_t *buf, size_t len,
         case PACKET_PLAYER_PING_MUTE:      return commandDecodePlayerPingMute(buf, len, cmd);
         case PACKET_BOT_TEAM_MSG:          return commandDecodeBotTeamMsg(buf, len, cmd);
         case PACKET_BOT_STATS:             return commandDecodeBotStats(buf, len, cmd);
+        case PACKET_BOT_ORDER_STATUS:      return commandDecodeBotOrderStatus(buf, len, cmd);
         default:                           return false;
     }
 }

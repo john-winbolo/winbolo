@@ -860,7 +860,17 @@ static void clientApplyGameEventsInner(ClientSim *csPtr,
          * at game start the slot may have been reused by a new player, so
          * acting on it would wrongly remove the new occupant (rendering it
          * as "???") and emit a bogus "<name> has left". The event is still
-         * consumed for bot brain input (the other switch above). */
+         * consumed for bot brain input (the other switch above). A bot's
+         * order status is dropped here all the same: if the seat has
+         * changed hands, the new bot sends its own again soon. */
+        clientSimClearBotOrderStatus(csPtr, events[i].data[0]);
+        break;
+      case EVENT_BOT_ORDER_STATUS:
+        /* How a bot is getting on with an order this player gave it. */
+        clientSimStoreBotOrderStatus(csPtr, events[i].data, playerNum);
+        break;
+      case EVENT_BOT_ORDER_ROUTE:
+        clientSimStoreBotOrderRoute(csPtr, events[i].data, playerNum);
         break;
       case EVENT_SERVER_MSG:
         /* data: [msgId] — server status message (human only) */

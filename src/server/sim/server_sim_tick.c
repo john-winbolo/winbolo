@@ -1474,6 +1474,8 @@ void serverSimTick(ServerSim *sim) {
          * after the clear, so both the snapshot build and the drain see it —
          * once. */
         serverSimFlushPendingPings(sim);
+        /* The bots' order statuses wait for this point as the pings do. */
+        serverSimFlushPendingBotOrders(sim);
         simRunHalfStep(sim);
         simRunHalfStep(sim);
         /* THREE SHOTS = GO THERE, second half. The third shell only ARMS the

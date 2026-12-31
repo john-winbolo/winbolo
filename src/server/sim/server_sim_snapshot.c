@@ -1775,6 +1775,14 @@ void serverSimBuildSnapshot(ServerSim *sim, BYTE clientIdx,
                         continue;
                     }
                 }
+                /* An order status is for the person who gave the order and
+                 * nobody else. The recording build (noCull) is not that
+                 * person, whatever slot it is made for, so it drops it. */
+                if ((noCull && (evType == EVENT_BOT_ORDER_STATUS ||
+                                evType == EVENT_BOT_ORDER_ROUTE)) ||
+                    botOrderEventNotFor(&sim->events[i], clientIdx)) {
+                    continue;
+                }
                 /* Viewport-cull explosion events */
                 if (evType == EVENT_EXPLOSION) {
                     if (!inAnyViewport(viewports, numViewports, sim->events[i].data[0], sim->events[i].data[1])) {
