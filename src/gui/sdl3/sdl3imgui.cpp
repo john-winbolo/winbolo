@@ -13751,7 +13751,12 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
         }
 #endif
 
-        if (!imguiKeySetupIsCapturingInGameKey() &&
+        /* A key pressed while the player types is text, not a ping. An open
+           pie still gets its keys, so Escape can cancel it. */
+        const bool typedKey = ev.type == SDL_EVENT_KEY_DOWN &&
+                              !pingOverlayIsMenuOpen() &&
+                              sdl3ImguiMainWindowTyping();
+        if (!imguiKeySetupIsCapturingInGameKey() && !typedKey &&
             eventBelongsToMainWindow(&rawEv) &&
             pingOverlayHandleEvent(cs, &ev)) {
             continue;
