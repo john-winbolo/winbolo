@@ -64,8 +64,8 @@ static SDL_Texture  *s_back;
 static HudChatLineIn s_in;
 static HudChatLineState s_line;
 static char s_text[128];
-/* Frames that ended with the caret in the text and ImGui's focus cursor on,
-   when the game draws its focus outline round the text. */
+/* Frames that ended with ImGui's focus in the line and its focus cursor on,
+   when the game draws its focus outline there. */
 static int s_outlined;
 
 /* One frame, as the game's loop does it, less SDL's events: the caller gives
@@ -75,7 +75,8 @@ static HudChatLineOut frame(void) {
     ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
     ImGui::NewFrame();
     const HudChatLineOut out = hudChatLineDraw(&s_in, &s_line, s_text, sizeof(s_text));
-    if (s_line.caret && ImGui::GetCurrentContext()->NavCursorVisible) s_outlined++;
+    if (s_line.focused && !s_line.listOpen && ImGui::GetCurrentContext()->NavCursorVisible)
+        s_outlined++;
     ImGui::Render();
     SDL_SetRenderDrawColor(s_renderer, 0, 0, 0, 255);
     SDL_RenderClear(s_renderer);
@@ -136,6 +137,7 @@ static bool start(int w, int h) {
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigNavCursorVisibleAlways = true;   /* as the game has it */
     io.ConfigInputTextCursorBlink = false;
     ImGui::StyleColorsDark();
     imguiApplyBoloTheme();
@@ -215,6 +217,24 @@ static int check(void) {
     click(300, 200, &press, &release);
     CHECK(press.clickedAway || release.clickedAway);
     CHECK(strcmp(s_text, "hi!") == 0);
+
+    /* The game then drops the line's focus. A click on the text, or the line
+       asked for again, brings it back with no focus outline on the way. */
+    s_outlined = 0;
+    ImGui::SetWindowFocus(nullptr);
+    frame();
+    CHECK(!s_line.focused);
+    click(r.x + r.w * 0.5f, r.y + r.h * 0.5f, &press, &release);
+    CHECK(s_line.caret && s_outlined == 0);
+    s_outlined = 0;
+    ImGui::SetWindowFocus(nullptr);
+    frame();
+    CHECK(!s_line.focused);
+    s_line.wantCaret = true;
+    for (int i = 0; i < 6; i++) frame();
+    CHECK(s_line.caret && s_outlined == 0);
+    ImGui::SetWindowFocus(nullptr);
+    frame();
 
     /* Text for selected players and none selected: Enter leaves it alone, and
        the caret comes back to it. The caller shows the refusal. */
