@@ -577,8 +577,10 @@ void keyboardOpen(int mode) {
     buildLettersPage();   /* assemble the letters page for the chosen script */
     s_row     = 0;
     s_col     = 0;
-    s_armUp = s_armDown = s_armLeft = s_armRight = true;
-    s_armA = s_armB = s_armLB = s_armRB = s_armStart = true;
+    /* A button still held from the press that opened the keyboard must be let
+       go before it counts: A held from a menu item typed the first key. */
+    s_armUp = s_armDown = s_armLeft = s_armRight = false;
+    s_armA = s_armB = s_armLB = s_armRB = s_armStart = false;
 }
 
 void keyboardClose(void) {
