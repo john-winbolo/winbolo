@@ -3431,18 +3431,18 @@ M.C_NAMES = {
   "DOSSIER_DECAY_TICKS",               -- 2026-12-28 Andrew
   "DOSSIER_EASY_MISS",                 -- 2026-12-28 Andrew
   "DOSSIER_EASY_TILES",                -- 2026-12-28 Andrew
-  "DOSSIER_KILL_FLOOR",                -- 2026-12-28
-  "DOSSIER_KILL_WEIGHT",               -- 2026-12-28 Andrew
-  "DOSSIER_MOMENTUM",                  -- 2026-12-28 Andrew
-  "DOSSIER_SHORT_SEND_TILES",          -- 2026-12-28 Andrew
   "DOSSIER_HARD_HIT",                  -- 2026-12-28 Andrew
   "DOSSIER_HARD_TILES",                -- 2026-12-28 Andrew
   "DOSSIER_KILL_BUILDER",              -- 2026-12-28 Andrew
+  "DOSSIER_KILL_FLOOR",                -- 2026-12-28
+  "DOSSIER_KILL_WEIGHT",               -- 2026-12-28 Andrew
+  "DOSSIER_MOMENTUM",                  -- 2026-12-28 Andrew
   "DOSSIER_SHARE",                     -- 2026-12-28 Andrew
   "DOSSIER_SHARE_DEAD",                -- 2026-12-28 Andrew
+  "DOSSIER_SHORT_SEND_TILES",          -- 2026-12-28 Andrew
   "DOSSIER_SKIP_PANIC_BUILDS",         -- 2026-12-29 Andrew
-  "DOSSIER_SNIPE_NEAR_TILES",          -- 2026-12-28
   "DOSSIER_SNIPER",                    -- 2026-12-28 Andrew
+  "DOSSIER_SNIPE_NEAR_TILES",          -- 2026-12-28
   "DOSSIER_TRUST_EVIDENCE",            -- 2026-12-28 Andrew
   "DOSSIER_TRUST_MOVE",                -- 2026-12-28 Andrew
   "DOSSIER_WALK_SURVIVED",             -- 2026-12-28 Andrew

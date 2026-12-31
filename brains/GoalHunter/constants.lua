@@ -9490,7 +9490,7 @@ M.ORDER_HUMAN_NEAR_SUICIDE_TILES = 7   -- keel 0 (off)
 -- and builds its wall blockers as it does anywhere else. The distance still
 -- caps the blitz wait (HUMAN_NEAR_BLITZ_CAP). KEEL / MAST: true (old way).
 M.HUMAN_NEAR_WALL_SKIP = false
--- ALLY_READY_SKIP_WALLS (2026-12-30, Andrew): an ally (human or bot) ready to
+-- ALLY_READY_SKIP_WALLS (2026-12-30, Andrew): a HUMAN ally ready to
 -- attack the pill of our protected take = no more walls, engage now, as a
 -- blitz does when a soldier is in position (BLITZ_ABORT_BUILD_ON_READY).
 -- Ready = within ALLY_READY_TILES squares of the pill and facing it within
@@ -15007,6 +15007,8 @@ M.PRESETS = {
     APPROACH_SKIP_RUNUP_SHIELD_CHECK = false,
     LGM_STRANDED_BLESS_DISPATCH = false,
     LGM_STRANDED_RECHECK = false,
+    --   2026-12-30: keel stuck-fired through its own pill, as MAST did.
+    TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = false,
     PT2_CHAIN_CLAIM = false,
     --   2026-11-18: pill take v2 in Lua only (no C copy).
     PT2_C_EVAL = false,

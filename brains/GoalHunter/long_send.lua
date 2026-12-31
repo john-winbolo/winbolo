@@ -37,6 +37,7 @@
 -- No line while the caution stays at 100%.
 -- =========================================================================
 
+local bit        = require("bitcompat")
 local C          = require("constants")
 local ally_state = require("ally_state")
 local print2     = require("print2")

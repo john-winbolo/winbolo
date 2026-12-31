@@ -62,7 +62,7 @@ check("ally bot with another goal is not", after(ally(8, 0, 12), 50, true) == ni
 keys = { goal = "attack_pill", target = "5" }
 check("ally bot on another pill is not", after(ally(8, 0, 12), 50, true) == nil)
 keys = { goal = "attack_pill", target = "4" }
-check("ally bot on this pill", after(ally(8, 0, 12), 50, true) == 3)
+check("ally bot on this pill is not either: humans only", after(ally(8, 0, 12), 50, true) == nil)
 
 -- A short turn away keeps it; a long one ends it.
 local _, s = after(ally(8, 0, 12))

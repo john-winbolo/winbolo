@@ -862,7 +862,7 @@ function M.track(state, world, info, S, now, x)
   -- that fire history, or it counts the last fire on the wall again.
   local U0 = state._swf_use
   if not v.f1 and not v.handed and U0 and U0 ~= S and U0.v2 and U0.v2.f1 and S.pill
-     and U0.pill.mx == S.pill.mx and U0.pill.my == S.pill.my then
+     and U0.pill and U0.pill.mx == S.pill.mx and U0.pill.my == S.pill.my then
     local h = U0.v2
     v.f0, v.f1, v.iv, v.iv_t, v.last_k = h.f0, h.f1, h.iv, h.iv_t, h.last_k
     for k, t in pairs(h.land or {}) do v.land[k] = v.land[k] or t end

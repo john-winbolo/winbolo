@@ -26,6 +26,7 @@
 -- really stranded.
 -- =========================================================================
 
+local bit = require("bitcompat")
 local C = require("constants")
 local U = require("util")
 local print2 = require("print2")

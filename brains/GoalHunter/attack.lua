@@ -12638,6 +12638,8 @@ local function update_attack_substate_body(goal, state, world, info)
         -- lateral 3px is smaller than the 1-brad lock tolerance (~2.8px at a
         -- 7-tile standoff) — so the settled gunsight never visibly left the
         -- pill and the overshoot was a no-op. Sizing the offset in brads
+        goal._in_range_last_progress = nil
+        goal._in_range_last_dist     = nil
         -- keeps it meaningful at any range. Center aims stay un-offset.
         local PRE_OVERSHOOT_BRADS = 2.5   -- > the 1-brad lock tolerance
         local tfx, tfy = info.tankx / 256.0, info.tanky / 256.0

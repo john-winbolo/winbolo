@@ -66,6 +66,7 @@
 -- Pool row reject: trip_limit(...).
 -- =========================================================================
 
+local bit    = require("bitcompat")
 local C      = require("constants")
 local print2 = require("print2")
 

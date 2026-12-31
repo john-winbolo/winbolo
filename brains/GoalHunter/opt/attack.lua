@@ -11576,6 +11576,8 @@ local function update_attack_substate_body(goal, state, world, info)
         -- pill and the overshoot was a no-op. Sizing the offset in brads
         -- keeps it meaningful at any range. Center aims stay un-offset.
         local PRE_OVERSHOOT_BRADS = 2.5   -- > the 1-brad lock tolerance
+        goal._in_range_last_progress = nil
+        goal._in_range_last_dist     = nil
         local tfx, tfy = info.tankx / 256.0, info.tanky / 256.0
         local cxp, cyp = goal.aim_mx, goal.aim_my       -- chosen corner (float)
         local ddx, ddy = cxp - tfx, cyp - tfy

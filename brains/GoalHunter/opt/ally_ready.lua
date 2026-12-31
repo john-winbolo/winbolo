@@ -16,9 +16,9 @@
 -- degrees of the line to the pill, for ALLY_READY_TICKS brain ticks without a
 -- break. It ends when that was false for ALLY_READY_TICKS in a row, so a short
 -- turn of the ally does not make the bot change its mind. The engine gives an ally's facing in 16 directions (the drawn tank),
--- so the real heading can be up to 11.25 degrees further off. An ally BOT
--- also has to have this pill as its own attack_pill target: a bot that
--- repairs or drives past can point at the pill by chance.
+-- so the real heading can be up to 11.25 degrees further off.
+-- HUMAN allies only (Andrew, 2026-12-30): bots tell each other what they do,
+-- so nothing is guessed from an ally bot's facing.
 --
 -- What attack.lua does with it, on a protected take only:
 --   * gather_trees: stop gathering, go to the approach point;
@@ -42,7 +42,6 @@
 -- =========================================================================
 local C = require("constants")
 local U = require("util")
-local ally_state = require("ally_state")
 local print2 = require("print2")
 
 local M = {}
@@ -88,18 +87,14 @@ function M.update(state, world, info, now)
     local pn = ob.idnum or -1
     if ob.type == OT and pn >= 0 and pn ~= me
        and bit.band(ob.info or 0, OH) == 0
-       and bit.band(allies, bit.lshift(1, pn)) ~= 0 then
+       and bit.band(allies, bit.lshift(1, pn)) ~= 0
+       and bit.band(bots, bit.lshift(1, pn)) == 0 then
       local dist, off = M.measure(ob, p.mx, p.my)
       local ok = off and dist <= C.ALLY_READY_TILES and off <= C.ALLY_READY_DEG
-      local bot = bit.band(bots, bit.lshift(1, pn)) ~= 0
-      if ok and bot then
-        ok = ally_state.get_key(pn, "goal") == "attack_pill"
-             and tonumber(ally_state.get_key(pn, "target") or "") == tid
-      end
       if ok then
         local e = r.by[pn]
         if not e then e = { since = now }; r.by[pn] = e end
-        e.last, e.bot = now, bot
+        e.last = now
         if not e.on and now - e.since >= C.ALLY_READY_TICKS then
           e.on = true
         end
@@ -116,14 +111,14 @@ function M.update(state, world, info, now)
 end
 
 -- The player number of an ally ready on pill tid now, or nil. The lowest
--- number when more than one is ready. humans_only: ally bots do not count.
-function M.ready(state, tid, humans_only)
+-- number when more than one is ready.
+function M.ready(state, tid)
   if not C.ALLY_READY_SKIP_WALLS then return nil end
   local r = state._ally_ready
   if not r or r.tid ~= tid then return nil end
   local best
   for pn, e in pairs(r.by) do
-    if e.on and not (humans_only and e.bot) and (not best or pn < best) then best = pn end
+    if e.on and (not best or pn < best) then best = pn end
   end
   return best
 end
@@ -151,7 +146,7 @@ end
 
 -- Skip the walls and engage: the take goes to aim. where = the log's word.
 function M.go(state, goal, world, now, where)
-  local pn = M.ready(state, goal.target_id, goal._blitz)
+  local pn = M.ready(state, goal.target_id)
   if not (pn and goal._is_ppt) then return false end
   local cover = M.have_blocker(goal, world)
   goal.wall_shield, goal.wall_mx, goal.wall_my = false, nil, nil

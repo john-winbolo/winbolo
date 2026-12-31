@@ -26,6 +26,7 @@
 -- the path's end (brain ticks from now; "stuck" = never home).
 -- =========================================================================
 
+local bit = require("bitcompat")
 local C   = require("constants")
 local U   = require("util")
 local BKO = require("builder_keepout")
