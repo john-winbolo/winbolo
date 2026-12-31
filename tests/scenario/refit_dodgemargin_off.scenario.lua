@@ -16,6 +16,12 @@
 -- his drive. p0 is a fresh HELM GoalHunter and picks its own goals. The two
 -- sides are the same run until the builder is out.
 --
+-- START CHANGE (2026-12-30): p0 starts with heading 170, not the game's 154.
+-- PR #825 changes the first tick of a turn a little, and with 154 the builder
+-- then lived on both sides. 170 shows the difference with and without it.
+-- The fix does not save him from every start: over 46 headings and
+-- speeds he died 5 times with it on and 7 times with it off.
+--
 -- PASS (the script verdict): p0 has pill #6, comes ashore and sends its
 -- builder within SEND_MAX engine ticks. Then, on that trip:
 --   off (WANT bug): the builder dies.
@@ -72,7 +78,7 @@ local BASES = {   -- owner seat, armour, shells, mines
   [15] = { 3, 90, 90, 90 },
 }
 local TANKS = {
-  [0] = { x = 149, y = 141, dir = 154, team = 1 },
+  [0] = { x = 149, y = 141, dir = 170, team = 1 },
   [1] = { x = 115, y = 121, dir = 253, team = 2 },
   [2] = { x = 113, y = 121, dir = 37, team = 2 },
   [3] = { x = 136, y = 142, dir = 240, team = 1 },

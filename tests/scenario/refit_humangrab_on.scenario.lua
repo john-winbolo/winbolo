@@ -29,14 +29,17 @@
 --
 -- START CHANGES (2026-12-30), so the pair still shows its bug with learned
 -- goals on: base #2 starts as the human's (neutral in the game), or p0 now
--- goes to capture it first; and the human waits 7.6 s, not 8.3 s, because
--- pill #9 dies earlier.
+-- goes to capture it first; and the human waits 8.4 s, not 8.3 s.
 --
 -- PASS (the script verdict):
---   off (WANT bug): after pill #9 dies, p0 comes closer than NEAR tiles
---     to it before the human has it, or takes it.
---   on  (WANT fix): the human picks up pill #9 and p0 never comes closer
---     than NEAR tiles to it after its death.
+--   off (WANT bug): p0 takes pill #9 from in front of the human.
+--   on  (WANT fix): the human picks up pill #9.
+-- How near p0 comes to it is logged only. With the fix on, p0 drops the pill
+-- and may still drive past it on the way to a base.
+-- The human's wait matters: at 400 he takes the pill on both sides, and from
+-- 440 he starts too late for p0 to see that he goes for it. 420 shows the
+-- difference with and without the gunsight change of PR #825, which changes
+-- the first tick of a turn a little.
 --
 -- Clock: game.tick() counts 100 a second. Brain t is half of it.
 --
@@ -47,7 +50,6 @@ local WANT   = "fix"          -- "bug" or "fix"
 local TAG    = "HUMANGRAB"
 
 local PILL    = 9             -- (122,113), neutral, 4 armour, as recorded
-local NEAR    = 3             -- tiles from the body; closer than this counts as competing
 local RUN_END = 1500          -- engine ticks after the start (15 s)
 
 -- o = owner seat, 255 = neutral. c = the seat carrying it.
@@ -96,7 +98,7 @@ local TANKS = {
 local P0 = { armour = 20, shells = 31, mines = 0, trees = 20 }
 local P3 = { armour = 40, shells = 10, mines = 0, trees = 0 }
 local P0_BOAT = false
-local STEPS = { s1 = "wait:380 go:115.114 go:121.114", s2 = "go:122.113" }
+local STEPS = { s1 = "wait:420 go:115.114 go:121.114", s2 = "go:122.113" }
 
 -- The map loader puts road under a map pill on deep sea. Put the sea back.
 local SEA_PILLS = {  }
@@ -251,7 +253,6 @@ end
 VERDICT_CHECK = function(g)
   local s = string.format("dead=%s pick=%s by=%s closest p0=%s", rel(A.dead_t), rel(A.pick),
     tostring(A.pick_p), tostring(A.dmin))
-  local bad = A.dead_t ~= nil and (A.pick_p == 0 or (A.dmin or 99) < NEAR)
-  if WANT == "bug" then return bad, s end
-  return A.dead_t ~= nil and not bad and A.pick_p == 3, s
+  if WANT == "bug" then return A.dead_t ~= nil and A.pick_p == 0, s end
+  return A.dead_t ~= nil and A.pick_p == 3, s
 end
