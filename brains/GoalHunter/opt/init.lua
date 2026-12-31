@@ -7252,6 +7252,7 @@ function Brain.think(info)
   if not state._suicide then ORD.human_near_suicide(state, world, info, now) end
   if state._suicide then ORD.suicide_lock(state, world, info, now) end
   ORD.human_shooting_charge(state, world, info, now)
+  require("ally_ready").update(state, world, info, now)
   ORD.charge_now_check(state, world, info, now)
   -- TEST_FORCE_GOAL (test only): put a replaced forced goal back.
   if C.TEST_FORCE_GOAL ~= "" then require("force_goal").lock(state, world, info, now) end

@@ -10015,8 +10015,10 @@ local function update_attack_substate_body(goal, state, world, info)
     -- A person's attack order also times out at HUMAN_ATTACK_GATHER_MAX_S.
     local timed_out = (now - (goal._gather_start or now)) > (C.PPT_GATHER_TIMEOUT or 1500)
                       or M.human_gather_cap_over(goal, state, now)
-    -- CHARGE NOW: stop gathering and go.
-    if trees_have >= trees_need or goal._charge_now then
+    -- CHARGE NOW, or an ally ready on the pill (ally_ready.lua): stop
+    -- gathering and go.
+    if trees_have >= trees_need or goal._charge_now
+       or (goal._is_ppt and require("ally_ready").ready(state, goal.target_id)) then
       local unsafe = armour_unsafe_for_pill_take(info, pill and pill.health, blitz_2plus, goal)
       if unsafe then
         clear_attack_goal(state, "abort@approach_entry — " .. unsafe)
@@ -11207,6 +11209,14 @@ local function update_attack_substate_body(goal, state, world, info)
           needs_build = false
           why_no_build = "charge now (attack ping) - no more blockers"
         end
+        -- C.ALLY_READY_SKIP_WALLS: an ally is ready on the pill: no walls,
+        -- engage. The approach timers end as they do below.
+        if needs_build and require("ally_ready").go(state, goal, world, now, "approach") then
+          goal._approach_start = nil
+          goal._approach_last_progress = nil
+          goal._approach_last_dist = nil
+          return
+        end
         -- C.BLITZ_PILL_BLOCKER_ONLY: a blitz soldier finishing solo
         -- (BLITZ_ABANDON) builds no walls; only the commander does.
         if needs_build and goal._pbo_soldier_solo then
@@ -11397,6 +11407,9 @@ local function update_attack_substate_body(goal, state, world, info)
         return
       end
     end
+    -- C.ALLY_READY_SKIP_WALLS: an ally got ready on the pill while we build:
+    -- drop the rest of the walls and engage.
+    if require("ally_ready").go(state, goal, world, now, "build_walls") then return end
     -- Lazy init: build the wall queue once, sorted closest-to-pill first.
     if not goal._wall_build_list then
       local pots = nil
@@ -12305,6 +12318,8 @@ local function update_attack_substate_body(goal, state, world, info)
   -- aim: stopped at standoff, turning to face pill, no shooting
   -- ══════════════════════════════════════════════════════════════════
   if goal.substate == "aim" then
+    -- C.ALLY_READY_SKIP_WALLS: the ready ally left before we charged.
+    if goal._ally_ready_go and require("ally_ready").lost(state, goal, now) then return end
     -- Check if aimed (steering sets _aim_locked when corr <= 1)
     if goal._aim_locked then
       compute_best_swerve_dir(goal, world, pmx, pmy, tmx, tmy)
@@ -12345,7 +12360,7 @@ local function update_attack_substate_body(goal, state, world, info)
       -- pill at up to that anger: no wait either.
       -- PT2_AIM_COOL_BY_BLOCKERS: standing blockers of this take cut the
       -- wait (M.aim_cool_hold); the hold's start ends when the hold ends.
-      local _cool_hold = anger > 0.65 and not goal._charge_now and not (goal._pt2 and goal._pt2.finish)
+      local _cool_hold = anger > 0.65 and not goal._charge_now and not goal._ally_ready_go and not (goal._pt2 and goal._pt2.finish)
       if _cool_hold and C.PT2_AIM_COOL_BY_BLOCKERS then
         _cool_hold = M.aim_cool_hold(goal, world, anger, now)
       end
