@@ -405,6 +405,13 @@ do
              _fs_appr = { fx = 140.03, fy = 133.07, mx = 140, my = 133,
                           sfx = 35654 / 256, sfy = 32503 / 256 } }
   end
+  -- The tank already stands on the fire line here: it stays (UNDO_ON_LINE,
+  -- 2026-12-19). The rest of this block tests the undo itself, knob off.
+  local line = C.PT2_FAST_SETUP_UNDO_ON_LINE
+  local gl = mk()
+  FS.plan_for_goal({}, gl, info, {}, 13612, nil)
+  check("on the fire line: stays, no drive back", line == true and gl.substate == "in_range_position", gl.substate)
+  C.PT2_FAST_SETUP_UNDO_ON_LINE = false
   local was = C.PT2_FAST_SETUP_UNDO_FRESH
   -- on: standoff + ATTACK_APPROACH_OFFSET away from the pill centre
   C.PT2_FAST_SETUP_UNDO_FRESH = true
@@ -435,6 +442,7 @@ do
         and g3.approach_mx == 140 and g3.approach_my == 133, g3.approach_fx)
   check("off: undo ran", g3.substate == "approach" and g3._fs_off == true)
   C.PT2_FAST_SETUP_UNDO_FRESH = was
+  C.PT2_FAST_SETUP_UNDO_ON_LINE = line
 end
 
 -- ── sight length: the arena double takes (Nov 24) ─────────────────────────

@@ -4897,6 +4897,10 @@ M.BLITZ_STANDOFF_SCORE_BUCKET   = 50   -- soldier blitz-standoff pick: ellipse s
 -- commander's arbiter and the blitz GO gate (spot_margin.lua). Solo takes never
 -- read it. 0 = check off. KEEL 0.
 M.BLITZ_SPOT_LOS_MARGIN         = 0.5
+-- 2026-12-31 (refit_blitzwait_g3): the commander's own spot pick (sweep and
+-- shield scan) uses this margin too, not only its GO gate, so it no longer
+-- drives to a spot the gate then refuses. KEEL / MAST: false.
+M.BLITZ_CMDR_SPOT_MARGIN        = true
 -- Blitz spot exact origin (fix A), 2026-09-24. true => the soldier keeps the
 -- scan's validated FLOAT point and angle for its spot (standoff_fx/fy, bes,
 -- goal._chosen_deg), so the commit, arbiter, GO gate and steering all use the
@@ -15118,6 +15122,8 @@ M.PRESETS = {
     WEAK_PILL_STRAIGHT = false,
     --   2026-12-31: the reject / accept repeats kept a new standoff waiting.
     BLITZ_SPOT_FIRST = false,
+    --   2026-12-31: the commander's spot pick did not ask the GO gate's margin.
+    BLITZ_CMDR_SPOT_MARGIN = false,
     --   2026-11-16: neutral live pill in our ground x0.75. KEEL: x1.
     NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0,
     NEUTRAL_NEAR_ENEMY_ONLY = false,  -- 2026-12-18: x0.75 for every neutral pill as before
@@ -15699,6 +15705,7 @@ M.PRESETS.mast = {
   CAPTURE_ROUTE_LONG_PRICE          = false,  -- 2026-12-10: 2.2.1 never probed past CAPTURE_ROUTE_MAX_TILES
   KILL_PICKUP_CLAIM_CHAIN           = false,  -- 2.2.1 claimed one pill only
   KILL_HARDLINE_RECHECK             = false,
+  BLITZ_CMDR_SPOT_MARGIN            = false,  -- 2026-12-31: only the GO gate had the margin
   BLITZ_SPOT_FIRST                  = false,  -- 2026-12-31: 2.2.1 sent the verdict first
   WEAK_PILL_STRAIGHT                = false,  -- 2026-12-30: 2.2.1 planned a covered take of a weak angry pill
   KILL_PICKUP_LETHAL_REPLAN         = false,

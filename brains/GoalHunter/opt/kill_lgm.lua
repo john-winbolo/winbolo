@@ -2109,20 +2109,22 @@ end
 
 -- Does a shell walking from (sx, sy) by (vx, vy) a move, for `moves`
 -- moves, reach square (mx, my) first? A wall, half wall, forest, boat,
--- another live pill, or a tank in its hit circle (not the shooter's) stops
--- it. Returns the move it enters the square, or nil.
-local function shell_walk_hits(world, info, sx, sy, vx, vy, moves, mx, my, owner)
+-- another live pill, or a tank in its hit circle stops it. A tank whose
+-- circle holds the shell already is the one that fired it: any other tank
+-- would have been hit. (The engine's owner field is not read: nobody can see
+-- who fired a shell.) Returns the move it enters the square, or nil.
+local function shell_walk_hits(world, info, sx, sy, vx, vy, moves, mx, my)
   local R2 = (C.TANK_HIT_RADIUS_WU or 112) ^ 2
   local tanks = {}
+  local function add(x, y)
+    local dx, dy = sx - x, sy - y
+    if dx * dx + dy * dy > R2 then tanks[#tanks + 1] = { x, y } end
+  end
   if info then
-    if info.tankx and owner ~= info.player_number then
-      tanks[#tanks + 1] = { info.tankx, info.tanky }
-    end
+    if info.tankx then add(info.tankx, info.tanky) end
     local OT = rawget(_G, "OBJECT_TANK")
     for _, ob in ipairs(info.objects or {}) do
-      if OT and ob.type == OT and ob.x and ob.y and ob.idnum ~= owner then
-        tanks[#tanks + 1] = { ob.x, ob.y }
-      end
+      if OT and ob.type == OT and ob.x and ob.y then add(ob.x, ob.y) end
     end
   end
   local lmx, lmy = math.floor(sx / 256), math.floor(sy / 256)
@@ -2206,7 +2208,7 @@ function M.inflight_hold(world, info, man)
       local moves = (type(life) == "number" and life >= 0 and life <= N) and life or N
       local vx =  U.bsin_f(ob.angle or 0) * C.SHELL_SPEED
       local vy = -U.bcos_f(ob.angle or 0) * C.SHELL_SPEED
-      local k = shell_walk_hits(world, info, ob.x + 0.0, ob.y + 0.0, vx, vy, moves, mx, my, ob.owner)
+      local k = shell_walk_hits(world, info, ob.x + 0.0, ob.y + 0.0, vx, vy, moves, mx, my)
       if k and in_time(k) then return "seen", k, dead_d end
     end
   end

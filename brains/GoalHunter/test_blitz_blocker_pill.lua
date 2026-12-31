@@ -650,7 +650,7 @@ do
     return n, bad
   end
   local n, bad = gated("attack.lua")
-  check("attack.lua: 13 calls, all gated", n == 13 and bad == 0, n .. "/" .. bad)
+  check("attack.lua: 14 calls, all gated", n == 14 and bad == 0, n .. "/" .. bad)
   n, bad = gated("init.lua")
   check("init.lua: 4 calls, all gated", n == 4 and bad == 0, n .. "/" .. bad)
 end
@@ -792,6 +792,50 @@ do
   C.BLITZ_SPOT_LOS_MARGIN = m0
 end
 
+print("9f2. commander's shield spot asks the GO margin (BLITZ_CMDR_SPOT_MARGIN)")
+do
+  local m0, k0 = C.BLITZ_SPOT_LOS_MARGIN, C.BLITZ_CMDR_SPOT_MARGIN
+  C.BLITZ_SPOT_LOS_MARGIN = 0.5
+  local function blocked(on, role, block, own, cover)
+    C.BLITZ_CMDR_SPOT_MARGIN = on
+    local state, goal = setup_take()
+    state.squad_role, state.squad_cmdr = role, role == "s" and 3 or nil
+    goal._blitz = true
+    local world = new_world()
+    local function add(id, x, y)
+      local p = { id = id, mx = x, my = y, owner = "friendly", health = 15 }
+      world.pills[id] = p
+      world.pill_at[y * 256 + x] = { { id = id, pill = p } }
+    end
+    if type(block) == "table" then for i, q in ipairs(block) do add(40 + i, q.mx, q.my) end
+    elseif block then for i = -1, 1 do add(20 + i, 102, 104 + i); add(30 + i, 103 + i, 103) end end
+    if own then add(9, 103, 104); goal._bbk = { pn = 0, mx = 103, my = 104, phase = "built", pid = PID }; goal._bbk_cover = true end
+    return A.blitz_cmdr_spot_blocked(state, goal, world, { cx = SFX, cy = SFY, best_aim_idx = 1,
+      aims = { { blockers = cover or {} } } }, PMX, PMY, 1000)
+  end
+  local cover = {}
+  for i = -1, 1 do cover[#cover + 1] = { mx = 102, my = 104 + i }; cover[#cover + 1] = { mx = 103 + i, my = 103 } end
+  check("cover standing in the shot itself: still refused", blocked(true, "c", true, false, cover) == true)
+  -- Two pills beside the line: too close for the margin, shells still pass.
+  local pair
+  for ax = 101, 105 do for ay = 101, 105 do for bx = 101, 105 do for by = 101, 105 do
+    local q = { { mx = ax, my = ay }, { mx = bx, my = by } }
+    if not pair and blocked(true, "c", q) and not blocked(true, "c", q, false, q) then pair = q end
+  end end end end
+  check("found cover beside the line: refused as a stranger, taken as the scan's cover", pair ~= nil)
+  if pair then
+    check("only half of it is the scan's cover: refused", blocked(true, "c", pair, false, { pair[1] }) == true)
+  end
+  check("clear line: taken", blocked(true, "c", false) == false)
+  check("every aim blocked: refused", blocked(true, "c", true) == true)
+  check("own blocker only: taken", blocked(true, "c", false, true) == false)
+  check("a soldier is not asked here", blocked(true, "s", true) == false)
+  check("knob off: taken as before", blocked(false, "c", true) == false)
+  C.BLITZ_SPOT_LOS_MARGIN, C.BLITZ_CMDR_SPOT_MARGIN = m0, k0
+  check("on by default, off in keel and mast", C.BLITZ_CMDR_SPOT_MARGIN == true
+        and C.PRESETS.keel.BLITZ_CMDR_SPOT_MARGIN == false and C.PRESETS.mast.BLITZ_CMDR_SPOT_MARGIN == false)
+end
+
 print("9g. re-aim around ally squares keeps off our own square")
 do
   -- Our man is still building (no pill on the square yet), so only the
@@ -828,8 +872,14 @@ do
   local mx, my, bk = run(0)
   check("pn 0 vs ally pn 1: keeps the square", bk.mx == mx and bk.my == my,
         string.format("(%d,%d)->(%s,%s)", mx, my, tostring(bk.mx), tostring(bk.my)))
+  -- One blocker pill for the whole blitz (2026-12-19): the higher number builds none.
   mx, my, bk = run(2)
-  check("pn 2 vs ally pn 1: picks another square", bk.mx ~= nil and not (bk.mx == mx and bk.my == my),
+  check("pn 2 vs ally pn 1: builds none (one per blitz)", bk.mx == nil and bk.phase == "none", bk.phase)
+  local one = C.BLITZ_PILL_BLOCKER_ONLY
+  C.BLITZ_PILL_BLOCKER_ONLY = false
+  mx, my, bk = run(2)
+  C.BLITZ_PILL_BLOCKER_ONLY = one
+  check("one-per-blitz off: pn 2 picks another square", bk.mx ~= nil and not (bk.mx == mx and bk.my == my),
         string.format("(%d,%d)->(%s,%s)", mx, my, tostring(bk.mx), tostring(bk.my)))
 end
 

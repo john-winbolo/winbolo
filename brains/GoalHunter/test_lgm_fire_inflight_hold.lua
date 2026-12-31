@@ -153,8 +153,10 @@ do
         K.inflight_hold(w, info_with({ shell(147, MY, 64) }), man) == nil)
   local inf = info_with({ shell(147, MY, 64), { type = OBJECT_TANK, x = 150 * 256 + 128, y = MY * 256 + 128, idnum = 2 } })
   check("a tank on the way: no hold", K.inflight_hold(world_g45(), inf, man) == nil)
-  local inf2 = info_with({ shell(147, MY, 64, 2), { type = OBJECT_TANK, x = 150 * 256 + 128, y = MY * 256 + 128, idnum = 2 } })
-  check("the shooter's own tank does not stop its shell", K.inflight_hold(world_g45(), inf2, man) == "seen")
+  local inf2 = info_with({ shell(147, MY, 64, 2), { type = OBJECT_TANK, x = 147 * 256 + 68, y = MY * 256 + 128, idnum = 2 } })
+  check("a shell just out of a tank is not stopped by it", K.inflight_hold(world_g45(), inf2, man) == "seen")
+  local inf3 = info_with({ shell(147, MY, 64, 2), { type = OBJECT_TANK, x = 150 * 256 + 128, y = MY * 256 + 128, idnum = 2 } })
+  check("the shell's owner field changes nothing", K.inflight_hold(world_g45(), inf3, man) == nil)
 end
 
 -- 6. Check 4: he walks off before it lands.

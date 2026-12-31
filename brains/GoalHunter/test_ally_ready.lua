@@ -134,6 +134,20 @@ check("enemy builder near: stay", R.hold_lgm(s, s.goal, 60, 98, 103) == true)
 check("alone: leave", R.hold_lgm(lone, lone.goal, 60, 98, 103) == false)
 C.ALLY_READY_HOLD_LGM = false; check("hold knob off", R.hold_lgm(s, s.goal, 60, 98, 103) == false); C.ALLY_READY_HOLD_LGM = true
 C.ALLY_READY_FAST_IN = false; check("fast knob off", not R.fast_in(s)); C.ALLY_READY_FAST_IN = true
+-- The ally ended the gathering early and is gone before the walls.
+local function cut(st, have)
+  st.goal.substate, st.goal._gather_start = "gather_trees", 7
+  R.gather_cut(st.goal, have, 6); st.goal.substate, st.goal._gather_start = "approach", nil
+end
+_, s = after(ally(8, 0, 12)); cut(s, 2)
+check("ally still ready: go on", R.regather(s, s.goal, 2, 60) == false and s.goal.substate == "approach")
+s._ally_ready = nil
+check("ally gone: gather again", R.regather(s, s.goal, 2, 61) == true and s.goal.substate == "gather_trees")
+check("same need, same start", s.goal._trees_for_walls == 6 and s.goal._gather_start == 7)
+s = fresh(); cut(s, 6); check("trees were enough: nothing kept", s.goal._ally_cut == nil)
+s = fresh(); cut(s, 2); check("trees came in on the way: go on", R.regather(s, s.goal, 6, 61) == false and s.goal._ally_cut == nil)
+s = fresh(); cut(s, 2); s.goal.substate = "aim"; check("past the approach: no", R.regather(s, s.goal, 2, 61) == false)
+s = fresh(); cut(s, 2); s.goal._charge_now = true; check("charge now: no", R.regather(s, s.goal, 2, 61) == false)
 C.ALLY_READY_SKIP_WALLS = false
 check("knob off", after(ally(8, 0, 12)) == nil)
 

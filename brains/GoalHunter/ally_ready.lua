@@ -182,6 +182,33 @@ function M.lost(state, goal, now)
   return true
 end
 
+-- A ready ally ended the tree gathering early (attack.lua gather_trees): keep
+-- what the walls need. The walls are only given up at the end of approach, so
+-- if the ally dies or leaves before that, M.regather goes back for the trees.
+function M.gather_cut(goal, have, need)
+  goal._ally_cut = have < need and { need = need, start = goal._gather_start } or nil
+end
+
+-- On approach with the trees cut short and no ally ready any more: gather
+-- again. The first start time stays, so the gather time limit covers both.
+-- True when it changed the substate.
+function M.regather(state, goal, trees, now)
+  local cut = goal._ally_cut
+  if not cut or goal.substate ~= "approach" then return false end
+  if trees >= cut.need or not goal._is_ppt or goal._charge_now then
+    goal._ally_cut = nil
+    return false
+  end
+  if M.ready(state, goal.target_id) then return false end
+  goal._ally_cut = nil
+  goal.substate = "gather_trees"
+  goal._trees_for_walls = cut.need
+  goal._gather_start = cut.start
+  goal._approach_start, goal._approach_last_progress, goal._approach_last_dist = nil, nil, nil
+  print2(string.format("ALLY_READY_REGATHER t=%d pill=#%s trees=%d/%d", now, tostring(goal.target_id), trees, cut.need))
+  return true
+end
+
 -- The ready ally of the running take, or nil.
 local function take_ally(state)
   local g = state.goal

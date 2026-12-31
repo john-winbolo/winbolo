@@ -4719,6 +4719,40 @@ local function blitz_go_margin(state, goal, world, ox, oy, pmx, pmy, now)
 end
 M._blitz_go_margin = blitz_go_margin   -- unit tests
 
+-- C.BLITZ_CMDR_SPOT_MARGIN (2026-12-31, refit_blitzwait_g3): the commander's
+-- own spot pick asks the LOS margin its GO gate asks (blitz_go_margin). Without
+-- it the commander drove to a spot whose line touches a base, learned that
+-- only at GO with its soldiers waiting, and after 3 such spots dropped the
+-- blitz. True for a commander planning its own take.
+local function blitz_cmdr_margin_on(state, goal)
+  return C.BLITZ_CMDR_SPOT_MARGIN and (C.BLITZ_SPOT_LOS_MARGIN or 0) > 0
+     and goal._blitz and state.squad_role == "c" and not state.squad_cmdr
+end
+
+-- Our own blocker square stays out of the margin, as in blitz_go_margin.
+local function blitz_skip_own_blocker(ctx, goal)
+  local k = C.BLITZ_BLOCKER_PILL and require("blitz_blocker").own_square_key(goal)
+  if k then ctx.memo[k] = false end
+end
+
+-- Does the shield winner w fail the GO gate's margin on every aim? The caller
+-- then keeps the sweep's standoff, which blitz_soldier_replan_filter checked.
+-- The cover that already stands for w's own aim is left out: the scan picked
+-- the spot behind it, so the line runs close to it on purpose
+-- (refit_allycommit_on: our pill beside the line).
+function M.blitz_cmdr_spot_blocked(state, goal, world, w, pmx, pmy, now)
+  if not blitz_cmdr_margin_on(state, goal) then return false end
+  local ctx = SM.new_ctx(world, pmx, pmy)
+  blitz_skip_own_blocker(ctx, goal)
+  local aim = w.aims and w.best_aim_idx and w.aims[w.best_aim_idx]
+  for _, q in ipairs(aim and aim.blockers or {}) do ctx.memo[q.my * 256 + q.mx] = false end
+  local idx = SM.clear_aim_margin(math.floor(w.cx * 256 + 0.5), math.floor(w.cy * 256 + 0.5),
+    pmx, pmy, world, C.BLITZ_SPOT_LOS_MARGIN,
+    { ctx = ctx, prefer_idx = w.best_aim_idx, site = "cmdr_shield", tick = now })
+  if idx then return false end
+  return true
+end
+
 -- Known blitz spots a soldier's own plan_position pick must keep clear of
 -- (C.BLITZ_NOSPOT_RENEGOTIATE, 2026-09-25 evening). Recorded case: after a
 -- NO-SPOT, bot2's own scan picked a spot 0.25 tile from its commander's bes
@@ -4802,10 +4836,11 @@ end
 -- the filter is off, this is not a committed soldier, or it would leave no
 -- spot at all (then plan_position picks exactly as before, and says so).
 local function blitz_soldier_replan_filter(state, goal, world, spots, pmx, pmy)
-  if not (goal._blitz and goal._blitz_started and not goal._blitz_cmdr
+  local cmdr = blitz_cmdr_margin_on(state, goal)
+  if not cmdr and not (goal._blitz and goal._blitz_started and not goal._blitz_cmdr
           and state.squad_cmdr) then return nil end
   local margin = C.BLITZ_SPOT_LOS_MARGIN or 0
-  local exact  = C.BLITZ_SPOT_EXACT_ORIGIN
+  local exact  = C.BLITZ_SPOT_EXACT_ORIGIN and not cmdr
   if margin <= 0 and not exact then return nil end
   local now = state.tick or 0
   local cfx, cfy
@@ -4818,6 +4853,7 @@ local function blitz_soldier_replan_filter(state, goal, world, spots, pmx, pmy)
   end
   local clash = C.SQUAD_BLITZ_CLASH_TILES or 1
   local ctx = (margin > 0) and SM.new_ctx(world, pmx, pmy) or nil
+  if cmdr then blitz_skip_own_blocker(ctx, goal) end
   local skip, aims = {}, {}
   local n_los, n_skip, n_clash, n_margin = 0, 0, 0, 0
   for _, s in ipairs(spots) do
@@ -8234,6 +8270,7 @@ local function update_attack_substate_body(goal, state, world, info)
       goal._hardline_my         = nil
       goal._hardline_bad        = nil
       goal._trees_for_walls     = nil
+      goal._ally_cut            = nil
       goal.scan_spots           = nil
       goal.standoff_mx          = nil
       goal.standoff_my          = nil
@@ -8385,7 +8422,8 @@ local function update_attack_substate_body(goal, state, world, info)
         end
       end
 
-      -- Committed blitz soldier re-planning after a blocked line: drop spots
+      -- Committed blitz soldier re-planning after a blocked line, or a blitz
+      -- commander (C.BLITZ_CMDR_SPOT_MARGIN: margin only): drop spots
       -- that fail the LOS margin or sit on the commander's standoff (nil = no
       -- filter; see blitz_soldier_replan_filter). Solo takes: always nil.
       local bz_skip, bz_aims = blitz_soldier_replan_filter(state, goal, world, spots, pmx, pmy)
@@ -9090,6 +9128,9 @@ local function update_attack_substate_body(goal, state, world, info)
              "shield_adopt", goal.standoff_fx, goal.standoff_fy, w.cx, w.cy) then
           w = nil
         end
+        if w and w.cx and M.blitz_cmdr_spot_blocked(state, goal, world, w, pmx, pmy, now) then
+          w = nil
+        end
         if w then
         goal.standoff_mx = w.mx
         goal.standoff_my = w.my
@@ -9339,13 +9380,14 @@ local function update_attack_substate_body(goal, state, world, info)
                       or M.human_gather_cap_over(goal, state, now)
     -- CHARGE NOW, or an ally ready on the pill (ally_ready.lua): stop
     -- gathering and go.
-    if trees_have >= trees_need or goal._charge_now
-       or (goal._is_ppt and require("ally_ready").ready(state, goal.target_id)) then
+    local ally_go = goal._is_ppt and require("ally_ready").ready(state, goal.target_id)
+    if trees_have >= trees_need or goal._charge_now or ally_go then
       local unsafe = armour_unsafe_for_pill_take(info, pill and pill.health, blitz_2plus, goal)
       if unsafe then
         clear_attack_goal(state, "abort@approach_entry — " .. unsafe)
         return
       end
+      if ally_go then require("ally_ready").gather_cut(goal, trees_have, trees_need) end
       goal.substate = "approach"
       goal._trees_for_walls = nil
       goal._gather_start    = nil
@@ -9385,6 +9427,9 @@ local function update_attack_substate_body(goal, state, world, info)
     end
     -- Fall through to draw
   end
+
+  -- The ally that ended the gathering is gone before the walls: gather again.
+  if goal._ally_cut and require("ally_ready").regather(state, goal, info.trees or 0, now) then return end
 
   -- ── KILL_HARDLINE_RECHECK ─────────────────────────────────────────
   -- plan_position tests the kill_hardline gate once per goal. A tank
