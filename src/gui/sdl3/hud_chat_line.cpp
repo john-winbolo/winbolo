@@ -88,11 +88,9 @@ static float drawDestButton(const HudChatLineIn *in, HudChatLineState *state) {
     const float w = r.pad + textW + countW + gap + arrow + r.pad;
 
     ImGui::SetCursorScreenPos(ImVec2(r.x, r.y));
-    /* With a keyboard and mouse the arrow keys and Tab must not leave the
-       text for the button. */
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, !in->controller);
-    const bool pressed = ImGui::InvisibleButton("##dest", ImVec2(w, r.h));
-    ImGui::PopItemFlag();
+    /* Only the pad moves focus from the text to the destination. */
+    const bool pressed = ImGui::InvisibleButton(
+        "##dest", ImVec2(w, r.h), in->controller ? ImGuiButtonFlags_EnableNav : 0);
     const bool hovered = ImGui::IsItemHovered();
     if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     if (pressed) ImGui::OpenPopup("##destlist");

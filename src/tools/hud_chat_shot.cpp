@@ -268,6 +268,29 @@ static int check(void) {
     ImGui::NewFrame();
     CHECK(!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
     ImGui::EndFrame();
+
+    /* Start dismisses the on-screen keyboard by clearing the active field.
+       The pad then sends arrows and Space (A) through imgui_steam_nav.cpp. */
+    s_in.controller = true;
+    s_in.dest = HUD_CHAT_ALL;
+    hudChatRectClassic(162, 36, 480, 480, 2.0f, true, &s_in.rect);
+    s_line.wantCaret = true;
+    for (int i = 0; i < 6; i++) frame();
+    CHECK(s_line.caret);
+    ImGui::ClearActiveID();
+    for (int i = 0; i < 3; i++) frame();
+    CHECK(!s_line.caret && s_line.focused);
+    key(ImGuiKey_LeftArrow, false);
+    key(ImGuiKey_Space, false);
+    for (int i = 0; i < 3; i++) frame();
+    CHECK(s_line.listOpen);
+    key(ImGuiKey_DownArrow, false);
+    out = key(ImGuiKey_Space, false);
+    CHECK(out.picked == HUD_CHAT_ALLIES);
+    s_in.dest = HUD_CHAT_ALLIES;
+    for (int i = 0; i < 6; i++) frame();
+    CHECK(!s_line.listOpen && s_line.caret && strcmp(s_text, "hi!") == 0);
+
     printf("%d failed\n", s_failed);
     return s_failed ? 1 : 0;
 }

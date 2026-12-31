@@ -15473,8 +15473,9 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
     /* Pause-overlay open trigger: the controller's Menu/☰ button (the bound
        Pause action, default Start). Opens whenever a controller is connected
        — matches the Escape-key trigger — so pad users always have a way in,
-       even on desktop where the Controller Mode pref is off. */
-    if (inputGamepadIsPauseEdge() && inputGamepadIsConnected()) {
+       even on desktop where the Controller Mode pref is off. Consume the
+       press while our on-screen keyboard is up: Start dismisses it. */
+    if (inputGamepadIsPauseEdge() && inputGamepadIsConnected() && !keyboardIsOpen()) {
         deckPauseOpen();
     }
     /* Active-controller-disconnect: show the "Controller Disconnected" dialog
