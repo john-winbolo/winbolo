@@ -252,11 +252,13 @@ end
 -- selection chose a different open call's pill (the gate sends a blocked bot
 -- there), return that call instead: pn, dist, pill. Joinable matches only
 -- (is_full(pn, pill) false); nearest wins, tie -> lower pn. nil = keep the
--- nearest pick (knob off, no blitz-only, a cost switch chose already, no
+-- nearest pick (C.BLITZ_ANSWER_GOAL_CALL lifts the blitz-only limit; else
+-- knob off, no blitz-only, a cost switch chose already, no
 -- attack_pill goal, nearest already on our pill, or no joinable match).
 function M.goal_call_pick(state, cmd_info, best_pn, best_target, is_full)
   if not (best_pn and not state._blitz_switch_to
-          and C.BLITZ_ONLY_CMDR_NEEDS_FREE and M.blitz_only(state)) then
+          and (C.BLITZ_ANSWER_GOAL_CALL
+               or (C.BLITZ_ONLY_CMDR_NEEDS_FREE and M.blitz_only(state)))) then
     return nil
   end
   local g = state.goal
@@ -1436,10 +1438,27 @@ local update_body
 -- C.BLITZ_WAITERS_NOT_CREW: an ally that wants a blitzed pill but has no
 -- invite (a soldier in plan_position that names no commander). It holds still
 -- and takes no crew spot, so the "is the crew full" counts skip it.
+-- C.BLITZ_ASKERS_NOT_CREW: the same for an ally that asked a commander and has
+-- no answer yet (sqst "nego"); it turns "join" on the accept.
 function M.uninvited_waiter(si)
+  if C.BLITZ_ASKERS_NOT_CREW and si ~= nil and si.sqst == "nego" then return true end
   return C.BLITZ_WAITERS_NOT_CREW and si ~= nil and si.goal == "attack_pill"
      and si.role == M.ROLE_SOLDIER and si.cmdr == nil
      and si.sub == "plan_position" or false
+end
+
+-- C.BLITZ_SWITCH_KEEPS_CREW: does a live ally answer our own call (it asked
+-- to join, or it is in our crew)? Returns its player number, or nil.
+function M.crew_answers(now, self_pn, dead)
+  for pn, slot in ally_state.iter_active(now, C.SQUAD_ALLY_MAX_AGE or 1750) do
+    local si = slot.info
+    if pn ~= self_pn and si and si.role == M.ROLE_SOLDIER
+       and tonumber(si.cmdr or "") == self_pn
+       and not (dead and dead[pn] and dead[pn] > (slot.last_tick or 0)) then
+      return pn
+    end
+  end
+  return nil
 end
 
 function M.update(state, info, now, world)
@@ -2005,7 +2024,15 @@ update_body = function(state, info, now, world)
           end
         end
       end
-      if pick_pn then
+      local _crew = pick_pn and C.BLITZ_SWITCH_KEEPS_CREW
+                    and M.crew_answers(now, self_pn, state.tank_dead_at) or nil
+      if _crew then
+        if BRAIN_DEBUG_MODE and state._blitz_switch_kept ~= state.goal then
+          state._blitz_switch_kept = state.goal
+          print2(string.format("BLITZ_SWITCH_KEPT t=%d pill=#%s: p%d answers our call, no switch to C%d (cost %.0f < own %.0f)",
+            now, tostring(state.goal.target_id), _crew, pick_pn, pick_cost, my_cost))
+        end
+      elseif pick_pn then
         role = M.ROLE_SOLDIER
         state._blitz_switch_to = pick_pn
         print2(string.format("BLITZ_SWITCH t=%d -> help C%d (cost %.0f < own %.0f)",
@@ -2117,7 +2144,8 @@ update_body = function(state, info, now, world)
       -- would falsely fill the cap and block live joiners.
       local is_dead = dead and dead[pn] and dead[pn] > (slot.last_tick or 0)
       if pn ~= self_pn and not is_dead and slot.info then
-        if slot.info.role == "s" and slot.info.cmdr then
+        if slot.info.role == "s" and slot.info.cmdr
+           and not (C.BLITZ_ASKERS_NOT_CREW and slot.info.sqst == "nego") then
           local c = tonumber(slot.info.cmdr)
           if c then members[c] = (members[c] or 0) + 1 end
         end

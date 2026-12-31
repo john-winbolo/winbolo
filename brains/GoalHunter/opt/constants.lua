@@ -9826,6 +9826,25 @@ M.BLITZ_CANCEL_CLEARS_ACCEPT = true    -- Andrew 2026-12-08
 -- (attack.blitz_hold_expired). KEEL / MAST: both false.
 M.BLITZ_WAITERS_NOT_CREW = true
 M.BLITZ_HOLD_GIVE_UP     = true
+-- 2026-12-31 (refit_blitzask): the next step of the same fault. Bots that had
+-- asked a commander to join, with no answer yet (sqst "nego"), counted as
+-- crew. Four or more askers read each other as a full crew, all withdrew,
+-- all asked again one think later, and the commander never saw an ask long
+-- enough to accept it. true = an ask is not a crew spot; the commander's
+-- accept list caps the crew. KEEL / MAST: false.
+M.BLITZ_ASKERS_NOT_CREW  = true
+-- 2026-12-31 (refit_blitzask): a commander dropped its own call to help a
+-- cheaper one (BLITZ_SWITCH) while bots had asked to join it or were in its
+-- crew. They lost their commander, and two commanders could trade places
+-- again and again. true = no switch while a live ally answers our call.
+-- KEEL / MAST: false.
+M.BLITZ_SWITCH_KEEPS_CREW = true
+-- 2026-12-31 (refit_blitzask): with two calls open, a bot answered only the
+-- nearest call. When its own goal was the pill of the other call, it said
+-- "busy" every think and never joined the attack it wanted. true = it
+-- answers the call on its goal pill (squad.goal_call_pick; before, only
+-- blitz-only bots did). KEEL / MAST: false.
+M.BLITZ_ANSWER_GOAL_CALL = true
 -- 2026-12-29 (Andrew: "Ibis just stands for a couple seconds"): a soldier
 -- with 5 armour was accepted into a blitz, and on that same think the solo
 -- armour floor dropped the take, because the tank count was read before the
@@ -15124,6 +15143,10 @@ M.PRESETS = {
     BLITZ_SPOT_FIRST = false,
     --   2026-12-31: the commander's spot pick did not ask the GO gate's margin.
     BLITZ_CMDR_SPOT_MARGIN = false,
+    --   2026-12-31: askers filled the crew; a commander left its own crew.
+    BLITZ_ASKERS_NOT_CREW = false,
+    BLITZ_SWITCH_KEEPS_CREW = false,
+    BLITZ_ANSWER_GOAL_CALL = false,
     --   2026-11-16: neutral live pill in our ground x0.75. KEEL: x1.
     NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0,
     NEUTRAL_NEAR_ENEMY_ONLY = false,  -- 2026-12-18: x0.75 for every neutral pill as before
@@ -15706,6 +15729,9 @@ M.PRESETS.mast = {
   KILL_PICKUP_CLAIM_CHAIN           = false,  -- 2.2.1 claimed one pill only
   KILL_HARDLINE_RECHECK             = false,
   BLITZ_CMDR_SPOT_MARGIN            = false,  -- 2026-12-31: only the GO gate had the margin
+  BLITZ_ASKERS_NOT_CREW             = false,  -- 2026-12-31: 2.2.1 counted unanswered asks as crew
+  BLITZ_SWITCH_KEEPS_CREW           = false,  -- 2026-12-31: 2.2.1 left its own crew for a cheaper call
+  BLITZ_ANSWER_GOAL_CALL            = false,  -- 2026-12-31: 2.2.1 answered the nearest call only
   BLITZ_SPOT_FIRST                  = false,  -- 2026-12-31: 2.2.1 sent the verdict first
   WEAK_PILL_STRAIGHT                = false,  -- 2026-12-30: 2.2.1 planned a covered take of a weak angry pill
   KILL_PICKUP_LETHAL_REPLAN         = false,
