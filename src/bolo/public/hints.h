@@ -66,6 +66,19 @@ struct OverviewMap;
 #define HINT_PART_BLOCKERS 0x04u
 #define HINT_PART_ALL      0x07u
 
+/* How angry each pillbox is, as far as this client can tell. The server does
+ * not send it, so it is worked out from what the player can see: every shell
+ * that takes armour off a pillbox angers it by the rules' step, and it calms
+ * down by the rules' clock. A pillbox angered by shots at a base near it, which
+ * loses no armour, is not known of. All zero is a fresh one. */
+typedef struct HintHeat {
+    bool     known;
+    uint32_t tick;                /* the server tick it was last brought up to */
+    BYTE     armour[MAX_PILLS];
+    BYTE     speed[MAX_PILLS];    /* ticks between shots; fewer is angrier */
+    BYTE     coolDown[MAX_PILLS]; /* ticks until it calms by one */
+} HintHeat;
+
 /* What a hint needs to know about the player's own tank. */
 typedef struct HintSelf {
     bool     alive;        /* a tank on the field; false draws nothing */
@@ -82,6 +95,7 @@ typedef struct HintSelf {
                                        brings up no shot line, does not stop
                                        the line, and is given no blocker.
                                        NULL is everything in sight */
+    const HintHeat *heat; /* how angry the pillboxes are; NULL is all calm */
 } HintSelf;
 
 /* The ground one pillbox reaches. Only a pillbox that shoots at the player,
@@ -94,6 +108,8 @@ typedef struct HintRing {
     bool  inside;       /* the player's tank is inside it */
     float strength;     /* how strongly to draw it, above 0 and up to 1: it
                            comes up as the tank nears its edge */
+    float anger;        /* 0 for a calm pillbox, 1 for one firing as fast as
+                           the rules let it */
 } HintRing;
 
 /* What a shell stops on. */
@@ -235,13 +251,27 @@ int hintsPillShotsBeforeDeath(const struct GameSim *gs, BYTE armour,
                               BYTE reloadTicks);
 
 /*********************************************************
+ *NAME:          hintsHeatUpdate
+ *PURPOSE:
+ *  Brings heat up to the server tick given, from the
+ *  armour the pillboxes have now. A fresh heat, or a tick
+ *  before the last one, starts again: calm, or with
+ *  startHeated at the speed each pillbox was loaded with.
+ *********************************************************/
+void hintsHeatUpdate(HintHeat *heat, const struct GameSim *gs, uint32_t tick,
+                     bool startHeated);
+
+/*********************************************************
  *NAME:          clientHintsBuild
  *PURPOSE:
  *  hintsBuild for the client's own tank, as the screen
  *  shows it. False, with the parts asked for emptied, when
- *  there is no game or no tank.
+ *  there is no game or no tank. heat is the caller's to
+ *  keep from one call to the next, and is brought up to
+ *  date first, tank or no tank.
  *********************************************************/
-bool clientHintsBuild(struct ClientSim *cs, unsigned parts, HintSet *set);
+bool clientHintsBuild(struct ClientSim *cs, unsigned parts, HintHeat *heat,
+                      HintSet *set);
 
 #ifdef __cplusplus
 }

@@ -34,6 +34,10 @@
  * them. The strengths below are what each would be at 1. */
 #define HINT_OPACITY 0.5f
 
+/* How solid the circle of a pillbox as angry as it gets is drawn. One less
+ * angry lies between the two, by how angry it is. */
+#define HINT_OPACITY_ANGRY 0.6f
+
 /* How many straight pieces a pillbox's circle is drawn in. */
 #define HINT_RING_PIECES 96
 
@@ -83,6 +87,7 @@ static Uint32        s_refreshMs   = 0;
 static Uint32        s_blockerMs   = 0;
 static bool          s_haveBlocker = false;
 static float         s_ringShown[MAX_PILLS];
+static HintHeat      s_heat;
 static HintLabel     s_labels[HINT_LABELS_MAX];
 static int           s_labelNext   = 0;
 static SDL_Renderer *s_labelRenderer = NULL;
@@ -116,6 +121,7 @@ void hintDrawRefresh(struct ClientSim *cs, Uint32 nowMs) {
         s_valid       = false;
         s_haveBlocker = false;
         memset(s_ringShown, 0, sizeof(s_ringShown));
+        memset(&s_heat, 0, sizeof(s_heat));
         return;
     }
     if (!s_valid || !s_haveBlocker ||
@@ -125,7 +131,7 @@ void hintDrawRefresh(struct ClientSim *cs, Uint32 nowMs) {
         s_haveBlocker = true;
     }
     if (!s_valid) memset(&s_set, 0, sizeof(s_set));
-    s_valid     = clientHintsBuild(cs, parts, &s_set);
+    s_valid     = clientHintsBuild(cs, parts, &s_heat, &s_set);
     hintEaseRings(&s_set, s_ringShown, elapsedMs);
     s_refreshMs = nowMs;
     if (!s_valid) s_haveBlocker = false;
@@ -167,9 +173,11 @@ static float hintLineWidth(const HintDrawView *v) {
     return w < 2.0f ? 2.0f : w;
 }
 
-/* One straight piece between two points of the picture, as a quad. */
-static void hintSegmentPx(SDL_Renderer *r, float ax, float ay, float bx,
-                          float by, float width, HintColour c) {
+/* One straight piece between two points of the picture, as a quad, drawn as
+ * solid as opacity says. */
+static void hintSegmentPxAt(SDL_Renderer *r, float ax, float ay, float bx,
+                            float by, float width, HintColour c,
+                            float opacity) {
     SDL_Vertex  vtx[4];
     int         idx[6] = { 0, 1, 2, 2, 1, 3 };
     float       dx = bx - ax, dy = by - ay;
@@ -184,7 +192,7 @@ static void hintSegmentPx(SDL_Renderer *r, float ax, float ay, float bx,
     col.r = (float) c.r / 255.0f;
     col.g = (float) c.g / 255.0f;
     col.b = (float) c.b / 255.0f;
-    col.a = (float) hintAlpha(c.a) / 255.0f;
+    col.a = (float) c.a * opacity / 255.0f;
     vtx[0].position.x = ax + nx; vtx[0].position.y = ay + ny;
     vtx[1].position.x = ax - nx; vtx[1].position.y = ay - ny;
     vtx[2].position.x = bx + nx; vtx[2].position.y = by + ny;
@@ -195,6 +203,11 @@ static void hintSegmentPx(SDL_Renderer *r, float ax, float ay, float bx,
         vtx[i].tex_coord.y = 0.0f;
     }
     SDL_RenderGeometry(r, NULL, vtx, 4, idx, 6);
+}
+
+static void hintSegmentPx(SDL_Renderer *r, float ax, float ay, float bx,
+                          float by, float width, HintColour c) {
+    hintSegmentPxAt(r, ax, ay, bx, by, width, c, HINT_OPACITY);
 }
 
 /* A straight piece between two points of the map, with a dark edge under
@@ -217,6 +230,8 @@ static HintColour hintFaded(HintColour c, float strength) {
 static void hintRing(const HintDrawView *v, const HintRing *ring) {
     HintColour c = hintFaded(kRing, ring->strength);
     HintColour shade = hintFaded(kShade, ring->strength);
+    float      opacity = HINT_OPACITY +
+                         (HINT_OPACITY_ANGRY - HINT_OPACITY) * ring->anger;
     /* A ring the tank is inside is drawn thicker. */
     float      width = hintLineWidth(v) * (ring->inside ? 1.5f : 1.0f);
     float      px[HINT_RING_PIECES + 1], py[HINT_RING_PIECES + 1];
@@ -232,13 +247,14 @@ static void hintRing(const HintDrawView *v, const HintRing *ring) {
      * its neighbour's colour. */
     for (i = 0; i < HINT_RING_PIECES; i++) {
         if (ok[i] && ok[i + 1]) {
-            hintSegmentPx(v->r, px[i], py[i], px[i + 1], py[i + 1], width + 2.0f,
-                          shade);
+            hintSegmentPxAt(v->r, px[i], py[i], px[i + 1], py[i + 1],
+                            width + 2.0f, shade, opacity);
         }
     }
     for (i = 0; i < HINT_RING_PIECES; i++) {
         if (ok[i] && ok[i + 1]) {
-            hintSegmentPx(v->r, px[i], py[i], px[i + 1], py[i + 1], width, c);
+            hintSegmentPxAt(v->r, px[i], py[i], px[i + 1], py[i + 1], width, c,
+                            opacity);
         }
     }
 }

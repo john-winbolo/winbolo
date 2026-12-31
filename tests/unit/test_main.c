@@ -2017,6 +2017,7 @@ static const UnitTestEntry s_tests[] = {
     { "hints_pill_shots_match_engine", run_hints_pill_shots_match_engine },
     { "hints_rings", run_hints_rings },
     { "hints_rings_fade_with_distance", run_hints_rings_fade_with_distance },
+    { "hints_rings_anger", run_hints_rings_anger },
     { "hints_rings_in_sight", run_hints_rings_in_sight },
     { "hints_shot_and_blocker_in_sight", run_hints_shot_and_blocker_in_sight },
     { "hints_shot_shows_near_pill", run_hints_shot_shows_near_pill },

@@ -269,6 +269,80 @@ static float hintRingStrength(float outside) {
            (HINT_RING_FADE_START - HINT_RING_FADE_FULL);
 }
 
+/* How angry a pillbox is, 0 to 1: how far its time between shots has come
+ * down from the calm one towards the least the rules allow. */
+static float hintAnger(const struct GameSim *gs, const HintHeat *heat, BYTE i) {
+    int   calm = gs->rules.pill_attack_ticks;
+    int   most = gs->rules.pill_attack_min_ticks;
+    float anger;
+    if (heat == NULL || !heat->known || calm <= most) return 0.0f;
+    anger = (float) (calm - (int) heat->speed[i]) / (float) (calm - most);
+    return anger < 0.0f ? 0.0f : anger > 1.0f ? 1.0f : anger;
+}
+
+void hintsHeatUpdate(HintHeat *heat, const struct GameSim *gs, uint32_t tick,
+                     bool startHeated) {
+    int      calm, most, divisor, damage;
+    uint32_t elapsed;
+    BYTE     i;
+    bool     fresh;
+
+    if (heat == NULL) return;
+    if (gs == NULL || gs->pb == NULL) {
+        memset(heat, 0, sizeof(*heat));
+        return;
+    }
+    calm    = gs->rules.pill_attack_ticks;
+    most    = gs->rules.pill_attack_min_ticks;
+    divisor = gs->rules.pill_angry_divisor;
+    damage  = gs->rules.pill_shell_damage;
+    if (divisor < 1) divisor = 1;
+    if (damage < 1) damage = 1;
+    fresh   = !heat->known || tick < heat->tick;
+    elapsed = fresh ? 0 : tick - heat->tick;
+
+    for (i = 0; i < MAX_PILLS; i++) {
+        const pillbox *pill  = &(*gs->pb).item[i];
+        int            speed = heat->speed[i], cool = heat->coolDown[i], lost;
+        uint32_t       left  = elapsed;
+
+        if (i >= (*gs->pb).numPills || pill->inTank != FALSE || fresh ||
+            speed == 0) {
+            /* One put down from a tank is calm. */
+            speed = calm;
+            if (fresh && startHeated && pill->speed != 0 && pill->speed < calm) {
+                speed = pill->speed < most ? most : pill->speed;
+            }
+            heat->speed[i]    = (BYTE) speed;
+            heat->coolDown[i] =
+                (BYTE) (speed < calm ? gs->rules.pill_cooldown_ticks : 0);
+            heat->armour[i]   = pill->armour;
+            continue;
+        }
+        /* The engine's own cooling (pillsUpdate), for the time gone by. */
+        while (cool > 0 && left >= (uint32_t) cool) {
+            left -= (uint32_t) cool;
+            speed++;
+            cool = speed < calm ? gs->rules.pill_cooldown_ticks : 0;
+        }
+        if (cool > 0) cool -= (int) left;
+        /* The engine's own anger (pillsDamagePos), once for each shell. */
+        for (lost = (int) heat->armour[i] - (int) pill->armour; lost > 0;
+             lost -= damage) {
+            cool = gs->rules.pill_cooldown_ticks;
+            if (speed > most) {
+                speed /= divisor;
+                if (speed < most) speed = most;
+            }
+        }
+        heat->speed[i]    = (BYTE) speed;
+        heat->coolDown[i] = (BYTE) cool;
+        heat->armour[i]   = pill->armour;
+    }
+    heat->tick  = tick;
+    heat->known = true;
+}
+
 static void hintsRings(struct GameSim *gs, const HintSelf *self, HintSet *set) {
     BYTE  i;
     float range = (float) gs->rules.pill_range;
@@ -295,6 +369,7 @@ static void hintsRings(struct GameSim *gs, const HintSelf *self, HintSet *set) {
         r->pill   = i;
         r->inside = dist <= range;
         r->strength = strength;
+        r->anger    = hintAnger(gs, self->heat, i);
     }
 }
 
@@ -699,7 +774,8 @@ void hintsBuild(struct GameSim *gs, const HintSelf *self, unsigned parts,
     if (parts & HINT_PART_BLOCKERS) hintsBlockers(gs, self, set);
 }
 
-bool clientHintsBuild(struct ClientSim *cs, unsigned parts, HintSet *set) {
+bool clientHintsBuild(struct ClientSim *cs, unsigned parts, HintHeat *heat,
+                      HintSet *set) {
     HintSelf        self;
     struct GameSim *gs;
     tank           *tnk;
@@ -708,6 +784,9 @@ bool clientHintsBuild(struct ClientSim *cs, unsigned parts, HintSet *set) {
     if (set == NULL) return false;
     memset(&self, 0, sizeof(self));
     gs = cs != NULL ? clientSimGetGameSim(cs) : NULL;
+    hintsHeatUpdate(heat, gs, gs != NULL ? clientSimGetLastServerTick(cs) : 0,
+                    gs != NULL && (clientSimIsLobbyPillsStartHeated(cs) ||
+                                   gs->rules.pill_start_from_map != 0));
     if (gs == NULL || clientSimGetMyPlayerNum(cs) >= MAX_TANKS ||
         MY_TANK(cs) == NULL || tankIsDestroyed(&MY_TANK(cs))) {
         hintsBuild(NULL, NULL, parts, set);
@@ -738,6 +817,7 @@ bool clientHintsBuild(struct ClientSim *cs, unsigned parts, HintSet *set) {
     self.trees        = tankGetTrees(tnk);
     self.reloadTicks  = tankReloadTicks(gs, *tnk);
     self.seen         = clientSimGetOverviewMap(cs);
+    self.heat         = heat;
     hintsBuild(gs, &self, parts, set);
     return true;
 }

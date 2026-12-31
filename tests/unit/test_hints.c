@@ -24,6 +24,8 @@
  *      while the gun points within HINT_SHOT_SHOW_BRADIANS of a pillbox in
  *      reach.
  *      hints_rings_fade_with_distance: a ring comes up as the tank nears it.
+ *      hints_rings_anger: the client's count of a pillbox's anger is the
+ *      engine's own, hit by hit and as it calms.
  *      hints_rings_in_sight: a pillbox behind a wall or outside the block
  *      the player sees has no ring, and has one again once it is in sight.
  *      hints_shot_and_blocker_in_sight: nor does it bring up the shot line,
@@ -554,6 +556,68 @@ int run_hints_rings_fade_with_distance(void) {
         }
         last = set.rings[0].strength;
     }
+    serverSimDestroy(f.sim);
+    return 0;
+}
+
+/* The anger worked out from the armour alone against the engine's own pillbox:
+ * shot three times, then left to calm down. */
+int run_hints_rings_anger(void) {
+    HtFixture f;
+    HintSelf  self;
+    HintSet   set;
+    HintHeat  heat;
+    float     last = 0.0f;
+    uint32_t  tick = 1000;
+    int       calm, hits, i;
+    pillbox  *pill;
+
+    UT_ASSERT(ht_setup(&f) == 0);
+    memset(&set, 0, sizeof(set));
+    memset(&heat, 0, sizeof(heat));
+    calm = f.gs->rules.pill_attack_ticks;
+    ht_pill(&f, 0, f.cx, f.cy, NEUTRAL, 15);
+    pill = &f.gs->pb->item[0];
+    ht_self(&f, &self, ht_mid(f.cx + 3), ht_mid(f.cy));
+    self.heat = &heat;
+    hintsHeatUpdate(&heat, f.gs, tick, false);
+    hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
+    UT_ASSERT(set.ringCount == 1 && set.rings[0].anger == 0.0f);
+
+    for (hits = 0; hits < 3; hits++) {
+        pillsDamagePos(f.gs, (BYTE) f.cx, (BYTE) f.cy, TRUE, TRUE, HT_ME,
+                       DMG_NO_PILL);
+        hintsHeatUpdate(&heat, f.gs, ++tick, false);
+        hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
+        UT_ASSERT_MSG(heat.speed[0] == pill->speed, "speed %d, engine %d",
+                      heat.speed[0], pill->speed);
+        UT_ASSERT(set.rings[0].anger > last && set.rings[0].anger <= 1.0f);
+        last = set.rings[0].anger;
+        pillsUpdate(f.gs, f.gs->tanks, f.sim->playerConnected, 0);
+    }
+    /* The updates come in uneven steps, as frames do. */
+    hintsHeatUpdate(&heat, f.gs, ++tick, false);
+    for (i = 1; pill->speed < calm; i++) {
+        UT_ASSERT(i < 20000);
+        pillsUpdate(f.gs, f.gs->tanks, f.sim->playerConnected, 0);
+        tick++;
+        if (i % 7 != 0 && i % 45 != 0) continue;
+        hintsHeatUpdate(&heat, f.gs, tick, false);
+        UT_ASSERT_MSG(heat.speed[0] == pill->speed,
+                      "speed %d, engine %d after %d ticks", heat.speed[0],
+                      pill->speed, i);
+    }
+    hintsHeatUpdate(&heat, f.gs, tick, false);
+    hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
+    UT_ASSERT(set.rings[0].anger == 0.0f);
+
+    /* A new game starts calm, or as loaded when its pillboxes start heated. */
+    pill->speed = (BYTE) f.gs->rules.pill_attack_min_ticks;
+    hintsHeatUpdate(&heat, f.gs, 5, false);
+    UT_ASSERT(heat.speed[0] == calm);
+    hintsHeatUpdate(&heat, f.gs, 4, true);
+    hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
+    UT_ASSERT(set.rings[0].anger == 1.0f);
     serverSimDestroy(f.sim);
     return 0;
 }
