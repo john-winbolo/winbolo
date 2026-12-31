@@ -93,12 +93,10 @@ STR_DLGKEYSETUP_SCROLLRIGHT=Right
 
 # Messages dialog
 STR_DLGMSG_BUTTON=Send
-STR_DLGMSG_ALLPLAYERS=All Players
-STR_DLGMSG_ALLALLIES=All Allies
-STR_DLGMSG_NEARBY=All Nearby
-STR_DLGMSG_SELECTION=Selected Players
-STR_DLGMSG_SENDPLAYER=Sending message to {number} player
-STR_DLGMSG_SENDPLAYERS=Sending message to {number} players
+STR_DLGMSG_ALLPLAYERS=All
+STR_DLGMSG_ALLALLIES=Allies
+STR_DLGMSG_NEARBY=Nearby
+STR_DLGMSG_SELECTION=Selected
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Network Info
@@ -220,7 +218,6 @@ NET_STATUS_FAILED=Failed
 NETERR_LOSTCONNECTION=You have lost your connection to the server.\nSwitching to single player mode
 
 # Misc dialog strings
-STR_DLGMSG_TITLE=Send Message
 STRERR_HELPFILE=Could not open the help file.
 STR_DLGSKIN_BLURB=Missing skin images and sounds are replaced with the built-in ones.
 
@@ -2111,6 +2108,8 @@ STR_DLGKEYSETUP_MUTEMIC=Mute microphone
 
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=Pause Game
+STR_DLGKEYSETUP_MESSAGE_ALLIES=Send Message to Allies
+STR_DLGKEYSETUP_MESSAGE_ALL=Send Message to All
 
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Pause Game
@@ -3827,6 +3826,8 @@ STR_VIEW3D_HINT_SHORT_MOUSE_WHEEL=Right drag: turn the camera; wheel: zoom
 STR_VIEW3D_HINT_SHORT_KEYS_ARROWS={string1}, {string2}: tilt; arrows: move; {string3}, Home: back
 STR_VIEW3D_HINT_SHORT_KEYS_SCROLL={string1}, {string2}: tilt; scroll keys: move; {string3}, Home: back
 STR_DLG3D_HEADING_MANUAL=Manual
+
+# The Camera heading tip on the web, which does not offer Manual.
 STR_DLG3D_HEADING_TIP_WEB=How the camera behind your tank chooses its direction. Follow Aim (default): always straight behind where the tank aims. Bubble: the camera stays still while the tank moves inside an invisible area round it. When the tank drives slowly against the edge, the area and camera move with it; driving towards the camera also zooms out a little until you drive forward again. When the tank drives fast through the edge, the camera quickly swings round behind the tank. If you look round or move the camera and leave it there, the camera stays on your tank and turns with its aim until Home or the follow key moves it back.
 
 # The 3D view's keys and controls

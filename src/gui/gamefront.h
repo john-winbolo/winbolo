@@ -103,9 +103,22 @@
 #define DEFAULT_PING2  (0x00020000 | (512 + 3))  /* Alt + Right Mouse  */
 #define DEFAULT_PING3  0
 
-/* Gunsight range — KP+ / Enter */
+/* Open the chat line, by MESSAGE_BIND_* slot: Ctrl+M (0x10000 is Ctrl, 16 is
+   SDL_SCANCODE_M) for whoever the player chose last, Enter for the allies and
+   Ctrl+Enter for everybody. Enter is the main keyboard's,
+   not the keypad's. Preferences written before Enter was a default here can
+   have it on another action, as Decrease Range had it by default. That
+   binding stays, and both Enter chords are then unbound
+   (keyChordDefaultGiveWay). */
+#define DEFAULT_MESSAGE         (0x00010000 | 16)
+#define DEFAULT_MESSAGE_ALLIES  40   /* SDL_SCANCODE_RETURN */
+#define DEFAULT_MESSAGE_ALL     (0x00010000 | 40)
+
+/* Gunsight range — KP+ / KP Enter. Decrease was the main Enter until Enter
+   opened the chat line. The preferences save every key, so the new default
+   reaches new players only. */
 #define DEFAULT_SCROLL_GUNINCREASE  87   /* SDL_SCANCODE_KP_PLUS */
-#define DEFAULT_SCROLL_GUNDECREASE  40   /* SDL_SCANCODE_RETURN */
+#define DEFAULT_SCROLL_GUNDECREASE  88   /* SDL_SCANCODE_KP_ENTER */
 #define DEFAULT_SCROLL_PILLVIEW     10   /* SDL_SCANCODE_G */
 
 /* Voice — both bound to nothing else, and both under the left hand. Q sits
@@ -1118,6 +1131,12 @@ extern int   gameFrontScnTextH;
 extern int   gameFrontScnTextBgAlpha;   /* percent, -1 = never set (0) */
 extern int   gameFrontScnTextTextAlpha; /* percent, -1 = never set */
 extern bool  gameFrontScnTextShown;
+
+/* Who the HUD's chat line sends to, a HudChatDest (sdl3/hud_chat.h): the
+ * player's last choice, kept as a word in [WINDOW] "Chat Destination". The
+ * choice stays Selected while nobody is selected, when the line shows
+ * and uses All. Saved through gameFrontSaveWindowSettings. */
+extern int   gameFrontChatDest;
 
 /* The Scenario Text window's pop-out: whether the player put it in an OS
  * window of its own, and where that window sits, in desktop coordinates

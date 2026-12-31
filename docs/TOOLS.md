@@ -223,6 +223,14 @@ names the files that are read, written and removed, and its `ffmpeg` line
 names a program that is run, so read a script from someone else before
 drawing it.
 
+## HudChatShot
+
+`src/tools/hud_chat_shot.cpp` draws the HUD's chat line (`hud_chat_line.cpp`,
+the code the game uses) over a WbvRender picture, for a look at the line with
+no game running; `HudChatShot check` feeds it keys and clicks and checks what
+comes back. `EXCLUDE_FROM_ALL`; the comment at the top of the file has the
+arguments.
+
 ## tools/dump_lang_en.py
 
 Generates the canonical English translation file and the parallel C lookup

@@ -80,6 +80,7 @@
 #include "../ui_mode.h"
 #include "../winbolo.h"
 #include "sdl3draw.h"
+#include "hud_chat.h"  /* hudChatDestWord, hudChatDestParse */
 #include "sdl3imgui.h"
 #include "input_gamepad.h"
 #include "build_cursor.h"
@@ -450,6 +451,7 @@ int   gameFrontScnTextH = -1;
 int   gameFrontScnTextBgAlpha = -1;
 int   gameFrontScnTextTextAlpha = -1;
 bool  gameFrontScnTextShown = TRUE;
+int   gameFrontChatDest = HUD_CHAT_ALL;
 bool  gameFrontScnTextPopped = FALSE;
 int   gameFrontScnTextPopX = -1;
 int   gameFrontScnTextPopY = -1;
@@ -5045,6 +5047,20 @@ bool gameFrontSetupServer(void) {
   return TRUE;
 }
 
+/* The chat line's keys, by MESSAGE_BIND_* slot: the name in [KEYS] and the
+   default. */
+static const struct { const char *name; int dflt; }
+gameFrontMessageKeys[MESSAGE_BIND_SLOTS] = {
+  { "Message",        DEFAULT_MESSAGE },
+  { "Message Allies", DEFAULT_MESSAGE_ALLIES },
+  { "Message All",    DEFAULT_MESSAGE_ALL },
+};
+
+/* A chat key was left unbound on loading, because the player uses its default
+   for something else. It is then not written while it stays unbound, so the
+   default is offered again once that key is free. */
+static bool gameFrontMessageKeyHeld[MESSAGE_BIND_SLOTS];
+
 #if defined(WINBOLO_SCENE3D)
 /* The 3D view's keys came after the others, so a player's preferences may
    already give one of their defaults to another action. Such a key, when the
@@ -5568,6 +5584,23 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
       snprintf(name, sizeof(name), "Ping Direct %d", pi + 1);
       prefsGetString("KEYS", name, "0", buff, FILENAME_MAX);
       keys->kiPingDirect[pi] = atoi(buff);
+    }
+  }
+
+  /* The chat line's keys, packed like the pings. All are read before any
+     default gives way, so a default is held against every key the player set. */
+  {
+    bool set[MESSAGE_BIND_SLOTS];
+    int mi;
+    for (mi = 0; mi < MESSAGE_BIND_SLOTS; mi++) {
+      prefsGetString("KEYS", gameFrontMessageKeys[mi].name, "", buff, FILENAME_MAX);
+      set[mi] = buff[0] != '\0';
+      keys->kiMessage[mi] = set[mi] ? atoi(buff) : gameFrontMessageKeys[mi].dflt;
+    }
+    for (mi = 0; mi < MESSAGE_BIND_SLOTS; mi++) {
+      gameFrontMessageKeyHeld[mi] =
+          keyChordDefaultGiveWay(keys, &keys->kiMessage[mi], set[mi],
+                                 mi != MESSAGE_BIND_LAST);
     }
   }
 #if defined(WINBOLO_SCENE3D)
@@ -6208,6 +6241,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
     scnOpacityFromPrefs(bgBuff, textBuff, oldBuff, &gameFrontScnTextBgAlpha,
                         &gameFrontScnTextTextAlpha);
   }
+  prefsGetString("WINDOW", "Chat Destination", "", buff, FILENAME_MAX);
+  gameFrontChatDest = (int)hudChatDestParse(buff);
   prefsGetString("WINDOW", "Scenario Text Shown", "Yes", buff, FILENAME_MAX);
   gameFrontScnTextShown = scnPanelYesNoParse(buff, true) ? TRUE : FALSE;
   {
@@ -6498,6 +6533,15 @@ void gameFrontPutPrefs(keyItems *keys) {
       prefsSetString("KEYS", name, buff);
     }
   }
+  {
+    int mi;
+    for (mi = 0; mi < MESSAGE_BIND_SLOTS; mi++) {
+      if (keys->kiMessage[mi] != 0) gameFrontMessageKeyHeld[mi] = false;
+      if (gameFrontMessageKeyHeld[mi]) continue;
+      intToStr(keys->kiMessage[mi], buff, sizeof(buff));
+      prefsSetString("KEYS", gameFrontMessageKeys[mi].name, buff);
+    }
+  }
 
   /* Gamepad — right-stick scroll sensitivity multiplier. */
   snprintf(buff, sizeof(buff), "%.2f", g_gamepadScrollSensitivity);
@@ -6709,6 +6753,10 @@ static bool s_windowSettingsDirty = false;
 
 void gameFrontFlushWindowSettings(void) {
   char buff[FILENAME_MAX];
+
+  /* No window's place or size, so Big Picture saves it too. */
+  prefsSetString("WINDOW", "Chat Destination",
+                 hudChatDestWord((HudChatDest)gameFrontChatDest));
 
   /* Big Picture / Gamepad UI runs maximised and transient — don't let that
      overwrite the user's saved desktop window size/position. */

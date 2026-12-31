@@ -537,8 +537,14 @@ set of intentional differences:
 
 - App > Preferences (⌘,) replaces the in-window WinBolo > Settings
   entry on macOS — the platform convention.
-- Send Message uses ⇧⌘M on the native bar (⌘M is reserved for
-  Window > Minimize on macOS) and ⌘M in the in-window bar.
+- Send Message, which opens the chat line on the game screen's HUD
+  (`hud_chat.h`), uses ⇧⌘M on the native bar (⌘M is reserved for
+  Window > Minimize on macOS) and ⌘M in the in-window bar on iPad.
+  Everywhere, Key Setup binds three keys to it as well (`kiMessage`): by
+  default Enter opens the line to the allies (to all when there are none),
+  Ctrl+Enter opens it to all, and Ctrl+M opens it to whoever was chosen
+  last, as the menu item does. A player who already uses the main Enter for
+  something else keeps it, and both Enter keys start unbound.
 - The dynamic per-player roster row in the in-window Players menu is
   not replicated natively. The Players Panel window owns that
   surface; the native menu has only the static action items.

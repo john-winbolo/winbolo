@@ -88,12 +88,10 @@ STR_DLGKEYSETUP_SCROLLRIGHT=Sağ
 
 # Messages dialog
 STR_DLGMSG_BUTTON=Gönder
-STR_DLGMSG_ALLPLAYERS=Tüm Oyuncular
-STR_DLGMSG_ALLALLIES=Tüm Müttefikler
-STR_DLGMSG_NEARBY=Yakındaki Herkes
-STR_DLGMSG_SELECTION=Seçili Oyuncular
-STR_DLGMSG_SENDPLAYER={number} oyuncuya mesaj gönderiliyor
-STR_DLGMSG_SENDPLAYERS={number} oyuncuya mesaj gönderiliyor
+STR_DLGMSG_ALLPLAYERS=Herkes
+STR_DLGMSG_ALLALLIES=Müttefikler
+STR_DLGMSG_NEARBY=Yakındakiler
+STR_DLGMSG_SELECTION=Seçililer
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Ağ Bilgisi
@@ -227,7 +225,6 @@ NET_STATUS_FAILED=Başarısız
 NETERR_LOSTCONNECTION=Sunucuyla bağlantınız kesildi.\nTek oyunculu moda geçiliyor
 
 # Misc dialog strings
-STR_DLGMSG_TITLE=Mesaj Gönder
 STRERR_HELPFILE=Yardım dosyası açılamadı.
 STR_DLGSKIN_BLURB=Eksik görünüm görüntüleri ve sesler, yerleşik olanlarla değiştirilir.
 
@@ -2514,6 +2511,11 @@ STR_PAUSE_NOTE_AI=YZ oyuncuları duraklatıldı
 STR_PAUSE_NOTE_WAITING=Bir oyuncu bekleniyor
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=Oyunu Duraklat
+
+# Key setup — the keys that open the chat line to the allies and to
+# everybody; the one that keeps the last choice has STR_MENU_SEND_MESSAGE
+STR_DLGKEYSETUP_MESSAGE_ALLIES=Müttefiklere Mesaj Gönder
+STR_DLGKEYSETUP_MESSAGE_ALL=Herkese Mesaj Gönder
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Oyunu Duraklat
 STR_MENU_RESUME_GAME=Oyunu Sürdür

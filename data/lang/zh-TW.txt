@@ -88,12 +88,10 @@ STR_DLGKEYSETUP_SCROLLRIGHT=右
 
 # Messages dialog
 STR_DLGMSG_BUTTON=傳送
-STR_DLGMSG_ALLPLAYERS=所有玩家
-STR_DLGMSG_ALLALLIES=所有盟友
-STR_DLGMSG_NEARBY=附近所有人
-STR_DLGMSG_SELECTION=已選玩家
-STR_DLGMSG_SENDPLAYER=傳送訊息給 {number} 名玩家
-STR_DLGMSG_SENDPLAYERS=傳送訊息給 {number} 名玩家
+STR_DLGMSG_ALLPLAYERS=所有人
+STR_DLGMSG_ALLALLIES=盟友
+STR_DLGMSG_NEARBY=附近
+STR_DLGMSG_SELECTION=已選
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=網路資訊
@@ -227,7 +225,6 @@ NET_STATUS_FAILED=失敗
 NETERR_LOSTCONNECTION=您與伺服器的連線已中斷。\n正在切換至單人模式
 
 # Misc dialog strings
-STR_DLGMSG_TITLE=傳送訊息
 STRERR_HELPFILE=無法開啟說明檔案。
 STR_DLGSKIN_BLURB=缺少的外觀圖片和音效會以內建的取代。
 
@@ -2512,6 +2509,11 @@ STR_PAUSE_NOTE_AI=AI 玩家已暫停
 STR_PAUSE_NOTE_WAITING=正在等待玩家
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=暫停遊戲
+
+# Key setup — the keys that open the chat line to the allies and to
+# everybody; the one that keeps the last choice has STR_MENU_SEND_MESSAGE
+STR_DLGKEYSETUP_MESSAGE_ALLIES=傳送訊息給盟友
+STR_DLGKEYSETUP_MESSAGE_ALL=傳送訊息給所有人
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=暫停遊戲
 STR_MENU_RESUME_GAME=恢復遊戲

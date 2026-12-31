@@ -61,6 +61,7 @@ int run_key_claims(void) {
         k.kiView3dStraightDown = KC_FIRST_SENTINEL + 31;
         for (i = 0; i < PING_BIND_SLOTS; i++) k.kiPing[i] = 0;
         for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) k.kiPingDirect[i] = 0;
+        for (i = 0; i < MESSAGE_BIND_SLOTS; i++) k.kiMessage[i] = 0;
 
         for (i = 0; i < KC_FIELD_COUNT; i++) {
             UT_ASSERT_MSG(keyIsClaimedByGame(&k, KC_FIRST_SENTINEL + i),
@@ -118,7 +119,7 @@ int run_key_claims(void) {
         k.kiShoot        = 44;   /* SDL_SCANCODE_SPACE  */
         k.kiLayMine      = 225;  /* SDL_SCANCODE_LSHIFT */
         k.kiGunIncrease  = 87;   /* SDL_SCANCODE_KP_PLUS */
-        k.kiGunDecrease  = 40;   /* SDL_SCANCODE_RETURN  */
+        k.kiGunDecrease  = 88;   /* SDL_SCANCODE_KP_ENTER */
         k.kiTankView     = 23;   /* SDL_SCANCODE_T      */
         k.kiPillView     = 10;   /* SDL_SCANCODE_G      */
         k.kiOverviewZoom = 224;  /* SDL_SCANCODE_LCTRL  */
@@ -145,6 +146,7 @@ int run_key_claims(void) {
         k.kiView3dStraightDown = 61;  /* SDL_SCANCODE_F4 */
         for (i = 0; i < PING_BIND_SLOTS; i++) k.kiPing[i] = 0;
         for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) k.kiPingDirect[i] = 0;
+        for (i = 0; i < MESSAGE_BIND_SLOTS; i++) k.kiMessage[i] = 0;
 
         /* The Pause key pauses a single player game, so the overview must
          * leave it alone. */
@@ -269,5 +271,80 @@ int run_key_claims(void) {
         UT_ASSERT_MSG(k.kiView3dSlideDown == 0, "kiView3dSlideDown is %d, not 0", k.kiView3dSlideDown);
     }
 
+    return 0;
+}
+
+/* The chat line's keys default to Enter for the allies and Ctrl+Enter for
+ * everybody. A player may already use the main Enter: it was Decrease Range's
+ * default. */
+int run_key_message_default(void) {
+    const int enter = 40, keypadEnter = 88;
+    const int ctrlEnter = pingBindingEncode(PING_BIND_MOD_CTRL, enter);
+    keyItems k;
+    int *allies = &k.kiMessage[MESSAGE_BIND_ALLIES];
+    int *all    = &k.kiMessage[MESSAGE_BIND_ALL];
+
+    /* Enter is free: both chords stay, and neither takes the other's. The
+     * keypad's Enter is another key, so Decrease Range on it is no conflict. */
+    memset(&k, 0, sizeof(k));
+    k.kiGunDecrease = keypadEnter;
+    k.kiOverviewZoom = 224;  /* SDL_SCANCODE_LCTRL */
+    *allies = enter;
+    *all    = ctrlEnter;
+    UT_ASSERT(!keyChordDefaultGiveWay(&k, allies, false, true));
+    UT_ASSERT(!keyChordDefaultGiveWay(&k, all, false, true));
+    UT_ASSERT(*allies == enter && *all == ctrlEnter);
+
+    /* One press fires the one it is, and only that. */
+    UT_ASSERT(pingBindingMatchAny(k.kiMessage, MESSAGE_BIND_SLOTS, enter, 0)
+              == MESSAGE_BIND_ALLIES);
+    UT_ASSERT(pingBindingMatchAny(k.kiMessage, MESSAGE_BIND_SLOTS, enter,
+                                  PING_BIND_MOD_CTRL) == MESSAGE_BIND_ALL);
+    UT_ASSERT(pingBindingMatchAny(k.kiMessage, MESSAGE_BIND_SLOTS, enter,
+                                  PING_BIND_MOD_ALT) == -1);
+
+    /* Enter is Decrease Range: that binding stays, and as the game reads it
+     * with Ctrl held too, both chords are unbound. */
+    k.kiGunDecrease = enter;
+    UT_ASSERT(keyChordDefaultGiveWay(&k, allies, false, true));
+    UT_ASSERT(keyChordDefaultGiveWay(&k, all, false, true));
+    UT_ASSERT(*allies == 0 && *all == 0);
+    UT_ASSERT(k.kiGunDecrease == enter);
+
+    /* A chord the player set is kept, whatever else is on it. */
+    *all = ctrlEnter;
+    UT_ASSERT(!keyChordDefaultGiveWay(&k, all, true, true));
+    UT_ASSERT(*all == ctrlEnter);
+
+    /* The same chord on a ping takes it; Enter alone then stays. */
+    memset(&k, 0, sizeof(k));
+    k.kiPing[2] = ctrlEnter;
+    *allies = enter;
+    *all    = ctrlEnter;
+    UT_ASSERT(!keyChordDefaultGiveWay(&k, allies, false, true));
+    UT_ASSERT(keyChordDefaultGiveWay(&k, all, false, true));
+    UT_ASSERT(*allies == enter && *all == 0 && k.kiPing[2] == ctrlEnter);
+
+    /* Ctrl+M stays with M alone on Base View, as both are defaults. The same
+     * chord on a ping still takes it. */
+    {
+        const int ctrlM = pingBindingEncode(PING_BIND_MOD_CTRL, 16);
+        int *last = &k.kiMessage[MESSAGE_BIND_LAST];
+        memset(&k, 0, sizeof(k));
+        k.kiBaseView = 16;
+        *last = ctrlM;
+        UT_ASSERT(!keyChordDefaultGiveWay(&k, last, false, false));
+        UT_ASSERT(*last == ctrlM && k.kiBaseView == 16);
+        k.kiPing[2] = ctrlM;
+        UT_ASSERT(keyChordDefaultGiveWay(&k, last, false, false));
+        UT_ASSERT(*last == 0);
+    }
+
+    /* The second window leaves the chat line's keys to the game. */
+    memset(&k, 0, sizeof(k));
+    k.kiMessage[MESSAGE_BIND_LAST] = pingBindingEncode(PING_BIND_MOD_CTRL, 16);
+    *all = ctrlEnter;
+    UT_ASSERT(keyIsClaimedByGame(&k, 16) && keyIsClaimedByGame(&k, enter));
+    UT_ASSERT(!keyIsClaimedByGame(&k, keypadEnter));
     return 0;
 }

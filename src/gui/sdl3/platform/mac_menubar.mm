@@ -19,6 +19,7 @@
 extern "C" void sdl3ImguiShowAbout(void);
 extern "C" void sdl3ImguiOpenSettings(void);
 extern "C" bool imguiLobbyIsTyping(void);
+extern "C" bool sdl3ImguiMainWindowTyping(void);
 
 struct ClientSim;
 extern "C" void windowNewGame(void);
@@ -79,7 +80,6 @@ extern "C" void sdl3ImguiShowSendMsg(bool open);
 extern "C" void sdl3ImguiShowPlayersPanel(bool open);
 extern "C" void sdl3ImguiTogglePlayersPanel(void);
 extern "C" void sdl3ImguiSendMsgShortcut(void);
-extern "C" void sdl3ImguiSendMsgMenuItem(void);
 extern "C" void clientSimCheckAllNonePlayers(struct ClientSim *cs, bool check);
 extern "C" void clientSimCheckAlliedPlayers(struct ClientSim *cs);
 extern "C" void clientSimCheckNearbyPlayers(struct ClientSim *cs);
@@ -302,6 +302,16 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 - (void)onDockOpenLogViewer:(id)sender;
 @end
 
+/* AppKit runs a menu item for its key equivalent even while the player is
+ * typing, in a lobby's chat or in the game window's own text boxes and chat
+ * line. The key is the text's there (⌘A selects it), so the items that have
+ * one do nothing. A click on the item is a mouse event and still works. */
+static bool keyWhileTyping(void) {
+    NSEvent *event = [NSApp currentEvent];
+    return event != nil && [event type] == NSEventTypeKeyDown &&
+           (imguiLobbyIsTyping() || sdl3ImguiMainWindowTyping());
+}
+
 @implementation WBMenuBridge
 /* Posted as SDL_EVENT_QUIT rather than calling windowSetQuitting directly.
  * This menu bar is installed when a game starts and is never taken down, so
@@ -325,10 +335,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onPreferences:(id)sender {
     (void)sender;
-    /* Cmd+, reaches this item even while the player is typing in a lobby's
-       chat, where the key does nothing. A click on the item still opens it. */
-    NSEvent *event = [NSApp currentEvent];
-    if (event != nil && [event type] == NSEventTypeKeyDown && imguiLobbyIsTyping()) return;
+    if (keyWhileTyping()) return;
     /* Opens or brings forward, as the key does on the other platforms; on
        the welcome screen it opens the welcome screen's Settings, and in a
        lobby the lobby's. */
@@ -340,6 +347,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onSaveMap:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     if (g_clientSim) windowSaveMap((struct ClientSim *)g_clientSim);
 }
 - (void)onShowGameInfo:(id)sender {
@@ -356,6 +364,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onShowMapOverview:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     sdl3ImguiShowMapOverview(!sdl3ImguiIsMapOverviewOpen());
 }
 - (void)onToggleOverviewInWindow:(id)sender {
@@ -372,10 +381,12 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onAutoScrolling:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     if (g_clientSim) windowAutomaticScrolling_toggle((struct ClientSim *)g_clientSim);
 }
 - (void)onShowGunsight:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     if (g_clientSim) windowShowGunsight_toggle((struct ClientSim *)g_clientSim);
 }
 - (void)onLabelOwnTank:(id)sender {
@@ -384,10 +395,12 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onPillboxLabels:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     if (g_clientSim) windowShowPillLabels_toggle((struct ClientSim *)g_clientSim);
 }
 - (void)onBaseLabels:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     if (g_clientSim) windowShowBaseLabels_toggle((struct ClientSim *)g_clientSim);
 }
 - (void)onSetZoom:(id)sender {
@@ -399,6 +412,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
     if (g_clientSim) sdl3ImguiSetMessageLabelLen((struct ClientSim *)g_clientSim, (int)[item tag]);
 }
 - (void)onSetTankLabel:(id)sender {
+    if (keyWhileTyping()) return;
     NSMenuItem *item = (NSMenuItem *)sender;
     if (g_clientSim) sdl3ImguiSetTankLabelLen((struct ClientSim *)g_clientSim, (int)[item tag]);
 }
@@ -408,6 +422,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onShowKeySetup:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     sdl3ImguiShowKeySetup();
 }
 - (void)onShowChangeName:(id)sender {
@@ -452,6 +467,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onRequestAlliance:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     /* Set the cooldown before firing — mirrors the in-window menu's
      * order at sdl3imgui.cpp:~2272-2274 so a request that fails (no
      * eligible targets, network drop) still triggers the cooldown. */
@@ -464,6 +480,7 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onPauseGame:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     /* A held ⇧⌘G repeats the key equivalent; say so, since a network game
      * must not send a resume straight after its pause. */
     NSEvent *trigger = [NSApp currentEvent];
@@ -493,23 +510,13 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onShowSendMsg:(id)sender {
     (void)sender;
-    /* Two behaviours behind one action, as onShowPlayersPanel below. The
-       ⇧⌘M key equivalent shows and raises, against the pop-out and the
-       in-window panel the full screen map draws alike, as Ctrl/Cmd+M does.
-       A click on the ticked item closes the in-window panel when it is open,
-       as the in-window Players menu's item does. AppKit sends both through
-       this one selector; a key-down event tells them apart. See
-       sdl3ImguiSendMsgShortcut and sdl3ImguiSendMsgMenuItem in
-       sdl3imgui.cpp. */
-    NSEvent *trigger = [NSApp currentEvent];
-    if (trigger && [trigger type] == NSEventTypeKeyDown) {
-        sdl3ImguiSendMsgShortcut();
-    } else {
-        sdl3ImguiSendMsgMenuItem();
-    }
+    /* ⇧⌘M and a click do the same: the caret goes to the chat line on the
+       game screen, which opens for it. Escape closes the line. */
+    sdl3ImguiSendMsgShortcut();
 }
 - (void)onShowPlayersPanel:(id)sender {
     (void)sender;
+    if (keyWhileTyping()) return;
     /* Two behaviours behind one action, the same two the in-window bar has.
        A click on the menu item toggles: the tick this item carries has to be
        able to come off again, and clicking a ticked item is an explicit "put
@@ -1284,9 +1291,8 @@ void mac_menubar_install(struct SDL_Window *win, void *clientSim) {
     /* Players menu — only the static items from the ImGui Players menu in
      * renderMenuBar(). The dynamic per-player list (alliance indicator,
      * flag, ping, name) stays in the in-window Players Panel; we don't
-     * replicate it natively. Send Message routes through the wrapper so
-     * macOS opens a real native popout (the wrapper handles desktop vs.
-     * tablet/mobile). */
+     * replicate it natively. Send Message opens the chat line on the
+     * game screen. */
     NSMenuItem *playersItem = [mainMenu addItemWithTitle:LANG_STR(STR_MENU_PLAYERS) action:nil keyEquivalent:@""];
     NSMenu *playersMenu = [[NSMenu alloc] initWithTitle:LANG_STR(STR_MENU_PLAYERS)];
     [playersItem setSubmenu:playersMenu];

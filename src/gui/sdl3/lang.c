@@ -103,12 +103,10 @@ static const LangEntry langTable[] = {
     {241,  "Left"},
     {242,  "Right"},
     {258,  "Send"},
-    {259,  "All Players"},
-    {260,  "All Allies"},
-    {261,  "All Nearby"},
-    {262,  "Selected Players"},
-    {263,  "Sending message to {number} player"},
-    {264,  "Sending message to {number} players"},
+    {259,  "All"},
+    {260,  "Allies"},
+    {261,  "Nearby"},
+    {262,  "Selected"},
     {265,  "Network Info"},
     {268,  "Server ping: {number} ms"},
     {270,  "Status:"},
@@ -181,7 +179,6 @@ static const LangEntry langTable[] = {
     {456,  "OK"},
     {457,  "Failed"},
     {458,  "You have lost your connection to the server.\nSwitching to single player mode"},
-    {459,  "Send Message"},
     {462,  "Could not open the help file."},
     {464,  "Missing skin images and sounds are replaced with the built-in ones."},
     {465,  "The man cannot build under your boat"},
@@ -2746,6 +2743,8 @@ static const LangEntry langTable[] = {
 
     /* Key setup — pause game binding */
     {4007, "Pause Game"},
+    {4882, "Send Message to Allies"},
+    {4883, "Send Message to All"},
 
     /* WinBolo menu — pause and resume a single player game */
     {4008, "Pause Game"},

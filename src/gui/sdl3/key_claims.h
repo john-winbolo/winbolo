@@ -36,6 +36,10 @@ static inline bool keyIsClaimedByGame(const keyItems *k, int scancode) {
     for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) {
         if (pingBindingScancode(k->kiPingDirect[i]) == scancode) return true;
     }
+    /* The chat line's keys are chords as well. */
+    for (i = 0; i < MESSAGE_BIND_SLOTS; i++) {
+        if (pingBindingScancode(k->kiMessage[i]) == scancode) return true;
+    }
     return scancode == k->kiForward      || scancode == k->kiBackward     ||
            scancode == k->kiLeft         || scancode == k->kiRight        ||
            scancode == k->kiShoot        || scancode == k->kiLayMine      ||
@@ -87,6 +91,33 @@ static inline bool keyDefaultGiveWay(keyItems *k, int *field, bool playerSet) {
     if (keyIsTakenByPlayer(k, code)) return true;
     *field = code;
     return false;
+}
+
+/* The same decision for a default chord in one of the chord slots (kiPing,
+   kiPingDirect, kiMessage). Another chord takes it only when it is the same
+   chord: Enter and Ctrl+Enter are two. The game reads its plain keys whatever
+   modifiers are held, so with `plainTakes` a plain key on the chord's scancode
+   takes it too. Ctrl+M passes false: it has always opened chat while M alone
+   is Base View (the default), and the press is hidden from the game. */
+static inline bool keyChordDefaultGiveWay(keyItems *k, int *field, bool playerSet,
+                                          bool plainTakes) {
+    keyItems plain;
+    int chord, i;
+    bool taken = false;
+    if (!k || !field || playerSet) return false;
+    chord = *field;
+    if (!pingBindingIsSet(chord)) return false;
+    *field = 0;
+    for (i = 0; i < PING_BIND_SLOTS; i++)        taken |= k->kiPing[i] == chord;
+    for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) taken |= k->kiPingDirect[i] == chord;
+    for (i = 0; i < MESSAGE_BIND_SLOTS; i++)     taken |= k->kiMessage[i] == chord;
+    plain = *k;
+    for (i = 0; i < PING_BIND_SLOTS; i++)        plain.kiPing[i] = 0;
+    for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) plain.kiPingDirect[i] = 0;
+    for (i = 0; i < MESSAGE_BIND_SLOTS; i++)     plain.kiMessage[i] = 0;
+    if (plainTakes && keyIsTakenByPlayer(&plain, pingBindingScancode(chord))) taken = true;
+    if (!taken) *field = chord;
+    return taken;
 }
 
 #endif /* WINBOLO_KEY_CLAIMS_H */

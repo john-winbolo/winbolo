@@ -48,6 +48,7 @@
 #include "../gui/sound.h"
 #include "../gui/winbolo.h"
 #include "../gui/sdl3/sdl3draw.h"
+#include "../gui/sdl3/hud_chat.h"  /* hudChatDestWord, hudChatDestParse */
 #include "../gui/sdl3/bg_game.h"
 #include "../gui/sdl3/tutorial_maps.h"
 #include "../winbolonet/winbolonet_core.h"
@@ -420,6 +421,28 @@ static void wasmView3dLocalSave(void) {
   cJSON_Delete(root);
 }
 
+/* ---- The chat line's keys giving way to the player's ----
+   As on the desktop (gamefront.c): left unbound when the player uses the
+   default for something else, and not written back while it stays so. */
+static const struct { const char *name; int dflt; }
+s_messageKeys[MESSAGE_BIND_SLOTS] = {
+  { "Message",        DEFAULT_MESSAGE },
+  { "Message Allies", DEFAULT_MESSAGE_ALLIES },
+  { "Message All",    DEFAULT_MESSAGE_ALL },
+};
+static bool s_messageKeyHeld[MESSAGE_BIND_SLOTS];
+
+void gameFrontWasmMessageKeysGiveWay(keyItems *keys, const cJSON *kSection) {
+  int i;
+  for (i = 0; i < MESSAGE_BIND_SLOTS; i++) {
+    bool named = kSection != NULL &&
+                 cJSON_GetObjectItemCaseSensitive(kSection, s_messageKeys[i].name) != NULL;
+    if (named || keys->kiMessage[i] != s_messageKeys[i].dflt) continue;
+    if (keyChordDefaultGiveWay(keys, &keys->kiMessage[i], false, i != MESSAGE_BIND_LAST))
+      s_messageKeyHeld[i] = true;
+  }
+}
+
 /* ---- The 3D view's keys giving way to the player's ----
    As on the desktop (gamefront.c): the 3D view's keys came after the
    others, so a player's preferences may already give one of their defaults
@@ -489,6 +512,11 @@ int gameFrontScnTextH = -1;
 int gameFrontScnTextBgAlpha = -1;
 int gameFrontScnTextTextAlpha = -1;
 bool gameFrontScnTextShown = TRUE;
+/* Who the chat line sends to (gamefront.h). This browser keeps it under
+ * CHAT_DEST_LOCAL_ITEM: the WINDOW section's document lives only as long as
+ * the page. */
+int gameFrontChatDest = HUD_CHAT_ALL;
+#define CHAT_DEST_LOCAL_ITEM "wbChatDestination"
 /* The web has no pop-outs, so this is never set, but the shared code reads
  * it. */
 bool gameFrontScnTextPopped = FALSE;
@@ -633,6 +661,9 @@ static void gameFrontSetDefaultKeys(keyItems *keys) {
   keys->kiPing[0]      = DEFAULT_PING1;
   keys->kiPing[1]      = DEFAULT_PING2;
   keys->kiPing[2]      = DEFAULT_PING3;
+  keys->kiMessage[MESSAGE_BIND_LAST]   = DEFAULT_MESSAGE;
+  keys->kiMessage[MESSAGE_BIND_ALLIES] = DEFAULT_MESSAGE_ALLIES;
+  keys->kiMessage[MESSAGE_BIND_ALL]    = DEFAULT_MESSAGE_ALL;
   /* The direct pings are all unbound out of the box, on the desktop and
      here alike. */
   {
@@ -856,6 +887,11 @@ bool gameFrontWasmSetup(keyItems *keys) {
      who has never chosen a 3D quality gets Low here (the desktop's Medium is
      too much for most browsers); never chosen, it is not written, as on the
      desktop. */
+  {
+    char *word = wasmView3dLocalGetJs(CHAT_DEST_LOCAL_ITEM);
+    gameFrontChatDest = (int)hudChatDestParse(word);
+    free(word);
+  }
   wasmView3dLocalLoad();
   gameFrontView3dPrefsRead();
   {
@@ -1966,6 +2002,11 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetInt("KEYS", "Ping 1",         keys->kiPing[0]);
   wasmPrefsSetInt("KEYS", "Ping 2",         keys->kiPing[1]);
   wasmPrefsSetInt("KEYS", "Ping 3",         keys->kiPing[2]);
+  for (i = 0; i < MESSAGE_BIND_SLOTS; i++) {
+    if (keys->kiMessage[i] != 0) s_messageKeyHeld[i] = false;
+    if (!s_messageKeyHeld[i])
+      wasmPrefsSetInt("KEYS", s_messageKeys[i].name, keys->kiMessage[i]);
+  }
   for (i = 0; i < PING_BIND_DIRECT_SLOTS; i++) {
     char name[32];
     snprintf(name, sizeof(name), "Ping Direct %d", i + 1);
@@ -2132,7 +2173,11 @@ void gameFrontRequestPlayTutorial(void) {
   gameFrontRequestTransition(openTutorial);
 }
 
+/* The web keeps no window's place or size. The chat line's destination is the
+ * one of these settings this browser keeps. */
 void gameFrontSaveWindowSettings(void) {
+  wasmView3dLocalPutJs(CHAT_DEST_LOCAL_ITEM,
+                       hudChatDestWord((HudChatDest)gameFrontChatDest));
 }
 
 /* Called every frame by the game frame (top of sdl3ImguiPumpAndRender) and the

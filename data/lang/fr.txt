@@ -88,12 +88,10 @@ STR_DLGKEYSETUP_SCROLLRIGHT=Droite
 
 # Messages dialog
 STR_DLGMSG_BUTTON=Envoyer
-STR_DLGMSG_ALLPLAYERS=Tous les joueurs
-STR_DLGMSG_ALLALLIES=Tous les alliés
-STR_DLGMSG_NEARBY=Joueurs proches
-STR_DLGMSG_SELECTION=Joueurs sélectionnés
-STR_DLGMSG_SENDPLAYER=Envoi d'un message à {number} joueur
-STR_DLGMSG_SENDPLAYERS=Envoi d'un message à {number} joueurs
+STR_DLGMSG_ALLPLAYERS=Tous
+STR_DLGMSG_ALLALLIES=Alliés
+STR_DLGMSG_NEARBY=À proximité
+STR_DLGMSG_SELECTION=Sélectionnés
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=Infos réseau
@@ -227,7 +225,6 @@ NET_STATUS_FAILED=Échec
 NETERR_LOSTCONNECTION=Vous avez perdu la connexion au serveur.\nPassage en mode solo
 
 # Misc dialog strings
-STR_DLGMSG_TITLE=Envoyer un message
 STRERR_HELPFILE=Impossible d'ouvrir le fichier d'aide.
 STR_DLGSKIN_BLURB=Les images et les sons manquants du skin sont remplacés par ceux intégrés.
 
@@ -2514,6 +2511,11 @@ STR_PAUSE_NOTE_AI=Joueurs IA en pause
 STR_PAUSE_NOTE_WAITING=En attente d'un joueur
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=Mettre la partie en pause
+
+# Key setup — the keys that open the chat line to the allies and to
+# everybody; the one that keeps the last choice has STR_MENU_SEND_MESSAGE
+STR_DLGKEYSETUP_MESSAGE_ALLIES=Envoyer un message aux alliés
+STR_DLGKEYSETUP_MESSAGE_ALL=Envoyer un message à tous
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Mettre la partie en pause
 STR_MENU_RESUME_GAME=Reprendre la partie

@@ -88,6 +88,8 @@ typedef struct {
      PING_KIND_*, so the slot's index is the kind it sends. */
   int kiPing[PING_BIND_SLOTS];
   int kiPingDirect[PING_BIND_DIRECT_SLOTS];
+  /* Open the chat line. Packed chords like the pings, keys only. */
+  int kiMessage[MESSAGE_BIND_SLOTS];
   /* The 3D view: the key that changes between it and the classic view in a
      game, the two that slide its camera towards straight down and towards
      the chase position, and the one that takes the camera straight down

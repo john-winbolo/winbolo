@@ -175,15 +175,10 @@ void sdl3ImguiShowSysInfo(bool open);
 void sdl3ImguiShowNetInfo(bool open);
 void sdl3ImguiShowGameInfo(bool open);
 void sdl3ImguiShowSendMsg(bool open);
-/* What Ctrl/Cmd+M does. Opens or brings forward the Send Message pop-out, or
- * the in-window panel the full screen map draws, with the caret in its box,
- * and never closes either: the key press lands on the main window, so a
- * toggle would close the window the player meant to bring forward. */
+/* What the chat line's keys, Cmd+M and the Players menus' Send Message item do: opens the chat
+ * line on the game screen's HUD with the caret in it. In a line already open
+ * it puts the caret back and keeps the text; it never closes the line. */
 void sdl3ImguiSendMsgShortcut(void);
-/* What a click on the macOS menu bar's ticked Players > Send Message item
- * does: closes the in-window panel when it is open, else the same as
- * sdl3ImguiSendMsgShortcut. */
-void sdl3ImguiSendMsgMenuItem(void);
 void sdl3ImguiShowMapOverview(bool open);
 /* In-window Map Overview: the map fills the game window and the window goes
  * fullscreen. Desktop only, like the pop-out above. */
@@ -231,7 +226,9 @@ bool sdl3ImguiPlayersPanelShown(void);
  * key equivalent repeating; a network game ignores such a repeat. */
 void sdl3ImguiTogglePauseGame(struct ClientSim *cs, bool keyRepeat);
 
-/* True iff the corresponding info / send-message popout is currently
+/* True while the HUD's chat line is open. */
+bool sdl3ImguiIsSendMsgOpen(void);
+/* True iff the corresponding info popout is currently
  * open. On desktop the popout lives in its own native window; on the
  * web / Android / iOS / tablet builds it lives inline in the ImGui
  * frame. The wrappers above hide that split — these accessors return
@@ -239,7 +236,6 @@ void sdl3ImguiTogglePauseGame(struct ClientSim *cs, bool keyRepeat);
 bool sdl3ImguiIsSysInfoOpen(void);
 bool sdl3ImguiIsNetInfoOpen(void);
 bool sdl3ImguiIsGameInfoOpen(void);
-bool sdl3ImguiIsSendMsgOpen(void);
 /* The map overview is a desktop-only pop-out with no in-window twin, so it
  * always reports closed in tablet mode. */
 bool sdl3ImguiIsMapOverviewOpen(void);
@@ -250,8 +246,8 @@ bool sdl3ImguiIsOverviewOffered(void);
 
 /* True while keyboard focus is on a window the player drives the game
  * from: the main window, or the Map Overview pop-out. The other pop-outs
- * are deliberately excluded — typing in Send Message must never steer the
- * tank. */
+ * are deliberately excluded — a key pressed in one of them must never steer
+ * the tank. */
 bool sdl3ImguiGameInputWindowHasFocus(void);
 
 /*********************************************************
@@ -369,11 +365,16 @@ void sdl3ImguiToggleScnPanelShown(int owner);
 *NAME:          sdl3ImguiWantsKeyboard
 *PURPOSE:
 *  Returns true when ImGui has an active text input widget
-*  (e.g. the Send Message box).  input.c checks this before
+*  (e.g. the chat line).  input.c checks this before
 *  polling GetAsyncKeyState() so game keys are suppressed
 *  while the user is typing.
 *********************************************************/
 bool sdl3ImguiWantsKeyboard(void);
+
+/* True while a text box in the game window has the caret, or the HUD's chat
+ * line has the keyboard. A menu shortcut other than Send Message's does
+ * nothing then: the key is the text's. */
+bool sdl3ImguiMainWindowTyping(void);
 
 /*********************************************************
 *NAME:          sdl3ImguiPhotoModeOn / sdl3ImguiPhotoModeOffered

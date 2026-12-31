@@ -8,7 +8,7 @@
  * Purpose:       Gamepad quick-chat preset menu.  Opened
  *                in-game via D-pad UP; sends short canned
  *                messages to all players, or hands off to
- *                the free-form Send Message dialog for
+ *                the free-form chat line for
  *                free-text input via the Steam OSK.
  *********************************************************/
 

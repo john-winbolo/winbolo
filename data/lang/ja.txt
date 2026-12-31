@@ -88,12 +88,10 @@ STR_DLGKEYSETUP_SCROLLRIGHT=右
 
 # Messages dialog
 STR_DLGMSG_BUTTON=送信
-STR_DLGMSG_ALLPLAYERS=全プレイヤー
-STR_DLGMSG_ALLALLIES=全同盟
-STR_DLGMSG_NEARBY=近隣全員
-STR_DLGMSG_SELECTION=選択プレイヤー
-STR_DLGMSG_SENDPLAYER={number} 人のプレイヤーにメッセージを送信中
-STR_DLGMSG_SENDPLAYERS={number} 人のプレイヤーにメッセージを送信中
+STR_DLGMSG_ALLPLAYERS=全員
+STR_DLGMSG_ALLALLIES=同盟
+STR_DLGMSG_NEARBY=近隣
+STR_DLGMSG_SELECTION=選択中
 
 # Network info dialog
 STR_DLGNETINFO_TITLE=ネットワーク情報
@@ -227,7 +225,6 @@ NET_STATUS_FAILED=失敗
 NETERR_LOSTCONNECTION=サーバーとの接続が切れました。\nシングルプレイヤーモードに切り替えます
 
 # Misc dialog strings
-STR_DLGMSG_TITLE=メッセージを送信
 STRERR_HELPFILE=ヘルプファイルを開けませんでした。
 STR_DLGSKIN_BLURB=スキンにない画像とサウンドは、組み込みのものに置き換わります。
 
@@ -2515,6 +2512,11 @@ STR_PAUSE_NOTE_AI=AI プレイヤー一時停止中
 STR_PAUSE_NOTE_WAITING=プレイヤーを待機中
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=ゲームを一時停止
+
+# Key setup — the keys that open the chat line to the allies and to
+# everybody; the one that keeps the last choice has STR_MENU_SEND_MESSAGE
+STR_DLGKEYSETUP_MESSAGE_ALLIES=同盟にメッセージを送信
+STR_DLGKEYSETUP_MESSAGE_ALL=全員にメッセージを送信
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=ゲームを一時停止
 STR_MENU_RESUME_GAME=ゲームを再開
