@@ -30,6 +30,10 @@
 #include "gfx_settings.h"
 #include "../lang.h"
 
+/* How solid every hint is drawn: its marks, its words and the plates under
+ * them. The strengths below are what each would be at 1. */
+#define HINT_OPACITY 0.5f
+
 /* How many straight pieces a pillbox's circle is drawn in. */
 #define HINT_RING_PIECES 96
 
@@ -154,6 +158,11 @@ static bool hintPoint(const HintDrawView *v, float mapX, float mapY, float *sx,
     return true;
 }
 
+/* A strength from 0 to 255 as it is drawn. */
+static Uint8 hintAlpha(Uint8 a) {
+    return (Uint8) ((float) a * HINT_OPACITY + 0.5f);
+}
+
 static float hintLineWidth(const HintDrawView *v) {
     float w = v->unitPx / 14.0f;
     return w < 2.0f ? 2.0f : w;
@@ -176,7 +185,7 @@ static void hintSegmentPx(SDL_Renderer *r, float ax, float ay, float bx,
     col.r = (float) c.r / 255.0f;
     col.g = (float) c.g / 255.0f;
     col.b = (float) c.b / 255.0f;
-    col.a = (float) c.a / 255.0f;
+    col.a = (float) hintAlpha(c.a) / 255.0f;
     vtx[0].position.x = ax + nx; vtx[0].position.y = ay + ny;
     vtx[1].position.x = ax - nx; vtx[1].position.y = ay - ny;
     vtx[2].position.x = bx + nx; vtx[2].position.y = by + ny;
@@ -258,7 +267,7 @@ static void hintSquare(const HintDrawView *v, int mx, int my, HintColour c,
             vtx[i].color.r     = (float) c.r / 255.0f;
             vtx[i].color.g     = (float) c.g / 255.0f;
             vtx[i].color.b     = (float) c.b / 255.0f;
-            vtx[i].color.a     = (float) fillAlpha / 255.0f;
+            vtx[i].color.a     = (float) hintAlpha(fillAlpha) / 255.0f;
             vtx[i].tex_coord.x = 0.0f;
             vtx[i].tex_coord.y = 0.0f;
         }
@@ -357,15 +366,16 @@ static void hintWords(const HintDrawView *v, float mapX, float mapY, float lift,
     plate.x = floorf(sx - plate.w * 0.5f);
     plate.y = floorf(sy - lift * v->unitPx - plate.h * 0.5f);
     SDL_SetRenderDrawBlendMode(v->r, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(v->r, 12, 14, 18, 215);
+    SDL_SetRenderDrawColor(v->r, 12, 14, 18, hintAlpha(215));
     SDL_RenderFillRect(v->r, &plate);
-    SDL_SetRenderDrawColor(v->r, c.r, c.g, c.b, 255);
+    SDL_SetRenderDrawColor(v->r, c.r, c.g, c.b, hintAlpha(255));
     SDL_RenderRect(v->r, &plate);
     dst.x = plate.x + padX;
     dst.y = plate.y + padY;
     dst.w = tw;
     dst.h = th;
     SDL_SetTextureColorMod(label->tex, c.r, c.g, c.b);
+    SDL_SetTextureAlphaMod(label->tex, hintAlpha(255));
     SDL_RenderTexture(v->r, label->tex, NULL, &dst);
 }
 
@@ -408,7 +418,7 @@ static void hintStrip(const HintDrawView *v, const char *build,
     plate.x = floorf(v->strip->x + (v->strip->w - plate.w) * 0.5f);
     plate.y = floorf(v->strip->y + v->strip->h - plate.h - th * 0.25f);
     SDL_SetRenderDrawBlendMode(v->r, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(v->r, 12, 14, 18, 170);
+    SDL_SetRenderDrawColor(v->r, 12, 14, 18, hintAlpha(170));
     SDL_RenderFillRect(v->r, &plate);
     dst.x = plate.x + padX;
     dst.y = plate.y + padY;
@@ -417,6 +427,7 @@ static void hintStrip(const HintDrawView *v, const char *build,
         if (label[i] == NULL) continue;
         dst.w = tw[i];
         SDL_SetTextureColorMod(label[i]->tex, col[i].r, col[i].g, col[i].b);
+        SDL_SetTextureAlphaMod(label[i]->tex, hintAlpha(255));
         SDL_RenderTexture(v->r, label[i]->tex, NULL, &dst);
         dst.x += tw[i] + gap;
     }
