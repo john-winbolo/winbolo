@@ -9915,7 +9915,12 @@ function Brain.think(info)
     -- despite single-send loss — that's what gets negotiation down to a fraction of
     -- a second. Alternate when both are set. Higher priority than the bulky state
     -- (which is event-driven anyway); a call open/close (above) still wins.
-    if state.squad_role == "c" then
+    -- C.BLITZ_SPOT_FIRST: a verdict and the state slate rarely fit one batch,
+    -- so a verdict re-sent every tick kept our NEW standoff (bes) off the air
+    -- and the soldier repicked around the old one. A changed bes goes first
+    -- (squad.spot_first); the verdict waits one tick.
+    if state.squad_role == "c" and not (C.BLITZ_SPOT_FIRST and not _say_first
+         and squad.spot_first(state, bsi.bes, state.last_broadcasted_state_info.bes, now)) then
       local _brj = state.squad_blitz_reject
       local _bac = state.squad_blitz_accept
       local hs

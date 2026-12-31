@@ -9664,6 +9664,11 @@ M.BLITZ_MIN_READY_TO_CHARGE = 2  -- (used with BLITZ_ABORT_BUILD_ON_READY) DEFAU
 -- build_walls). blitz_blocker.lua. Log: BLITZ_BLOCKER. Off (MAST, KEEL) =
 -- none of this runs: no state, no logs, no messages.
 M.BLITZ_BLOCKER_PILL = true            -- Andrew 2026-12-07
+-- BLITZ_SPOT_FIRST (2026-12-31, blitz_blocker_A job 4): when the commander's
+-- standoff changed since its last state message, that message goes out before
+-- the reject / accept it repeats every tick. Without it the soldier kept clear
+-- of the old spot, was rejected 3 times and left the blitz. KEEL / MAST: false.
+M.BLITZ_SPOT_FIRST = true
 -- BLITZ_BLOCKER_TIMEOUT_TICKS (Andrew, 2026-12-07): the longest the
 -- commander holds GO for a blocker pill, in brain ticks (50 = 1 s),
 -- counted from its first GO verdict (all other members ready).
@@ -15111,6 +15116,8 @@ M.PRESETS = {
     KILL_HARDLINE_RECHECK = false,
     --   2026-12-30: a weak angry pill gets the covered plan (old rule).
     WEAK_PILL_STRAIGHT = false,
+    --   2026-12-31: the reject / accept repeats kept a new standoff waiting.
+    BLITZ_SPOT_FIRST = false,
     --   2026-11-16: neutral live pill in our ground x0.75. KEEL: x1.
     NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0,
     NEUTRAL_NEAR_ENEMY_ONLY = false,  -- 2026-12-18: x0.75 for every neutral pill as before
@@ -15692,6 +15699,7 @@ M.PRESETS.mast = {
   CAPTURE_ROUTE_LONG_PRICE          = false,  -- 2026-12-10: 2.2.1 never probed past CAPTURE_ROUTE_MAX_TILES
   KILL_PICKUP_CLAIM_CHAIN           = false,  -- 2.2.1 claimed one pill only
   KILL_HARDLINE_RECHECK             = false,
+  BLITZ_SPOT_FIRST                  = false,  -- 2026-12-31: 2.2.1 sent the verdict first
   WEAK_PILL_STRAIGHT                = false,  -- 2026-12-30: 2.2.1 planned a covered take of a weak angry pill
   KILL_PICKUP_LETHAL_REPLAN         = false,
   LGM_DEST_AIM                      = false,

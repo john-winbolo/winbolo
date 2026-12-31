@@ -3131,4 +3131,13 @@ function M.draw_hard_takes(world, now)
   end
 end
 
+-- C.BLITZ_SPOT_FIRST: does our standoff message go before the verdict on this
+-- tick? True when bes differs from the last one sent, never two ticks in a
+-- row, so the verdict still goes out when another message takes the room.
+function M.spot_first(state, bes, sent, now)
+  if not bes or bes == sent or state._spot_first_tick == now - 1 then return false end
+  state._spot_first_tick = now
+  return true
+end
+
 return M
