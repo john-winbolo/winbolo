@@ -8010,6 +8010,10 @@ local function update_attack_substate_body(goal, state, world, info)
           goal._forced_hold_sub = cur_sub
         end
       end
+      -- C.ALLY_READY_HOLD_LGM: an ally is on this pill with us; stay.
+      if not blitz_hold and require("ally_ready").hold_lgm(state, goal, now, lgm_seen.mx, lgm_seen.my) then
+        blitz_hold = true
+      end
       if FIRING_SUBS[cur_sub] and not blitz_hold then
         print(string.format(TAG ..
           " ATTACK: LGM@(%d,%d) within %dt of pill@(%d,%d) — entering swerve from %s",
@@ -11530,7 +11534,31 @@ local function update_attack_substate_body(goal, state, world, info)
       goal._in_range_dist_tol = DIST_TOL
 
 
-      if sdist <= DIST_TOL and
+      -- C.ALLY_READY_FAST_IN: an ally is ready and a shot from where the tank
+      -- stops hits the pill: stop here, aim and fire.
+      local ar_idx, ar_wx, ar_wy
+      if sdist > DIST_TOL and C.ALLY_READY_FAST_IN and not goal._fs then
+        ar_idx, ar_wx, ar_wy = require("ally_ready").fire_from_here(state, goal, world, info,
+          pmx, pmy, clear_aim_from_world, function(i)
+            local tcap = (C.TERRAIN_SPEED and C.TERRAIN_SPEED[U.ttype(tmx, tmy)]) or 16
+            local x, y = cpf.predict_stop(i.tankx, i.tanky, i.tank_angle or i.direction, (i.speed or 0) / 4, tcap)
+            return x or i.tankx, y or i.tanky
+          end, function(ox, oy, wx, wy)
+            local path = cpf.simulate_shot_angle(ox, oy, U.aim_at_f(ox, oy, wx, wy),
+                                                 cpf.SHOT_TANK, C.GUNSIGHT_MAX)
+            for _, t in ipairs(path or {}) do
+              if t.mx == pmx and t.my == pmy then return true end
+            end
+            return false
+          end)
+      end
+      if ar_idx then
+        set_goal_aim(goal, pmx, pmy, ar_idx, ar_wx, ar_wy)
+        goal.substate        = "in_range_aim"
+        goal.aim_tick        = now
+        goal._aim_locked     = nil
+        goal._pre_aim_locked = nil
+      elseif sdist <= DIST_TOL and
          effectively_stopped(state, info, now, SPEED_TOL, 5, "in_range_position") then
         -- Compute the pre-aim point: the chosen corner overshot LATERALLY —
         -- perpendicular to our line of sight, on the side away from the pill

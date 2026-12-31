@@ -2030,6 +2030,13 @@ function M.gate_row(state, world, info, now, row, ctx)
       row.reject_key = "idle_farm_under_fire"
     end
   end
+  -- C.ALLY_READY_NO_FARM: an ally attacks the pill with us: no tree harvest
+  -- until the pill is dead or the take ends (ally_ready.lua).
+  if not reject and row.type == "farm" and not ctx.not_idle
+     and require("ally_ready").no_farm(state, world, now) then
+    reject = "ally_ready_no_farm"
+    row.reject_key = "ally_ready_no_farm"
+  end
   -- C.CAPTURE_KEEP_BUILDER: next to the dead pill on capture_pill (a team
   -- pill only with an enemy tank in gun range) a farm row
   -- waits (unless trees < one pill), so the pool picks another job instead

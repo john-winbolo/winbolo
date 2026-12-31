@@ -3,7 +3,6 @@
 -- Run: luajit test_ally_ready.lua (from brains/GoalHunter)
 package.path = "./?.lua;" .. package.path
 local C = require("constants")
-if not _G.print2 then _G.print2 = function() end end
 _G.OBJECT_TANK = _G.OBJECT_TANK or 0
 _G.OBJECT_HOSTILE = _G.OBJECT_HOSTILE or 1
 local ally_state = require("ally_state")
@@ -98,6 +97,43 @@ _, s = after(ally(8, 0, 12), 50, true); s.goal._blitz = true
 check("blitz, ally bot: blitz rules keep it", R.go(s, s.goal, world, 51, "t") == false)
 _, s = after(ally(8, 0, 12)); s.goal._blitz = true; s.squad_role = "c"
 check("blitz, human ready: go, and GO is sent", R.go(s, s.goal, world, 51, "t") and s.squad_blitz_go == true and s.goal._blitz == false)
+-- The three rules past the walls: full speed in, no tree trips, stay.
+for _, k in ipairs({ "ALLY_READY_FAST_IN", "ALLY_READY_NO_FARM", "ALLY_READY_HOLD_LGM" }) do
+  check(k .. " on by default", C[k] == true)
+  check(k .. " off in keel", C.PRESETS.keel[k] == false)
+  check(k .. " off in mast", C.PRESETS.mast[k] == false)
+end
+local _, lone = after(ally(8, 0, 4))      -- the ally faces away: not ready
+_, s = after(ally(8, 0, 12))
+check("fast in with a ready ally", R.fast_in(s) == true)
+check("no fast in alone", not R.fast_in(lone))
+local lane = 0                            -- trees on the line; nil = no shot
+local function aim(ox, oy) if not lane then return nil end return 2, ox + 500, oy, lane end
+local function stop() return 11, 12 end
+local far, from = false, nil
+local function reach(ox) from = ox; return not far end
+local function here(st) return (R.fire_from_here(st, st.goal, world, {}, 100, 100, aim, stop, reach)) end
+check("a clear shot: fire from here", here(s) == 2)
+check("alone: no", here(lone) == nil)
+check("tested from a little farther back", from == 11 - 12)
+far = true; check("the shell falls short: no", here(s) == nil); far = false
+lane = 1; check("a tree on the line: no", here(s) == nil)
+lane = nil; check("a blocked line: no", here(s) == nil)
+s.goal.substate = "approach"
+check("no tree trip on the approach", R.no_farm(s, world, 60) == true)
+s.goal.substate = "in_range_position"; lone.goal.substate = "in_range_position"
+check("no tree trip on the last stretch", R.no_farm(s, world, 60) == true)
+check("alone the trip goes", R.no_farm(lone, world, 60) == false)
+s._ally_ready = nil
+check("ally turned away: still no trip", R.no_farm(s, world, 61) == true)
+PILL.health = 0; check("pill dead: trips again", R.no_farm(s, world, 62) == false); PILL.health = 15
+s.goal = { kind = "capture_pill", target_id = 4 }
+check("take over: trips again", R.no_farm(s, world, 63) == false)
+_, s = after(ally(8, 0, 12))
+check("enemy builder near: stay", R.hold_lgm(s, s.goal, 60, 98, 103) == true)
+check("alone: leave", R.hold_lgm(lone, lone.goal, 60, 98, 103) == false)
+C.ALLY_READY_HOLD_LGM = false; check("hold knob off", R.hold_lgm(s, s.goal, 60, 98, 103) == false); C.ALLY_READY_HOLD_LGM = true
+C.ALLY_READY_FAST_IN = false; check("fast knob off", not R.fast_in(s)); C.ALLY_READY_FAST_IN = true
 C.ALLY_READY_SKIP_WALLS = false
 check("knob off", after(ally(8, 0, 12)) == nil)
 

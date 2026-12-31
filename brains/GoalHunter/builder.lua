@@ -4540,6 +4540,10 @@ M._decide_inner = function(state, world, info, now)
       return road_ahead(state, info, now, world)
     end
     b._idle_farm_diag = nil
+    -- C.ALLY_READY_NO_FARM: no harvest while an ally attacks the pill with us.
+    if require("ally_ready").no_farm(state, world, now) then
+      return road_ahead(state, info, now, world)
+    end
     -- Quick reject: any threat at tank tile means lgm_path_safe(LOW) will fail
     if not fire_free and state.perc and state.perc.threat_at_tank > C.LGM_DANGER_LOW then
       return road_ahead(state, info, now, world)

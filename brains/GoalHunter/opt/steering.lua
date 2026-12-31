@@ -2693,7 +2693,13 @@ local function attack_pill_steer(state, world, info, goal)
     -- at the standoff every tick; we just strip nav_turn_speed's throttle and
     -- drive it off the predictor. Inside 1 tile we fall through to the existing
     -- creep below for the micro-corrections (AT_SPOT / BRAKE / CREEP / friction-stuck).
-    if C.FAST_APPROACH and sdist > (C.FAST_APPROACH_HANDOFF_WU or 256) then
+    -- C.ALLY_READY_FAST_IN: with an ally ready on the pill the fast drive goes
+    -- on to the edge of the stop window; the creep only corrects what is left.
+    local handoff = C.FAST_APPROACH_HANDOFF_WU or 256
+    if C.ALLY_READY_FAST_IN and require("ally_ready").fast_in(state) then
+      handoff = 2 * (C.APPROACH_PRECISE_TOL or 16)
+    end
+    if C.FAST_APPROACH and sdist > handoff then
       local move_dir = U.aim_at(info.tankx, info.tanky, swx, swy)
       local corr = U.adiff(info.direction, move_dir)
       -- Constantly correct heading toward the standoff every tick (tight

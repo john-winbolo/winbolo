@@ -31,11 +31,19 @@
 -- (they send their own ready message); a ready human ends the wait, and the
 -- commander sends GO.
 --
--- Logs: ALLY_READY_ON, ALLY_READY_OFF, ALLY_READY_GO, ALLY_READY_LOST.
+-- Past the walls, three more rules (2026-12-30):
+--   * ALLY_READY_FAST_IN: the last stretch at full speed (steering.lua,
+--     in_range_position), and M.fire_from_here when a shot already hits;
+--   * ALLY_READY_NO_FARM: M.no_farm, read by the builder's tree harvests;
+--   * ALLY_READY_HOLD_LGM: M.hold_lgm, read by attack.lua's enemy-builder rule.
+--
+-- Logs: ALLY_READY_ON, ALLY_READY_OFF, ALLY_READY_GO, ALLY_READY_LOST,
+-- ALLY_READY_FIRE_HERE, ALLY_READY_NO_FARM, ALLY_READY_HOLD_LGM.
 -- =========================================================================
 local C = require("constants")
 local U = require("util")
 local ally_state = require("ally_state")
+local print2 = require("print2")
 
 local M = {}
 
@@ -176,6 +184,71 @@ function M.lost(state, goal, now)
   goal.substate = "approach"
   goal._aim_locked = nil
   print2(string.format("ALLY_READY_LOST t=%d pill=#%s p%d after=%d -> approach (walls)", now, tostring(goal.target_id), ag.pn, now - ag.tick))
+  return true
+end
+
+-- The ready ally of the running take, or nil.
+local function take_ally(state)
+  local g = state.goal
+  if not (g and g.kind == "attack_pill") then return nil end
+  return M.ready(state, g.target_id)
+end
+
+-- C.ALLY_READY_FAST_IN: drive the last stretch at full speed?
+function M.fast_in(state)
+  return C.ALLY_READY_FAST_IN and take_ally(state) ~= nil
+end
+
+-- C.ALLY_READY_FAST_IN: shoot from where the tank stops if it brakes now?
+-- clear_aim(ox, oy, pmx, pmy, world, prefer) -> aim index, awx, awy, trees
+-- (attack.lua clear_aim_from_world). A tree on the line costs a shell and
+-- time, so only a line with none counts. clear_aim does not test the range,
+-- so reaches(ox, oy, wx, wy) flies the shell: it must reach the pill from a
+-- point FIRE_BACK_WU farther back, as the tank can stop a little short.
+-- Returns the index and its point.
+local FIRE_BACK_WU = 12
+function M.fire_from_here(state, goal, world, info, pmx, pmy, clear_aim, stop, reaches)
+  if not M.fast_in(state) then return nil end
+  local sx, sy = stop(info)
+  local idx, awx, awy, trees = clear_aim(sx, sy, pmx, pmy, world, goal.aim_idx)
+  if not idx or (trees or 0) > 0 then return nil end
+  local dx, dy = sx - awx, sy - awy
+  local d = math.sqrt(dx * dx + dy * dy)
+  if d < 1 then return nil end
+  local bx = math.floor(sx + dx / d * FIRE_BACK_WU + 0.5)
+  local by = math.floor(sy + dy / d * FIRE_BACK_WU + 0.5)
+  if reaches(bx, by, awx, awy) then return idx, awx, awy end
+  return nil
+end
+
+-- C.ALLY_READY_NO_FARM: no tree harvest now? It starts as soon as the ally is
+-- ready, on the approach too: a builder sent just before the last stretch is
+-- still out when the tanks shoot. Once true it stays true for this take (the
+-- goal carries the mark) until the pill is dead.
+function M.no_farm(state, world, now)
+  if not (C.ALLY_READY_SKIP_WALLS and C.ALLY_READY_NO_FARM) then return false end
+  local g = state.goal
+  if not (g and g.kind == "attack_pill") then return false end
+  if not g._ally_no_farm then
+    local pn = take_ally(state)
+    if not pn then return false end
+    g._ally_no_farm = true
+    print2(string.format("ALLY_READY_NO_FARM t=%d pill=#%s p%d sub=%s", now or 0, tostring(g.target_id), pn, tostring(g.substate)))
+  end
+  local p = world and world.pills and world.pills[g.target_id]
+  return not (p and (p.health or 0) <= 0)
+end
+
+-- C.ALLY_READY_HOLD_LGM: stay on the pill although an enemy builder is near it?
+function M.hold_lgm(state, goal, now, mx, my)
+  if not C.ALLY_READY_HOLD_LGM then return false end
+  local pn = M.ready(state, goal.target_id)
+  if not pn then return false end
+  if goal._ally_hold_sub ~= goal.substate then
+    goal._ally_hold_sub = goal.substate
+    print2(string.format("ALLY_READY_HOLD_LGM t=%d pill=#%s p%d sub=%s lgm@(%d,%d)", now, tostring(goal.target_id), pn,
+      tostring(goal.substate), mx or -1, my or -1))
+  end
   return true
 end
 

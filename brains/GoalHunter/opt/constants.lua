@@ -9500,6 +9500,19 @@ M.ALLY_READY_SKIP_WALLS = true
 M.ALLY_READY_TILES = 9     -- squares, Andrew 2026-12-30
 M.ALLY_READY_DEG   = 30    -- degrees either side
 M.ALLY_READY_TICKS = 50    -- brain ticks (1 s), Andrew 2026-12-30
+-- Three more rules for a take with a ready ally (Andrew, 2026-12-30, his game
+-- at engine tick 61828: the bot left him alone on pill #8). Each needs
+-- ALLY_READY_SKIP_WALLS, and each is false in KEEL / MAST:
+--   FAST_IN     the last stretch (in_range_position) at full speed with a
+--               brake onto the spot, not the slow creep; and when a shot from
+--               where the tank is hits the pill, stop there, aim and fire.
+--   NO_FARM     no tree harvest once the ally is ready, until the pill is dead
+--               or the take ends.
+--   HOLD_LGM    an enemy builder near the pill does not end the take and does
+--               not start a swerve.
+M.ALLY_READY_FAST_IN  = true
+M.ALLY_READY_NO_FARM  = true
+M.ALLY_READY_HOLD_LGM = true
 -- 2026-09-24: for an ORDERED attack only, the human-near rule also starts the
 -- FULL ping suicide run (orders.human_near_suicide): no refuel, no shell or
 -- armour checks, stay on the pill until the tank or the pill dies.  "Ordered"
@@ -14977,6 +14990,9 @@ M.PRESETS = {
     HUMAN_NEAR_WALL_SKIP = true,
     --   2026-12-30: no wall skip for an ally ready on the pill.
     ALLY_READY_SKIP_WALLS = false,
+    ALLY_READY_FAST_IN = false,
+    ALLY_READY_NO_FARM = false,
+    ALLY_READY_HOLD_LGM = false,
     ML_GOAL_MODE = "off",
     HUMAN_REPAIR_HOLD = false,
     SEA_NOGO_LAND_EXIT = false,
@@ -15765,6 +15781,9 @@ M.PRESETS.mast = {
   HUMAN_NEAR_KEEP_FREE_DBL          = false,  -- 2.2.1 had no pill take v2
   HUMAN_NEAR_WALL_SKIP              = true,   -- 2.2.1 built no walls near a human
   ALLY_READY_SKIP_WALLS             = false,  -- 2.2.1 did not read a ready ally
+  ALLY_READY_FAST_IN                = false,  -- 2.2.1 did not read a ready ally
+  ALLY_READY_NO_FARM                = false,  -- 2.2.1 did not read a ready ally
+  ALLY_READY_HOLD_LGM               = false,  -- 2.2.1 did not read a ready ally
   SEA_NOGO_LAND_EXIT                = false,  -- 2.2.1: no throttle near no-go water
   SEA_NOGO_REFRESH                  = false,  -- 2.2.1: no-go water frozen at plan time
   REPAIR_BOOST                      = false,  -- 2.2.1 had no repair boost

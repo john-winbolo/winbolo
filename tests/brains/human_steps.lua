@@ -8,6 +8,7 @@
 --   fire:X.Y:N    stop, turn to square (X,Y) and shoot N shells at it
 --   kill:X.Y      the same, until the pillbox there is dead
 --   wait:N        press nothing for N brain ticks (50 = 1 s)
+--   build:X.Y     send the builder to build a wall on (X,Y)
 --   dead:X.Y      press nothing until the pillbox there is dead
 -- It waits until the table also has go = "1" (the arena sends that with
 -- game.bot_init at the start of the run). After the last step it presses nothing. The arena makes GoalHunter bots
@@ -79,6 +80,9 @@ function brain.think(info)
   if s.op == "wait" then
     if info.speed > 0 then out.holdkeys = KEY_SLOWER end
     if since >= s.n then next_step() end
+  elseif s.op == "build" then
+    out.build = { x = s.x, y = s.y, action = BUILDMODE_BUILD }
+    next_step()
   elseif s.op == "dead" then
     if pill_hp(info, s.x, s.y) == 0 then next_step() end
   elseif s.op == "go" then
