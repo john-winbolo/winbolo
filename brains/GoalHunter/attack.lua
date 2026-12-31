@@ -8102,6 +8102,24 @@ local function update_attack_substate_body(goal, state, world, info)
   -- FINISH RUN (C.FINISH_RUN; M.finish_run_update above).
   if M.finish_run_update(goal, state, world, info, now) then return end
 
+  -- WEAK PILL STRAIGHT (C.WEAK_PILL_STRAIGHT; weak_pill.lua).
+  do
+    local r = require("weak_pill").update(goal, state, world, info, now,
+      squad.blitz_only(state) and not goal._blitz_committed)
+    if r == "start" then return
+    elseif r == "swerve" then
+      enter_swerve(goal, world, state, info, pmx, pmy, "defensive")
+      return
+    elseif r == "dead" then
+      clear_attack_goal(state, "weak pill straight: pill dead")
+      return
+    elseif r == "replan" then
+      goal._plan_position_cleared = nil
+      reset_to_plan_position(state, goal)
+      return
+    end
+  end
+
   -- ATTACK PING = "CHARGE NOW" (C.PING_ATTACK_CHARGE_NOW; orders.lua keeps
   -- state._charge_now).  Decided once per goal, on the first think that sees
   -- the record:
@@ -12620,6 +12638,8 @@ local function update_attack_substate_body(goal, state, world, info)
         goal.aim_tick        = now
         goal._aim_locked     = nil
         goal._pre_aim_locked = nil
+        goal._in_range_last_progress = nil
+        goal._in_range_last_dist     = nil
         print2(string.format("ALLY_READY_FIRE_HERE t=%d pill=#%s aim=%s tank=(%d,%d) spd=%d left=%d",
           now, tostring(goal.target_id), shield.AIM_NAMES[ar_idx] or "?", info.tankx, info.tanky, info.speed or 0, sdist))
       elseif sdist <= DIST_TOL and
@@ -12638,8 +12658,6 @@ local function update_attack_substate_body(goal, state, world, info)
         -- lateral 3px is smaller than the 1-brad lock tolerance (~2.8px at a
         -- 7-tile standoff) — so the settled gunsight never visibly left the
         -- pill and the overshoot was a no-op. Sizing the offset in brads
-        goal._in_range_last_progress = nil
-        goal._in_range_last_dist     = nil
         -- keeps it meaningful at any range. Center aims stay un-offset.
         local PRE_OVERSHOOT_BRADS = 2.5   -- > the 1-brad lock tolerance
         local tfx, tfy = info.tankx / 256.0, info.tanky / 256.0

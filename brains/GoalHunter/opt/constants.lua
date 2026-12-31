@@ -4261,6 +4261,20 @@ M.HARDLINE_ENGAGE_RANGE   = 10    -- only switch to kill_hardline within this ma
 -- plan_position: a tank that planned from far off rushes the 1-HP pill once
 -- it is in range (Oil Rig, Nov 17). Andrew's yes (Nov 17). KEEL / MAST: false.
 M.KILL_HARDLINE_RECHECK = true
+-- WEAK PILL STRAIGHT (2026-12-30, weak_pill.lua). John: bots "do not go in a
+-- straight line to kill a mostly damaged pill and want to drive in a big arc
+-- around it". On: the take of a pill with 1..WEAK_PILL_MAX_HEALTH health goes
+-- straight in at any anger when the shells, the armour and the other enemy
+-- pills allow it. Off: the covered plan. KEEL / MAST: false.
+M.WEAK_PILL_STRAIGHT       = true
+M.WEAK_PILL_MAX_HEALTH     = 4
+M.WEAK_PILL_SPARE_SHELLS   = 1     -- shells wanted beyond one per health point
+M.WEAK_PILL_TICKS_PER_TILE = 40    -- engine ticks a square of driving costs
+M.WEAK_PILL_TURN_TICKS     = 40    -- engine ticks to turn to the pill
+M.WEAK_PILL_AFTER_TICKS    = 25    -- engine ticks of its fire still counted after the kill (shells in the air), swerve
+M.WEAK_PILL_AFTER_PLOW_TICKS = 50  -- the same for the plow, which drives into them
+M.WEAK_PILL_PLOW_MIN_INTERVAL = 100 -- a 1-health pill this slow (engine ticks a shot) or slower: drive on through it; else swerve
+M.WEAK_PILL_MAX_TICKS      = 250   -- brain ticks (5 s): then the old plan
 M.HARDLINE_FIRE_AIM_TOL   = 8     -- kill_hardline fires only when the tank's heading is within this many degrees of the pill, so the shot we fire matches the pill-aimed line shot_path_clear validated (never lob a shell off-axis into a stray pillbox/base while driving).
 
 -- Swerve durations (confirmed-kill swerve: pill dead or bullets_fired >= needed)
@@ -14993,6 +15007,8 @@ M.PRESETS = {
     ALLY_READY_FAST_IN = false,
     ALLY_READY_NO_FARM = false,
     ALLY_READY_HOLD_LGM = false,
+    --   2026-12-30: keel stuck-fired through its own pill, as MAST did.
+    TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = false,
     ML_GOAL_MODE = "off",
     HUMAN_REPAIR_HOLD = false,
     SEA_NOGO_LAND_EXIT = false,
@@ -15007,8 +15023,6 @@ M.PRESETS = {
     APPROACH_SKIP_RUNUP_SHIELD_CHECK = false,
     LGM_STRANDED_BLESS_DISPATCH = false,
     LGM_STRANDED_RECHECK = false,
-    --   2026-12-30: keel stuck-fired through its own pill, as MAST did.
-    TANK_COMBAT_STUCK_FIRE_SPARE_OWN_PILL = false,
     PT2_CHAIN_CLAIM = false,
     --   2026-11-18: pill take v2 in Lua only (no C copy).
     PT2_C_EVAL = false,
@@ -15095,6 +15109,8 @@ M.PRESETS = {
     SHOOT_PILL_ABORT_FIX = false,
     --   2026-11-17: the kill_hardline gate tested again after plan_position.
     KILL_HARDLINE_RECHECK = false,
+    --   2026-12-30: a weak angry pill gets the covered plan (old rule).
+    WEAK_PILL_STRAIGHT = false,
     --   2026-11-16: neutral live pill in our ground x0.75. KEEL: x1.
     NEUTRAL_PILL_OWN_GROUND_FACTOR = 1.0,
     NEUTRAL_NEAR_ENEMY_ONLY = false,  -- 2026-12-18: x0.75 for every neutral pill as before
@@ -15676,6 +15692,7 @@ M.PRESETS.mast = {
   CAPTURE_ROUTE_LONG_PRICE          = false,  -- 2026-12-10: 2.2.1 never probed past CAPTURE_ROUTE_MAX_TILES
   KILL_PICKUP_CLAIM_CHAIN           = false,  -- 2.2.1 claimed one pill only
   KILL_HARDLINE_RECHECK             = false,
+  WEAK_PILL_STRAIGHT                = false,  -- 2026-12-30: 2.2.1 planned a covered take of a weak angry pill
   KILL_PICKUP_LETHAL_REPLAN         = false,
   LGM_DEST_AIM                      = false,
   LGM_DEST_HOLD_FIRE                = false,

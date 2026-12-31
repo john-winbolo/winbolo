@@ -3436,6 +3436,14 @@ local function attack_pill_steer(state, world, info, goal)
     local cap  = C.NAV_CRUISE_SPEED
     local pace = "off"
     if finish and not aim_mode then cap, pace = C.NAV_TOP_SPEED, "finish" end
+    -- WEAK PILL STRAIGHT (weak_pill.lua): top speed until a shell can reach,
+    -- then hold the distance and shoot; push back in when hits shove us out.
+    -- The plow drives on at the pill.
+    if goal._weak_run then
+      if goal._weak_move ~= "plow" and aim_mode and dist_to_pill <= (shoot_tiles - (C.SUICIDE_HOLD_MARGIN_TILES or 0)) * 256.0 then
+        cap, pace = 0, "weak_hold"
+      else cap, pace = C.NAV_TOP_SPEED, "weak_go" end
+    end
     local ahead = (goal._ping_suicide or goal._charge_now) and not finish
                   and (C.SUICIDE_PACE_AHEAD_TILES or 0) or 0
     if ahead > 0 then
