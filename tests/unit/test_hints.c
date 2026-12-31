@@ -23,6 +23,7 @@
  *      range test. hints_shot_shows_near_pill: the shot line is there only
  *      while the gun points within HINT_SHOT_SHOW_BRADIANS of a pillbox in
  *      reach.
+ *      hints_rings_fade_with_distance: a ring comes up as the tank nears it.
  *      hints_rings_in_sight: a pillbox behind a wall or outside the block
  *      the player sees has no ring, and has one again once it is in sight.
  *      hints_shot_and_blocker_in_sight: nor does it bring up the shot line,
@@ -515,6 +516,44 @@ int run_hints_rings(void) {
     self.alive = false;
     hintsBuild(f.gs, &self, HINT_PART_ALL, &set);
     UT_ASSERT(set.ringCount == 0 && !set.shot.valid && set.blockerCount == 0);
+    serverSimDestroy(f.sim);
+    return 0;
+}
+
+/* A ring comes up as the tank drives towards the pillbox: none from
+ * HINT_RING_FADE_START squares outside its edge, stronger with every step
+ * nearer, and whole from HINT_RING_FADE_FULL in. */
+int run_hints_rings_fade_with_distance(void) {
+    HtFixture f;
+    HintSelf  self;
+    HintSet   set;
+    float     last = 0.0f;
+    int       range, start, full, d;
+
+    UT_ASSERT(ht_setup(&f) == 0);
+    memset(&set, 0, sizeof(set));
+    range = f.gs->rules.pill_range;
+    start = range + (int) (HINT_RING_FADE_START * 256.0f);
+    full  = range + (int) (HINT_RING_FADE_FULL * 256.0f);
+    ht_pill(&f, 0, f.cx, f.cy, NEUTRAL, 15);
+    for (d = start + 64; d >= 0; d -= 16) {
+        ht_self(&f, &self, (WORLD) (ht_mid(f.cx) + d), ht_mid(f.cy));
+        hintsBuild(f.gs, &self, HINT_PART_RINGS, &set);
+        if (d >= start) {
+            UT_ASSERT_MSG(set.ringCount == 0, "a ring %d units away", d);
+            continue;
+        }
+        UT_ASSERT_MSG(set.ringCount == 1, "no ring %d units away", d);
+        if (d <= full) {
+            UT_ASSERT(set.rings[0].strength == 1.0f);
+        } else {
+            UT_ASSERT_MSG(set.rings[0].strength > last &&
+                              set.rings[0].strength < 1.0f,
+                          "strength %f at %d after %f",
+                          (double) set.rings[0].strength, d, (double) last);
+        }
+        last = set.rings[0].strength;
+    }
     serverSimDestroy(f.sim);
     return 0;
 }

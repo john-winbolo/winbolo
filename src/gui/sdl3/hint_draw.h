@@ -74,6 +74,11 @@ typedef struct HintDrawView {
  * rings and the shot line follow the tank every frame. */
 #define HINT_DRAW_BLOCKER_MS 250
 
+/* The least time a pillbox's ring takes to come up, in milliseconds. A
+ * pillbox can come into sight with the tank already near it, and its ring
+ * still fades in then. */
+#define HINT_DRAW_RING_FADE_MS 500
+
 /* How long after the last refresh the hints are still handed to a view. A
  * view drawn with no game being refreshed behind it gets none. */
 #define HINT_DRAW_STALE_MS 500

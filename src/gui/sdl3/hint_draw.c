@@ -79,16 +79,40 @@ static bool          s_valid       = false;
 static Uint32        s_refreshMs   = 0;
 static Uint32        s_blockerMs   = 0;
 static bool          s_haveBlocker = false;
+static float         s_ringShown[MAX_PILLS];
 static HintLabel     s_labels[HINT_LABELS_MAX];
 static int           s_labelNext   = 0;
 static SDL_Renderer *s_labelRenderer = NULL;
 
+/* Holds each ring's strength back so that none comes up faster than
+ * HINT_DRAW_RING_FADE_MS allows. shown keeps what each pillbox's ring was last
+ * drawn at; a pillbox with no ring in the set starts again from nothing. A
+ * ring going down is not held back. */
+static void hintEaseRings(HintSet *set, float shown[MAX_PILLS],
+                          Uint32 elapsedMs) {
+    float next[MAX_PILLS];
+    float step = (float) elapsedMs / (float) HINT_DRAW_RING_FADE_MS;
+    int   i;
+
+    memset(next, 0, sizeof(next));
+    for (i = 0; i < set->ringCount; i++) {
+        HintRing *ring = &set->rings[i];
+        float     most = shown[ring->pill] + step;
+        if (ring->strength > most) ring->strength = most;
+        next[ring->pill] = ring->strength;
+    }
+    memcpy(shown, next, sizeof(next));
+}
+
 void hintDrawRefresh(struct ClientSim *cs, Uint32 nowMs) {
     unsigned parts = HINT_PART_RINGS | HINT_PART_SHOT;
+    /* Nothing was up before the first refresh of a tank's life. */
+    Uint32   elapsedMs = s_valid ? nowMs - s_refreshMs : 0;
 
     if (!gfxGetHints() || cs == NULL) {
         s_valid       = false;
         s_haveBlocker = false;
+        memset(s_ringShown, 0, sizeof(s_ringShown));
         return;
     }
     if (!s_valid || !s_haveBlocker ||
@@ -99,6 +123,7 @@ void hintDrawRefresh(struct ClientSim *cs, Uint32 nowMs) {
     }
     if (!s_valid) memset(&s_set, 0, sizeof(s_set));
     s_valid     = clientHintsBuild(cs, parts, &s_set);
+    hintEaseRings(&s_set, s_ringShown, elapsedMs);
     s_refreshMs = nowMs;
     if (!s_valid) s_haveBlocker = false;
 }
@@ -175,8 +200,15 @@ static void hintSegment(const HintDrawView *v, float ax, float ay, float bx,
     hintSegmentPx(v->r, sax, say, sbx, sby, width, c);
 }
 
+/* A colour at a part of its strength. */
+static HintColour hintFaded(HintColour c, float strength) {
+    c.a = (Uint8) ((float) c.a * strength);
+    return c;
+}
+
 static void hintRing(const HintDrawView *v, const HintRing *ring) {
-    HintColour c = ring->own ? kRingOwn : kRingEnemy;
+    HintColour c = hintFaded(ring->own ? kRingOwn : kRingEnemy, ring->strength);
+    HintColour shade = hintFaded(kShade, ring->strength);
     /* An enemy's ring the tank is inside is drawn thicker. */
     float      width = hintLineWidth(v) * (ring->inside && !ring->own ? 1.5f : 1.0f);
     float      px[HINT_RING_PIECES + 1], py[HINT_RING_PIECES + 1];
@@ -193,7 +225,7 @@ static void hintRing(const HintDrawView *v, const HintRing *ring) {
     for (i = 0; i < HINT_RING_PIECES; i++) {
         if (ok[i] && ok[i + 1]) {
             hintSegmentPx(v->r, px[i], py[i], px[i + 1], py[i + 1], width + 2.0f,
-                          kShade);
+                          shade);
         }
     }
     for (i = 0; i < HINT_RING_PIECES; i++) {
@@ -416,8 +448,7 @@ static const char *hintBuildWords(HintBuild build, int wallTrees) {
 
 /* A colour with its strength cut, for the second blocker offered. */
 static HintColour hintDim(HintColour c, bool dim) {
-    if (dim) c.a = (Uint8) (c.a * 0.55f);
-    return c;
+    return dim ? hintFaded(c, 0.55f) : c;
 }
 
 void hintDrawRender(const HintDrawView *view, const HintSet *set,

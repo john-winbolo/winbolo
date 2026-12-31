@@ -260,6 +260,15 @@ int hintsPillShotsBeforeDeath(const struct GameSim *gs, BYTE armour,
 /* Rings                                                               */
 /* ------------------------------------------------------------------ */
 
+/* How strongly to draw a ring whose edge is this many map squares from the
+ * tank; the distance is below 0 inside it. */
+static float hintRingStrength(float outside) {
+    if (outside <= HINT_RING_FADE_FULL) return 1.0f;
+    if (outside >= HINT_RING_FADE_START) return 0.0f;
+    return (HINT_RING_FADE_START - outside) /
+           (HINT_RING_FADE_START - HINT_RING_FADE_FULL);
+}
+
 static void hintsRings(struct GameSim *gs, const HintSelf *self, HintSet *set) {
     BYTE  i;
     float range = (float) gs->rules.pill_range;
@@ -267,20 +276,24 @@ static void hintsRings(struct GameSim *gs, const HintSelf *self, HintSet *set) {
     set->ringCount = 0;
     for (i = 0; i < (*gs->pb).numPills && i < MAX_PILLS; i++) {
         HintRing *r;
-        float     dx, dy;
+        float     dx, dy, dist, strength;
         if (!hintPillStands(&gs->pb, i)) continue;
         if (!hintPillInSight(gs, self->seen, i)) continue;
+        /* The pillbox's own test: the tank's middle within range of its own
+         * (utilIsItemInRange). */
+        dx = (float) self->x - (float) hintSquareMiddle((*gs->pb).item[i].x);
+        dy = (float) self->y - (float) hintSquareMiddle((*gs->pb).item[i].y);
+        dist     = sqrtf(dx * dx + dy * dy);
+        strength = hintRingStrength((dist - range) / HINT_WORLD_PER_SQUARE);
+        if (strength <= 0.0f) continue;
         r = &set->rings[set->ringCount++];
         r->own    = !hintPillHostile(gs, i, self->player);
         r->mapX   = (float) (*gs->pb).item[i].x + 0.5f;
         r->mapY   = (float) (*gs->pb).item[i].y + 0.5f;
         r->radius = range / HINT_WORLD_PER_SQUARE;
         r->pill   = i;
-        /* The pillbox's own test: the tank's middle within range of its own
-         * (utilIsItemInRange). */
-        dx = (float) self->x - (float) hintSquareMiddle((*gs->pb).item[i].x);
-        dy = (float) self->y - (float) hintSquareMiddle((*gs->pb).item[i].y);
-        r->inside = sqrtf(dx * dx + dy * dy) <= range;
+        r->inside   = dist <= range;
+        r->strength = strength;
     }
 }
 

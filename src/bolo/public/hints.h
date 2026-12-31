@@ -84,8 +84,8 @@ typedef struct HintSelf {
                                        NULL is everything in sight */
 } HintSelf;
 
-/* The ground one pillbox reaches. Only a pillbox the player can see now has
- * one. */
+/* The ground one pillbox reaches. Only a pillbox the player can see now, and
+ * has driven up to (HINT_RING_FADE_START), has one. */
 typedef struct HintRing {
     float mapX, mapY;   /* the pillbox's middle, in map squares */
     float radius;       /* its reach, in map squares */
@@ -93,6 +93,8 @@ typedef struct HintRing {
     bool  own;          /* the player's side's pillbox: it shoots the enemy,
                            not the player */
     bool  inside;       /* the player's tank is inside it */
+    float strength;     /* how strongly to draw it, above 0 and up to 1: it
+                           comes up as the tank nears its edge */
 } HintRing;
 
 /* What a shell stops on. */
@@ -151,6 +153,12 @@ typedef struct HintSet {
     int         wallTrees;     /* what one wall costs, for HINT_BUILD_NEED_TREES;
                                   worked out with the blockers */
 } HintSet;
+
+/* A ring comes up as the tank drives towards it: nothing until the tank's
+ * middle is this many map squares outside its edge, then stronger with every
+ * step nearer, and whole from the second distance in. */
+#define HINT_RING_FADE_START 4.0f
+#define HINT_RING_FADE_FULL  1.0f
 
 /* The shot line is drawn only while the gun points near a pillbox that a
  * shell could reach: any standing pillbox in sight, the player's own side's too,
