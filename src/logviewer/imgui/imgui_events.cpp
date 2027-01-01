@@ -45,6 +45,8 @@ extern "C" {
     int lv_screenEventOverrunMs(void);
     int lv_screenEventPlayer(void);
     int lv_screenEventChat(const char **from, const char **note, const char **text);
+    bool lv_playersIsInUse(unsigned char playerNumber);
+    void lv_playersGetPlayerName(unsigned char playerNum, char *dest, size_t destSize);
     int lv_screenBuilderAwayMs(int slot, uint32_t deathMs, uint32_t *awayMs);
 }
 
@@ -120,6 +122,45 @@ static const char *const k_hide_overruns_pref = "Events.HideSmallOverruns";
 static bool s_hide_small_overruns = true;
 static bool s_view_hide_small     = true;   /* s_hide_small_overruns the cache was built with */
 
+/* "Chat and pings from": the names of the log's players, in the order the
+ * panel first saw them, and the one whose chat lines and pings are shown. A
+ * line keeps the index of its sender's name, so a player who leaves and
+ * comes back in another slot is one entry, and a slot that two players had
+ * is two. Names only ever go on the end, so an index stays good until the
+ * list is cleared. The choice is for this log and is not saved. */
+static std::vector<std::string> s_senders;
+static std::vector<int>         s_sender_count;  /* chat lines and pings of each, lobby hiding applied */
+static int s_sender      = LV_EVENT_SENDER_ALL;
+static int s_view_sender = LV_EVENT_SENDER_ALL;  /* s_sender the cache was built with */
+
+/* The index of a name in s_senders, added when it is new; -1 for no name. */
+static int sender_index(const char *name) {
+    if (name == nullptr || name[0] == '\0') return -1;
+    for (size_t i = 0; i < s_senders.size(); i++) {
+        if (s_senders[i] == name) return (int)i;
+    }
+    s_senders.emplace_back(name);
+    return (int)s_senders.size() - 1;
+}
+
+/* Put everyone who is in the game now on the list, so it has the players who
+ * never say a word too. */
+static void note_players(void) {
+    char name[256];
+    for (int slot = 0; slot < MAX_TANKS; slot++) {
+        if (!lv_playersIsInUse((unsigned char)slot)) continue;
+        name[0] = '\0';
+        lv_playersGetPlayerName((unsigned char)slot, name, sizeof(name));
+        (void)sender_index(name);
+    }
+}
+
+static void clear_senders(void) {
+    s_senders.clear();
+    s_sender_count.clear();
+    s_sender = LV_EVENT_SENDER_ALL;
+}
+
 /* "1" once the saved list of kinds was written by a build that has the
  * "Server overruns" kind. A list saved before it has no name for the kind,
  * which would leave it unticked (lvEventsMaskWithNewKind). */
@@ -136,6 +177,7 @@ void lv_imgui_events_init(void) {
     char val[256];
     char old[32];
     lvEventListClear();
+    clear_senders();
     s_complete = false;
     s_version++;
     s_auto_scroll = true;
@@ -195,11 +237,19 @@ void lv_imgui_events_add(int eventType, int kind, int mapX, int mapY,
     e->ping    = lv_screenEventPing();
     e->player  = lv_screenEventPlayer();
     e->overrunMs = lv_screenEventOverrunMs();
+    e->sender  = -1;
+    note_players();
     {
         /* A chat line keeps its parts for the Chat panel. */
         const char *from = nullptr, *note = nullptr, *text = nullptr;
         if (lv_screenEventChat(&from, &note, &text)) {
             lvEventListSetChat(e, from, note, text);
+            e->sender = sender_index(from);
+        } else if (e->kind == LV_EVK_CHAT && e->player >= 0) {
+            /* A ping: the name its player has now. */
+            char name[256] = "";
+            lv_playersGetPlayerName((unsigned char)e->player, name, sizeof(name));
+            e->sender = sender_index(name);
         }
     }
     s_version++;
@@ -221,6 +271,7 @@ static void pinned_fields(LvEvent *e, bool hasCell) {
     e->otherTeam = -1;
     e->ping      = -1;
     e->player    = -1;
+    e->sender    = -1;
     s_version++;
     if (s_auto_scroll) {
         s_scroll_to_bottom = true;
@@ -242,6 +293,7 @@ void lv_imgui_events_add_summary(const char *msg) {
 
 void lv_imgui_events_clear(void) {
     lvEventListClear();
+    clear_senders();
     s_complete = false;
     s_version++;
     s_selected_index = -1;
@@ -420,17 +472,24 @@ const char *lv_imgui_events_kind_label(int kind) {
 
 /* Count the lines of each kind the lobby hiding (and, while collecting, the
  * playhead) leaves. The counts are the numbers in the filter's list, so they
- * are taken before the filter. */
+ * are taken before the filter, but after the "Chat and pings from" list: the
+ * number on the chat kind is how many lines ticking it shows. The numbers on
+ * that list's own names are taken before it. */
 static void count_kinds(uint32_t windowStart, uint32_t nowMs) {
     memset(s_kind_count, 0, sizeof(s_kind_count));
     s_total_count = 0;
+    s_sender_count.assign(s_senders.size(), 0);
     const int count = lvEventListCount();
     for (int i = 0; i < count; i++) {
         const LvEvent &e = *lvEventListAt(i);
         if (event_is_hidden(e, windowStart, nowMs)) continue;
         if (small_overrun_hidden(e)) continue;
-        if (e.kind >= 0 && e.kind < LV_EVK_COUNT) s_kind_count[e.kind]++;
         s_total_count++;
+        if (e.sender >= 0 && e.sender < (int)s_sender_count.size()) {
+            s_sender_count[e.sender]++;
+        }
+        if (!lvEventSenderShown(s_sender, e.kind, e.sender)) continue;
+        if (e.kind >= 0 && e.kind < LV_EVK_COUNT) s_kind_count[e.kind]++;
     }
 }
 
@@ -447,7 +506,7 @@ static void refresh_view(void) {
         lvEventListRange(0, nowMs, &first, &nowEnd);
     }
     if (s_view_version != s_version || s_view_window_start != windowStart ||
-        s_view_now_end != nowEnd) {
+        s_view_now_end != nowEnd || s_view_sender != s_sender) {
         /* A seek that moves the last line shown scrolls like a new line. */
         if (s_view_now_end != nowEnd && s_auto_scroll) {
             s_scroll_to_bottom = true;
@@ -465,6 +524,7 @@ static void refresh_view(void) {
         const LvEvent &e = *lvEventListAt(i);
         if (event_is_hidden(e, windowStart, nowMs)) continue;
         if (!lvEventKindTicked(filter, e.kind)) continue;
+        if (!lvEventSenderShown(s_sender, e.kind, e.sender)) continue;
         if (small_overrun_hidden(e)) continue;
         s_view.push_back(i);
         s_view_time.push_back(e.pinned ? 0u : e.timeMs);
@@ -472,6 +532,7 @@ static void refresh_view(void) {
     s_view_version      = s_version;
     s_view_window_start = windowStart;
     s_view_filter       = filter;
+    s_view_sender       = s_sender;
     s_view_hide_small   = s_hide_small_overruns;
     s_view_now_end      = nowEnd;
     /* The rows moved under the divider: let auto scroll find it again. */
@@ -487,6 +548,21 @@ static std::string shown_lines_text(void) {
         all_events += "\r\n";
     }
     return all_events;
+}
+
+/* After a change of a filter: the selected line stays selected, and is
+ * brought into view, when it is still shown. A line that is now hidden
+ * cannot stay selected: nothing would show it. Select All covers the lines
+ * that are shown, so it stays as it is. */
+static void keep_selected_line(void) {
+    const LvEvent *e = lvEventListAt(s_selected_index);
+    if (e != nullptr && lvEventKindTicked(s_filter, e->kind) &&
+        lvEventSenderShown(s_sender, e->kind, e->sender)) {
+        s_scroll_to_selected = true;
+    } else {
+        s_selected_index = -1;
+        s_clicked_index = -1;
+    }
 }
 
 /* The filter: the list of kinds with a check box each, the same control as
@@ -534,17 +610,43 @@ static void draw_filter_combo(void) {
                              (pick == LV_EVENTS_LABEL_COUNT) ? count : nullptr,
                              tip, &s_filter, s_kind_count)) {
         save_filter();
-        /* The selected line stays selected, and is brought into view, when
-         * its kind is still ticked. A line the filter now hides cannot stay
-         * selected: nothing would show it. Select All covers the lines that
-         * are shown, so it stays as it is. */
-        if (lvEventListAt(s_selected_index) != nullptr &&
-            lvEventKindTicked(s_filter, lvEventListAt(s_selected_index)->kind)) {
-            s_scroll_to_selected = true;
-        } else {
-            s_selected_index = -1;
-            s_clicked_index = -1;
+        keep_selected_line();
+    }
+}
+
+/* "Chat and pings from": one player, or everyone. It is there while the
+ * chat kind is ticked and the log has a player. Each name has the number of
+ * lines it sent after it. */
+static void draw_sender_combo(void) {
+    if (s_senders.empty() || !lvEventKindTicked(s_filter, LV_EVK_CHAT)) return;
+    const char *all = langGetText(STR_LV_EVT_FROM_ALL);
+    const char *now = (s_sender >= 0 && s_sender < (int)s_senders.size())
+                          ? lv_imgui_events_shown(s_senders[s_sender].c_str())
+                          : all;
+    char preview[400];
+    MessageArgs args = {};
+    snprintf(args.string1, sizeof(args.string1), "%s", now);
+    snprintf(preview, sizeof(preview), "%s", langGetTextFmt(STR_LV_EVT_FROM, &args));
+    int pick = s_sender;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##evtfrom", preview, ImGuiComboFlags_HeightLargest)) {
+        if (ImGui::Selectable(all, s_sender == LV_EVENT_SENDER_ALL)) {
+            pick = LV_EVENT_SENDER_ALL;
         }
+        for (int i = 0; i < (int)s_senders.size(); i++) {
+            char label[400];
+            snprintf(label, sizeof(label), "%s (%d)###evtfrom%d",
+                     lv_imgui_events_shown(s_senders[i].c_str()),
+                     (i < (int)s_sender_count.size()) ? s_sender_count[i] : 0, i);
+            if (ImGui::Selectable(label, s_sender == i)) pick = i;
+        }
+        ImGui::EndCombo();
+    } else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+        ImGui::SetTooltip("%s", langGetText(STR_LV_EVT_FROM_TIP));
+    }
+    if (pick != s_sender) {
+        s_sender = pick;
+        keep_selected_line();
     }
 }
 
@@ -613,6 +715,7 @@ void lv_imgui_events_window(void) {
          * toggle — always visible, mirrors the right-click menu item below.
          * Reachable from controller/touch where right-click is unavailable. */
         draw_filter_combo();
+        draw_sender_combo();
         refresh_view();
         ImGui::Checkbox(langGetText(STR_LV_AUTO_SCROLL), &s_auto_scroll);
         ImGui::SameLine();

@@ -10,6 +10,8 @@
  *       from it; "all" and a name no build knows read as no filter; and the
  *       search that places the "now" divider counts the lines at or before
  *       the playhead, with the lines that share its tick on the past side.
+ *   lv_event_sender_shown — the "Chat and pings from" list hides the chat
+ *       lines and pings of other players, and no line of another kind.
  *   lv_event_click_pick — which line a click on the panel is for, and when
  *       the click also centres the map on it: a click on the selected line,
  *       and the second click of a double click.
@@ -82,6 +84,25 @@ int run_lv_event_kind_sums(void) {
     /* One line, either side of the playhead. */
     UT_ASSERT_MSG(lvEventPastCount(times + 3, 1, 399) == 0, "one line, ahead");
     UT_ASSERT_MSG(lvEventPastCount(times + 3, 1, 400) == 1, "one line, passed");
+    return 0;
+}
+
+/* "Chat and pings from" is about chat and pings only. */
+int run_lv_event_sender_shown(void) {
+    int kind;
+    for (kind = 0; kind < LV_EVK_COUNT; kind++) {
+        int chat = (kind == LV_EVK_CHAT);
+        UT_ASSERT_MSG(lvEventSenderShown(LV_EVENT_SENDER_ALL, kind, 3),
+                      "everyone hides kind %d", kind);
+        UT_ASSERT_MSG(lvEventSenderShown(LV_EVENT_SENDER_ALL, kind, -1),
+                      "everyone hides kind %d with no sender", kind);
+        UT_ASSERT_MSG(lvEventSenderShown(3, kind, 3),
+                      "the sender's own line of kind %d is hidden", kind);
+        UT_ASSERT_MSG(lvEventSenderShown(3, kind, 2) == !chat,
+                      "another player's line of kind %d", kind);
+        UT_ASSERT_MSG(lvEventSenderShown(3, kind, -1) == !chat,
+                      "a line of kind %d with no sender", kind);
+    }
     return 0;
 }
 

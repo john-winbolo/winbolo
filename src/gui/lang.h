@@ -4805,6 +4805,12 @@
 #define STR_LV_VIEW3D_TIP_KEY                    4839
 #define STR_LV_VIEW3D_TIP_HELP                   4840
 
+/* The events panel's list of whose chat lines and pings it shows:
+ * {string1} is a player's name, or the text for everyone. */
+#define STR_LV_EVT_FROM                          4940
+#define STR_LV_EVT_FROM_ALL                      4941
+#define STR_LV_EVT_FROM_TIP                      4942
+
 /* Map editor 3D preview */
 /* The map editor's 3D preview: what a tool for the flat view says there
  * ({string1} the 3D view key), why the preview cannot be had, its View menu

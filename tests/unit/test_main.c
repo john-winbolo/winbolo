@@ -3784,6 +3784,7 @@ static const UnitTestEntry s_tests[] = {
     { "lv_pill_get_in_tank",                             run_lv_pill_get_in_tank                             },
     { "lv_spmap_carried_pill_left_out",                  run_lv_spmap_carried_pill_left_out                  },
     { "lv_event_kind_sums",                              run_lv_event_kind_sums                              },
+    { "lv_event_sender_shown",                           run_lv_event_sender_shown                           },
     { "lv_event_click_pick",                             run_lv_event_click_pick                             },
     { "lv_event_jump_view",                              run_lv_event_jump_view                              },
     { "lv_event_pill_capture_place",                     run_lv_event_pill_capture_place                     },

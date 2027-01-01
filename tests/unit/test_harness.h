@@ -6169,6 +6169,7 @@ int run_lv_spmap_carried_pill_left_out(void);
 /* The log viewer's events panel (test_lv_event_kind.c): the saved name of
  * each event kind, and where the "now" divider falls among the lines. */
 int run_lv_event_kind_sums(void);
+int run_lv_event_sender_shown(void);
 int run_lv_event_click_pick(void);
 int run_lv_event_jump_view(void);
 /* The map place of a captured or stolen pillbox's line and of a lost

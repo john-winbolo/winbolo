@@ -88,6 +88,19 @@ static inline int lvEventPastCount(const uint32_t *times, int count,
   return lo;
 }
 
+/* The sender the panel's "Chat and pings from" list is set to when it shows
+ * the lines of everyone. */
+#define LV_EVENT_SENDER_ALL (-1)
+
+/* Does that list let a line through? picked is the sender it is set to, an
+ * index into the panel's names. kind and sender are the line's own; sender
+ * is -1 for a line that has none. The list is about chat and pings only, so
+ * every other kind always passes. */
+static inline int lvEventSenderShown(int picked, int kind, int sender) {
+  if (picked == LV_EVENT_SENDER_ALL || kind != LV_EVK_CHAT) return 1;
+  return sender == picked;
+}
+
 /* What a plain click on a line of the panel does. target is the line it is
  * for. centre is 1 when the click also puts the line's place in the middle
  * of the map that shows, 0 when it only jumps to the line.
