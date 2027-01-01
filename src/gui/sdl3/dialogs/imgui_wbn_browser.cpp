@@ -637,7 +637,7 @@ private:
     void deleteFile(const DeviceFile &f);
     void requestDeleteAll();
     void searchAgain();
-    void chooseSort(wbnGsSort s);
+    void chooseSort(wbnGsSort order);
     void setNotice(const std::string &text);
     std::string gameLink(const WbnGameEntry &g) const;
     void pasteSearchLink();
@@ -1076,15 +1076,15 @@ void Browser::searchAgain() {
 }
 
 /* One of the server's orders. It takes the place of a heading's. */
-void Browser::chooseSort(wbnGsSort s) {
+void Browser::chooseSort(wbnGsSort order) {
     ListState &L = lists[VIEW_FIND];
     if (L.column != WBN_GS_COL_NONE) {
         L.column = WBN_GS_COL_NONE;
         L.columnDesc = false;
         sortRows(L);
     }
-    if (sort != s) {
-        sort = s;
+    if (sort != order) {
+        sort = order;
         searchAgain();
     }
 }
