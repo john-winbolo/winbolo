@@ -989,3 +989,163 @@ int run_wbn_game_search_parse_untrusted(void) {
   wbnGsResultFree(&r);
   return fails;
 }
+
+/* A search "in the last N days" starts on the right UTC day, counted from
+ * the moment it is asked, and says to the second which games are in it. */
+int run_wbn_game_search_last_days(void) {
+  int fails = 0;
+  char q[4096];
+  WbnGsConditions c;
+  const int64_t now = 1798801200;  /* 1 January 2027, 11:00 UTC */
+
+  wbnGsInit(&c);
+  fails += expectInt("no condition", wbnGsEndedAfter(&c, now), 0);
+  c.slot[WBN_GS_DATE_FROM].lastDays = 1;
+  wbnGsSlotResolveLastDays(&c.slot[WBN_GS_DATE_FROM], now);
+  wbnGsMarkSet(&c, WBN_GS_DATE_FROM);
+  wbnGsBuildQuery(&c, WBN_GS_SORT_NEWEST, 1, 25, false, q, sizeof(q));
+  fails += expectTrue("one day back", strstr(q, "date_from=2026-12-31") != NULL);
+  fails += expectInt("ended after", wbnGsEndedAfter(&c, now), now - 86400);
+
+  c.slot[WBN_GS_DATE_FROM].lastDays = 7;
+  wbnGsSlotResolveLastDays(&c.slot[WBN_GS_DATE_FROM], now);
+  fails += expectInt("seven back month", c.slot[WBN_GS_DATE_FROM].month, 12);
+  fails += expectInt("seven back day", c.slot[WBN_GS_DATE_FROM].day, 25);
+
+  /* How many days it can be. */
+  c.slot[WBN_GS_DATE_FROM].lastDays = WBN_GS_LAST_DAYS_LIMIT;
+  fails += expectTrue("the most", wbnGsSlotValid(WBN_GS_DATE_FROM, &c.slot[WBN_GS_DATE_FROM]));
+  c.slot[WBN_GS_DATE_FROM].lastDays = WBN_GS_LAST_DAYS_LIMIT + 1;
+  fails += expectTrue("too many", !wbnGsSlotValid(WBN_GS_DATE_FROM, &c.slot[WBN_GS_DATE_FROM]));
+  c.slot[WBN_GS_DATE_FROM].lastDays = -1;
+  fails += expectTrue("below none", !wbnGsSlotValid(WBN_GS_DATE_FROM, &c.slot[WBN_GS_DATE_FROM]));
+
+  /* A fixed date is left alone. */
+  wbnGsInit(&c);
+  setDate(&c, WBN_GS_DATE_FROM, 2020, 2, 3);
+  wbnGsSlotResolveLastDays(&c.slot[WBN_GS_DATE_FROM], now);
+  fails += expectInt("fixed year", c.slot[WBN_GS_DATE_FROM].year, 2020);
+  fails += expectInt("fixed has no end", wbnGsEndedAfter(&c, now), 0);
+  return fails;
+}
+
+/* The Interesting preset: tournament and strict tournament, 2 or more
+ * players, the last 24 hours, and nothing else. */
+int run_wbn_game_search_interesting(void) {
+  int fails = 0;
+  char q[4096];
+  WbnGsConditions c;
+  const int64_t now = 1798801200;
+
+  wbnGsInit(&c);
+  setText(&c, WBN_GS_MAP, "Chew");
+  fails += expectTrue("another search", !wbnGsIsInteresting(&c));
+  wbnGsPresetInteresting(&c, now);
+  fails += expectInt("conditions", wbnGsCount(&c), 3);
+  fails += expectTrue("is it", wbnGsIsInteresting(&c));
+  wbnGsBuildQuery(&c, WBN_GS_SORT_NEWEST, 1, 25, false, q, sizeof(q));
+  fails += expectTrue("players", strstr(q, "count_min=2") != NULL);
+  fails += expectTrue("day", strstr(q, "date_from=2026-12-31") != NULL);
+  fails += expectTrue("not open", strstr(q, "type_not=") != NULL && strstr(q, "open") != NULL);
+  fails += expectTrue("not scripted", strstr(q, "scripted") != NULL);
+  fails += expectTrue("no tournament in it", strstr(q, "tournament") == NULL);
+
+  setText(&c, WBN_GS_MAP, "Chew");
+  fails += expectTrue("one more condition", !wbnGsIsInteresting(&c));
+  wbnGsRemove(&c, WBN_GS_MAP);
+  fails += expectTrue("taken off again", wbnGsIsInteresting(&c));
+  c.slot[WBN_GS_DATE_FROM].lastDays = 2;
+  fails += expectTrue("two days", !wbnGsIsInteresting(&c));
+  return fails;
+}
+
+static void timedPage(WbnGsResult *r, WbnGameEntry *g, int n, int page, bool more, const char *sort) {
+  memset(r, 0, sizeof(*r));
+  memset(g, 0, sizeof(*g) * (size_t)n);
+  for (int i = 0; i < n; i++) g[i].endTime = 1000 - i * 100;
+  r->kind = WBN_GS_RESULT_OK;
+  r->games = g;
+  r->numGames = n;
+  r->page = page;
+  r->limit = 4;
+  r->hasNext = more;
+  r->total = 40;
+  r->totalPages = 10;
+  snprintf(r->sort, sizeof(r->sort), "%s", sort);
+}
+
+/* Games from before the last N days go, with totals that match. */
+int run_wbn_game_search_keep_ended(void) {
+  int fails = 0;
+  WbnGsResult r;
+  WbnGameEntry g[4];
+
+  timedPage(&r, g, 4, 1, false, "rated");
+  r.total = 4;
+  wbnGsKeepEndedAfter(&r, 800);
+  fails += expectInt("only page games", r.numGames, 3);
+  fails += expectInt("only page total", r.total, 3);
+
+  timedPage(&r, g, 4, 3, true, wbnGsSortName(WBN_GS_SORT_NEWEST));
+  wbnGsKeepEndedAfter(&r, 950);
+  fails += expectInt("newest games", r.numGames, 1);
+  fails += expectInt("newest total", r.total, 9);
+  fails += expectInt("newest pages", r.totalPages, 3);
+  fails += expectTrue("newest ends", !r.hasNext);
+
+  timedPage(&r, g, 4, 1, true, wbnGsSortName(WBN_GS_SORT_LONGEST));
+  wbnGsKeepEndedAfter(&r, 950);
+  fails += expectInt("longest games", r.numGames, 1);
+  fails += expectInt("longest total", r.total, 40);
+  fails += expectTrue("longest goes on", r.hasNext);
+
+  timedPage(&r, g, 4, 1, true, wbnGsSortName(WBN_GS_SORT_NEWEST));
+  wbnGsKeepEndedAfter(&r, 0);
+  fails += expectInt("no limit", r.numGames, 4);
+  fails += expectInt("no limit total", r.total, 40);
+  return fails;
+}
+
+/* The headings: what they compare, games with no value last both ways, and
+ * the three presses. */
+int run_wbn_game_search_columns(void) {
+  int fails = 0;
+  WbnGameEntry a, b;
+  memset(&a, 0, sizeof(a));
+  memset(&b, 0, sizeof(b));
+  strcpy(a.map, "alpha");
+  strcpy(b.map, "Beta");
+  a.totalPlayers = 4;
+  b.totalPlayers = -1;  /* a log: the most tanks at once */
+  b.numPlayers = 6;
+  a.lengthSeconds = -1;
+  b.lengthSeconds = 60;
+  a.startTime = 500;    /* still no end */
+  b.endTime = 400;
+
+  fails += expectTrue("map", wbnGsCompareGames(&a, &b, WBN_GS_COL_MAP, false) < 0);
+  fails += expectTrue("map down", wbnGsCompareGames(&a, &b, WBN_GS_COL_MAP, true) > 0);
+  fails += expectTrue("players", wbnGsCompareGames(&a, &b, WBN_GS_COL_PLAYERS, false) < 0);
+  fails += expectTrue("players down", wbnGsCompareGames(&a, &b, WBN_GS_COL_PLAYERS, true) > 0);
+  fails += expectTrue("no length", wbnGsCompareGames(&a, &b, WBN_GS_COL_LENGTH, false) > 0);
+  fails += expectTrue("no length down", wbnGsCompareGames(&a, &b, WBN_GS_COL_LENGTH, true) > 0);
+  a.gameLengthSeconds = 30;
+  fails += expectTrue("game length", wbnGsCompareGames(&a, &b, WBN_GS_COL_LENGTH, false) < 0);
+  fails += expectTrue("ended down", wbnGsCompareGames(&a, &b, WBN_GS_COL_ENDED, true) < 0);
+  fails += expectInt("none", wbnGsCompareGames(&a, &b, WBN_GS_COL_NONE, true), 0);
+  fails += expectInt("same", wbnGsCompareGames(&a, &a, WBN_GS_COL_PLAYERS, true), 0);
+
+  wbnGsColumn col = WBN_GS_COL_NONE;
+  bool desc = false;
+  wbnGsColumnPressed(WBN_GS_COL_PLAYERS, &col, &desc);
+  fails += expectTrue("most first", col == WBN_GS_COL_PLAYERS && desc);
+  wbnGsColumnPressed(WBN_GS_COL_PLAYERS, &col, &desc);
+  fails += expectTrue("fewest first", col == WBN_GS_COL_PLAYERS && !desc);
+  wbnGsColumnPressed(WBN_GS_COL_PLAYERS, &col, &desc);
+  fails += expectTrue("off", col == WBN_GS_COL_NONE);
+  wbnGsColumnPressed(WBN_GS_COL_MAP, &col, &desc);
+  fails += expectTrue("A to Z", col == WBN_GS_COL_MAP && !desc);
+  wbnGsColumnPressed(WBN_GS_COL_LENGTH, &col, &desc);
+  fails += expectTrue("another heading", col == WBN_GS_COL_LENGTH && desc);
+  return fails;
+}

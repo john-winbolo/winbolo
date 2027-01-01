@@ -252,8 +252,10 @@ bool wbnGsSlotValid(wbnGsParam p, const WbnGsSlot *s) {
     case WBN_GS_ACCOUNTS_MIN:
     case WBN_GS_ACCOUNTS_MAX:
         return s->number >= 0 && s->number <= WBN_GS_COUNT_LIMIT;
-    case WBN_GS_DATE:
     case WBN_GS_DATE_FROM:
+        return s->lastDays >= 0 && s->lastDays <= WBN_GS_LAST_DAYS_LIMIT &&
+               wbnGsDateValid(s->year, s->month, s->day);
+    case WBN_GS_DATE:
     case WBN_GS_DATE_TO:
         return wbnGsDateValid(s->year, s->month, s->day);
     case WBN_GS_TYPE:
@@ -272,6 +274,46 @@ bool wbnGsSlotValid(wbnGsParam p, const WbnGsSlot *s) {
     default:
         return false;
     }
+}
+
+/* ---- The last N days ---- */
+
+void wbnGsSlotResolveLastDays(WbnGsSlot *s, int64_t now) {
+    if (s->lastDays <= 0) return;
+    wbnGsDateFromUnix(now - (int64_t)s->lastDays * 86400, &s->year, &s->month, &s->day);
+}
+
+int64_t wbnGsEndedAfter(const WbnGsConditions *c, int64_t now) {
+    const WbnGsSlot *s = &c->slot[WBN_GS_DATE_FROM];
+    if (!s->set || s->lastDays <= 0) return 0;
+    return now - (int64_t)s->lastDays * 86400;
+}
+
+/* ---- The Interesting preset ---- */
+
+#define INTERESTING_DAYS       1
+#define INTERESTING_PLAYERS    2
+#define INTERESTING_NOT_TYPES  (WBN_GS_TYPE_OPEN | WBN_GS_TYPE_SCRIPTED)
+
+void wbnGsPresetInteresting(WbnGsConditions *c, int64_t now) {
+    wbnGsInit(c);
+    c->slot[WBN_GS_TYPE_NOT].types = INTERESTING_NOT_TYPES;
+    wbnGsMarkSet(c, WBN_GS_TYPE_NOT);
+    c->slot[WBN_GS_COUNT_MIN].number = INTERESTING_PLAYERS;
+    wbnGsMarkSet(c, WBN_GS_COUNT_MIN);
+    c->slot[WBN_GS_DATE_FROM].lastDays = INTERESTING_DAYS;
+    wbnGsSlotResolveLastDays(&c->slot[WBN_GS_DATE_FROM], now);
+    wbnGsMarkSet(c, WBN_GS_DATE_FROM);
+}
+
+bool wbnGsIsInteresting(const WbnGsConditions *c) {
+    return wbnGsCount(c) == 3 &&
+           c->slot[WBN_GS_TYPE_NOT].set &&
+           c->slot[WBN_GS_TYPE_NOT].types == INTERESTING_NOT_TYPES &&
+           c->slot[WBN_GS_COUNT_MIN].set &&
+           c->slot[WBN_GS_COUNT_MIN].number == INTERESTING_PLAYERS &&
+           c->slot[WBN_GS_DATE_FROM].set &&
+           c->slot[WBN_GS_DATE_FROM].lastDays == INTERESTING_DAYS;
 }
 
 /* ---- Query strings ---- */
@@ -1039,4 +1081,87 @@ void wbnGsResultFree(WbnGsResult *r) {
     SDL_free(r->games);
     r->games = NULL;
     r->numGames = 0;
+}
+
+void wbnGsKeepEndedAfter(WbnGsResult *r, int64_t endedAfter) {
+    if (r->kind != WBN_GS_RESULT_OK || endedAfter <= 0) return;
+    int kept = 0;
+    for (int i = 0; i < r->numGames; i++) {
+        if (wbnGameEntryTime(&r->games[i]) < endedAfter) continue;
+        if (kept != i) r->games[kept] = r->games[i];
+        kept++;
+    }
+    if (kept == r->numGames) return;
+    r->numGames = kept;
+    if (r->page <= 1 && !r->hasNext) {
+        r->total = kept;
+        r->totalCapped = false;
+    } else if (strcmp(r->sort, wbnGsSortName(WBN_GS_SORT_NEWEST)) == 0 && r->limit > 0) {
+        r->total = (r->page - 1) * r->limit + kept;
+        r->totalPages = r->page;
+        r->hasNext = false;
+        r->totalCapped = false;
+    }
+}
+
+/* ---- Sorting the games on a page ---- */
+
+int64_t wbnGameEntryTime(const WbnGameEntry *e) {
+    return e->endTime > 0 ? e->endTime : e->startTime;
+}
+
+int wbnGameEntryPlayers(const WbnGameEntry *e) {
+    return e->totalPlayers >= 0 ? e->totalPlayers : e->numPlayers;
+}
+
+int wbnGameEntryLength(const WbnGameEntry *e) {
+    if (e->lengthSeconds >= 0) return e->lengthSeconds;
+    return e->gameLengthSeconds > 0 ? e->gameLengthSeconds : -1;
+}
+
+int wbnGsCompareGames(const WbnGameEntry *a, const WbnGameEntry *b,
+                      wbnGsColumn col, bool descending) {
+    int64_t va, vb;
+    switch (col) {
+    case WBN_GS_COL_MAP: {
+        if (a->map[0] == '\0' || b->map[0] == '\0') {
+            return (a->map[0] == '\0') - (b->map[0] == '\0');
+        }
+        int r = SDL_strcasecmp(a->map, b->map);
+        return descending ? -r : r;
+    }
+    case WBN_GS_COL_PLAYERS:
+        va = wbnGameEntryPlayers(a);
+        vb = wbnGameEntryPlayers(b);
+        break;
+    case WBN_GS_COL_LENGTH:
+        va = wbnGameEntryLength(a);
+        vb = wbnGameEntryLength(b);
+        break;
+    case WBN_GS_COL_ENDED:
+        va = wbnGameEntryTime(a);
+        vb = wbnGameEntryTime(b);
+        if (va <= 0) va = -1;
+        if (vb <= 0) vb = -1;
+        break;
+    default:
+        return 0;
+    }
+    if (va == vb) return 0;
+    if (va < 0) return 1;
+    if (vb < 0) return -1;
+    return ((va < vb) != descending) ? -1 : 1;
+}
+
+void wbnGsColumnPressed(wbnGsColumn pressed, wbnGsColumn *col, bool *descending) {
+    bool first = pressed != WBN_GS_COL_MAP;
+    if (*col != pressed) {
+        *col = pressed;
+        *descending = first;
+    } else if (*descending == first) {
+        *descending = !first;
+    } else {
+        *col = WBN_GS_COL_NONE;
+        *descending = false;
+    }
 }

@@ -101,6 +101,9 @@ namespace {
 /* Games on a page of Find a game and My games. */
 const int PAGE_SIZE = 25;
 
+/* The "In the last" a new date condition starts with. */
+const int DEFAULT_LAST_DAYS = 7;
+
 /* The live recording gamefront.c writes beside the finished one; it is
  * rewritten at every lobby entry, so it is not listed. */
 const char *const LIVE_RECORDING = "singleplayer-recording.wbv";
@@ -137,6 +140,7 @@ struct LogComment {
 /* A game in a list: the entry and, once fetched, its comments. */
 struct GameRow {
     WbnGameEntry g;
+    int  order;            /* its place in the server's answer */
     bool detailLoaded;
     std::vector<LogComment> comments;
 };
@@ -165,6 +169,13 @@ struct ListState {
     /* SDL_GetTicks when a 429 or 503 wait ends; 0 when not waiting. */
     Uint64 retryAt = 0;
     int  selected = -1;
+    /* The heading the games on the page are sorted by, kept from page to
+     * page. */
+    wbnGsColumn column = WBN_GS_COL_NONE;
+    bool columnDesc = false;
+    /* "In the last N days": games that ended before this are left out of
+     * the answer being waited for. 0 for none. */
+    int64_t endedAfter = 0;
 };
 
 /* A recording on this device. */
@@ -256,11 +267,6 @@ std::string whenText(int64_t t) {
     return buf;
 }
 
-/* The game's time: when it ended, which the date conditions compare. */
-int64_t gameTime(const WbnGameEntry &g) {
-    return g.endTime > 0 ? g.endTime : g.startTime;
-}
-
 std::string minutesText(int seconds) {
     MessageArgs args = {};
     int mins = (seconds + 30) / 60;
@@ -301,12 +307,6 @@ std::string fmtS(langid id, const char *s) {
     MessageArgs args = {};
     SDL_strlcpy(args.string1, s ? s : "", sizeof(args.string1));
     return langGetTextFmt(id, &args);
-}
-
-/* How many played: everyone, with or without an account, from a search.
- * A log from logs/... gives only the most tanks at once. */
-int playerCount(const WbnGameEntry &g) {
-    return g.totalPlayers >= 0 ? g.totalPlayers : g.numPlayers;
 }
 
 const char *sortLabel(wbnGsSort s) {
@@ -355,7 +355,8 @@ const char *opLabel(wbnGsParam p) {
 }
 
 /* The words of a chip before its value: "Map is", "Rating at least". */
-const char *chipPrefix(wbnGsParam p) {
+const char *chipPrefix(const WbnGsConditions &c, wbnGsParam p) {
+    if (p == WBN_GS_DATE_FROM && c.slot[p].lastDays > 0) return langGetText(STR_DLGWBN_CHIP_DATE_LAST);
     switch (p) {
     case WBN_GS_MAP:         return langGetText(STR_DLGWBN_CHIP_MAP);
     case WBN_GS_MAP_LIKE:    return langGetText(STR_DLGWBN_CHIP_MAP_LIKE);
@@ -414,6 +415,8 @@ std::string chipValue(const WbnGsConditions &c, wbnGsParam p) {
     case WBN_GS_DATE:
     case WBN_GS_DATE_FROM:
     case WBN_GS_DATE_TO:
+        if (p == WBN_GS_DATE_FROM && s.lastDays == 1) return langGetText(STR_DLGWBN_LAST_24_HOURS);
+        if (p == WBN_GS_DATE_FROM && s.lastDays > 1) return fmt1(STR_DLGWBN_LAST_DAYS_FMT, s.lastDays);
         return dayText(s.year, s.month, s.day);
     case WBN_GS_LENGTH_MIN:
     case WBN_GS_LENGTH_MAX:
@@ -511,6 +514,7 @@ private:
     Uint64 noticeUntil = 0;
     bool backRequested = false;
     bool rowFocused = false;     /* the keyboard is on a list row this frame */
+    float rowsLeft = 0, rowsRight = 0;   /* the list's rows on the screen */
 
     /* ---- The list request: one at a time, the newest waiting ---- */
     struct ListRequest {
@@ -633,6 +637,7 @@ private:
     void deleteFile(const DeviceFile &f);
     void requestDeleteAll();
     void searchAgain();
+    void chooseSort(wbnGsSort s);
     void setNotice(const std::string &text);
     std::string gameLink(const WbnGameEntry &g) const;
     void pasteSearchLink();
@@ -656,6 +661,10 @@ private:
     void drawSortRow();
     int  drawChip(int index, wbnGsParam p, bool error);
     void drawList(ListState &L, float height, float width);
+    struct ListColumns { float left[WBN_GS_COL_COUNT]; float right; bool shortDate; };
+    ListColumns listColumns(float left, float right) const;
+    void drawColumnHeadings(ListState &L, float height);
+    void sortRows(ListState &L);
     bool drawGameRow(const GameRow &row, int index, bool selected, float width);
     void drawPager(ListState &L, bool compact);
     void drawListStates(ListState &L);
@@ -668,6 +677,7 @@ private:
     void drawHints(bool gamePage);
     void drawEditor();
     wbnGsField firstFreeField() const;
+    int  stepper(int value, int lo, int hi, int step);
     void drawSortPopup();
     void drawDeleteConfirm();
     void openEditor(wbnGsField f, int param);
@@ -702,6 +712,9 @@ void Browser::startList(int v, int page) {
         /* WBN_GS_QUERY_MAX holds the longest search there can be, so this
          * does not fail. */
         char path[WBN_GS_QUERY_MAX + 16];
+        int64_t now = (int64_t)time(nullptr);
+        wbnGsSlotResolveLastDays(&cond.slot[WBN_GS_DATE_FROM], now);
+        L.endedAfter = wbnGsEndedAfter(&cond, now);
         if (!wbnGsSearchPath(&cond, sort, page, PAGE_SIZE, path, sizeof(path))) return;
         req.path = path;
     } else {
@@ -797,11 +810,13 @@ void Browser::takeListResult() {
     if (res.kind == WBN_GS_RESULT_OK) {
         std::string selKey;
         if (L.selected >= 0 && L.selected < (int)L.rows.size()) selKey = L.rows[L.selected].g.key;
+        wbnGsKeepEndedAfter(&res, L.endedAfter);
         L.rows.clear();
         L.rowsGen++;
         for (int i = 0; i < res.numGames; i++) {
             GameRow row;
             row.g = res.games[i];
+            row.order = i;
             row.detailLoaded = false;
             L.rows.push_back(row);
         }
@@ -816,6 +831,7 @@ void Browser::takeListResult() {
         L.retryAt = 0;
         for (int i = 0; i < res.numWarnings; i++) L.warnings.push_back(res.warnings[i]);
         L.selected = -1;
+        sortRows(L);
         if (selectAfterLoad == 1 && !L.rows.empty()) L.selected = 0;
         else if (selectAfterLoad == 2 && !L.rows.empty()) L.selected = (int)L.rows.size() - 1;
         else if (!selKey.empty()) {
@@ -999,7 +1015,7 @@ void Browser::saveCopy(const WbnGameEntry &g) {
     saveDlg = std::make_shared<PickerState>();
     /* The map and the day, as a name the player can find again. */
     int y, m, d;
-    wbnGsDateFromUnix(gameTime(g), &y, &m, &d);
+    wbnGsDateFromUnix(wbnGameEntryTime(&g), &y, &m, &d);
     char name[160];
     SDL_snprintf(name, sizeof(name), "%s %04d-%02d-%02d.wbv",
                  g.map[0] ? g.map : g.key, y, m, d);
@@ -1057,6 +1073,20 @@ void Browser::searchAgain() {
     gamePageOpen = false;
     showWhoElse = false;
     startList(VIEW_FIND, 1);
+}
+
+/* One of the server's orders. It takes the place of a heading's. */
+void Browser::chooseSort(wbnGsSort s) {
+    ListState &L = lists[VIEW_FIND];
+    if (L.column != WBN_GS_COL_NONE) {
+        L.column = WBN_GS_COL_NONE;
+        L.columnDesc = false;
+        sortRows(L);
+    }
+    if (sort != s) {
+        sort = s;
+        searchAgain();
+    }
 }
 
 std::string Browser::gameLink(const WbnGameEntry &g) const {
@@ -1383,7 +1413,7 @@ void Browser::drawHeader() {
 /* A condition as a pill: the body opens it in the editor, the cross
  * removes it. Returns 1 for the body, 2 for the cross. */
 int Browser::drawChip(int index, wbnGsParam p, bool error) {
-    std::string prefix = chipPrefix(p);
+    std::string prefix = chipPrefix(cond, p);
     std::string value = chipValue(cond, p);
     float h = touch ? btnH : SDL_max(ImGui::GetFrameHeight(), 1.6f * E);
     float padX = E * 0.6f;
@@ -1455,7 +1485,7 @@ void Browser::drawConditions() {
             }
         }
         /* Wrap before a chip that would run past the edge. */
-        std::string pre = chipPrefix(p);
+        std::string pre = chipPrefix(cond, p);
         std::string val = chipValue(cond, p);
         float w = E * 0.6f + ImGui::CalcTextSize(pre.c_str()).x + E * 0.4f +
                   boldWidth(val.c_str()) + btnH;
@@ -1481,6 +1511,21 @@ void Browser::drawConditions() {
     if (button(add.c_str(), ImVec2(addW, chipH), &COL_BTN)) openEditor(firstFreeField(), -1);
     if (full) ImGui::EndDisabled();
     if (full) imguiHelpTooltip(langGetText(STR_DLGWBN_MAX_CONDITIONS));
+    /* The Interesting preset. Lit while it is the search; pressing it then
+     * clears it. */
+    {
+        bool on = wbnGsIsInteresting(&cond);
+        const char *lbl = langGetText(STR_DLGWBN_PRESET_INTERESTING);
+        float w = ImGui::CalcTextSize(lbl).x + E * 1.2f;
+        ImGui::SameLine();
+        if (ImGui::GetCursorScreenPos().x + w > right) ImGui::NewLine();
+        if (button(lbl, ImVec2(w, chipH), &COL_BTN_PLAIN, on)) {
+            if (on) wbnGsInit(&cond);
+            else wbnGsPresetInteresting(&cond, (int64_t)time(nullptr));
+            searchAgain();
+        }
+        imguiHelpTooltip(langGetText(STR_DLGWBN_PRESET_INTERESTING_TIP));
+    }
     if (n > 0 && wide) {
         const char *clr = langGetText(STR_DLGWBN_CLEAR_ALL);
         float cw = ImGui::CalcTextSize(clr).x + E * 1.2f;
@@ -1508,10 +1553,8 @@ void Browser::drawSortRow() {
         if (i > 0) ImGui::SameLine();
         const char *lbl = sortLabel((wbnGsSort)i);
         ImGui::PushID(i);
-        if (button(lbl, ImVec2(ImGui::CalcTextSize(lbl).x + E, h), &COL_BTN_PLAIN, sort == i) &&
-            sort != i) {
-            sort = (wbnGsSort)i;
-            searchAgain();
+        if (button(lbl, ImVec2(ImGui::CalcTextSize(lbl).x + E, h), &COL_BTN_PLAIN, sort == i)) {
+            chooseSort((wbnGsSort)i);
         }
         ImGui::PopID();
     }
@@ -1557,56 +1600,27 @@ bool Browser::drawGameRow(const GameRow &row, int index, bool selected, float wi
     ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->AddLine(ImVec2(a.x, b.y), ImVec2(b.x, b.y), col32(ImVec4(1, 1, 1, 0.06f)));
+    const ListColumns cols = listColumns(a.x, b.x);
     float x0 = a.x + E * 0.4f;
-    float x1 = b.x - E * 0.5f;
     float y1 = a.y + padY;
     float y2 = y1 + lineH + E * 0.15f;
     dl->PushClipRect(a, b, true);
 
-    /* Line 1: replay mark, map, type; the time at the right. */
+    /* The map's column. Line 1: replay mark, map, type. */
     float markR = E * 0.42f;
     if (g.logAvailable) drawReplayMark(dl, ImVec2(x0 + markR, y1 + lineH * 0.5f), markR, col32(COL_REPLAY));
-    float x = x0 + markR * 2.0f + E * 0.4f;
-    std::string when = whenText(gameTime(g));
-    float whenW = ImGui::CalcTextSize(when.c_str()).x;
-    float leftLimit = x1 - whenW - E;
-    dl->PushClipRect(ImVec2(x, a.y), ImVec2(leftLimit, b.y), true);
+    const float textX = x0 + markR * 2.0f + E * 0.4f;
+    const float textEnd = cols.left[WBN_GS_COL_PLAYERS] - E * 0.5f;
+    float x = textX;
+    dl->PushClipRect(ImVec2(x, a.y), ImVec2(textEnd, b.y), true);
     drawBold(dl, ImVec2(x, y1), col32(COL_TEXT), g.map);
     x += boldWidth(g.map) + E * 0.6f;
     dl->AddText(ImVec2(x, y1), col32(COL_DIM), g.gameType);
-    dl->PopClipRect();
-    dl->AddText(ImVec2(x1 - whenW, y1), col32(COL_TEXT), when.c_str());
 
-    /* Line 2: players, the matched ones picked out, guests; then length
-     * and rating at the right. */
-    std::string len = lengthText(g);
-    std::string rating;
-    float ratingW;
-    if (g.numRatings > 0) {
-        char rb[16];
-        SDL_snprintf(rb, sizeof(rb), "%.1f", g.rating);
-        rating = rb;
-        ratingW = E * 1.0f + ImGui::CalcTextSize(rb).x;
-    } else {
-        rating = langGetText(STR_DLGWBN_NOT_RATED);
-        ratingW = ImGui::CalcTextSize(rating.c_str()).x;
-    }
-    float lenW = ImGui::CalcTextSize(len.c_str()).x;
-    float rightBlock = lenW + E * 1.0f + SDL_max(ratingW, E * 3.2f);
-    if (g.numRatings > 0) {
-        float sx = x1 - ratingW;
-        drawStar(dl, ImVec2(sx + E * 0.4f, y2 + lineH * 0.5f), E * 0.42f, col32(COL_STAR));
-        dl->AddText(ImVec2(sx + E * 1.0f, y2), col32(COL_TEXT), rating.c_str());
-    } else {
-        dl->AddText(ImVec2(x1 - ratingW, y2), col32(COL_DIM), rating.c_str());
-    }
-    dl->AddText(ImVec2(x1 - rightBlock, y2), col32(COL_DIM), len.c_str());
-
-    float px = x0 + markR * 2.0f + E * 0.4f;
-    float pLimit = x1 - rightBlock - E * 0.8f;
-    dl->PushClipRect(ImVec2(px, a.y), ImVec2(pLimit, b.y), true);
-    /* Names that do not fit end in an ellipsis, and the guest count is
-     * shown only when it fits whole. */
+    /* Line 2: players, the matched ones picked out, then the guests. Names
+     * that do not fit end in an ellipsis, and the guest count is shown only
+     * when it fits whole. */
+    float px = textX;
     std::string guestText = (g.numNames > 0 && g.guests > 0) ? fmt1(STR_DLGWBN_GUESTS_FMT, g.guests) : std::string();
     float guestW = guestText.empty() ? 0.0f : E * 0.6f + ImGui::CalcTextSize(guestText.c_str()).x;
     const float ellW = ImGui::CalcTextSize("\xe2\x80\xa6").x;
@@ -1617,7 +1631,7 @@ bool Browser::drawGameRow(const GameRow &row, int index, bool selected, float wi
         float nw = m ? boldWidth(nm) : ImGui::CalcTextSize(nm).x;
         bool last = (i + 1 == g.numNames);
         float need = nw + (last ? guestW : ellW + ImGui::CalcTextSize(", ").x);
-        if (px + need > pLimit && !(last && px + nw <= pLimit)) {
+        if (px + need > textEnd && !(last && px + nw <= textEnd)) {
             dl->AddText(ImVec2(px, y2), col32(COL_DIM), "\xe2\x80\xa6");
             cut = true;
             break;
@@ -1634,23 +1648,157 @@ bool Browser::drawGameRow(const GameRow &row, int index, bool selected, float wi
             px += ImGui::CalcTextSize(", ").x;
         }
     }
-    int played = playerCount(g);
-    if (g.numNames == 0 && played > 0) {
-        std::string t = fmt1(played == 1 ? STR_DLGWBN_PLAYERS_ONE : STR_DLGWBN_PLAYERS_FMT, played);
-        dl->AddText(ImVec2(px, y2), col32(COL_DIM), t.c_str());
-    } else if (!guestText.empty() && !cut && px + guestW <= pLimit) {
+    if (!guestText.empty() && !cut && px + guestW <= textEnd) {
         dl->AddText(ImVec2(px + E * 0.6f, y2), col32(COL_DIM), guestText.c_str());
     }
     dl->PopClipRect();
+
+    /* How many played. */
+    int played = wbnGameEntryPlayers(&g);
+    if (played > 0) {
+        char num[16];
+        SDL_snprintf(num, sizeof(num), "%d", played);
+        dl->AddText(ImVec2(cols.left[WBN_GS_COL_PLAYERS], y1), col32(COL_TEXT), num);
+    }
+
+    /* The length, and the rating of a rated game under it. */
+    float lx = cols.left[WBN_GS_COL_LENGTH];
+    dl->PushClipRect(ImVec2(lx, a.y), ImVec2(cols.left[WBN_GS_COL_ENDED] - E * 0.3f, b.y), true);
+    dl->AddText(ImVec2(lx, y1), col32(COL_TEXT), lengthText(g).c_str());
+    if (g.numRatings > 0) {
+        char rating[16];
+        SDL_snprintf(rating, sizeof(rating), "%.1f", g.rating);
+        drawStar(dl, ImVec2(lx + E * 0.4f, y2 + lineH * 0.5f), E * 0.42f, col32(COL_STAR));
+        dl->AddText(ImVec2(lx + E * 1.0f, y2), col32(COL_DIM), rating);
+    }
+    dl->PopClipRect();
+
+    /* The day it ended, and the time under it. */
+    float ex = cols.left[WBN_GS_COL_ENDED];
+    int64_t ended = wbnGameEntryTime(&g);
+    if (ended > 0) {
+        int y, mo, d, hh, mm;
+        wbnGsUtcParts(ended, &y, &mo, &d, &hh, &mm);
+        std::string day = dayText(y, mo, d);
+        if (cols.shortDate) day.erase(day.rfind(' '));   /* no year */
+        char clock[16];
+        SDL_snprintf(clock, sizeof(clock), "%02d:%02d", hh, mm);
+        dl->AddText(ImVec2(ex, y1), col32(COL_TEXT), day.c_str());
+        dl->AddText(ImVec2(ex, y2), col32(COL_DIM), clock);
+    } else {
+        dl->AddText(ImVec2(ex, y1), col32(COL_DIM), langGetText(STR_UNKNOWN));
+    }
     dl->PopClipRect();
     return clicked;
 }
 
+/* Where each column of the list starts, in a row from left to right. */
+Browser::ListColumns Browser::listColumns(float left, float right) const {
+    const float pad = E * 1.3f;   /* the gap, with room for the arrow */
+    auto wide1 = [&](langid id, float least) {
+        return SDL_max(least, ImGui::CalcTextSize(langGetText(id)).x + pad);
+    };
+    ListColumns c;
+    c.right = right;
+    /* Where a phone would leave the map too little room, the date goes
+     * without its year. */
+    for (int pass = 0; pass < 2; pass++) {
+        c.shortDate = pass == 1;
+        c.left[WBN_GS_COL_ENDED] = right - wide1(STR_DLGWBN_COL_PLAYED,
+            ImGui::CalcTextSize(c.shortDate ? "30 Nov" : "30 Nov 2000").x + E * 0.8f);
+        c.left[WBN_GS_COL_LENGTH] = c.left[WBN_GS_COL_ENDED] -
+            wide1(STR_DLGWBN_F_LENGTH, ImGui::CalcTextSize("10 h 00 min").x + E * 0.6f);
+        c.left[WBN_GS_COL_PLAYERS] = c.left[WBN_GS_COL_LENGTH] - wide1(STR_DLGWBN_F_PLAYERS, E * 3.0f);
+        if (c.left[WBN_GS_COL_PLAYERS] - left >= E * 11.0f) break;
+    }
+    c.left[WBN_GS_COL_MAP] = left;
+    return c;
+}
+
+/* Puts the loaded rows in the order of the chosen column, or back in the
+ * server's. The chosen game stays chosen. */
+void Browser::sortRows(ListState &L) {
+    std::string selKey;
+    if (L.selected >= 0 && L.selected < (int)L.rows.size()) selKey = L.rows[L.selected].g.key;
+    std::sort(L.rows.begin(), L.rows.end(), [&L](const GameRow &a, const GameRow &b) {
+        int r = wbnGsCompareGames(&a.g, &b.g, L.column, L.columnDesc);
+        return r != 0 ? r < 0 : a.order < b.order;
+    });
+    if (selKey.empty()) return;
+    for (int i = 0; i < (int)L.rows.size(); i++) {
+        if (selKey == L.rows[i].g.key) L.selected = i;
+    }
+}
+
+/* The headings over the list. Pressing one sorts the games on the page. */
+void Browser::drawColumnHeadings(ListState &L, float height) {
+    static const struct { wbnGsColumn col; langid label; } heads[] = {
+        { WBN_GS_COL_MAP,     STR_DLGWBN_F_MAP },
+        { WBN_GS_COL_PLAYERS, STR_DLGWBN_F_PLAYERS },
+        { WBN_GS_COL_LENGTH,  STR_DLGWBN_F_LENGTH },
+        { WBN_GS_COL_ENDED,   STR_DLGWBN_COL_PLAYED },
+    };
+    const int n = (int)SDL_arraysize(heads);
+    ImVec2 start = ImGui::GetCursorScreenPos();
+    const ListColumns cols = listColumns(rowsLeft, rowsRight);
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    for (int i = 0; i < n; i++) {
+        float x = cols.left[heads[i].col] - (i > 0 ? E * 0.3f : 0.0f);
+        float end = i + 1 < n ? cols.left[heads[i + 1].col] - E * 0.3f : cols.right;
+        if (end - x < 1.0f) continue;
+        ImGui::SetCursorScreenPos(ImVec2(x, start.y));
+        ImGui::PushID(i);
+        bool pressed = ImGui::InvisibleButton("##head", ImVec2(end - x, height));
+        ImGui::PopID();
+        imguiHandOnHover();
+        bool lit = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        imguiHelpTooltip(langGetText(STR_DLGWBN_COL_TIP));
+        bool on = L.column == heads[i].col;
+        if (lit) dl->AddRectFilled(ImVec2(x, start.y), ImVec2(end, start.y + height), col32(COL_BTN_PLAIN), E * 0.2f);
+        const char *lbl = langGetText(heads[i].label);
+        float tx = x + (i > 0 ? E * 0.3f : E * 0.4f);
+        ImU32 tint = col32(on || lit ? COL_TEXT : COL_DIM);
+        dl->PushClipRect(ImVec2(x, start.y), ImVec2(end, start.y + height), true);
+        dl->AddText(ImVec2(tx, start.y + (height - E) * 0.5f), tint, lbl);
+        if (on) {
+            ImVec2 c(tx + ImGui::CalcTextSize(lbl).x + E * 0.55f, start.y + height * 0.5f);
+            float r = E * 0.26f, up = L.columnDesc ? 1.0f : -1.0f;
+            /* ImGui wants the corners clockwise. */
+            ImVec2 l(c.x - r, c.y - up * r * 0.7f), q(c.x + r, c.y - up * r * 0.7f), tip(c.x, c.y + up * r * 0.9f);
+            if (L.columnDesc) dl->AddTriangleFilled(l, q, tip, tint);
+            else dl->AddTriangleFilled(l, tip, q, tint);
+        }
+        dl->PopClipRect();
+        if (pressed) {
+            wbnGsColumnPressed(heads[i].col, &L.column, &L.columnDesc);
+            sortRows(L);
+        }
+    }
+    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + height));
+    ImGui::Dummy(ImVec2(0, 0));
+}
+
 void Browser::drawList(ListState &L, float height, float width) {
+    if (!L.rows.empty()) {
+        float headH = touch ? btnH : SDL_max(ImGui::GetFrameHeight(), 1.5f * E);
+        float top = ImGui::GetCursorPosY();
+        if (rowsRight <= rowsLeft) {
+            /* No rows drawn yet: the list box without its scroll bar. */
+            rowsLeft = ImGui::GetCursorScreenPos().x + ImGui::GetStyle().WindowPadding.x;
+            rowsRight = ImGui::GetCursorScreenPos().x +
+                        (width > 0 ? width : ImGui::GetContentRegionAvail().x) - ImGui::GetStyle().WindowPadding.x;
+        }
+        drawColumnHeadings(L, headH);
+        height -= ImGui::GetCursorPosY() - top;
+    }
     ImGui::BeginChild("##ListBox", ImVec2(width, height), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
     bool dim = L.loading;
     if (dim) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.45f);
     float rowW = ImGui::GetContentRegionAvail().x;
+    /* The headings over the list line up with the rows of the frame before,
+     * which a scroll bar makes narrower. */
+    rowsLeft = ImGui::GetCursorScreenPos().x;
+    rowsRight = rowsLeft + rowW;
     rowFocused = false;
     pageFocusKey.clear();   /* the next game page opened takes the focus again */
     for (int i = 0; i < (int)L.rows.size(); i++) {
@@ -1825,7 +1973,7 @@ void Browser::drawListStates(ListState &L) {
             if (n > 0) {
                 std::vector<std::pair<std::string, int>> btns;
                 int last = wbnGsLastAdded(&cond);
-                std::string chip = std::string(chipPrefix((wbnGsParam)last)) + " " + chipValue(cond, (wbnGsParam)last);
+                std::string chip = std::string(chipPrefix(cond, (wbnGsParam)last)) + " " + chipValue(cond, (wbnGsParam)last);
                 btns.push_back({ fmtS(STR_DLGWBN_REMOVE_FMT, chip.c_str()), 1 });
                 if (n > 1) btns.push_back({ langGetText(STR_DLGWBN_CLEAR_ALL), 2 });
                 ImGui::SetCursorScreenPos(ImVec2(boxMin.x, ImGui::GetCursorScreenPos().y + E * 0.4f));
@@ -1901,7 +2049,7 @@ void Browser::drawDetails(GameRow &row, bool page) {
     }
     if (g.gameType[0]) ImGui::TextUnformatted(fmtS(STR_DLGWBN_GAME_TYPE_FMT, g.gameType).c_str());
     {
-        std::string line = whenText(gameTime(g)) + " UTC";
+        std::string line = whenText(wbnGameEntryTime(&g)) + " UTC";
         std::string len = lengthText(g);
         if (!len.empty()) line += "  \xc2\xb7  " + len;
         ImGui::TextUnformatted(line.c_str());
@@ -1952,8 +2100,8 @@ void Browser::drawDetails(GameRow &row, bool page) {
             ImGui::Dummy(ImVec2(w, ImGui::GetTextLineHeight()));
         }
         if (g.guests > 0) ImGui::TextColored(COL_DIM, "%s", fmt1(STR_DLGWBN_AND_GUESTS_FMT, g.guests).c_str());
-    } else if (playerCount(g) > 0) {
-        int played = playerCount(g);
+    } else if (wbnGameEntryPlayers(&g) > 0) {
+        int played = wbnGameEntryPlayers(&g);
         ImGui::TextColored(COL_DIM, "%s", fmt1(played == 1 ? STR_DLGWBN_PLAYERS_ONE : STR_DLGWBN_PLAYERS_FMT, played).c_str());
     }
     ImGui::Separator();
@@ -2361,6 +2509,8 @@ void Browser::openEditor(wbnGsField f, int param) {
         for (int i = 0; i < n; i++) {
             if (cond.slot[ps[i]].set) { param = ps[i]; break; }
         }
+        /* A new date condition starts as "In the last". */
+        if (f == WBN_GS_FIELD_DATE && !cond.slot[param].set) param = WBN_GS_DATE_FROM;
     }
     editParam = (wbnGsParam)param;
     if (cond.slot[param].set) {
@@ -2377,6 +2527,7 @@ void Browser::openEditor(wbnGsField f, int param) {
         case WBN_GS_FIELD_TYPE:   edit.types = WBN_GS_TYPE_OPEN; break;
         case WBN_GS_FIELD_DATE:
             wbnGsDateFromUnix((int64_t)time(nullptr), &edit.year, &edit.month, &edit.day);
+            if (param == WBN_GS_DATE_FROM) edit.lastDays = DEFAULT_LAST_DAYS;
             break;
         default: break;
         }
@@ -2390,6 +2541,29 @@ void Browser::openEditor(wbnGsField f, int param) {
     }
     suggestFor.clear();
     suggestWanted.clear();
+}
+
+/* A number with - and + buttons, kept between lo and hi. */
+int Browser::stepper(int value, int lo, int hi, int step) {
+    const bool atLo = value <= lo, atHi = value >= hi;
+    ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+    if (atLo) ImGui::BeginDisabled();
+    bool minus = button("-", ImVec2(btnH * 1.3f, btnH), &COL_BTN);
+    if (atLo) ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(E * 5.0f);
+    float y = ImGui::GetCursorPosY();
+    ImGui::SetCursorPosY(y + (btnH - ImGui::GetFrameHeight()) * 0.5f);
+    ImGui::InputInt("##num", &value, 0, 0);
+    ImGui::SameLine();
+    ImGui::SetCursorPosY(y);
+    if (atHi) ImGui::BeginDisabled();
+    bool plus = button("+", ImVec2(btnH * 1.3f, btnH), &COL_BTN);
+    if (atHi) ImGui::EndDisabled();
+    ImGui::PopItemFlag();
+    if (minus) value -= step;
+    if (plus) value += step;
+    return SDL_clamp(value, lo, hi);
 }
 
 void Browser::drawEditor() {
@@ -2458,13 +2632,24 @@ void Browser::drawEditor() {
     ImGui::TextUnformatted(fieldLabel(editField));
     wbnGsParam ps[3];
     int np = wbnGsFieldParams(editField, ps);
+    const bool lastMode = editParam == WBN_GS_DATE_FROM && edit.lastDays > 0;
+    if (editField == WBN_GS_FIELD_DATE) {
+        /* "In the last" is date_from too, counted back from now. */
+        const char *lbl = langGetText(STR_DLGWBN_OP_LAST);
+        if (button(lbl, ImVec2(ImGui::CalcTextSize(lbl).x + E * 1.2f, btnH), &COL_BTN_PLAIN, lastMode) && !lastMode) {
+            editParam = WBN_GS_DATE_FROM;
+            edit.lastDays = cond.slot[WBN_GS_DATE_FROM].lastDays > 0 ? cond.slot[WBN_GS_DATE_FROM].lastDays
+                                                                     : DEFAULT_LAST_DAYS;
+        }
+        ImGui::SameLine();
+    }
     if (editField != WBN_GS_FIELD_REPLAY && np > 0) {
         for (int i = 0; i < np; i++) {
             if (i > 0) ImGui::SameLine();
             const char *lbl = opLabel(ps[i]);
             ImGui::PushID(i);
-            if (button(lbl, ImVec2(ImGui::CalcTextSize(lbl).x + E * 1.2f, btnH), &COL_BTN_PLAIN, editParam == ps[i]) &&
-                editParam != ps[i]) {
+            if (button(lbl, ImVec2(ImGui::CalcTextSize(lbl).x + E * 1.2f, btnH), &COL_BTN_PLAIN, editParam == ps[i] && !lastMode) &&
+                (editParam != ps[i] || lastMode)) {
                 editParam = ps[i];
                 /* That comparison's own condition when it has one; else
                  * the value carries over. */
@@ -2472,6 +2657,7 @@ void Browser::drawEditor() {
                     edit = cond.slot[editParam];
                     SDL_strlcpy(mapInput, edit.text, sizeof(mapInput));
                 }
+                edit.lastDays = 0;
                 if (editParam == WBN_GS_TYPE && (edit.types & (edit.types - 1))) {
                     /* Is takes one type. */
                     for (unsigned bit : s_typeBits) {
@@ -2573,28 +2759,31 @@ void Browser::drawEditor() {
         if (editField == WBN_GS_FIELD_LENGTH) { hi = WBN_GS_LENGTH_LIMIT; step = 5; unit = STR_DLGWBN_UNIT_MINUTES; note = STR_DLGWBN_NOTE_LENGTH; }
         if (editField == WBN_GS_FIELD_RATING) { lo = WBN_GS_RATING_LOW; hi = WBN_GS_RATING_HIGH; unit = STR_DLGWBN_UNIT_RATING; note = STR_DLGWBN_NOTE_RATING; }
         ImGui::TextColored(COL_DIM, "%s", langGetText(unit));
-        ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
-        if (edit.number <= lo) ImGui::BeginDisabled();
-        bool minus = button("-", ImVec2(btnH * 1.3f, btnH), &COL_BTN);
-        if (edit.number <= lo) ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(E * 5.0f);
-        float y = ImGui::GetCursorPosY();
-        ImGui::SetCursorPosY(y + (btnH - ImGui::GetFrameHeight()) * 0.5f);
-        ImGui::InputInt("##num", &edit.number, 0, 0);
-        ImGui::SameLine();
-        ImGui::SetCursorPosY(y);
-        if (edit.number >= hi) ImGui::BeginDisabled();
-        bool plus = button("+", ImVec2(btnH * 1.3f, btnH), &COL_BTN);
-        if (edit.number >= hi) ImGui::EndDisabled();
-        ImGui::PopItemFlag();
-        if (minus) edit.number -= step;
-        if (plus) edit.number += step;
-        edit.number = SDL_clamp(edit.number, lo, hi);
+        edit.number = stepper(edit.number, lo, hi, step);
         ImGui::TextColored(COL_DIM, "%s", langGetText(note));
         break;
     }
     case WBN_GS_FIELD_DATE: {
+        if (editParam == WBN_GS_DATE_FROM && edit.lastDays > 0) {
+            ImGui::TextColored(COL_DIM, "%s", langGetText(STR_DLGWBN_UNIT_DAYS));
+            edit.lastDays = stepper(edit.lastDays, 1, WBN_GS_LAST_DAYS_LIMIT, 1);
+            /* One press for each of the first seven. */
+            float right = ImGui::GetCursorScreenPos().x + cw;
+            for (int d = 1; d <= 7; d++) {
+                char lbl[8];
+                SDL_snprintf(lbl, sizeof(lbl), "%d", d);
+                if (d > 1) {
+                    ImGui::SameLine();
+                    if (ImGui::GetCursorScreenPos().x + btnH * 1.2f > right) ImGui::NewLine();
+                }
+                ImGui::PushID(d + 600);
+                if (button(lbl, ImVec2(btnH * 1.2f, btnH), &COL_BTN_PLAIN, edit.lastDays == d)) edit.lastDays = d;
+                ImGui::PopID();
+            }
+            wbnGsSlotResolveLastDays(&edit, (int64_t)time(nullptr));
+            ImGui::TextColored(COL_DIM, "%s", langGetText(STR_DLGWBN_NOTE_LAST));
+            break;
+        }
         static const langid partIds[3] = { STR_DLGWBN_YEAR, STR_DLGWBN_MONTH, STR_DLGWBN_DAY };
         for (int unit = 0; unit < 3; unit++) {
             ImGui::PushID(unit + 300);
@@ -2739,10 +2928,7 @@ void Browser::drawSortPopup() {
     for (int i = 0; i < WBN_GS_SORT_COUNT; i++) {
         ImGui::PushID(i);
         if (button(sortLabel((wbnGsSort)i), ImVec2(colW, btnH), &COL_BTN_PLAIN, sort == i)) {
-            if (sort != i) {
-                sort = (wbnGsSort)i;
-                searchAgain();
-            }
+            chooseSort((wbnGsSort)i);
             close = true;
         }
         if (sort == i) ImGui::SetItemDefaultFocus();

@@ -848,6 +848,16 @@
 #define STR_DLGWBN_TODAY                         4259
 #define STR_DLGWBN_7DAYS                         4260
 #define STR_DLGWBN_30DAYS                        4261
+#define STR_DLGWBN_PRESET_INTERESTING            4930
+#define STR_DLGWBN_PRESET_INTERESTING_TIP        4931
+#define STR_DLGWBN_OP_LAST                       4932
+#define STR_DLGWBN_CHIP_DATE_LAST                4933
+#define STR_DLGWBN_LAST_24_HOURS                 4934
+#define STR_DLGWBN_LAST_DAYS_FMT                 4935
+#define STR_DLGWBN_UNIT_DAYS                     4936
+#define STR_DLGWBN_NOTE_LAST                     4937
+#define STR_DLGWBN_COL_PLAYED                    4938
+#define STR_DLGWBN_COL_TIP                       4939
 #define STR_DLGWBN_NOTE_MAP_IS                   4262
 #define STR_DLGWBN_NOTE_MAP_LIKE                 4263
 #define STR_DLGWBN_NOTE_PLAYERS                  4264

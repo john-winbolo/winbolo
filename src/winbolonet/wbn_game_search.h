@@ -60,6 +60,9 @@ struct cJSON;
 #define WBN_GS_MAX_RESULTS      500  /* matches a search pages through */
 #define WBN_GS_MAX_LIMIT        100  /* games on one page */
 
+/* The longest "in the last N days" the dialog offers. */
+#define WBN_GS_LAST_DAYS_LIMIT  365
+
 /* Room for the longest query string the conditions can make, with its NUL.
  * A search has at most 8 conditions. The longest are the three player
  * lists as name[]= entries: 18 names of 63 bytes, each byte three
@@ -142,6 +145,9 @@ typedef struct {
     int      numNames;
     int      number;
     int      year, month, day;
+    int      lastDays;                  /* date_from only: 0 a fixed date,
+                                           else the last this many days of 24
+                                           hours, counted back from now */
     unsigned types;
 } WbnGsSlot;
 
@@ -189,6 +195,26 @@ wbnGsSort   wbnGsSortFromName(const char *name);
 
 /* Whether a slot's value is one the server takes for that parameter. */
 bool wbnGsSlotValid(wbnGsParam p, const WbnGsSlot *s);
+
+/* ---- The last N days ---- */
+
+/* Writes the day a date_from slot with lastDays set starts on, as of now.
+ * The server compares whole UTC days, so that day reaches back a little
+ * further than lastDays * 24 hours; wbnGsKeepEndedAfter drops the extra
+ * games. Nothing changes in a slot with a fixed date. */
+void wbnGsSlotResolveLastDays(WbnGsSlot *s, int64_t now);
+/* The earliest end time a search's date_from takes when it counts back
+ * from now, or 0 when it does not. */
+int64_t wbnGsEndedAfter(const WbnGsConditions *c, int64_t now);
+
+/* ---- The Interesting preset ---- */
+
+/* Replaces c with: tournament or strict tournament (type takes one type,
+ * so this is type_not open and scripted), at least 2 players, and ended in
+ * the last 24 hours. */
+void wbnGsPresetInteresting(WbnGsConditions *c, int64_t now);
+/* Whether c is that search and nothing more. */
+bool wbnGsIsInteresting(const WbnGsConditions *c);
 
 /* ---- Query strings and addresses ---- */
 
@@ -354,6 +380,43 @@ typedef struct {
 void wbnGsParseResponse(int httpStatus, const char *body, int retryAfter,
                         WbnGsResult *out);
 void wbnGsResultFree(WbnGsResult *r);
+
+/* Drops the games of a page that ended before endedAfter (0 drops none)
+ * and corrects the totals where the page shows what they are: when it is
+ * the only page, or when the newest come first, so that the first game
+ * dropped ends the list. On other pages the server's totals stay, which
+ * can be a few games too many. */
+void wbnGsKeepEndedAfter(WbnGsResult *r, int64_t endedAfter);
+
+/* ---- Sorting the games on a page ---- */
+
+/* The columns of the list. The server orders a search by none of players,
+ * map or shortest, so these order only the games that are loaded. */
+typedef enum {
+    WBN_GS_COL_NONE = 0,     /* as the server sent them */
+    WBN_GS_COL_MAP,
+    WBN_GS_COL_PLAYERS,
+    WBN_GS_COL_LENGTH,
+    WBN_GS_COL_ENDED,
+    WBN_GS_COL_COUNT
+} wbnGsColumn;
+
+/* When the game ended, or started when the end is not known. */
+int64_t wbnGameEntryTime(const WbnGameEntry *e);
+/* How many played: everyone, or the most tanks at once for a log that does
+ * not say. */
+int wbnGameEntryPlayers(const WbnGameEntry *e);
+/* The length in seconds, or -1 when not known. */
+int wbnGameEntryLength(const WbnGameEntry *e);
+/* Below 0 when a goes before b, above 0 when after, 0 when the column does
+ * not tell them apart. A game whose value is not known goes last in both
+ * directions. */
+int wbnGsCompareGames(const WbnGameEntry *a, const WbnGameEntry *b,
+                      wbnGsColumn col, bool descending);
+/* Pressing a column's heading: its first direction (A to Z for the map,
+ * most first for the others), then the other one, then the server's order
+ * again. */
+void wbnGsColumnPressed(wbnGsColumn pressed, wbnGsColumn *col, bool *descending);
 
 #ifdef __cplusplus
 }
