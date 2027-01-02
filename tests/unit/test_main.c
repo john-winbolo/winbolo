@@ -1283,6 +1283,7 @@ static const UnitTestEntry s_tests[] = {
     { "wbn_game_search_interesting", run_wbn_game_search_interesting },
     { "wbn_game_search_keep_ended", run_wbn_game_search_keep_ended },
     { "wbn_game_search_columns", run_wbn_game_search_columns },
+    { "wbn_game_search_ago", run_wbn_game_search_ago },
     { "nav_outline_first_enter_shows", run_nav_outline_first_enter_shows },
     { "nav_outline_first_space_shows", run_nav_outline_first_space_shows },
     { "nav_outline_first_arrow_shows", run_nav_outline_first_arrow_shows },

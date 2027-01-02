@@ -850,6 +850,25 @@ void wbnGsUtcParts(int64_t unixSeconds, int *year, int *month, int *day,
     if (minute) *minute = (int)((secs % 3600) / 60);
 }
 
+wbnGsAgoUnit wbnGsAgo(int64_t unixSeconds, int64_t now, int *count) {
+    static const struct { int64_t seconds; wbnGsAgoUnit unit; } units[] = {
+        { 365 * 86400, WBN_GS_AGO_YEARS },
+        { 30 * 86400,  WBN_GS_AGO_MONTHS },
+        { 86400,       WBN_GS_AGO_DAYS },
+        { 3600,        WBN_GS_AGO_HOURS },
+        { 60,          WBN_GS_AGO_MINUTES },
+    };
+    int64_t age = now - unixSeconds;
+    for (size_t i = 0; i < sizeof(units) / sizeof(units[0]); i++) {
+        if (age >= units[i].seconds) {
+            *count = (int)(age / units[i].seconds);
+            return units[i].unit;
+        }
+    }
+    *count = 0;
+    return WBN_GS_AGO_NOW;
+}
+
 /* ---- Layout ---- */
 
 bool wbnGsWideLayout(float widthEm, float heightEm) {

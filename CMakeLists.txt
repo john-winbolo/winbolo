@@ -8035,6 +8035,7 @@ set(_unit_test_names
     wbn_game_search_interesting
     wbn_game_search_keep_ended
     wbn_game_search_columns
+    wbn_game_search_ago
     nav_outline_first_enter_shows
     nav_outline_first_space_shows
     nav_outline_first_arrow_shows

@@ -309,6 +309,40 @@ std::string fmtS(langid id, const char *s) {
     return langGetTextFmt(id, &args);
 }
 
+/* "3 h ago". */
+std::string agoText(int64_t t) {
+    if (t <= 0) return langGetText(STR_UNKNOWN);
+    int n = 0;
+    switch (wbnGsAgo(t, (int64_t)time(nullptr), &n)) {
+    case WBN_GS_AGO_MINUTES: return fmt1(STR_DLGWBN_AGO_MIN_FMT, n);
+    case WBN_GS_AGO_HOURS:   return fmt1(STR_DLGWBN_AGO_HOURS_FMT, n);
+    case WBN_GS_AGO_DAYS:    return n == 1 ? std::string(langGetText(STR_DLGWBN_AGO_DAY)) : fmt1(STR_DLGWBN_AGO_DAYS_FMT, n);
+    case WBN_GS_AGO_MONTHS:  return fmt1(STR_DLGWBN_AGO_MONTHS_FMT, n);
+    case WBN_GS_AGO_YEARS:   return fmt1(STR_DLGWBN_AGO_YEARS_FMT, n);
+    default:                 return langGetText(STR_DLGWBN_AGO_JUST_NOW);
+    }
+}
+
+/* "31 Dec 2026  19:38 (UTC-5)": this device's time and its zone, as the
+ * zone was on that day. In UTC when the device has no zone to give. */
+std::string localWhenText(int64_t t) {
+    if (t <= 0) return langGetText(STR_UNKNOWN);
+    SDL_DateTime dt;
+    if (!SDL_TimeToDateTime((SDL_Time)SDL_SECONDS_TO_NS(t), &dt, true) || dt.utc_offset == 0) {
+        return whenText(t) + " UTC";
+    }
+    int off = dt.utc_offset < 0 ? -dt.utc_offset : dt.utc_offset;
+    char zone[24], buf[112];
+    if (off % 3600 >= 60) {
+        SDL_snprintf(zone, sizeof(zone), "UTC%c%d:%02d", dt.utc_offset < 0 ? '-' : '+', off / 3600, off % 3600 / 60);
+    } else {
+        SDL_snprintf(zone, sizeof(zone), "UTC%c%d", dt.utc_offset < 0 ? '-' : '+', off / 3600);
+    }
+    SDL_snprintf(buf, sizeof(buf), "%s  %02d:%02d (%s)", dayText(dt.year, dt.month, dt.day).c_str(),
+                 dt.hour, dt.minute, zone);
+    return buf;
+}
+
 const char *sortLabel(wbnGsSort s) {
     switch (s) {
     case WBN_GS_SORT_OLDEST:  return langGetText(STR_DLGWBN_SORT_OLDEST);
@@ -661,7 +695,7 @@ private:
     void drawSortRow();
     int  drawChip(int index, wbnGsParam p, bool error);
     void drawList(ListState &L, float height, float width);
-    struct ListColumns { float left[WBN_GS_COL_COUNT]; float right; bool shortDate; };
+    struct ListColumns { float left[WBN_GS_COL_COUNT]; float right; };
     ListColumns listColumns(float left, float right) const;
     void drawColumnHeadings(ListState &L, float height);
     void sortRows(ListState &L);
@@ -1558,7 +1592,7 @@ void Browser::drawSortRow() {
         }
         ImGui::PopID();
     }
-    /* "137 games · 26–50 shown · Times are UTC" at the right. */
+    /* "137 games · 26–50 shown" at the right. */
     std::string info;
     if (L.fetched && !L.hasError) {
         info = fmt1(L.total == 1 ? STR_DLGWBN_GAMES_ONE : STR_DLGWBN_GAMES_FMT, L.total);
@@ -1569,9 +1603,7 @@ void Browser::drawSortRow() {
             info += "  \xc2\xb7  ";
             info += langGetTextFmt(STR_DLGWBN_SHOWN_FMT, &a);
         }
-        info += "  \xc2\xb7  ";
     }
-    info += langGetText(STR_DLGWBN_TIMES_UTC);
     float iw = ImGui::CalcTextSize(info.c_str()).x;
     ImGui::SameLine();
     float x = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - iw;
@@ -1595,6 +1627,7 @@ bool Browser::drawGameRow(const GameRow &row, int index, bool selected, float wi
     bool clicked = ImGui::Selectable("##row", selected, ImGuiSelectableFlags_None, ImVec2(width, rowH));
     ImGui::PopStyleColor(3);
     imguiHandOnHover();
+    bool tipDue = ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip);
     ImGui::PopID();
 
     ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -1673,20 +1706,12 @@ bool Browser::drawGameRow(const GameRow &row, int index, bool selected, float wi
     }
     dl->PopClipRect();
 
-    /* The day it ended, and the time under it. */
+    /* How long ago it ended. The date and time are in its tooltip. */
     float ex = cols.left[WBN_GS_COL_ENDED];
     int64_t ended = wbnGameEntryTime(&g);
-    if (ended > 0) {
-        int y, mo, d, hh, mm;
-        wbnGsUtcParts(ended, &y, &mo, &d, &hh, &mm);
-        std::string day = dayText(y, mo, d);
-        if (cols.shortDate) day.erase(day.rfind(' '));   /* no year */
-        char clock[16];
-        SDL_snprintf(clock, sizeof(clock), "%02d:%02d", hh, mm);
-        dl->AddText(ImVec2(ex, y1), col32(COL_TEXT), day.c_str());
-        dl->AddText(ImVec2(ex, y2), col32(COL_DIM), clock);
-    } else {
-        dl->AddText(ImVec2(ex, y1), col32(COL_DIM), langGetText(STR_UNKNOWN));
+    dl->AddText(ImVec2(ex, y1), col32(ended > 0 ? COL_TEXT : COL_DIM), agoText(ended).c_str());
+    if (tipDue && ended > 0 && ImGui::GetIO().MousePos.x >= ex) {
+        ImGui::SetTooltip("%s", localWhenText(ended).c_str());
     }
     dl->PopClipRect();
     return clicked;
@@ -1700,17 +1725,14 @@ Browser::ListColumns Browser::listColumns(float left, float right) const {
     };
     ListColumns c;
     c.right = right;
-    /* Where a phone would leave the map too little room, the date goes
-     * without its year. */
-    for (int pass = 0; pass < 2; pass++) {
-        c.shortDate = pass == 1;
-        c.left[WBN_GS_COL_ENDED] = right - wide1(STR_DLGWBN_COL_PLAYED,
-            ImGui::CalcTextSize(c.shortDate ? "30 Nov" : "30 Nov 2000").x + E * 0.8f);
-        c.left[WBN_GS_COL_LENGTH] = c.left[WBN_GS_COL_ENDED] -
-            wide1(STR_DLGWBN_F_LENGTH, ImGui::CalcTextSize("10 h 00 min").x + E * 0.6f);
-        c.left[WBN_GS_COL_PLAYERS] = c.left[WBN_GS_COL_LENGTH] - wide1(STR_DLGWBN_F_PLAYERS, E * 3.0f);
-        if (c.left[WBN_GS_COL_PLAYERS] - left >= E * 11.0f) break;
-    }
+    /* The widest ages, in the language that is set. */
+    float ago = SDL_max(ImGui::CalcTextSize(fmt1(STR_DLGWBN_AGO_DAYS_FMT, 29).c_str()).x,
+                        SDL_max(ImGui::CalcTextSize(fmt1(STR_DLGWBN_AGO_MIN_FMT, 59).c_str()).x,
+                                ImGui::CalcTextSize(langGetText(STR_DLGWBN_AGO_JUST_NOW)).x));
+    c.left[WBN_GS_COL_ENDED] = right - wide1(STR_DLGWBN_COL_PLAYED, ago + E * 0.6f);
+    c.left[WBN_GS_COL_LENGTH] = c.left[WBN_GS_COL_ENDED] -
+        wide1(STR_DLGWBN_F_LENGTH, ImGui::CalcTextSize("10 h 00 min").x + E * 0.6f);
+    c.left[WBN_GS_COL_PLAYERS] = c.left[WBN_GS_COL_LENGTH] - wide1(STR_DLGWBN_F_PLAYERS, E * 3.0f);
     c.left[WBN_GS_COL_MAP] = left;
     return c;
 }
@@ -2049,7 +2071,7 @@ void Browser::drawDetails(GameRow &row, bool page) {
     }
     if (g.gameType[0]) ImGui::TextUnformatted(fmtS(STR_DLGWBN_GAME_TYPE_FMT, g.gameType).c_str());
     {
-        std::string line = whenText(wbnGameEntryTime(&g)) + " UTC";
+        std::string line = localWhenText(wbnGameEntryTime(&g));
         std::string len = lengthText(g);
         if (!len.empty()) line += "  \xc2\xb7  " + len;
         ImGui::TextUnformatted(line.c_str());

@@ -269,6 +269,18 @@ void wbnGsDateFromUnix(int64_t unixSeconds, int *year, int *month, int *day);
 void wbnGsUtcParts(int64_t unixSeconds, int *year, int *month, int *day,
                    int *hour, int *minute);
 
+/* How long ago something was, in the largest unit that gives at least 1. */
+typedef enum {
+    WBN_GS_AGO_NOW = 0,   /* under a minute, or ahead of this clock */
+    WBN_GS_AGO_MINUTES,
+    WBN_GS_AGO_HOURS,
+    WBN_GS_AGO_DAYS,
+    WBN_GS_AGO_MONTHS,    /* of 30 days */
+    WBN_GS_AGO_YEARS      /* of 365 days */
+} wbnGsAgoUnit;
+/* Rounds down. count gets the number of units, 0 for WBN_GS_AGO_NOW. */
+wbnGsAgoUnit wbnGsAgo(int64_t unixSeconds, int64_t now, int *count);
+
 /* ---- Layout ---- */
 
 /* Whether the dialog has room for the list and the game side by side:

@@ -858,6 +858,13 @@
 #define STR_DLGWBN_NOTE_LAST                     4937
 #define STR_DLGWBN_COL_PLAYED                    4938
 #define STR_DLGWBN_COL_TIP                       4939
+#define STR_DLGWBN_AGO_JUST_NOW                  4943
+#define STR_DLGWBN_AGO_MIN_FMT                   4944
+#define STR_DLGWBN_AGO_HOURS_FMT                 4945
+#define STR_DLGWBN_AGO_DAY                       4946
+#define STR_DLGWBN_AGO_DAYS_FMT                  4947
+#define STR_DLGWBN_AGO_MONTHS_FMT                4948
+#define STR_DLGWBN_AGO_YEARS_FMT                 4949
 #define STR_DLGWBN_NOTE_MAP_IS                   4262
 #define STR_DLGWBN_NOTE_MAP_LIKE                 4263
 #define STR_DLGWBN_NOTE_PLAYERS                  4264

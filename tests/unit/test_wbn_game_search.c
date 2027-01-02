@@ -1149,3 +1149,29 @@ int run_wbn_game_search_columns(void) {
   fails += expectTrue("another heading", col == WBN_GS_COL_LENGTH && desc);
   return fails;
 }
+
+/* How long ago: each unit's first second, and the one before it. */
+int run_wbn_game_search_ago(void) {
+  static const struct { int64_t age; wbnGsAgoUnit unit; int count; } cases[] = {
+    { -500, WBN_GS_AGO_NOW, 0 },
+    { 59, WBN_GS_AGO_NOW, 0 },
+    { 60, WBN_GS_AGO_MINUTES, 1 },
+    { 3599, WBN_GS_AGO_MINUTES, 59 },
+    { 3600, WBN_GS_AGO_HOURS, 1 },
+    { 86399, WBN_GS_AGO_HOURS, 23 },
+    { 86400, WBN_GS_AGO_DAYS, 1 },
+    { 30 * 86400 - 1, WBN_GS_AGO_DAYS, 29 },
+    { 30 * 86400, WBN_GS_AGO_MONTHS, 1 },
+    { 365 * 86400 - 1, WBN_GS_AGO_MONTHS, 12 },
+    { 365 * 86400, WBN_GS_AGO_YEARS, 1 },
+    { (int64_t)800 * 86400, WBN_GS_AGO_YEARS, 2 },
+  };
+  const int64_t now = 1798848460;
+  int fails = 0;
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    int count = -1;
+    fails += expectInt("unit", wbnGsAgo(now - cases[i].age, now, &count), cases[i].unit);
+    fails += expectInt("count", count, cases[i].count);
+  }
+  return fails;
+}
