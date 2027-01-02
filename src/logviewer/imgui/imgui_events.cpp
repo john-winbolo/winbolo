@@ -571,7 +571,7 @@ static void keep_selected_line(void) {
  * events (412)" with every kind ticked, "Tank killed (37)" with one, and
  * "37 of 412 events" with any other choice. In a narrow panel it says only
  * the number, "(37)", and in a narrower one it is the arrow alone. */
-static void draw_filter_combo(void) {
+static void draw_filter_combo(float availW) {
     const ImGuiStyle &style = ImGui::GetStyle();
     char full[200];
     char count[32];
@@ -592,7 +592,6 @@ static void draw_filter_combo(void) {
     }
     snprintf(count, sizeof(count), "(%d)", shown);
 
-    const float availW = ImGui::GetContentRegionAvail().x;
     const float arrowW = ImGui::GetFrameHeight();
     const LvEventsLabel pick = lvEventsLabelPick(availW, ImGui::CalcTextSize(full).x,
                                                  ImGui::CalcTextSize(count).x,
@@ -604,7 +603,7 @@ static void draw_filter_combo(void) {
         /* What the closed list has no room to say goes in front of the tip. */
         snprintf(tip, sizeof(tip), "%s\n%s", full, langGetText(STR_LV_EVT_FILTER_TIP));
     }
-    ImGui::SetNextItemWidth((pick == LV_EVENTS_LABEL_ARROW) ? arrowW : -FLT_MIN);
+    ImGui::SetNextItemWidth((pick == LV_EVENTS_LABEL_ARROW) ? arrowW : availW);
     if (lv_event_kinds_combo("##evtfilter",
                              (pick == LV_EVENTS_LABEL_FULL) ? full :
                              (pick == LV_EVENTS_LABEL_COUNT) ? count : nullptr,
@@ -614,22 +613,22 @@ static void draw_filter_combo(void) {
     }
 }
 
-/* "Chat and pings from": one player, or everyone. It is there while the
- * chat kind is ticked and the log has a player. Each name has the number of
- * lines it sent after it. */
+/* Whether the list of players is there: the chat kind is ticked and the log
+ * has a player. */
+static bool sender_combo_shown(void) {
+    return !s_senders.empty() && lvEventKindTicked(s_filter, LV_EVK_CHAT);
+}
+
+/* Whose chat lines and pings are shown: one player's, or everyone's. Each
+ * name has the number of lines it sent after it. */
 static void draw_sender_combo(void) {
-    if (s_senders.empty() || !lvEventKindTicked(s_filter, LV_EVK_CHAT)) return;
     const char *all = langGetText(STR_LV_EVT_FROM_ALL);
     const char *now = (s_sender >= 0 && s_sender < (int)s_senders.size())
                           ? lv_imgui_events_shown(s_senders[s_sender].c_str())
                           : all;
-    char preview[400];
-    MessageArgs args = {};
-    snprintf(args.string1, sizeof(args.string1), "%s", now);
-    snprintf(preview, sizeof(preview), "%s", langGetTextFmt(STR_LV_EVT_FROM, &args));
     int pick = s_sender;
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::BeginCombo("##evtfrom", preview, ImGuiComboFlags_HeightLargest)) {
+    if (ImGui::BeginCombo("##evtfrom", now, ImGuiComboFlags_HeightLargest)) {
         if (ImGui::Selectable(all, s_sender == LV_EVENT_SENDER_ALL)) {
             pick = LV_EVENT_SENDER_ALL;
         }
@@ -711,11 +710,18 @@ void lv_imgui_events_window(void) {
         refresh_view();
 
         /* The filter (drawn from the counts of the frame; a change to it is
-         * taken in before the list is drawn), then the in-panel Auto Scroll
-         * toggle — always visible, mirrors the right-click menu item below.
-         * Reachable from controller/touch where right-click is unavailable. */
-        draw_filter_combo();
-        draw_sender_combo();
+         * taken in before the list is drawn) and the list of players side by
+         * side, half the panel each, then the in-panel Auto Scroll toggle:
+         * always visible, mirrors the right-click menu item below. Reachable
+         * from controller/touch where right-click is unavailable. */
+        const bool senders = sender_combo_shown();
+        float filterW = ImGui::GetContentRegionAvail().x;
+        if (senders) filterW = (filterW - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        draw_filter_combo(filterW);
+        if (senders) {
+            ImGui::SameLine();
+            draw_sender_combo();
+        }
         refresh_view();
         ImGui::Checkbox(langGetText(STR_LV_AUTO_SCROLL), &s_auto_scroll);
         ImGui::SameLine();

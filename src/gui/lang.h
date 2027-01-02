@@ -4807,7 +4807,6 @@
 
 /* The events panel's list of whose chat lines and pings it shows:
  * {string1} is a player's name, or the text for everyone. */
-#define STR_LV_EVT_FROM                          4940
 #define STR_LV_EVT_FROM_ALL                      4941
 #define STR_LV_EVT_FROM_TIP                      4942
 

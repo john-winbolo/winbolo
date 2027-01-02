@@ -3912,8 +3912,7 @@ STR_LV_VIEW3D_PICTURE_TWICE=Save Picture at Twice the Size
 STR_LV_VIEW3D_PICTURE_SAVED=Saved a {number} x {number2} picture to {string1}
 STR_LV_VIEW3D_TIP_KEY=3D view ({string1})
 STR_LV_VIEW3D_TIP_HELP=Drag: move the camera   Right drag: turn it\nWheel, + and -: nearer, further, then to top-down and the 2D map\nPage Up/Down: chase to top-down\nClick a tank: follow it   F4: follow / free camera
-STR_LV_EVT_FROM=Chat and pings from: {string1}
-STR_LV_EVT_FROM_ALL=everyone
+STR_LV_EVT_FROM_ALL=Everyone
 STR_LV_EVT_FROM_TIP=Show only the chat lines and pings of one player. Other events stay as they are. The number is how many that player sent.
 
 # Map editor 3D preview
