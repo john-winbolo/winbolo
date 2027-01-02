@@ -7818,6 +7818,7 @@ set(_unit_test_names
     log_roundtrip_bothost_data
     bothost_record_off_writes_nothing
     log_roundtrip_builder_check
+    log_player_account_record
     log_roundtrip_overrun_stats_recorded
     log_roundtrip_overrun_stats_bots
     log_roundtrip_overrun_stats_every_30s
@@ -9177,6 +9178,9 @@ set(_unit_test_names
     game_result_leave_after_end_not_a_leaver
     reauth_result_after_slot_reuse_discarded
     reauth_result_stamps_slot
+    reauth_recorded_in_lobby
+    reauth_recorded_in_round
+    reauth_web_recorded
     reauth_repeat_while_verify_out_refused
     reauth_result_outruns_grace_stamps_once
     reauth_result_failure_releases_anonymous_join
@@ -9432,6 +9436,7 @@ set(_unit_test_names
     wbvsummary_track_round
     wbvsummary_seat_stays
     wbvsummary_account
+    wbvsummary_account_record
     wbvsummary_seat_change_v1
     wbvsummary_map_scan
     wbvsummary_many_stays

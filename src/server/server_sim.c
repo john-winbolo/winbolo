@@ -692,6 +692,10 @@ void serverSimDestroy(ServerSim *sim) {
         SDL_Delay(10);
     }
 
+    /* A recording that is still open is closed by logDestroy below, after the
+     * players are gone: write their account flags while they are here. */
+    logAddPlayerAccounts(sim);
+
     /* Tear down the per-sim BotManager before anything else.
      * botManagerRemoveBot reaches back into sim->plyrs and the
      * subscriber list, both of which the destroy steps below

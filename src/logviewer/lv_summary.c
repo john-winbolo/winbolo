@@ -829,7 +829,8 @@ typedef struct {
   int      slot;
   char     name[PLAYER_NAME_LEN];
   bool     bot;
-  int      account;        /* 1, 0, or -1 for null */
+  int      account;        /* 1, 0, or -1 for null: accountDone and the present stay */
+  int      accountDone;    /* the same for the stays that have ended, or SUM_ACCOUNT_NO_STAY */
   uint32_t joinedMs;
   int64_t  leftMs;         /* -1 while present */
   uint32_t stayStartMs;    /* the step the present stay began */
@@ -977,6 +978,20 @@ typedef struct {
   int64_t    decidedMs;
 } SumRound;
 
+/* What the records say of the player in a seat, since they joined. */
+typedef struct {
+  bool    joinSignedIn;   /* the join record had the signed-in bit, and can be believed */
+  bool    recorded;       /* a log_PlayerAccount was read */
+  bool    signedIn;       /* one of them had the signed-in bit */
+  uint8_t flags;          /* the last one's flags */
+} SumSeatFlags;
+
+/* No stay has ended yet: SumPlayer.accountDone, beside 1, 0 and -1. */
+#define SUM_ACCOUNT_NO_STAY (-2)
+
+/* The account flag bits a log_PlayerAccount and a join record carry. */
+#define SUM_ACCOUNT_SIGNED_IN 0x01
+
 /* One step's records, as the listener saw them before they were applied. */
 typedef struct {
   uint32_t records;
@@ -986,7 +1001,10 @@ typedef struct {
   int      nLost;
   struct { uint8_t slot, x, y; } lost[SUM_STEP_LIST_MAX];
   bool     joinSeen[MAX_TANKS];
-  int      joinFlags[MAX_TANKS];          /* -1 not known */
+  /* The stay that was in the seat when the step began ended in it, by a
+     quit or by another join, and what its account was. */
+  bool     stayEnded[MAX_TANKS];
+  int      endedAccount[MAX_TANKS];
   int8_t   pillMigrate[MAX_PILLS], baseMigrate[MAX_BASES];
   int      nTerr;
   bool     terrOverflow;
@@ -1022,7 +1040,7 @@ static struct {
   uint16_t   prevDeaths[MAX_TANKS], prevKills[MAX_TANKS];
   bool       prevLgmDead[MAX_TANKS];
   uint8_t    tankX[MAX_TANKS], tankY[MAX_TANKS];
-  int        flagsKnown[MAX_TANKS];       /* -1 not known */
+  SumSeatFlags seat[MAX_TANKS];
   int32_t    scores[MAX_TANKS];
   uint16_t   scoreMask;
   bool       scoresSeen;
@@ -1044,25 +1062,82 @@ static int peekUnframed(BYTE *buf, int n) {
   return got > 0 ? got : 0;
 }
 
+/* Whether a join record's signed-in bit comes from WinBolo.net confirming
+   that player. The server writes the join before the joiner's own flags are
+   set, so there the bit is whatever the seat held: nothing, once a leaving
+   player's flags are cleared with the seat, which every release from 2.0.0
+   does. A bit that is set is then from a player announced again at the top
+   of a lobby's recording, with the flags they have. Older builds could carry
+   the player before's. */
+static bool joinBitHolds(void) {
+  return S.lv != NULL && S.lv->loadedLogVersion >= LOG_VERSION_V1 && S.lv->versionMajor >= 2;
+}
+
+/* The seat's player: signed in to WinBolo.net 1, known not to be 0, not
+   known -1. Only a log_PlayerAccount can say "not": a join record is written
+   before the check is done. */
+static int seatAccount(int slot) {
+  const SumSeatFlags *s = &S.seat[slot];
+  if (s->recorded) {
+    if (s->flags & LV_PLAYER_FLAG_BOT) return 0;
+    return s->signedIn ? 1 : 0;
+  }
+  return s->joinSignedIn ? 1 : -1;
+}
+
+/* Two stays of one entry in the players list. Only signed in all the time
+   counts as signed in, as the entry's figures are of both stays. */
+static int accountJoin(int a, int b) {
+  if (a == SUM_ACCOUNT_NO_STAY) return b;
+  if (a == 0 || b == 0) return 0;
+  return (a == 1 && b == 1) ? 1 : -1;
+}
+
+/* The entry's account, with the stay that account (from seatAccount) is of. A
+   stay with nothing known is "not signed in" for a bot the recording names as
+   one: a bot has no WinBolo.net account. */
+static int playerAccount(const SumPlayer *p, int account) {
+  return accountJoin(p->accountDone, (account < 0 && p->bot) ? 0 : account);
+}
+
+/* A quit or a join: the seat's stay is over and nothing is known of the
+   next. A step can hold several; the first ends the stay the step began
+   with. */
+static void seatEnd(int slot) {
+  if (!S.st.stayEnded[slot]) {
+    S.st.stayEnded[slot] = true;
+    S.st.endedAccount[slot] = seatAccount(slot);
+  }
+  memset(&S.seat[slot], 0, sizeof(S.seat[slot]));
+}
+
+static void seatJoin(int slot, uint8_t flags) {
+  seatEnd(slot);
+  S.st.joinSeen[slot] = true;
+  S.seat[slot].joinSignedIn = (flags & SUM_ACCOUNT_SIGNED_IN) != 0 &&
+                              (flags & LV_PLAYER_FLAG_BOT) == 0 && joinBitHolds();
+}
+
 static void sumOnRecord(void *ctx, BYTE code, const BYTE *b, int len, int frameLen) {
   SumStep *st = &S.st;
   BYTE peek[5];
   (void)ctx;
   (void)frameLen;
 
-  /* An older log's records carry no length, so only the two whose fixed
-     leading bytes are needed are read: a join's seat and flags, and a map
-     change. A version 0 join holds an address where the flags are; only its
-     seat is kept. */
+  /* An older log's records carry no length, so only the three whose fixed
+     leading bytes are needed are read: a join's seat and flags, a quit's
+     seat, and a map change. A version 0 join holds an address where the
+     flags are; only its seat is kept. */
   if (b == NULL && S.lv != NULL && S.lv->loadedLogVersion < LOG_VERSION_V2) {
     if (code == log_PlayerJoined) {
       int got = peekUnframed(peek, 4);
       if (got >= 1 && peek[0] < MAX_TANKS) {
-        st->joinSeen[peek[0]] = true;
-        st->joinFlags[peek[0]] =
-            (S.lv->loadedLogVersion >= LOG_VERSION_V1 && got >= 4) ? peek[3] : -1;
+        seatJoin(peek[0],
+                 (S.lv->loadedLogVersion >= LOG_VERSION_V1 && got >= 4) ? peek[3] : 0);
       }
       memset(peek, 0, sizeof(peek));
+    } else if (code == log_PlayerQuit) {
+      if (peekUnframed(peek, 1) >= 1 && peek[0] < MAX_TANKS) seatEnd(peek[0]);
     } else if (code == log_MapChange) {
       len = peekUnframed(peek, 3);
       b = len >= 3 ? peek : NULL;
@@ -1099,8 +1174,18 @@ static void sumOnRecord(void *ctx, BYTE code, const BYTE *b, int len, int frameL
   case log_PlayerJoined:
     st->joinCode = true;
     if (b != NULL && len >= 1 && b[0] < MAX_TANKS) {
-      st->joinSeen[b[0]] = true;
-      st->joinFlags[b[0]] = (len >= 4) ? b[3] : -1;
+      seatJoin(b[0], (len >= 4) ? b[3] : 0);
+    }
+    break;
+  case log_PlayerQuit:
+    if (b != NULL && len >= 1 && b[0] < MAX_TANKS) seatEnd(b[0]);
+    break;
+  case log_PlayerAccount:
+    if (b != NULL && len >= 2 && b[0] < MAX_TANKS) {
+      SumSeatFlags *s = &S.seat[b[0]];
+      s->recorded = true;
+      s->flags = b[1];
+      if (b[1] & SUM_ACCOUNT_SIGNED_IN) s->signedIn = true;
     }
     break;
   case log_PillSetOwner:
@@ -1197,9 +1282,7 @@ static void sumOnRecord(void *ctx, BYTE code, const BYTE *b, int len, int frameL
 }
 
 static void stepReset(void) {
-  int i;
   memset(&S.st, 0, sizeof(S.st));
-  for (i = 0; i < MAX_TANKS; i++) S.st.joinFlags[i] = -1;
   memset(S.st.pillMigrate, -1, sizeof(S.st.pillMigrate));
   memset(S.st.baseMigrate, -1, sizeof(S.st.baseMigrate));
 }
@@ -1397,14 +1480,11 @@ static int newStay(SumRound *r, int slot, const char *name, uint32_t ms) {
   p->leftMs = -1;
   p->present = true;
   p->account = -1;
+  p->accountDone = SUM_ACCOUNT_NO_STAY;
   p->serverTeam = -1;
   stayBegin(p, ms);
-  /* The signed-in flag is from the seat's last join record (flagsKnown,
-     kept by sumAfterStep in and out of rounds). A player already seated
-     when the recording began has none, and a version 0 log has no flags. */
-  if (S.flagsKnown[slot] >= 0 && S.lv->loadedLogVersion >= LOG_VERSION_V1) {
-    p->account = (S.flagsKnown[slot] & 1) ? 1 : 0;
-  }
+  /* fullStep sets account, and bot again when the recording has the
+     player's log_PlayerAccount. */
   p->bot = lv_playersIsBot((BYTE)slot) ? true : false;
   p->team = teamOf((BYTE)slot);
   S.pidsUsed++;
@@ -1585,6 +1665,12 @@ static void fullStep(SumRound *r, uint32_t ms, bool opening) {
   /* Seats: joins now, leaves once the step's events are in. */
   for (slot = 0; slot < MAX_TANKS; slot++) {
     int pid = r->curPid[slot];
+    if (pid >= 0 && (st->stayEnded[slot] || !lv_playersIsInUse((BYTE)slot))) {
+      SumPlayer *p = &r->pl[pid];
+      p->accountDone = playerAccount(p, st->stayEnded[slot] ? st->endedAccount[slot]
+                                                            : seatAccount(slot));
+      p->account = p->accountDone;
+    }
     if (lv_playersIsInUse((BYTE)slot)) {
       char name[PLAYER_NAME_LEN];
       name[0] = '\0';
@@ -1611,6 +1697,8 @@ static void fullStep(SumRound *r, uint32_t ms, bool opening) {
         SumPlayer *p = &r->pl[pid];
         int t = teamOf((BYTE)slot);
         BYTE serverTeam = 0;
+        if (S.seat[slot].recorded) p->bot = (S.seat[slot].flags & LV_PLAYER_FLAG_BOT) != 0;
+        p->account = playerAccount(p, seatAccount(slot));
         if (lv_screenGetSlotTeam((BYTE)slot, &serverTeam)) p->serverTeam = serverTeam;
         if (t != p->team) {
           SumEvent e = evNew(ms, EV_TEAM);
@@ -2168,20 +2256,6 @@ static void sumAfterStep(uint32_t ms) {
   bool reset = false;
 
   if (full) {
-    int slot;
-    /* Each seat's signed-in flags: from its last join record, in a round or
-       in the lobby, until the seat is empty. */
-    for (slot = 0; slot < MAX_TANKS; slot++) {
-      if (st->joinSeen[slot]) {
-        int flags = st->joinFlags[slot];
-        if (flags < 0 && S.lv->loadedLogVersion >= LOG_VERSION_V1) {
-          flags = lv_playersGetAccountFlags((BYTE)slot);
-        }
-        S.flagsKnown[slot] = flags;
-      } else if (!lv_playersIsInUse((BYTE)slot)) {
-        S.flagsKnown[slot] = -1;
-      }
-    }
     if (S.framed && lv_screenHasServerTick()) {
       uint32_t t = lv_screenServerTickAt(ms);
       if (S.haveTick && t < S.lastTick) reset = true;
@@ -2216,7 +2290,15 @@ static void sumAfterStep(uint32_t ms) {
       }
     }
   } else if (full) {
+    int slot;
     fullStep(s_cur, ms, false);
+    /* A seat a round's snapshot shows empty with no quit recorded: nothing
+       is known of the next player there. Not outside a round: a lobby's
+       snapshots show every seat empty whoever is in it, and the server
+       writes one just before the round starts. */
+    for (slot = 0; slot < MAX_TANKS; slot++) {
+      if (!lv_playersIsInUse((BYTE)slot)) memset(&S.seat[slot], 0, sizeof(S.seat[slot]));
+    }
   } else {
     accrue(s_cur, ms);
     sampleStep(s_cur, ms);
@@ -3873,7 +3955,6 @@ int lvSummaryRun(const uint8_t *wbv, size_t len, const LvSummaryOptions *optIn,
   }
   lv->fastForwarding = TRUE;
   S.framed = lv->loadedLogVersion >= LOG_VERSION_V2;
-  for (i = 0; i < MAX_TANKS; i++) S.flagsKnown[i] = -1;
 
   /* Play to the end. */
   endMs = (uint64_t)lv->totalTimeMs + SUM_END_SLACK_MS;

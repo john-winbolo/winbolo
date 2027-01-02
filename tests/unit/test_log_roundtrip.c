@@ -45,6 +45,9 @@
 #include "transport_udp_server_internal.h" /* serverBotHostRecordPut */
 #include "builder_check_record.h"   /* log_BuilderCheck payload */
 #include "pause_record.h"           /* log_Pause and log_Resume payloads */
+#include "players.h"                /* playersSetClientFlags, PLAYER_FLAG_* */
+#include "spectator_ring.h"         /* what spectators are sent */
+#include "log_internal.h"           /* logSetSpectatorRing */
 #include "pause_state.h"            /* SIM_PAUSE_REASON_*, SIM_PAUSE_WHO_* */
 #include "everard_map.h"            /* E_MAP — a game with no player in it */
 #include <SDL3/SDL.h>               /* SDL_Delay, SDL_CreateThread — wall time and a second thread */
@@ -119,6 +122,7 @@ static int eventFixedBytesAfterCode(uint8_t code) {
         case log_Ping:             return 6;   /* sender, kind, x (BE u16), y (BE u16) */
         case log_TankSetStock:     return 5;   /* player, shells, mines, armour, trees */
         case log_MapName:          return -1;  /* 0 + pstr */
+        case log_PlayerAccount:    return 2;   /* player, account flags */
         case log_PlayerLag:        return 4;   /* player, RTT (BE u16), rewind */
         case log_OverrunStats:     return -3;  /* 44 + 13 a bot, checked below */
         case log_SlowTick:         return SLOW_TICK_RECORD_BYTES;
@@ -274,7 +278,11 @@ typedef struct {
  * before. Inside an EVENT block each record is [type][u16 BE payload len]
  * [payload]; the length field alone drives the advance, and the per-type
  * table is used as a cross-check that the framed length matches the payload
- * the writer's switch produces for known types. */
+ * the writer's switch produces for known types.
+ *
+ * A log_PlayerAccount is checked and can be captured like the others, but is
+ * left out of `eventCodes`: the log writes one itself for every seated
+ * player, and the cases here list the events they add. */
 /* When true, walkLog skips an event the table does not know by its framed
  * length, as the reader does, instead of failing. For a test that walks a
  * whole recorded round, which holds events this file has no table entry for. */
@@ -366,7 +374,7 @@ static int walkLog(const uint8_t *buf, size_t len, size_t startPos,
                 }
 
                 pos = payloadStart + (size_t)plen;
-                if (ec < maxCodes) {
+                if (ev != log_PlayerAccount && ec < maxCodes) {
                     eventCodes[ec++] = (uint8_t)ev;
                 }
             }
@@ -1299,26 +1307,25 @@ int run_log_roundtrip_builder_check(void) {
     return 0;
 }
 
-/* Every log_BuilderCheck record in a .wbv, in order, decoded into out (up
- * to max). Returns the count, or -1 when the file does not read or the
- * stream does not walk. Shared with test_tank_blast_at_tank.c (prototype in
- * test_harness.h). */
-int ut_logBuilderChecks(const char *wbvPath, BuilderCheckRecord *out, int max) {
+/* Calls take with each record of a .wbv in order. Returns false when the file
+ * does not read or the stream does not walk to its LOG_QUIT. */
+static bool eachLogRecord(const char *wbvPath,
+                          void (*take)(void *ctx, int code, const uint8_t *payload, int len),
+                          void *ctx) {
     uint8_t *buf = NULL;
     size_t   len = 0, pos = 0;
     uint8_t  version = 0;
-    int      n = 0;
-    int      result = -1;
+    bool     walked = false;
 
-    if (!extractLogDat(wbvPath, &buf, &len)) return -1;
+    if (!extractLogDat(wbvPath, &buf, &len)) return false;
     if (!locateSnapshotMarker(buf, len, &pos, &version)) {
         free(buf);
-        return -1;
+        return false;
     }
     while (pos < len) {
         int code = buf[pos++];
         if (code == LOG_QUIT) {
-            result = n;
+            walked = true;
             break;
         } else if (code == LOG_NOEVENTS) {
             pos += 1;
@@ -1345,10 +1352,7 @@ int ut_logBuilderChecks(const char *wbvPath, BuilderCheckRecord *out, int max) {
                 plen = (buf[pos + 1] << 8) | buf[pos + 2];
                 pos += 3;
                 if (pos + (size_t)plen > len) { ok = false; break; }
-                if (ev == log_BuilderCheck && n < max &&
-                    builderCheckRecordDecode(buf + pos, plen, &out[n])) {
-                    n++;
-                }
+                take(ctx, ev, buf + pos, plen);
                 pos += (size_t)plen;
             }
             if (!ok) break;
@@ -1357,7 +1361,162 @@ int ut_logBuilderChecks(const char *wbvPath, BuilderCheckRecord *out, int max) {
         }
     }
     free(buf);
-    return result;
+    return walked;
+}
+
+typedef struct {
+    BuilderCheckRecord *out;
+    int                 max, n;
+} builderCheckList;
+
+static void takeBuilderCheck(void *ctx, int code, const uint8_t *payload, int len) {
+    builderCheckList *l = (builderCheckList *)ctx;
+    if (code == log_BuilderCheck && l->n < l->max &&
+        builderCheckRecordDecode(payload, len, &l->out[l->n])) {
+        l->n++;
+    }
+}
+
+/* Every log_BuilderCheck record in a .wbv, in order, decoded into out (up
+ * to max). Returns the count, or -1 when the file does not read or the
+ * stream does not walk. Shared with test_tank_blast_at_tank.c (prototype in
+ * test_harness.h). */
+int ut_logBuilderChecks(const char *wbvPath, BuilderCheckRecord *out, int max) {
+    builderCheckList l;
+    l.out = out;
+    l.max = max;
+    l.n   = 0;
+    return eachLogRecord(wbvPath, takeBuilderCheck, &l) ? l.n : -1;
+}
+
+/* -------- log_PlayerAccount -------- */
+
+typedef struct {
+    char   *out;
+    size_t  outLen;
+} accountText;
+
+static void takeAccount(void *ctx, int code, const uint8_t *payload, int len) {
+    accountText *t = (accountText *)ctx;
+    size_t at = strlen(t->out);
+    if (code == log_PlayerAccount && len == 2) {
+        snprintf(t->out + at, t->outLen - at, "%sA%d:%02x", at ? " " : "", payload[0],
+                 payload[1]);
+    } else if (code == log_PlayerJoined && len >= 1) {
+        snprintf(t->out + at, t->outLen - at, "%sJ%d", at ? " " : "", payload[0]);
+    } else if (code == log_PlayerQuit && len == 1) {
+        snprintf(t->out + at, t->outLen - at, "%sQ%d", at ? " " : "", payload[0]);
+    }
+}
+
+/* The joins, quits and log_PlayerAccount records of a .wbv in order, as text:
+ * "J1 A1:01 Q1" is slot 1 joining, its flags 0x01, and its quit. False when
+ * the file does not walk. Shared with test_reauth_result.c. */
+bool ut_logAccountText(const char *wbvPath, char *out, size_t outLen) {
+    accountText t;
+    t.out    = out;
+    t.outLen = outLen;
+    out[0]   = '\0';
+    return eachLogRecord(wbvPath, takeAccount, &t);
+}
+
+static void setAccountFlags(ServerSim *sim, BYTE slot, uint8_t flags) {
+    playersSetClientFlags(&serverSimGetGameSim(sim)->plyrs, slot, flags);
+}
+
+/* A recording opened with three players seated, in the round: each has one
+ * record, a change is one more, a seat that changes hands between two ticks
+ * starts again, and what changed after the last tick is written as the file
+ * closes. A second file of the same sim has everyone's flags again. */
+int run_log_player_account_record(void) {
+    char fname[64], got[512];
+    ServerSim *sim = ut_make_running_sim("Tester");
+    SpectatorRing *ring;
+    SpectatorRingCursor cur;
+    const uint8_t *p;
+    int plen, t;
+    uint32_t gt;
+    bool inRing = false;
+
+    UT_ASSERT(log_PlayerAccount == 78);
+    UT_ASSERT(sim != NULL);
+    mkTempPath(fname, sizeof(fname), "account");
+    remove(fname);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    serverSimAddPlayer(sim, 1, "Signed", false);
+    setAccountFlags(sim, 1, PLAYER_FLAG_WBN_VERIFIED);
+    serverSimAddPlayer(sim, 2, "Robot", false);
+    setAccountFlags(sim, 2, PLAYER_FLAG_BOT);
+
+    logCreate();
+    UT_ASSERT(logStart(fname, sim, 0, MAX_TANKS, FALSE));
+    ring = spectatorRingCreate(1000, 100000);
+    UT_ASSERT(ring != NULL);
+    logSetSpectatorRing(ring, sim);
+    for (t = 0; t < 3; t++) logWriteTick();
+
+    /* Signed in while the round runs; a flag that is not an account flag
+       changes nothing. */
+    setAccountFlags(sim, 0, PLAYER_FLAG_WBN_VERIFIED | PLAYER_FLAG_SUPPORTER);
+    logWriteTick();
+    setAccountFlags(sim, 0, PLAYER_FLAG_WBN_VERIFIED);
+    logWriteTick();
+
+    /* Slot 1 changes hands between two ticks, flags the same. */
+    serverSimRemovePlayer(sim, 1);
+    serverSimAddPlayer(sim, 1, "Other", false);
+    setAccountFlags(sim, 1, PLAYER_FLAG_WBN_VERIFIED);
+    logWriteTick();
+
+    /* In, signed in and out again between two ticks. */
+    serverSimAddPlayer(sim, 3, "Brief", false);
+    setAccountFlags(sim, 3, PLAYER_FLAG_WBN_VERIFIED);
+    serverSimRemovePlayer(sim, 3);
+    logWriteTick();
+
+    /* After the last tick. */
+    setAccountFlags(sim, 2, PLAYER_FLAG_BOT | PLAYER_FLAG_WBN_STEAM_LINKED);
+    logStop();
+
+    UT_ASSERT(spectatorRingSeekDelayed(ring, 0, &cur) == SPECTATOR_RING_OK);
+    while (spectatorRingCursorNextEvents(&cur, &p, &plen, &gt)) {
+        int pos = 0;
+        while (p != NULL && pos + 3 <= plen) {
+            if (p[pos] == log_PlayerAccount) inRing = true;
+            pos += 3 + ((p[pos + 1] << 8) | p[pos + 2]);
+        }
+    }
+    logSetSpectatorRing(NULL, NULL);
+    spectatorRingDestroy(ring);
+    UT_ASSERT_MSG(!inRing, "a log_PlayerAccount was given to spectators");
+
+    UT_ASSERT(ut_logAccountText(fname, got, sizeof(got)));
+    UT_ASSERT_MSG(strcmp(got, "A0:00 A1:01 A2:20 A0:01 Q1 J1 A1:01 J3 A3:01 Q3 A2:22") == 0,
+                  "first file: %s", got);
+
+    /* The next file, in the lobby: opened there, nobody has changed. */
+    logSetLobbyMode(TRUE);
+    UT_ASSERT(logStart(fname, sim, 0, MAX_TANKS, FALSE));
+    logWriteTick();
+    setAccountFlags(sim, 0, 0);
+    logWriteTick();
+    logStop();
+    logSetLobbyMode(FALSE);
+    UT_ASSERT(ut_logAccountText(fname, got, sizeof(got)));
+    UT_ASSERT_MSG(strcmp(got, "A0:01 A1:01 A2:22 A0:00") == 0, "second file: %s", got);
+
+    /* A game that is closed with its recording open: the last change is in
+       the file although serverSimDestroy frees the players first. */
+    UT_ASSERT(logStart(fname, sim, 0, MAX_TANKS, FALSE));
+    logWriteTick();
+    setAccountFlags(sim, 0, PLAYER_FLAG_WBN_VERIFIED);
+    serverSimDestroy(sim);
+    logDestroy();
+    UT_ASSERT(ut_logAccountText(fname, got, sizeof(got)));
+    remove(fname);
+    UT_ASSERT_MSG(strcmp(got, "A0:00 A1:01 A2:22 A0:01") == 0, "third file: %s", got);
+    return 0;
 }
 
 /* log_SlowTick: one slow server frame and its parts (slow_tick_record.h).
@@ -3091,8 +3250,9 @@ typedef struct {
 } backlogRecord;
 
 /* Every record of a log.dat from pos, in order, and the count of event
- * entries. Returns 0 at a clean LOG_QUIT, -1 when the stream does not walk
- * or holds more than max records. */
+ * entries. A log_PlayerAccount is stepped over: the log writes one for the
+ * seated player itself. Returns 0 at a clean LOG_QUIT, -1 when the stream does
+ * not walk or holds more than max records. */
 static int collectBacklogRecords(const uint8_t *buf, size_t len, size_t pos,
                                  backlogRecord *out, int max, int *n,
                                  int *entries) {
@@ -3126,6 +3286,10 @@ static int collectBacklogRecords(const uint8_t *buf, size_t len, size_t pos,
                 int plen = (buf[pos + 1] << 8) | buf[pos + 2];
                 pos += 3;
                 if (pos + (size_t)plen > len) return -1;
+                if (ev == log_PlayerAccount) {
+                    pos += (size_t)plen;
+                    continue;
+                }
                 if (*n >= max) return -1;
                 out[*n].code = (uint8_t)ev;
                 out[*n].id = 0;
@@ -3215,7 +3379,8 @@ int run_pause_records_many_fit(void) {
     UT_ASSERT_MSG(n == BACKLOG_CHATS + 2, "%d records (want %d)", n,
                   BACKLOG_CHATS + 2);
     UT_ASSERT_MSG(inOrder, "the records are not in the order they were added");
-    UT_ASSERT_MSG(entries == ticks, "%d entries for %d ticks", entries, ticks);
+    /* startTestLog's tick has an entry too: the player's log_PlayerAccount. */
+    UT_ASSERT_MSG(entries == ticks + 1, "%d entries for %d ticks", entries, ticks + 1);
     return 0;
 }
 
@@ -3279,9 +3444,10 @@ int run_pause_records_backlog_keeps_order(void) {
     UT_ASSERT_MSG(read, "the recording does not walk");
     UT_ASSERT_MSG(n == added, "%d records (want %d)", n, added);
     UT_ASSERT_MSG(inOrder, "the records are not in the order they were added");
-    UT_ASSERT_MSG(entries == ticks,
+    /* startTestLog's tick has an entry too: the player's log_PlayerAccount. */
+    UT_ASSERT_MSG(entries == ticks + 1,
                   "%d entries for %d ticks: the backlog added an entry",
-                  entries, ticks);
+                  entries, ticks + 1);
     return 0;
 }
 
@@ -3421,7 +3587,8 @@ int run_pause_records_stop_writes_backlog(void) {
     UT_ASSERT_MSG(n == BACKLOG_CHATS + 1, "%d records (want %d)", n,
                   BACKLOG_CHATS + 1);
     UT_ASSERT_MSG(inOrder, "the records are not in the order they were added");
-    UT_ASSERT_MSG(entries >= 2, "the records were written in %d entries", entries);
+    /* One of them is startTestLog's tick, with the player's log_PlayerAccount. */
+    UT_ASSERT_MSG(entries >= 3, "the records were written in %d entries", entries);
     return 0;
 }
 

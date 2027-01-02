@@ -134,7 +134,9 @@ static bool boRecordLongCounts(const char *fname) {
     int i;
 
     if (sim == NULL) return false;
-    for (i = 1; i < BO_IDLE_TICKS; i++) {
+    /* boStartLog's tick is not one of them: it writes the player's
+     * log_PlayerAccount. */
+    for (i = 0; i < BO_IDLE_TICKS; i++) {
         logWriteTick();
     }
     for (i = 0; i < BO_LONG_EVENTS; i++) {
@@ -192,12 +194,13 @@ int run_byte_order_log_long_counts_viewer(void) {
     remove(fname);
 
     UT_ASSERT_MSG(played, "the viewer did not play the file to its end");
-    /* After the opening snapshot: the idle record's own step and its 300,
-     * the event block's step and the quit's. */
-    UT_ASSERT_MSG(info.totalTimeMs == (BO_IDLE_TICKS + 3) * 20u,
+    /* After the opening snapshot: the step of the first tick's event block,
+     * the idle record's own step and its 300, the long event block's step and
+     * the quit's. */
+    UT_ASSERT_MSG(info.totalTimeMs == (BO_IDLE_TICKS + 4) * 20u,
                   "walk length %u ms (want %u)", (unsigned)info.totalTimeMs,
-                  (unsigned)((BO_IDLE_TICKS + 3) * 20));
-    UT_ASSERT_MSG(info.ticks >= BO_IDLE_TICKS && info.ticks <= BO_IDLE_TICKS + 4,
+                  (unsigned)((BO_IDLE_TICKS + 4) * 20));
+    UT_ASSERT_MSG(info.ticks >= BO_IDLE_TICKS && info.ticks <= BO_IDLE_TICKS + 5,
                   "playback took %d ticks", info.ticks);
     return 0;
 }

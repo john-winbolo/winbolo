@@ -134,8 +134,8 @@ team is an alliance in game, so it comes out as one team number too.
 | `pid` | int | its index |
 | `slot` | int | seat, 0 to 15 |
 | `name` | string | the last name used in the stay |
-| `bot` | bool | the join record's bot flag |
-| `account` | bool or null | version 1 and later: bit 0 of the account flags in the seat's last join record, in the round or in the lobby before it (signed in to WinBolo.net). Null for version 0, and for a player already seated when the recording began, whose join record it does not hold |
+| `bot` | bool | bit 5 of the seat's `log_PlayerAccount` records; in a recording without them the join record's bot flag, which a game that starts from a lobby loses, so a bot there reads as false |
+| `account` | bool or null | signed in to WinBolo.net, from the `log_PlayerAccount` records of the player's stay in the seat, which starts at their join, in the round or in the lobby before it. True when one of them had bit 0 set, false when none had, and false for a bot. Null when the stay has no such record, as in every recording made before the record was added. There, a join record that has bit 0 set still gives true in a game of version 2.0.0 or later; one without it gives null, as the join is written before the check is done. A player who left and came back to the same seat is one entry: true when every stay is true, false when one is false |
 | `joined_ms` | int | |
 | `left_ms` | int or null | null when present at the round's end |
 | `present_ms` | int | time in the round |

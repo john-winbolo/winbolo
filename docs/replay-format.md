@@ -213,6 +213,7 @@ Selected event types (see the `logitem` enum for the complete list):
 | 75 | `log_SlowTick` | One server frame that took more than 20 ms, or started late, and the time of each of its parts (below) |
 | 76 | `log_Pause` | A pause of the AI players or of the whole game began, or a single player game was stopped: what, who and why (below) |
 | 77 | `log_Resume` | That pause ended: what, who, why and how long it lasted (below) |
+| 78 | `log_PlayerAccount` | One seated player's account flags as the server holds them: signed in to WinBolo.net, Steam linked, bot (below). In the `.wbv` only, never in the spectator stream |
 
 ### `log_GameSettings` payload
 
@@ -1138,6 +1139,34 @@ than its 3 or 7 bytes is consumed and ignored. A viewer made before these
 records skips them by their framed length, the same as any other event it
 does not know. The Log Viewer posts each as an events panel line of the game
 kind (`LV_EVK_GAME`), and `Log Viewer.exe -dump` prints each one's fields.
+
+### `log_PlayerAccount` payload
+
+The account flags of the player in one seat, 2 bytes:
+
+| Bytes | Field | Notes |
+|---|---|---|
+| 0 | Player | Player slot |
+| 1 | Account flags | Bit 0: the server verified the player with WinBolo.net. Bit 1: their Steam account is linked. Bit 5: a bot. The other bits are 0 |
+
+Every seated player has at least one in each recording, also when no flag is
+set: it is written in the entry of the first tick after the player's
+`log_PlayerJoined`, or after the log opened when they were seated already, and
+again each time the flags change, in the lobby and in the round. A change after
+the last tick is written as the log closes, and the flags of a player who
+leaves are written before their `log_PlayerLeaving`. A join or a quit starts
+the seat again, so the next player there has a record of their own.
+
+The flags in `log_PlayerJoined` are the ones the seat had when the player took
+it. WinBolo.net's answer comes later, so a clear bit 0 there does not say that
+the player was not signed in; this record does. The flags are also taken away
+when the server goes back to the lobby and given again once the player is
+verified for the next game, so a lobby's recording can hold a 0 and then a 1
+for a player who was signed in all along.
+
+A recording with no `log_PlayerAccount` was made by a version that did not
+write them. It is the same log version, and a reader that predates this record
+skips it by its framed length, the same as any other event it does not know.
 
 ## Snapshot body
 
