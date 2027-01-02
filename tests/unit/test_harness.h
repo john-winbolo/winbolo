@@ -1394,6 +1394,9 @@ int run_game_result_leave_after_end_not_a_leaver(void);
  * later tick, and one whose slot was reused meanwhile is dropped. */
 int run_reauth_result_after_slot_reuse_discarded(void);
 int run_reauth_result_stamps_slot(void);
+int run_reauth_recorded_in_lobby(void);
+int run_reauth_recorded_in_round(void);
+int run_reauth_web_recorded(void);
 int run_reauth_repeat_while_verify_out_refused(void);
 /* And the anonymous PLAYER_JOIN fallback's side of it: the sweep defers to an
  * outstanding verify, because the two announcements name different things,
@@ -1865,6 +1868,8 @@ int run_overrun_record_sections(void);
 int run_log_roundtrip_bothost_data(void);
 int run_bothost_record_off_writes_nothing(void);
 int run_log_roundtrip_builder_check(void);
+/* log_PlayerAccount: who gets one, when, and that spectators do not. */
+int run_log_player_account_record(void);
 int run_log_roundtrip_overrun_stats_recorded(void);
 /* The same with two thinking bots: each record has each bot's thinks. */
 int run_log_roundtrip_overrun_stats_bots(void);
@@ -2195,6 +2200,7 @@ int run_wbvsummary_rejects(void);
 int run_wbvsummary_track_round(void);
 int run_wbvsummary_seat_stays(void);
 int run_wbvsummary_account(void);
+int run_wbvsummary_account_record(void);
 int run_wbvsummary_seat_change_v1(void);
 int run_wbvsummary_map_scan(void);
 int run_wbvsummary_many_stays(void);
@@ -2490,6 +2496,11 @@ bool extractLogDat(const char *wbvPath, uint8_t **outBuf, size_t *outLen);
  * -1 when the file does not read. Defined in test_log_roundtrip.c; shared
  * with test_tank_blast_at_tank.c. */
 int ut_logBuilderChecks(const char *wbvPath, BuilderCheckRecord *out, int max);
+
+/* A .wbv's joins, quits and log_PlayerAccount records in order, as text:
+ * "J1 A1:01 Q1". Defined in test_log_roundtrip.c; shared with
+ * test_reauth_result.c. */
+bool ut_logAccountText(const char *wbvPath, char *out, size_t outLen);
 
 /* -log path composition (test_log_dir_path.c). Pins -log <dir> auto-naming
  * the replay inside the directory, vs -log <file> / bare -log. */

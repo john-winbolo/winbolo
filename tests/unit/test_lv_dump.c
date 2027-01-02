@@ -362,6 +362,9 @@ int run_lv_pause_event_lines(void) {
                   "the log_Pause line is not in the dump");
     UT_ASSERT_MSG(strstr(text, " kind=Resume code=77 len=7 target=0 who=254 reason=1 length_ms=") != NULL,
                   "the log_Resume line is not in the dump");
+    UT_ASSERT_MSG(strstr(text, " kind=PlayerAccount code=78 len=2 slot=0 flags=0x00"
+                               " signed_in=0 steam=0 bot=0") != NULL,
+                  "the player's log_PlayerAccount line is not in the dump");
     UT_ASSERT_MSG(strstr(text, "event ") != NULL && strstr(text, " kind=game") != NULL,
                   "the records gave no events panel line of the game kind");
     free(text);

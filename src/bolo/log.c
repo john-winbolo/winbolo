@@ -82,6 +82,16 @@ typedef struct {
 } logTankStock;
 static logTankStock logCheckTankStocks[MAX_TANKS];
 
+/* The account flags last written for each seat in the open recording, so
+ * log_PlayerAccount goes out once for each player and again only when the
+ * flags change. LOG_ACCOUNT_UNWRITTEN when the player in the seat has none
+ * yet: set by logStart, and by a join, a quit and an empty seat. Used for the
+ * .wbv only, as the record is. */
+#define LOG_ACCOUNT_UNWRITTEN (-1)
+static int logCheckAccounts[MAX_TANKS];
+
+static void logAppendEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYTE opt4, unsigned short short1, char *words);
+
 /* Thread that owns the log writer. Captured at logStart. Every mutating
  * entry point bails if called from any other thread.
  *
@@ -158,6 +168,35 @@ static ServerSim *logSpectatorSim = NULL;
 /* The sim whose per-round attribution track logStop serializes into the .wbv.
  * Captured in logStart; NULL means no track member is written. */
 static ServerSim *logSsim = NULL;
+
+/* Offers one seat's account flags to the recording. logAppendEvent drops them
+ * when they are the ones last written. A seat with nobody in it has none, and
+ * is marked so the next player there gets a record. */
+static void logOfferAccount(BYTE slot) {
+  players *plrs = &serverSimGetGameSim(logSsim)->plyrs;
+
+  if (slot >= MAX_TANKS || *plrs == NULL) {
+    return;
+  }
+  if (serverSimIsPlayerConnected(logSsim, slot) == FALSE ||
+      playersIsInUse(plrs, slot) == FALSE) {
+    logCheckAccounts[slot] = LOG_ACCOUNT_UNWRITTEN;
+    return;
+  }
+  logAppendEvent(log_PlayerAccount, slot, playersGetAccountFlags(plrs, slot), 0, 0, 0, NULL);
+}
+
+/* See log.h. */
+void logAddPlayerAccounts(ServerSim *ssim) {
+  BYTE slot;
+
+  if (logIsRunning == FALSE || logMem == NULL || ssim == NULL || ssim != logSsim) {
+    return;
+  }
+  for (slot = 0; slot < MAX_TANKS; slot++) {
+    logOfferAccount(slot);
+  }
+}
 static BYTE logSpectatorAcc[LOG_MEMORY_BUFFER_SIZE]; /* this tick's plaintext events */
 static int logSpectatorAccLen = 0;
 
@@ -426,6 +465,13 @@ void logWriteTick() {
     logPreTickHook();
   }
 
+  /* Each player's account flags, in every state the server ticks in. After
+     the hook, which opens the lobby's recording and writes its joins: a
+     player's flags follow the join they belong to. Here rather than where
+     the flags are set, because a sign-in is confirmed in several places and
+     some time after the join. */
+  logAddPlayerAccounts(logSsim);
+
   /* Spectator ring tap: record one ring tick for the registered sim, using the
      tick's accumulated events or a fresh keyframe. Fires whenever a ring is
      registered, independent of .wbv recording — a normal (non-recording) server
@@ -558,7 +604,10 @@ void logStop() {
        Records still waiting behind logMem after a long pause are written too,
        in as many more entries as they take: the recording is ending, so the
        extra 20 ms steps a reader plays for them come after the last tick. */
-    size_t keptBytes = (size_t) logMemSize + logBacklogLen;
+    size_t keptBytes;
+    /* Flags that changed after the last tick. */
+    logAddPlayerAccounts(logSsim);
+    keptBytes = (size_t) logMemSize + logBacklogLen;
     if (logStopHook != NULL && logSsim != NULL) {
       /* logAddEvent takes events from the owner thread only, and logStop can
          run on another one, so this thread is the owner for the call. */
@@ -1314,6 +1363,12 @@ static int logSerializeEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, B
       off += wordsLen;
     }
     break;
+  case log_PlayerAccount:
+    /* event code + player number + account flags */
+    out[off++] = log_PlayerAccount;
+    out[off++] = opt1;
+    out[off++] = opt2;
+    break;
   default:
     return 0;
   }
@@ -1378,8 +1433,6 @@ static bool logCheckTankStockSame(BYTE playerNum, BYTE shells, BYTE mines, BYTE 
 *  short1  - Short optional argument
 *  words   - Char* optional argument
 *********************************************************/
-static void logAppendEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYTE opt4, unsigned short short1, char *words);
-
 void logAddEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYTE opt4, unsigned short short1, char *words) {
   if (logOwnerThread != 0 && SDL_GetCurrentThreadID() != logOwnerThread) {
     return;
@@ -1417,6 +1470,15 @@ static void logAppendEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYT
   if (wbvActive == FALSE && logSpectatorRing == NULL) {
     return;
   }
+  if (wbvActive == FALSE && itemNum == log_PlayerAccount) {
+    return;
+  }
+  /* A player who goes may have been signed in since the last tick, so their
+     flags are written ahead of the record that ends their stay. */
+  if (wbvActive == TRUE && logSsim != NULL &&
+      (itemNum == log_PlayerLeaving || itemNum == log_PlayerQuit)) {
+    logOfferAccount(opt1);
+  }
   /* Bounds check applies only to the .wbv buffer (the ring has its own bound
      below). When logMem is full, or records already wait behind it, the
      record goes behind them in logBacklog (see there). Room is made before
@@ -1445,6 +1507,19 @@ static void logAppendEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYT
       logCheckTankStockSame(opt1, opt2, opt3, opt4, (BYTE) short1) == TRUE) {
     return;
   }
+  /* And for a player's account flags. A join or a quit starts the seat
+     again, so the next player there gets a record even when the flags are
+     the same and both came between two ticks. */
+  if (opt1 < MAX_TANKS) {
+    if (itemNum == log_PlayerAccount) {
+      if (logCheckAccounts[opt1] == opt2) {
+        return;
+      }
+      logCheckAccounts[opt1] = opt2;
+    } else if (itemNum == log_PlayerJoined || itemNum == log_PlayerQuit) {
+      logCheckAccounts[opt1] = LOG_ACCOUNT_UNWRITTEN;
+    }
+  }
   eventLen = logSerializeEvent(itemNum, opt1, opt2, opt3, opt4, short1, words, event);
   if (eventLen <= 0) {
     /* Unknown event type: emit nothing, no count change, no key rotation. */
@@ -1468,10 +1543,11 @@ static void logAppendEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYT
   }
   /* Feed the same plaintext to the spectator ring's per-tick accumulator, so the
      tap inherits this function's emit decisions and lobby gating. A
-     log_BuilderCheck and a log_SlowTick are for the .wbv only: they are not
-     sent to spectators, so the network traffic stays as it was. */
+     log_BuilderCheck, a log_SlowTick and a log_PlayerAccount are for the .wbv
+     only: they are not sent to spectators, so the network traffic stays as it
+     was. */
   if (logSpectatorRing != NULL && itemNum != log_BuilderCheck &&
-      itemNum != log_SlowTick &&
+      itemNum != log_SlowTick && itemNum != log_PlayerAccount &&
       logSpectatorAccLen + eventLen <= (int)sizeof(logSpectatorAcc)) {
     memcpy(logSpectatorAcc + logSpectatorAccLen, event, (size_t)eventLen);
     logSpectatorAccLen += eventLen;
@@ -1846,6 +1922,7 @@ bool logStart(char *fileName, ServerSim *ssim, BYTE ai, BYTE maxPlayers, bool us
     logCheckTankStocks[count].mines = 0;
     logCheckTankStocks[count].armour = 0;
     logCheckTankStocks[count].trees = 0;
+    logCheckAccounts[count] = LOG_ACCOUNT_UNWRITTEN;
     count++;
   }
 

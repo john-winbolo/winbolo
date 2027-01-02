@@ -185,7 +185,7 @@ static const char *dumpRecordName(BYTE code) {
     DUMP_REC(BotHostData);
     DUMP_REC(BuilderCheck);
     DUMP_REC(SlowTick);
-    DUMP_REC(Pause);            DUMP_REC(Resume);
+    DUMP_REC(Pause);            DUMP_REC(Resume);           DUMP_REC(PlayerAccount);
 #undef DUMP_REC
     default: return "Unknown";
   }
@@ -467,6 +467,12 @@ static void dumpRecordFields(DumpCtx *c, BYTE code, const BYTE *b, int len) {
       }
       break;
     }
+    case log_PlayerAccount:
+      if (len >= 2) {
+        fprintf(out, " slot=%u flags=0x%02X signed_in=%u steam=%u bot=%u", b[0], b[1],
+                b[1] & 1u, (b[1] >> 1) & 1u, (b[1] >> 5) & 1u);
+      }
+      break;
     case log_Resume: {
       PauseRecord rec;
       if (pauseRecordDecodeResume(b, len, &rec)) {

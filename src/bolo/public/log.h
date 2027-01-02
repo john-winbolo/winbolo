@@ -163,7 +163,8 @@ log_BotHostData,     // what the server's bot placement measured and chose for e
 log_BuilderCheck = 74, // what the server tested when a shell's blast came near a builder who was out, and what it found: a payload of short1 bytes (builder_check_record.h). Written to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
 log_SlowTick = 75,   // one server frame that took more than 20 ms, or started late, and the time of each of its parts: a payload of short1 bytes (slow_tick_record.h). Written after each such frame, in the next entry, to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
 log_Pause = 76,      // a pause of the bots or of the whole game began, or a single player game was stopped: a payload of short1 bytes, target, who and reason (pause_record.h). Written to the .wbv and the spectator stream (layout in docs/replay-format.md)
-log_Resume = 77      // that pause ended: a payload of short1 bytes, target, who, reason and the wall time it lasted in ms (pause_record.h). Written to the .wbv and the spectator stream (layout in docs/replay-format.md)
+log_Resume = 77,     // that pause ended: a payload of short1 bytes, target, who, reason and the wall time it lasted in ms (pause_record.h). Written to the .wbv and the spectator stream (layout in docs/replay-format.md)
+log_PlayerAccount = 78 // one seated player's account flags as the server holds them: opt1=player, opt2=the flags (bit 0 signed in to WinBolo.net, bit 1 Steam linked, bit 5 bot). Written once for every seated player in each recording, and again when the flags change. Written to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
 } logitem;
 
 typedef struct {
@@ -361,6 +362,23 @@ bool logWriteSnapshot(ServerSim *ssim, bool check);
 * ssim - ServerSim whose map name is recorded
 *********************************************************/
 void logAddMapName(ServerSim *ssim);
+
+/*********************************************************
+*NAME:          logAddPlayerAccounts
+*PURPOSE:
+* Adds a log_PlayerAccount event for every seated player of
+* the sim whose account flags are not the last ones written
+* for that seat. logWriteTick and logStop call it, so a
+* recording has the flags of everyone who was in it. A
+* caller that takes the sim's players apart before it stops
+* the log calls it first. Does nothing when no recording is
+* open or the open one is of another sim. Like logStop, the
+* caller must be the only one writing to the log.
+*
+*ARGUMENTS:
+* ssim - ServerSim whose players are written
+*********************************************************/
+void logAddPlayerAccounts(ServerSim *ssim);
 
 /*********************************************************
 *NAME:          logSnapshotWrittenThisTick

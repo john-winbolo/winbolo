@@ -20,7 +20,9 @@
  *                               at its time, when a player left, another sat
  *                               down and the first came back;
  *   wbvsummary_account          the signed-in flag from a version 1 join, and
- *                               from a join made in the lobby;
+ *                               from a join made in the lobby, of a recording
+ *                               with no log_PlayerAccount;
+ *   wbvsummary_account_record   the flag from log_PlayerAccount records;
  *   wbvsummary_seat_change_v1   a seat that changes hands within one step of
  *                               a version 1 log is two stays;
  *   wbvsummary_map_scan         a version 1 log with a map change at every
@@ -563,10 +565,10 @@ int run_wbvsummary_account(void) {
     p = tcPlayer(tcRound(doc, 0), "Cat", 0);
     UT_ASSERT(p != NULL);
     if (!cJSON_IsTrue(cJSON_GetObjectItem(p, "account")) ||
-        !cJSON_IsFalse(cJSON_GetObjectItem(tcPlayer(tcRound(doc, 0), "Ann", 0), "account"))) {
+        !cJSON_IsNull(cJSON_GetObjectItem(tcPlayer(tcRound(doc, 0), "Ann", 0), "account"))) {
         tcPrint(tcRound(doc, 0));
         cJSON_Delete(doc);
-        UT_FAIL("version 1 join records' account flags were not used");
+        UT_FAIL("a version 1 join's flag must give true when set and null when not");
     }
     cJSON_Delete(doc);
 
@@ -595,8 +597,8 @@ int run_wbvsummary_account(void) {
     }
     cJSON_Delete(doc);
 
-    /* The version 1 fixture's joining player is not signed in, as the same
-       game's version 2 recording says. */
+    /* The version 1 fixture's joining player has a join without the flag,
+       which says nothing. */
     dir = getenv("WB_WBV_FIXTURE_DIR");
     if (dir == NULL || dir[0] == '\0') dir = WB_WBV_FIXTURE_DIR;
     snprintf(path, sizeof(path), "%s/spectator_v1.wbv", dir);
@@ -623,8 +625,139 @@ int run_wbvsummary_account(void) {
     UT_ASSERT(doc != NULL);
     p = tcPlayer(tcRound(doc, 0), "Joiner", 0);
     UT_ASSERT(p != NULL);
-    UT_ASSERT_MSG(cJSON_IsFalse(cJSON_GetObjectItem(p, "account")),
-                  "spectator_v1's Joiner has no account flag");
+    UT_ASSERT_MSG(cJSON_IsNull(cJSON_GetObjectItem(p, "account")),
+                  "spectator_v1's Joiner has an account");
+    cJSON_Delete(doc);
+    return 0;
+}
+
+/* account of the nth entry called name in the first round: 1, 0, -1 for null
+   or -2 for no such entry. */
+static int tcAccount(cJSON *doc, const char *name, int nth) {
+    const cJSON *p = tcPlayer(tcRound(doc, 0), name, nth);
+    const cJSON *a = p != NULL ? cJSON_GetObjectItem(p, "account") : NULL;
+    return cJSON_IsTrue(a) ? 1 : cJSON_IsFalse(a) ? 0 : cJSON_IsNull(a) ? -1 : -2;
+}
+
+static bool tcBot(cJSON *doc, const char *name) {
+    return cJSON_IsTrue(cJSON_GetObjectItem(tcPlayer(tcRound(doc, 0), name, 0), "bot"));
+}
+
+#define TC_EXPECT_ACCOUNT(doc, name, nth, want)                                 \
+    do {                                                                        \
+        int got_ = tcAccount(doc, name, nth);                                   \
+        if (got_ != (want)) tcPrint(doc);                                       \
+        UT_ASSERT_MSG(got_ == (want), "%s's account is %d, expected %d", name, got_, want); \
+    } while (0)
+
+int run_wbvsummary_account_record(void) {
+    static const char *const seated[MAX_TANKS] = { "Ann", "Bob", "Cat", "Dee", "Eve", "Fay" };
+    TcLog b;
+    cJSON *doc;
+
+    /* A lobby and its round, with the empty snapshot the server writes just
+       before the round starts. Ann signs in after joining; Bob never does;
+       Cat is a bot; Dee is a bot with the signed-in bit set; Eve has a join
+       without the flag and no record; Fay was seated before the file began. */
+    tcHeader(&b, LOG_VERSION);
+    tcSnapshot(&b, NULL);
+    tcOne(&b, log_LobbyEnter, 0);
+    tcFlush(&b);
+    tcJoin(&b, 0, "Ann", 0);
+    tcJoin(&b, 1, "Bob", 0);
+    tcJoin(&b, 2, "Cat", 0x20);
+    tcJoin(&b, 3, "Dee", 0x21);
+    tcJoin(&b, 4, "Eve", 0);
+    tcTwo(&b, log_PlayerAccount, 0, 0x00);
+    tcTwo(&b, log_PlayerAccount, 1, 0x02);
+    tcTwo(&b, log_PlayerAccount, 2, 0x20);
+    tcTwo(&b, log_PlayerAccount, 3, 0x21);
+    tcTwo(&b, log_PlayerAccount, 5, 0x01);
+    tcWait(&b, 50);
+    tcTwo(&b, log_PlayerAccount, 0, 0x01);
+    tcWait(&b, 50);
+    tcSnapshot(&b, NULL);
+    tcOne(&b, log_LobbyExit, 0);
+    tcFlush(&b);
+    tcSnapshot(&b, seated);
+    tcWait(&b, 200);
+    tcQuit(&b);
+    doc = tcRun(&b, NULL, NULL);
+    tcFree(&b);
+    UT_ASSERT(doc != NULL);
+    TC_EXPECT_ACCOUNT(doc, "Ann", 0, 1);
+    TC_EXPECT_ACCOUNT(doc, "Bob", 0, 0);
+    TC_EXPECT_ACCOUNT(doc, "Cat", 0, 0);
+    TC_EXPECT_ACCOUNT(doc, "Dee", 0, 0);
+    TC_EXPECT_ACCOUNT(doc, "Eve", 0, -1);
+    TC_EXPECT_ACCOUNT(doc, "Fay", 0, 1);
+    UT_ASSERT(!tcBot(doc, "Ann") && !tcBot(doc, "Bob") && tcBot(doc, "Cat") &&
+              tcBot(doc, "Dee") && !tcBot(doc, "Eve") && !tcBot(doc, "Fay"));
+    cJSON_Delete(doc);
+
+    /* In a round. Ann signs in during it and keeps the flag although it is
+       then taken away; Bob, signed in, leaves and Cat takes his seat within
+       one step and has no record of her own. Dee has a record as the file
+       ends. */
+    tcTwoPlayers(&b, LOG_VERSION);
+    tcTwo(&b, log_PlayerAccount, 0, 0);
+    tcTwo(&b, log_PlayerAccount, 1, 1);
+    tcJoin(&b, 2, "Dee", 0);
+    tcTwo(&b, log_PlayerAccount, 2, 0);
+    tcWait(&b, 100);
+    tcTwo(&b, log_PlayerAccount, 0, 1);
+    tcWait(&b, 100);
+    tcTwo(&b, log_PlayerAccount, 0, 0);
+    tcLeave(&b, 1);
+    tcJoin(&b, 1, "Cat", 0);
+    tcWait(&b, 100);
+    tcTwo(&b, log_PlayerAccount, 2, 1);
+    tcQuit(&b);
+    doc = tcRun(&b, NULL, NULL);
+    tcFree(&b);
+    UT_ASSERT(doc != NULL);
+    TC_EXPECT_ACCOUNT(doc, "Ann", 0, 1);
+    TC_EXPECT_ACCOUNT(doc, "Bob", 0, 1);
+    TC_EXPECT_ACCOUNT(doc, "Cat", 0, -1);
+    TC_EXPECT_ACCOUNT(doc, "Dee", 0, 1);
+    cJSON_Delete(doc);
+
+    /* The same name back in the same seat is one entry: true only when both
+       stays were signed in. Ann signs in again; Bob does not. */
+    tcTwoPlayers(&b, LOG_VERSION);
+    tcTwo(&b, log_PlayerAccount, 0, 1);
+    tcTwo(&b, log_PlayerAccount, 1, 1);
+    tcWait(&b, 100);
+    tcLeave(&b, 0);
+    tcLeave(&b, 1);
+    tcWait(&b, 100);
+    tcJoin(&b, 0, "Ann", 0);
+    tcJoin(&b, 1, "Bob", 0);
+    tcTwo(&b, log_PlayerAccount, 0, 0);
+    tcTwo(&b, log_PlayerAccount, 1, 0);
+    tcWait(&b, 50);
+    tcTwo(&b, log_PlayerAccount, 0, 1);
+    tcWait(&b, 100);
+    tcQuit(&b);
+    doc = tcRun(&b, NULL, NULL);
+    tcFree(&b);
+    UT_ASSERT(doc != NULL);
+    TC_EXPECT_ACCOUNT(doc, "Ann", 0, 1);
+    TC_EXPECT_ACCOUNT(doc, "Bob", 0, 0);
+    cJSON_Delete(doc);
+
+    /* A join's flag in a recording from before 2.0.0 may be the one the seat
+       was left with. */
+    tcTwoPlayers(&b, LOG_VERSION_V1);
+    tcJoin(&b, 2, "Cat", 1);
+    tcWait(&b, 200);
+    tcQuit(&b);
+    UT_ASSERT(b.p[19] == 2 && b.p[20] == 0 && b.p[21] == 2);
+    b.p[19] = 1;
+    doc = tcRun(&b, NULL, NULL);
+    tcFree(&b);
+    UT_ASSERT(doc != NULL);
+    TC_EXPECT_ACCOUNT(doc, "Cat", 0, -1);
     cJSON_Delete(doc);
     return 0;
 }

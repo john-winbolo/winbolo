@@ -5041,6 +5041,18 @@ void lv_screenProcessLog(unsigned short numEvents) {
         }
       }
       break;
+    case log_PlayerAccount:
+      /* A player's account flags: the slot and the flags. wbvsummary takes
+         them from the record itself (lv_observeRecord). Nothing here shows
+         them, so the record posts no line, and the frame's length below
+         skips it. */
+      if (!isV2) {
+        /* Never written to an unframed file. Two bytes, as the byte walker
+           sizes it. */
+        BYTE b[2];
+        logReadBytes(b, 2);
+      }
+      break;
     case log_Pause:
     case log_Resume:
       /* A pause of the AI players or of the whole game began or ended: a
@@ -6224,6 +6236,9 @@ static int walkSkipEventBody(BYTE code) {
     case log_SoundBigExplosion:
     case log_SoundManDie:
     case log_GameVoteEnd:
+    case log_PlayerAccount:
+      /* log_PlayerAccount is only written to v2 and later logs; it is listed
+         for the reason log_Ping is. */
       { BYTE b[2]; if (logReadBytes(b, 2) != 2) return -1; }
       return 2;
     case log_MapChange:

@@ -59,6 +59,10 @@
  * kept code again, and the verify each session rotation queues for the new
  * game's key.
  *
+ * The recorded cases follow a sign-in into the recording and out of
+ * wbvsummary: in the lobby, in the round, and for a web slot across a return
+ * to the lobby.
+ *
  * Keyed versus un-keyed is read off wbnStubLastJoinKey, which the stub's
  * event spy fills from the slot's key at publish time the way the real
  * winbolonetAddEvent does.
@@ -95,6 +99,9 @@
 #include "../../src/winbolonet/winbolonet_core.h"   /* WINBOLONET_KEY_LEN */
 #include "../../src/common/wb_log.h"
 #include "playername_validate.h"  /* playerNameCompare */
+#include "log.h"                /* the recording of a reauth */
+#include "cJSON.h"
+#include "lv_summary.h"         /* lvSummaryRun: what wbvsummary says of it */
 #include "test_harness.h"
 #include "loopback_harness.h"
 
@@ -1815,5 +1822,195 @@ int run_reauth_repeat_while_verify_out_refused(void) {
     wbnStubServerKey[0] = '\0';
     rrResetStub();
     loopbackHarnessStop(&h);
+    return 0;
+}
+
+/* ================================================================ */
+/* The recording of a sign-in                                        */
+/* ================================================================ */
+
+/* Starts the round in the open recording on the first tick the server runs,
+ * as server_dedicated_log.c's pre-tick hook does. A lobby snapshot, with every
+ * seat empty, comes first: serverSimLogTick writes one there when the tick is
+ * due a snapshot, as the first tick of a dedicated server's round is. */
+static ServerSim *s_recSim;
+static bool       s_recRoundPending;
+
+static void rrRecordHook(void) {
+    if (s_recRoundPending && s_recSim != NULL &&
+        serverSimGetState(s_recSim) == serverStateRunning) {
+        s_recRoundPending = false;
+        logWriteSnapshot(s_recSim, TRUE);
+        logSetLobbyMode(FALSE);
+        logAddEvent(log_LobbyExit, 0, 0, 0, 0, 0, NULL);
+        logWriteSnapshot(s_recSim, TRUE);
+    }
+}
+
+/* Opens a lobby recording of sim and announces the player in slot, as
+ * server_dedicated_log.c does at the top of a lobby. */
+static bool rrRecordLobby(ServerSim *sim, const char *fname, BYTE slot, const char *name) {
+    char pstr[64];
+    remove(fname);
+    s_recSim = sim;
+    s_recRoundPending = true;
+    logSetStopHook(NULL);
+    logSetPreTickHook(rrRecordHook);
+    logSetLobbyMode(TRUE);
+    if (!logStart((char *)fname, sim, 0, MAX_TANKS, FALSE)) return false;
+    logAddEvent(log_LobbyEnter, 0, 0, 0, 0, 0, NULL);
+    pstr[0] = (char)strlen(name);
+    memcpy(pstr + 1, name, strlen(name));
+    logAddEvent(log_PlayerJoined, slot, 'X', 'X',
+                playersGetAccountFlags(&serverSimGetGameSim(sim)->plyrs, slot), 0, pstr);
+    return true;
+}
+
+static void rrRecordEnd(void) {
+    logStop();
+    logSetPreTickHook(NULL);
+    logSetLobbyMode(FALSE);
+    s_recSim = NULL;
+}
+
+/* What wbvsummary says of the player in slot, in the file's first round:
+ * account 1, 0 or -1 for null, and bot. -2 when there is no such player. */
+static int rrSummaryAccount(const char *fname, BYTE slot, bool *bot) {
+    LvSummaryOptions opt;
+    LvSummaryOutput out;
+    cJSON *doc, *pl;
+    uint8_t *bytes;
+    long sz;
+    int got = -2;
+    FILE *f = fopen(fname, "rb");
+    if (f == NULL) return -2;
+    fseek(f, 0, SEEK_END);
+    sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    bytes = (uint8_t *)malloc((size_t)sz);
+    if (bytes == NULL || fread(bytes, 1, (size_t)sz, f) != (size_t)sz) sz = 0;
+    fclose(f);
+    memset(&opt, 0, sizeof(opt));
+    if (lvSummaryRun(bytes, (size_t)sz, &opt, &out) != LV_SUMMARY_OK) {
+        free(bytes);
+        return -2;
+    }
+    free(bytes);
+    doc = cJSON_Parse(out.summary);
+    lvSummaryOutputFree(&out);
+    cJSON_ArrayForEach(pl, cJSON_GetObjectItem(
+                               cJSON_GetArrayItem(cJSON_GetObjectItem(doc, "rounds"), 0),
+                               "players")) {
+        const cJSON *s = cJSON_GetObjectItem(pl, "slot");
+        const cJSON *a = cJSON_GetObjectItem(pl, "account");
+        if (!cJSON_IsNumber(s) || s->valueint != slot) continue;
+        got = cJSON_IsTrue(a) ? 1 : cJSON_IsFalse(a) ? 0 : cJSON_IsNull(a) ? -1 : -2;
+        *bot = cJSON_IsTrue(cJSON_GetObjectItem(pl, "bot"));
+        break;
+    }
+    cJSON_Delete(doc);
+    return got;
+}
+
+static bool rrRoundRunning(LoopbackHarness *h, void *user) {
+    (void)user;
+    return serverSimGetState(h->sim) == serverStateRunning;
+}
+
+/* A player who joined the lobby unverified signs in over the wire, in the
+ * lobby or once the round runs, in a recording of both. */
+static int rrRecordedCase(const char *fname, bool inRound, uint32_t seed) {
+    LoopbackHarness h;
+    BYTE slot = MAX_TANKS;
+    char got[256], want[64];
+    int i, account;
+    bool bot = true;
+
+    memset(&h, 0, sizeof(h));
+    UT_ASSERT(loopbackHarnessStart(&h, RR_JOIN_NAME, /*lobbyMode*/ true, NULL, seed));
+    UT_ASSERT(loopbackHarnessPumpUntil(&h, RR_CONNECT_PUMPS, rrClientJoined, NULL) > 0);
+    threadsWaitForMutex();
+    UT_ASSERT(rrRecordLobby(h.sim, fname, clientSimGetMyPlayerNum(h.cs), RR_JOIN_NAME));
+    threadsReleaseMutex();
+    for (i = 0; i < 20; i++) loopbackHarnessPump(&h);
+
+    for (i = 0; i < 2; i++) {
+        if (i == (inRound ? 1 : 0)) {
+            if (rrSetupHeldReauth(&h, &slot) != 0) return 1;
+            wbnStubVerifyOk          = TRUE;
+            wbnStubVerifyResultReady = TRUE;
+            loopbackHarnessPump(&h);
+            loopbackHarnessPump(&h);
+        } else {
+            UT_ASSERT(loopbackHarnessTriggerGameStart(&h));
+            UT_ASSERT_MSG(loopbackHarnessPumpUntil(&h, 4000, rrRoundRunning, NULL) > 0,
+                          "the round never started");
+        }
+    }
+    for (i = 0; i < 120; i++) loopbackHarnessPump(&h);
+    threadsWaitForMutex();
+    rrRecordEnd();
+    threadsReleaseMutex();
+
+    wbnStubRunning = FALSE;
+    wbnStubServerKey[0] = '\0';
+    rrResetStub();
+    loopbackHarnessStop(&h);
+
+    UT_ASSERT(ut_logAccountText(fname, got, sizeof(got)));
+    account = rrSummaryAccount(fname, slot, &bot);
+    remove(fname);
+    snprintf(want, sizeof(want), "J%d A%d:00 A%d:01", slot, slot, slot);
+    UT_ASSERT_MSG(strcmp(got, want) == 0, "the recording has '%s', expected '%s'", got, want);
+    UT_ASSERT_MSG(account == 1, "wbvsummary's account is %d, expected true", account);
+    UT_ASSERT(!bot);
+    return 0;
+}
+
+int run_reauth_recorded_in_lobby(void) {
+    return rrRecordedCase("test_reauth_recorded_lobby.wbv", false, 9140);
+}
+
+int run_reauth_recorded_in_round(void) {
+    return rrRecordedCase("test_reauth_recorded_round.wbv", true, 9141);
+}
+
+/* A web account is stamped from its join code. The return to the lobby takes
+ * the flag away and the next lobby's recording says so, until the slot is
+ * verified for the new game. */
+int run_reauth_web_recorded(void) {
+    static const char fname[] = "test_reauth_recorded_web.wbv";
+    ServerSim *sim = rrBareSim();
+    const BYTE web = 2;
+    char first[256], second[256];
+
+    UT_ASSERT(sim != NULL);
+    threadsWaitForMutex();
+    logCreate();
+    rrBareSeat(sim, 1, "Desk", CLIENT_TYPE_WINDOWS, false);
+    UT_ASSERT(rrRecordLobby(sim, fname, 1, "Desk"));
+    logWriteTick();
+    if (rrBareWebVerify(sim, web, "web1234", /*loggedIn*/ true, RR_WEB_NAME) != 0) {
+        threadsReleaseMutex();
+        return 1;
+    }
+    logWriteTick();
+    rrRecordEnd();
+    UT_ASSERT(ut_logAccountText(fname, first, sizeof(first)));
+
+    serverSimReturnToLobby(sim);
+    UT_ASSERT(rrRecordLobby(sim, fname, web, RR_WEB_NAME));
+    logWriteTick();
+    SDL_strlcpy(wbnStubServerKey, RR_SERVER_KEY_NEXT, WINBOLONET_KEY_LEN);
+    transportUdpServerBroadcastWbnRekey(sim);
+    logWriteTick();
+    rrRecordEnd();
+    UT_ASSERT(ut_logAccountText(fname, second, sizeof(second)));
+    remove(fname);
+    threadsReleaseMutex();
+    rrBareEnd(sim);
+
+    UT_ASSERT_MSG(strcmp(first, "J1 A1:00 J2 A2:01") == 0, "first file: %s", first);
+    UT_ASSERT_MSG(strcmp(second, "J2 A1:00 A2:00 A2:01") == 0, "second file: %s", second);
     return 0;
 }

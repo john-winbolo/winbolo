@@ -258,7 +258,7 @@
           "slot": 4,
           "name": "Visitor",
           "bot": false,
-          "account": false,
+          "account": null,
           "joined_ms": 120,
           "left_ms": 101740,
           "present_ms": 98480,

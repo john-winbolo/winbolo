@@ -116,7 +116,7 @@
           "slot": 1,
           "name": "Joiner",
           "bot": false,
-          "account": false,
+          "account": null,
           "joined_ms": 60,
           "left_ms": null,
           "present_ms": 20,
