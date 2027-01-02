@@ -776,6 +776,23 @@ STR_DLGWBN_DAY=Day
 STR_DLGWBN_TODAY=Today
 STR_DLGWBN_7DAYS=7 days ago
 STR_DLGWBN_30DAYS=30 days ago
+STR_DLGWBN_PRESET_INTERESTING=Interesting
+STR_DLGWBN_PRESET_INTERESTING_TIP=Tournament and strict tournament games with 2 or more players that ended in the last 24 hours. This takes the place of the conditions above.
+STR_DLGWBN_OP_LAST=In the last
+STR_DLGWBN_CHIP_DATE_LAST=Played in the last
+STR_DLGWBN_LAST_24_HOURS=24 hours
+STR_DLGWBN_LAST_DAYS_FMT={number} days
+STR_DLGWBN_UNIT_DAYS=Days
+STR_DLGWBN_NOTE_LAST=Counted back from now in days of 24 hours. A game counts when it ended.
+STR_DLGWBN_COL_PLAYED=Played
+STR_DLGWBN_COL_TIP=Sort the games on this page. Press again to turn the order round, and once more to go back to the order of the search.
+STR_DLGWBN_AGO_JUST_NOW=Just now
+STR_DLGWBN_AGO_MIN_FMT={number} min ago
+STR_DLGWBN_AGO_HOURS_FMT={number} h ago
+STR_DLGWBN_AGO_DAY=1 day ago
+STR_DLGWBN_AGO_DAYS_FMT={number} days ago
+STR_DLGWBN_AGO_MONTHS_FMT={number} mo ago
+STR_DLGWBN_AGO_YEARS_FMT={number} yr ago
 STR_DLGWBN_NOTE_MAP_IS=Games played on a map with exactly this name.
 STR_DLGWBN_NOTE_MAP_LIKE=Games on every map whose name contains this text. Type at least two letters.
 STR_DLGWBN_NOTE_PLAYERS=Only players with a WinBolo.net account are recorded. You can't search for guests or computer tanks.
@@ -3827,6 +3844,8 @@ STR_VIEW3D_HINT_SHORT_MOUSE_WHEEL=Right drag: turn the camera; wheel: zoom
 STR_VIEW3D_HINT_SHORT_KEYS_ARROWS={string1}, {string2}: tilt; arrows: move; {string3}, Home: back
 STR_VIEW3D_HINT_SHORT_KEYS_SCROLL={string1}, {string2}: tilt; scroll keys: move; {string3}, Home: back
 STR_DLG3D_HEADING_MANUAL=Manual
+
+# The Camera heading tip on the web, which does not offer Manual.
 STR_DLG3D_HEADING_TIP_WEB=How the camera behind your tank chooses its direction. Follow Aim (default): always straight behind where the tank aims. Bubble: the camera stays still while the tank moves inside an invisible area round it. When the tank drives slowly against the edge, the area and camera move with it; driving towards the camera also zooms out a little until you drive forward again. When the tank drives fast through the edge, the camera quickly swings round behind the tank. If you look round or move the camera and leave it there, the camera stays on your tank and turns with its aim until Home or the follow key moves it back.
 
 # The 3D view's keys and controls

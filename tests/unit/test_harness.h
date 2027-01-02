@@ -2273,6 +2273,11 @@ int run_wbn_game_search_layout(void);
  * length are kept inside what the fields and a page can hold. */
 int run_wbn_game_search_query_longest(void);
 int run_wbn_game_search_parse_untrusted(void);
+int run_wbn_game_search_last_days(void);
+int run_wbn_game_search_interesting(void);
+int run_wbn_game_search_keep_ended(void);
+int run_wbn_game_search_columns(void);
+int run_wbn_game_search_ago(void);
 int run_nav_outline_first_enter_shows(void);
 int run_nav_outline_first_space_shows(void);
 int run_nav_outline_first_arrow_shows(void);
